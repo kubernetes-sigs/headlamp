@@ -1033,6 +1033,7 @@
   "Preferred Holder": "",
   "Holder": "",
   "Container Limits": "",
+  "{{ type }} Limits": "",
   "Default Request": "",
   "Max": "",
   "Min": "",

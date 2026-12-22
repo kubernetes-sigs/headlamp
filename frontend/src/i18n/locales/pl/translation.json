@@ -1047,6 +1047,7 @@
   "Preferred Holder": "",
   "Holder": "Właściciel",
   "Container Limits": "Limity kontenerów",
+  "{{ type }} Limits": "",
   "Default Request": "Żądanie domyślne",
   "Max": "Maksimum",
   "Min": "Minimum",

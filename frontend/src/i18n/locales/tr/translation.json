@@ -1033,6 +1033,7 @@
   "Preferred Holder": "",
   "Holder": "Tutucu",
   "Container Limits": "Kapsayıcı Sınırları",
+  "{{ type }} Limits": "",
   "Default Request": "Varsayılan İstek",
   "Max": "Maksimum",
   "Min": "Minimum",
