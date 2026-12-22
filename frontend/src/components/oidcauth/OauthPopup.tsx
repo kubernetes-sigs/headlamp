@@ -40,9 +40,14 @@ const defaultOauthPopupProps = {
 const OAUTH_POPUP_TIMEOUT_MS = 5 * 60 * 1000;
 
 const OauthPopup: React.FC<OauthPopupProps> = props => {
+  const latestPropsRef = React.useRef(props);
   const externalWindowRef = React.useRef<Window | null>(null);
   const storageListenerRef = React.useRef<(() => void) | null>(null);
   const popupTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(() => {
+    latestPropsRef.current = props;
+  });
 
   const cleanupPopup = React.useCallback(
     (closeWindow = false) => {
@@ -78,27 +83,34 @@ const OauthPopup: React.FC<OauthPopupProps> = props => {
   }, [cleanupPopup]);
 
   const createPopup = () => {
-    const { url, title, width, height, onCode } = { ...defaultOauthPopupProps, ...props };
+    const { url, title, width, height } = { ...defaultOauthPopupProps, ...latestPropsRef.current };
     const left = window.screenX + ((window.outerWidth - width) as number) / 2;
     const top = window.screenY + ((window.outerHeight - height) as number) / 2.5;
 
     const windowFeatures = `toolbar=0,scrollbars=1,status=1,resizable=0,location=1,menuBar=0,width=${width},height=${height},top=${top},left=${left}`;
 
     cleanupPopup(true);
-    localStorage.removeItem(AUTH_STATUS_KEY);
+    try {
+      localStorage.removeItem(AUTH_STATUS_KEY);
+    } catch (e) {
+      console.error('Failed to clear stale auth status from localStorage', e);
+    }
     externalWindowRef.current = window.open(url, title, windowFeatures);
 
     const storageListener = () => {
       try {
         const authStatus = localStorage.getItem(AUTH_STATUS_KEY);
         if (authStatus) {
-          onCode(authStatus);
-          localStorage.removeItem(AUTH_STATUS_KEY);
-          cleanupPopup(true);
+          try {
+            localStorage.removeItem(AUTH_STATUS_KEY);
+          } finally {
+            cleanupPopup(true);
+          }
+          latestPropsRef.current.onCode(authStatus);
         }
       } catch (e) {
         console.error('Error occurred while closing auth window', e);
-        cleanupPopup();
+        cleanupPopup(true);
       }
     };
 
@@ -107,13 +119,13 @@ const OauthPopup: React.FC<OauthPopupProps> = props => {
 
     if (!externalWindowRef.current) {
       cleanupPopup();
-      props.onClose?.();
+      latestPropsRef.current.onClose?.();
       return;
     }
 
     popupTimeoutRef.current = setTimeout(() => {
       cleanupPopup(true);
-      props.onClose?.();
+      latestPropsRef.current.onClose?.();
     }, OAUTH_POPUP_TIMEOUT_MS);
   };
 

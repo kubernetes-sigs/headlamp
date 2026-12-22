@@ -199,4 +199,103 @@ describe('OauthPopup', () => {
     expect(removeEventListenerSpy).toHaveBeenCalledWith('storage', storageListener);
     expect(popupWindow.close).toHaveBeenCalled();
   });
+
+  it('invokes the latest onCode and onClose callbacks after re-rendering while popup is open', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const popupWindow = {
+      closed: false,
+      close: vi.fn(),
+    } as unknown as Window;
+
+    vi.spyOn(window, 'open').mockReturnValue(popupWindow);
+    const initialOnCode = vi.fn();
+    const updatedOnCode = vi.fn();
+    const initialOnClose = vi.fn();
+    const updatedOnClose = vi.fn();
+
+    const { rerender } = render(
+      <OauthPopup
+        button={Button}
+        url="https://example.com/auth"
+        title="Auth Popup"
+        onCode={initialOnCode}
+        onClose={initialOnClose}
+      >
+        Open Auth Popup
+      </OauthPopup>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Auth Popup' }));
+
+    rerender(
+      <OauthPopup
+        button={Button}
+        url="https://example.com/auth"
+        title="Auth Popup"
+        onCode={updatedOnCode}
+        onClose={updatedOnClose}
+      >
+        Open Auth Popup
+      </OauthPopup>
+    );
+
+    localStorage.setItem(AUTH_STATUS_KEY, 'success');
+    window.dispatchEvent(new StorageEvent('storage'));
+
+    expect(initialOnCode).not.toHaveBeenCalled();
+    expect(updatedOnCode).toHaveBeenCalledWith('success');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Auth Popup' }));
+
+    const nextOnClose = vi.fn();
+    rerender(
+      <OauthPopup
+        button={Button}
+        url="https://example.com/auth"
+        title="Auth Popup"
+        onCode={updatedOnCode}
+        onClose={nextOnClose}
+      >
+        Open Auth Popup
+      </OauthPopup>
+    );
+
+    vi.advanceTimersByTime(5 * 60 * 1000);
+
+    expect(updatedOnClose).not.toHaveBeenCalled();
+    expect(nextOnClose).toHaveBeenCalledOnce();
+  });
+
+  it('cleans up AUTH_STATUS_KEY, listeners, timer, and closes popup even when onCode throws', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const popupWindow = {
+      closed: false,
+      close: vi.fn(),
+    } as unknown as Window;
+
+    vi.spyOn(window, 'open').mockReturnValue(popupWindow);
+    const removeEventListenerSpy = vi.spyOn(window, 'removeEventListener');
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const onCode = vi.fn(() => {
+      throw new Error('onCode failure');
+    });
+
+    render(
+      <OauthPopup button={Button} url="https://example.com/auth" title="Auth Popup" onCode={onCode}>
+        Open Auth Popup
+      </OauthPopup>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Auth Popup' }));
+
+    localStorage.setItem(AUTH_STATUS_KEY, 'success');
+    window.dispatchEvent(new StorageEvent('storage'));
+
+    expect(onCode).toHaveBeenCalledWith('success');
+    expect(localStorage.getItem(AUTH_STATUS_KEY)).toBeNull();
+    expect(removeEventListenerSpy).toHaveBeenCalledWith('storage', expect.any(Function));
+    expect(popupWindow.close).toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(errorSpy).toHaveBeenCalled();
+  });
 });
