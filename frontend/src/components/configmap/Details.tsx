@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import _ from 'lodash';
 import React from 'react';
@@ -28,48 +29,51 @@ import { DataField, DetailsGrid } from '../common/Resource';
 import { SectionBox } from '../common/SectionBox';
 import { NameValueTable, NameValueTableRow } from '../common/SimpleTable';
 
+/** Text the user typed for a key, and the value the key had when they started. */
+interface Edit {
+  value: string;
+  base: string | undefined;
+}
+
+/**
+ * Keeps the user's unsaved edits on top of the current values from the cluster, so changes
+ * made elsewhere to other keys are shown and are not overwritten on save.
+ */
+function useEdits(current: Record<string, string> = {}) {
+  const [edits, setEdits] = React.useState<Record<string, Edit>>({});
+
+  const values = { ...current, ..._.mapValues(edits, edit => edit.value) };
+  const hasConflict = Object.entries(edits).some(
+    ([key, { value, base }]) => current[key] !== base && current[key] !== value
+  );
+
+  const edit = (key: string, value: string) =>
+    setEdits(prev => ({
+      ...prev,
+      [key]: { value, base: _.has(prev, [key]) ? prev[key].base : current[key] },
+    }));
+
+  /** Drops the edits that were saved. Text typed since then stays, based on the saved value. */
+  const markSaved = (saved: Record<string, string>) =>
+    setEdits(prev =>
+      Object.fromEntries(
+        Object.entries(prev)
+          .filter(([key, { value }]) => value !== saved[key])
+          .map(([key, { value }]) => [key, { value, base: saved[key] }])
+      )
+    );
+
+  return { values, hasConflict, edit, markSaved };
+}
+
 function ConfigMapDataSection({ item }: { item: ConfigMap }) {
   const { t } = useTranslation(['translation']);
   const dispatch: AppDispatch = useDispatch();
 
-  const [data, setData] = React.useState(() => _.cloneDeep(item.data || {}));
-  const [binaryData, setBinaryData] = React.useState(() => _.cloneDeep(item.binaryData || {}));
-  const [isDirty, setIsDirty] = React.useState(false);
-  const lastDataRef = React.useRef(_.cloneDeep(item.data || {}));
-  const lastBinaryDataRef = React.useRef(_.cloneDeep(item.binaryData || {}));
-
-  const handleDataFieldChange = (key: string, newValue: string) => {
-    setData(prev => {
-      const next = { ...prev, [key]: newValue };
-      setIsDirty(
-        !_.isEqual(next, lastDataRef.current) || !_.isEqual(binaryData, lastBinaryDataRef.current)
-      );
-      return next;
-    });
-  };
-
-  const handleBinaryDataFieldChange = (key: string, newValue: string) => {
-    setBinaryData(prev => {
-      const next = { ...prev, [key]: newValue };
-      setIsDirty(
-        !_.isEqual(data, lastDataRef.current) || !_.isEqual(next, lastBinaryDataRef.current)
-      );
-      return next;
-    });
-  };
-
-  React.useEffect(() => {
-    const newData = _.cloneDeep(item.data || {});
-    if (!isDirty && !_.isEqual(newData, lastDataRef.current)) {
-      setData(newData);
-      lastDataRef.current = newData;
-    }
-    const newBinaryData = _.cloneDeep(item.binaryData || {});
-    if (!isDirty && !_.isEqual(newBinaryData, lastBinaryDataRef.current)) {
-      setBinaryData(newBinaryData);
-      lastBinaryDataRef.current = newBinaryData;
-    }
-  }, [item.data, item.binaryData, isDirty]);
+  const dataEdits = useEdits(item.data);
+  const binaryDataEdits = useEdits(item.binaryData);
+  const data = dataEdits.values;
+  const binaryData = binaryDataEdits.values;
 
   const handleSave = () => {
     const updatedConfigMap = { ...item.jsonData, data, binaryData };
@@ -87,21 +91,25 @@ function ConfigMapDataSection({ item }: { item: ConfigMap }) {
         errorMessage: t('translation|Failed to apply changes to {{ itemName }}.', {
           itemName: item.metadata.name,
         }),
+        onSuccess: () => {
+          dataEdits.markSaved(data);
+          binaryDataEdits.markSaved(binaryData);
+        },
       })
     );
-    lastDataRef.current = _.cloneDeep(data);
-    lastBinaryDataRef.current = _.cloneDeep(binaryData);
-    setIsDirty(false);
   };
 
+  // DataField only reads its value when it mounts, so its key includes the value from the
+  // cluster to show changes made elsewhere.
   const dataRows: NameValueTableRow[] = Object.entries(data).map(([key, value]) => ({
     name: key,
     value: (
       <DataField
+        key={`${key}:${item.data?.[key]}`}
         label={key}
         disableLabel
         value={value}
-        onChange={(newValue: string) => handleDataFieldChange(key, newValue)}
+        onChange={(newValue: string) => dataEdits.edit(key, newValue)}
       />
     ),
   }));
@@ -110,10 +118,11 @@ function ConfigMapDataSection({ item }: { item: ConfigMap }) {
     name: key,
     value: (
       <DataField
+        key={`${key}:${item.binaryData?.[key]}`}
         label={key}
         disableLabel
         value={value}
-        onChange={(newValue: string) => handleBinaryDataFieldChange(key, newValue)}
+        onChange={(newValue: string) => binaryDataEdits.edit(key, newValue)}
       />
     ),
   }));
@@ -134,6 +143,13 @@ function ConfigMapDataSection({ item }: { item: ConfigMap }) {
           <NameValueTable rows={binaryDataRows} />
         )}
       </SectionBox>
+      {(dataEdits.hasConflict || binaryDataEdits.hasConflict) && (
+        <Alert severity="warning">
+          {t(
+            'translation|This resource was modified while you were editing. Your changes may conflict with the latest version.'
+          )}
+        </Alert>
+      )}
       {binaryDataRows.length + dataRows.length > 0 && (
         <SectionBox display="flex" justifyContent="flex-end">
           <Button variant="contained" color="primary" onClick={handleSave}>
@@ -164,7 +180,9 @@ export default function ConfigDetails(props: {
         item && [
           {
             id: 'headlamp.configmap-data',
-            section: () => <ConfigMapDataSection item={item} />,
+            // An element, not a function: a new function on each render would remount the
+            // section and drop unsaved edits.
+            section: <ConfigMapDataSection key={item.metadata.uid} item={item} />,
           },
         ]
       }
