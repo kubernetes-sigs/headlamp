@@ -23,20 +23,16 @@ import { DetailsGrid } from '../common/Resource';
 import SectionBox from '../common/SectionBox';
 import SimpleTable from '../common/SimpleTable';
 
+function formatResourceList(resources?: Record<string, string>): string {
+  return Object.entries(resources ?? {})
+    .map(([resource, quantity]) => `${resource}:${quantity}`)
+    .join(',');
+}
+
 export default function VpaDetails(props: { name?: string; namespace?: string; cluster?: string }) {
   const params = useParams<{ namespace: string; name: string }>();
   const { name = params.name, namespace = params.namespace, cluster } = props;
   const { t } = useTranslation(['translation', 'glossary']);
-  const formatRecommendation = (data: Record<string, string>): string => {
-    let result = '';
-    if (data && Object.keys(data).length > 0) {
-      Object.keys(data).forEach(key => {
-        result += `${key}:${data[key]},`;
-      });
-      result = result.slice(0, -1);
-    }
-    return result;
-  };
 
   return (
     <DetailsGrid
@@ -95,29 +91,11 @@ export default function VpaDetails(props: { name?: string; namespace?: string; c
                     },
                     {
                       label: t('translation|Min Allowed'),
-                      getter: item => {
-                        let minAllowed = '';
-                        if (item?.minAllowed && Object.keys(item.minAllowed).length > 0) {
-                          Object.keys(item.minAllowed).map(key => {
-                            minAllowed += `${item.minAllowed[key]},`;
-                          });
-                        }
-                        minAllowed = minAllowed.slice(0, -1);
-                        return minAllowed;
-                      },
+                      getter: item => formatResourceList(item?.minAllowed),
                     },
                     {
                       label: t('translation|Max Allowed'),
-                      getter: item => {
-                        let maxAllowed = '';
-                        if (item?.maxAllowed && Object.keys(item.maxAllowed).length > 0) {
-                          Object.keys(item.maxAllowed).map(key => {
-                            maxAllowed += `${item.maxAllowed[key]},`;
-                          });
-                        }
-                        maxAllowed = maxAllowed.slice(0, -1);
-                        return maxAllowed;
-                      },
+                      getter: item => formatResourceList(item?.maxAllowed),
                     },
                     {
                       label: t('translation|Mode'),
@@ -173,20 +151,20 @@ export default function VpaDetails(props: { name?: string; namespace?: string; c
                     },
                     {
                       label: t('glossary|Lower Bound'),
-                      getter: item => item?.lowerBound && formatRecommendation(item.lowerBound),
+                      getter: item => item?.lowerBound && formatResourceList(item.lowerBound),
                     },
                     {
                       label: t('glossary|Target'),
-                      getter: item => item?.target && formatRecommendation(item.target),
+                      getter: item => item?.target && formatResourceList(item.target),
                     },
                     {
                       label: t('glossary|Upper Bound'),
-                      getter: item => item?.upperBound && formatRecommendation(item.upperBound),
+                      getter: item => item?.upperBound && formatResourceList(item.upperBound),
                     },
                     {
                       label: t('glossary|Uncapped Target'),
                       getter: item =>
-                        item?.uncappedTarget && formatRecommendation(item.uncappedTarget),
+                        item?.uncappedTarget && formatResourceList(item.uncappedTarget),
                     },
                   ]}
                 />
