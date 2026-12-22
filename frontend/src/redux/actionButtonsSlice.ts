@@ -36,6 +36,19 @@ export type RowAction = {
   action?: RowActionType;
 };
 
+/** An operation supplied by a plugin for a Kubernetes resource. */
+export interface ResourceAction {
+  id: string;
+  label: string;
+  icon?: string;
+  /** Primary actions appear in detail headers; secondary actions appear in a menu. */
+  type?: 'primary' | 'secondary';
+  visible?: boolean | ((resource: KubeObject) => boolean);
+  action: (resource: KubeObject) => void | Promise<void>;
+}
+
+export type ResourceActionProvider = (resource: KubeObject) => ResourceAction[];
+
 export type AppBarAction = {
   id: string;
   action?: AppBarActionType;
@@ -87,12 +100,14 @@ export interface HeaderActionState {
   headerActionsProcessors: HeaderActionsProcessor[];
   appBarActions: AppBarAction[];
   appBarActionsProcessors: AppBarActionsProcessor[];
+  resourceActionProviders: ResourceActionProvider[];
 }
 const initialState: HeaderActionState = {
   headerActions: [],
   headerActionsProcessors: [],
   appBarActions: [],
   appBarActionsProcessors: [],
+  resourceActionProviders: [],
 };
 
 /**
@@ -164,6 +179,9 @@ export const actionButtonsSlice = createSlice({
         _normalizeProcessor<AppBarActionsProcessor, AppBarActionsProcessor['processor']>(action)
       );
     },
+    addResourceActionProvider(state, action: PayloadAction<ResourceActionProvider>) {
+      state.resourceActionProviders.push(action.payload);
+    },
   },
 });
 
@@ -172,6 +190,7 @@ export const {
   addDetailsViewHeaderActionsProcessor,
   setAppBarAction,
   setAppBarActionsProcessor,
+  addResourceActionProvider,
 } = actionButtonsSlice.actions;
 
 export default actionButtonsSlice.reducer;

@@ -64,6 +64,11 @@ import DownloadButton from './DownloadButton';
 import EditButton from './EditButton';
 import { getResourceRowId } from './getResourceRowId';
 import { hasCompleteListSnapshot } from './hasListSnapshot';
+import {
+  getResourceActions,
+  PluginResourceAction,
+  useResourceActionProviders,
+} from './PluginResourceActions';
 import ResourceTableMultiActions from './ResourceTableMultiActions';
 import { RestartButton } from './RestartButton';
 import ScaleButton from './ScaleButton';
@@ -402,6 +407,7 @@ function ResourceTableContent<RowItem extends KubeObject>(props: ResourceTablePr
   const storeRowsPerPageOptions = useSettings('tableRowsPerPageOptions');
   const clusters = useSelectedClusters();
   const tableProcessors = useTypedSelector(state => state.resourceTable.tableColumnsProcessors);
+  const resourceActionProviders = useResourceActionProviders();
   const defaultFilterFunc = useFilterFunc(undefined, noNamespaceFilter);
   const [columnVisibility, setColumnVisibility] = useState(() =>
     initColumnVisibilityState(columns, id)
@@ -739,14 +745,28 @@ function ResourceTableContent<RowItem extends KubeObject>(props: ResourceTablePr
       return undefined;
     }
     return ({ closeMenu, row }: { closeMenu: () => void; row: MRT_Row<RowItem> }) => {
-      return actionsProcessed.map(action => {
-        if (action.action === undefined || action.action === null) {
-          return <MenuItem key={action.id || 'empty'} />;
-        }
-        return action.action({ item: row.original, closeMenu });
-      });
+      const pluginActions = getResourceActions(row.original, resourceActionProviders).map(
+        action => (
+          <PluginResourceAction
+            key={action.id}
+            resource={row.original}
+            definition={action}
+            buttonStyle="menu"
+            closeMenu={closeMenu}
+          />
+        )
+      );
+      return [
+        ...pluginActions,
+        ...actionsProcessed.map(action => {
+          if (action.action === undefined || action.action === null) {
+            return <MenuItem key={action.id || 'empty'} />;
+          }
+          return action.action({ item: row.original, closeMenu });
+        }),
+      ];
     };
-  }, [actionsProcessed]);
+  }, [actionsProcessed, resourceActionProviders]);
 
   const wrappedEnableRowSelection = useMemo(() => {
     if (import.meta.env.REACT_APP_HEADLAMP_ENABLE_ROW_SELECTION === 'false') {

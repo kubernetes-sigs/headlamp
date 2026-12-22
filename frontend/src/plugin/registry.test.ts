@@ -52,8 +52,20 @@ import {
   registerClusterProviderDeleteHandler,
   registerClusterProviderPreOpen,
   registerPluginSettings,
+  registerResourceActionProvider,
   registerResourceRelationProvider,
 } from './registry';
+
+describe('registerResourceActionProvider', () => {
+  it('registers a provider for resource action menus', () => {
+    activeStore = configureStore({ reducer: reducers });
+    const provider = () => [{ id: 'sync', label: 'Sync', action: () => {} }];
+
+    registerResourceActionProvider(provider);
+
+    expect(activeStore.getState().actionButtons.resourceActionProviders).toEqual([provider]);
+  });
+});
 
 describe('registerPluginSettings', () => {
   let warnSpy: ReturnType<typeof vi.spyOn>;

@@ -33,6 +33,8 @@ const avoidCheck = [
   'getResourceRowId',
   'hasListSnapshot',
   'useIdentityFilteredItems',
+  // Internal renderer for plugin-registered resource actions; plugins use the registry API instead.
+  'PluginResourceActions',
 ];
 
 const checkExports = [

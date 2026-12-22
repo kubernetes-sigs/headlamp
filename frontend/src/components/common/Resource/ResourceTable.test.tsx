@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadTableSettings, storeTableSettings } from '../../../helpers/tableSettings';
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import { createMuiTheme } from '../../../lib/themes';
+import { addResourceActionProvider } from '../../../redux/actionButtonsSlice';
 import reducers from '../../../redux/reducers/reducers';
 import { TestContext } from '../../../test';
 import ResourceTable from './ResourceTable';
@@ -111,6 +112,31 @@ describe('ResourceTable Column Visibility', () => {
       </TestContext>
     );
   };
+
+  it('adds provider actions to each resource row menu', () => {
+    const store = createStoreWithNamespaces([]);
+    const resource = mockData[0] as any;
+    const run = vi.fn();
+    store.dispatch(
+      addResourceActionProvider(item =>
+        item.kind === 'Pod' ? [{ id: 'sync', label: 'Sync', action: run }] : []
+      )
+    );
+    render(
+      <TestContext store={store}>
+        <ThemeProvider theme={theme}>
+          <ResourceTable id="pod-table" columns={[]} data={[resource]} enableRowActions />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    const items = lastTablePropsHolder.current.renderRowActionMenuItems({
+      row: { original: resource },
+      closeMenu: vi.fn(),
+    });
+    expect(items[0].props.definition.label).toBe('Sync');
+    expect(items[0].props.resource).toBe(resource);
+  });
 
   it('initializes column visibility with default settings if none stored', async () => {
     const columns = [
