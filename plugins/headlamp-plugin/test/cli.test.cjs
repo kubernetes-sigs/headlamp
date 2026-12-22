@@ -374,6 +374,34 @@ test('tool commands traverse package collections and propagate individual failur
   }
 });
 
+test('legacy plugin tooling rejects unsupported TypeScript before running commands', async t => {
+  fixture(t);
+  plugin();
+  fs.outputJsonSync('node_modules/typescript/package.json', {
+    name: 'typescript',
+    version: '7.0.2',
+  });
+  const unsupported = await run(['lint']);
+  assert.equal(unsupported.status, 1);
+  assert.equal(unsupported.commands.length, 0);
+  assert.ok(
+    unsupported.messages.some(
+      message =>
+        message.includes('Unsupported TypeScript 7.0.2') &&
+        message.includes('>=4.8.4 <6.1.0') &&
+        message.includes('@typescript/native')
+    )
+  );
+
+  fs.outputJsonSync('node_modules/typescript/package.json', {
+    name: 'typescript',
+    version: '5.6.2',
+  });
+  const supported = await run(['lint']);
+  assert.equal(supported.status, 0);
+  assert.equal(supported.commands.length, 1);
+});
+
 for (const platform of ['linux', 'win32']) {
   test(`tool commands select local executables on ${platform} and report missing-dependency installation errors`, async t => {
     fixture(t);

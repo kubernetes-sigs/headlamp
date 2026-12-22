@@ -19,6 +19,9 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const semver = require('semver');
+
+const SUPPORTED_LEGACY_TYPESCRIPT_RANGE = '>=4.8.4 <6.1.0';
 
 /** @param {{ dependencies?: object, devDependencies?: object }} packageJson */
 function usesNativeTypeScript(packageJson) {
@@ -81,4 +84,57 @@ function getUpgradeOverrides(packageJson, templateOverrides) {
   return overrides;
 }
 
-module.exports = { usesNativeTypeScript, getNativeTypeScriptCommand, getUpgradeOverrides };
+/**
+ * Explain why the project's resolved TypeScript cannot serve legacy plugin tooling.
+ * @param {string} projectDirectory
+ * @returns {string | undefined}
+ */
+function getLegacyTypeScriptError(projectDirectory) {
+  let packagePath;
+  try {
+    packagePath = require.resolve('typescript/package.json', { paths: [projectDirectory] });
+  } catch {
+    return undefined;
+  }
+
+  let version;
+  try {
+    version = JSON.parse(fs.readFileSync(packagePath, 'utf8')).version;
+  } catch {
+    return undefined;
+  }
+  if (typeof version !== 'string' || semver.satisfies(version, SUPPORTED_LEGACY_TYPESCRIPT_RANGE)) {
+    return undefined;
+  }
+
+  return (
+    `Unsupported TypeScript ${
+      semver.valid(version) || version
+    } for plugin tooling at ${packagePath}. ` +
+    `ESLint, Storybook, and i18n extraction require the legacy TypeScript compiler API ` +
+    `(${SUPPORTED_LEGACY_TYPESCRIPT_RANGE}). Do not override \`typescript\` to version 7 ` +
+    `globally. To type-check with TypeScript 7, install it as \`@typescript/native\` alongside ` +
+    `a supported \`typescript\` package. ` +
+    `See https://headlamp.dev/docs/latest/development/plugins/getting-started#typescript-versions`
+  );
+}
+
+/**
+ * Fail before invoking tools that load TypeScript's legacy compiler API.
+ * @param {string} projectDirectory
+ */
+function assertSupportedLegacyTypeScript(projectDirectory) {
+  const error = getLegacyTypeScriptError(projectDirectory);
+  if (error) {
+    throw new Error(error);
+  }
+}
+
+module.exports = {
+  SUPPORTED_LEGACY_TYPESCRIPT_RANGE,
+  usesNativeTypeScript,
+  getNativeTypeScriptCommand,
+  getUpgradeOverrides,
+  getLegacyTypeScriptError,
+  assertSupportedLegacyTypeScript,
+};
