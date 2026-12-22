@@ -169,7 +169,7 @@ it('updates translated summaries when the provider language changes', async () =
 
 it('searches a provider and opens that connection from the popup', async () => {
   render(<ClusterChooserPopup anchor={document.body} />, { wrapper });
-  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'vpn' } });
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'vpn' } });
   const option = screen.getByRole('option');
   expect(option).toHaveTextContent('production');
   expect(option).toHaveTextContent('vpn');
