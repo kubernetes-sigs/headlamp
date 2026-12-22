@@ -504,10 +504,12 @@ export interface DataFieldProps extends BaseTextFieldProps {
   disableLabel?: boolean;
   onSave?: (newValue: string) => void;
   onChange?: (newValue: string) => void;
+  /** Shows the value without letting the user edit it. */
+  readOnly?: boolean;
 }
 
 export function DataField(props: DataFieldProps) {
-  const { disableLabel, label, value, onSave, onChange } = props;
+  const { disableLabel, label, value, onSave, onChange, readOnly = false } = props;
   const { t } = useTranslation();
   // Make sure we reload after a theme change
   const theme = useTheme();
@@ -551,7 +553,7 @@ export function DataField(props: DataFieldProps) {
       value={data}
       language={language}
       onChange={handleChange}
-      options={{ lineNumbers: 'off', automaticLayout: true }}
+      options={{ lineNumbers: 'off', automaticLayout: true, readOnly, domReadOnly: readOnly }}
       theme={theme.palette.mode === 'dark' ? 'vs-dark' : 'light'}
     />
   );
@@ -576,7 +578,7 @@ export function DataField(props: DataFieldProps) {
   return (
     <Box>
       {content}
-      {onSave && (
+      {onSave && !readOnly && (
         <Box mt={1} display="flex" justifyContent="flex-end">
           <Button variant="contained" color="primary" onClick={() => onSave && onSave(data)}>
             {t('translation|Save')}
