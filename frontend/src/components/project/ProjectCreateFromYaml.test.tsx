@@ -16,6 +16,7 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { onTestFinished, vi } from 'vitest';
 import { KubeObjectInterface } from '../../lib/k8s/KubeObject';
@@ -255,6 +256,22 @@ it('loads nonempty YAML documents from a URL and can clear them', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Clear All' }));
   expect(screen.queryByText('settings')).not.toBeInTheDocument();
   expect(screen.queryByText('credentials')).not.toBeInTheDocument();
+});
+
+it('loads the YAML URL when Enter is pressed instead of submitting the form', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(yaml));
+  vi.stubGlobal('fetch', fetch);
+  const user = userEvent.setup();
+  renderForm();
+  fillProject();
+  await user.click(screen.getByRole('tab', { name: 'Load from URL' }));
+  await user.type(screen.getByLabelText('YAML URL'), 'https://example.test/project.yaml{Enter}');
+
+  expect(screen.queryByText('No resources have been uploaded')).not.toBeInTheDocument();
+  expect(await screen.findByText('settings')).toBeInTheDocument();
+  expect(screen.getByText('credentials')).toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledWith('https://example.test/project.yaml');
+  expect(apply).not.toHaveBeenCalled();
 });
 
 it.each([
