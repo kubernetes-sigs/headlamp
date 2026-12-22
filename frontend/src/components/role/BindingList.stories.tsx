@@ -18,7 +18,7 @@ import Container from '@mui/material/Container';
 import { Meta, StoryFn } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
 import { TestContext } from '../../test';
-import BindingList from './BindingList';
+import BindingList, { RoleBindingListProps } from './BindingList';
 import { BASE_URL, CLUSTER_ROLE_BINDING_DUMMY_DATA, ROLE_BINDING_DUMMY_DATA } from './storyHelper';
 
 export default {
@@ -68,9 +68,9 @@ const ROLE_NOT_FOUND = {
   code: 404,
 };
 
-const Template: StoryFn = () => (
+const Template: StoryFn<RoleBindingListProps> = args => (
   <Container maxWidth="xl">
-    <BindingList />
+    <BindingList {...args} />
   </Container>
 );
 
@@ -108,6 +108,12 @@ RoleBindings.parameters = {
     },
   },
 };
+
+export const ClusterRoleBindings = Template.bind({});
+ClusterRoleBindings.args = {
+  defaultTab: 'clusterrolebindings',
+};
+ClusterRoleBindings.parameters = RoleBindings.parameters;
 
 export const Empty = Template.bind({});
 Empty.parameters = {

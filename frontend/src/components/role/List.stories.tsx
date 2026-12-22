@@ -18,7 +18,7 @@ import Container from '@mui/material/Container';
 import { Meta, StoryFn } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
 import { TestContext } from '../../test';
-import List from './List';
+import List, { RoleListProps } from './List';
 import { BASE_URL, CLUSTER_ROLE_DUMMY_DATA, ROLE_DUMMY_DATA } from './storyHelper';
 
 export default {
@@ -34,9 +34,9 @@ export default {
   ],
 } as Meta;
 
-const Template: StoryFn = () => (
+const Template: StoryFn<RoleListProps> = args => (
   <Container maxWidth="xl">
-    <List />
+    <List {...args} />
   </Container>
 );
 
@@ -59,6 +59,12 @@ Roles.parameters = {
     },
   },
 };
+
+export const ClusterRoles = Template.bind({});
+ClusterRoles.args = {
+  defaultTab: 'clusterroles',
+};
+ClusterRoles.parameters = Roles.parameters;
 
 export const Empty = Template.bind({});
 Empty.parameters = {
