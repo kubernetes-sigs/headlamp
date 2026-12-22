@@ -662,6 +662,7 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
       namespace,
       requests: requestedLists,
       refetchInterval,
+      watchUpdates,
       asTable,
       ...queryParams
     }: {
@@ -672,6 +673,8 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
       requests?: Array<{ cluster: string; namespaces?: string[] }>;
       /** How often to refetch the list. Won't refetch by default. Disables watching if set. */
       refetchInterval?: number;
+      /** Subscribe to updates after the initial list when polling is disabled. Defaults to true. */
+      watchUpdates?: boolean;
       /** Request a compact Kubernetes Table response for this list only. */
       asTable?: boolean;
     } & QueryParameters = {}
@@ -795,6 +798,7 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
       emptyWhenNoRequests,
       refetchInterval,
       asTable,
+      watch: watchUpdates,
     });
 
     return result;

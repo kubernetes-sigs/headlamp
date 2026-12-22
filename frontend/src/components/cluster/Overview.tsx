@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Grid from '@mui/material/Grid';
 import { Theme } from '@mui/material/styles';
@@ -46,6 +48,7 @@ import {
 import { ClusterGroupErrorMessage } from './ClusterGroupErrorMessage';
 
 const OVERVIEW_REFETCH_INTERVAL_MS = 60_000;
+const EVENTS_PAGE_SIZE = 50;
 
 export default function Overview() {
   const { t } = useTranslation(['translation']);
@@ -137,11 +140,50 @@ function EventsSection() {
     )
   );
   const namespace = useNamespaces();
-  const { items: events, errors: eventsErrors } = Event.useList({
-    limit: Event.maxLimit,
+  const namespaceScope = JSON.stringify(namespace);
+  const [pagination, setPagination] = React.useState<{
+    namespaceScope: string;
+    phase: 'idle' | 'loading' | 'browsing';
+  }>({ namespaceScope, phase: 'idle' });
+
+  // Forget the previous visit, even if the user later returns to the same namespace.
+  if (pagination.namespaceScope !== namespaceScope) {
+    setPagination({ namespaceScope, phase: 'idle' });
+  }
+  const {
+    items: events,
+    errors: eventsErrors,
+    hasMore,
+    loadMore,
+    remainingItemCount,
+  } = Event.useList({
+    limit: EVENTS_PAGE_SIZE,
     namespace,
-    refetchInterval: OVERVIEW_REFETCH_INTERVAL_MS,
+    watchUpdates: false,
+    // A periodic first-page refresh would discard the continuation pages.
+    refetchInterval: pagination.phase === 'idle' ? OVERVIEW_REFETCH_INTERVAL_MS : undefined,
   });
+
+  async function handleLoadMore() {
+    if (!loadMore || pagination.phase === 'loading') return;
+
+    const request = { namespaceScope, phase: 'loading' } as const;
+    setPagination(request);
+    try {
+      await loadMore();
+    } finally {
+      setPagination(current => (current === request ? { ...request, phase: 'browsing' } : current));
+    }
+  }
+
+  const loadedEvents = events?.length ?? 0;
+  const eventsLoadedLabel =
+    remainingItemCount === undefined
+      ? t('glossary|{{ loaded }} loaded', { loaded: loadedEvents.toLocaleString() })
+      : t('glossary|{{ loaded }} of ~{{ total }}', {
+          loaded: loadedEvents.toLocaleString(),
+          total: (loadedEvents + remainingItemCount).toLocaleString(),
+        });
 
   const warningActionFilterFunc = React.useCallback(
     (event: Event, search?: string) => {
@@ -194,6 +236,23 @@ function EventsSection() {
       title={t('glossary|Events')}
       headerProps={{
         noNamespaceFilter: false,
+        actions: hasMore
+          ? [
+              <Box key="load-more-events" display="flex" alignItems="center" gap={1}>
+                <span>{eventsLoadedLabel}</span>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled={pagination.phase === 'loading'}
+                  onClick={handleLoadMore}
+                >
+                  {pagination.phase === 'loading'
+                    ? t('translation|Loading...')
+                    : t('glossary|Load more')}
+                </Button>
+              </Box>,
+            ]
+          : undefined,
         titleSideActions: [
           <EventsLifetimeInfo key="event-lifetime-info" />,
           <FormControlLabel
