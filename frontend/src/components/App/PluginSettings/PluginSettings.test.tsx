@@ -407,6 +407,79 @@ describe('PluginSettingsPure', () => {
     });
   });
 
+  it('does not show Save & Apply after deleting a plugin without toggle changes', async () => {
+    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    renderPluginSettings({ plugins: createPlugins(2) });
+
+    expect(screen.queryByRole('button', { name: 'Save & Apply' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByLabelText('Delete Plugin')[0]);
+
+    await waitFor(() => {
+      expect(screen.getAllByLabelText('Delete Plugin')).toHaveLength(1);
+    });
+    expect(screen.queryByRole('button', { name: 'Save & Apply' })).not.toBeInTheDocument();
+  });
+
+  it('keeps Save & Apply visible when another plugin was toggled before deleting', async () => {
+    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    renderPluginSettings({ plugins: createPlugins(2) });
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Toggle plugin-1' }));
+    expect(screen.getByRole('button', { name: 'Save & Apply' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByLabelText('Delete Plugin')[0]);
+
+    await waitFor(() => {
+      expect(screen.getAllByLabelText('Delete Plugin')).toHaveLength(1);
+    });
+    expect(screen.getByRole('button', { name: 'Save & Apply' })).toBeInTheDocument();
+  });
+
+  it('updates rendered plugins when the plugins prop changes after mount', async () => {
+    const initialPlugins = createPlugins(1);
+    const updatedPlugins = createPlugins(2);
+    const onSave = vi.fn();
+
+    const { rerender } = render(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <PluginSettingsPure plugins={initialPlugins} onSave={onSave} />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(screen.getAllByLabelText('Delete Plugin')).toHaveLength(1);
+
+    rerender(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <PluginSettingsPure plugins={updatedPlugins} onSave={onSave} />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByLabelText('Delete Plugin')).toHaveLength(2);
+    });
+    expect(screen.queryByRole('button', { name: 'Save & Apply' })).not.toBeInTheDocument();
+  });
+
+  it('renders a fallback chip label when plugin.type is unrecognized', () => {
+    renderPluginSettings({
+      plugins: [
+        {
+          ...createPlugins(1)[0],
+          type: 'custom-type' as any,
+        },
+      ],
+    });
+
+    expect(screen.getByText('custom-type')).toBeInTheDocument();
+  });
+
   it('renders Origin as a link only for http/https URLs and rejects dangerous schemes', () => {
     const plugins: PluginInfo[] = [
       {
