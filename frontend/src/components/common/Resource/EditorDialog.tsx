@@ -505,33 +505,53 @@ export default function EditorDialog(props: EditorDialogProps) {
     clusterName: string,
     options?: ApplyOptions
   ) => {
-    await Promise.allSettled(newItems.map(newItem => apply(newItem, clusterName, options))).then(
-      (values: any) => {
-        values.forEach((value: any, index: number) => {
-          if (value.status === 'rejected') {
-            let msg;
-            const kind = newItems[index]?.kind || '';
-            const name =
-              newItems[index]?.metadata?.name || newItems[index]?.metadata?.generateName || '';
-            const apiVersion = newItems[index]?.apiVersion || '';
-            if (newItems.length === 1) {
-              msg = t('translation|Failed to create {{ kind }} {{ name }}.', { kind, name });
-            } else {
-              msg = t('translation|Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.', {
-                kind,
-                name,
-                apiVersion,
-              });
-            }
-            const errorDetail = value.reason?.message || msg;
-            setError(errorDetail);
-            setOpen?.(true);
-            // throw msg;
-            throw new Error(msg);
-          }
-        });
-      }
+    const results = await Promise.allSettled(
+      newItems.map(newItem => apply(newItem, clusterName, options))
     );
+    const failures: string[] = [];
+    const details: string[] = [];
+    const successes: string[] = [];
+
+    results.forEach((result, index) => {
+      const item = newItems[index];
+      const kind = item?.kind || '';
+      const name = item?.metadata?.name || item?.metadata?.generateName || '';
+      if (result.status === 'fulfilled') {
+        successes.push(name || kind || t('translation|resource'));
+        return;
+      }
+
+      const message =
+        newItems.length === 1
+          ? t('translation|Failed to create {{ kind }} {{ name }}.', { kind, name })
+          : t('translation|Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.', {
+              kind,
+              name,
+              apiVersion: item?.apiVersion || '',
+            });
+      failures.push(message);
+      const detail = result.reason?.message;
+      if (newItems.length > 1 && detail) {
+        details.push(`${message} ${detail}`);
+      } else {
+        details.push(detail || message);
+      }
+    });
+
+    if (failures.length) {
+      const summary: string[] = [];
+      if (successes.length) {
+        const newItemName = successes.join(', ');
+        summary.push(
+          options?.dryRun
+            ? t('translation|Dry run passed for {{ newItemName }}.', { newItemName })
+            : t('translation|Applied {{ newItemName }}.', { newItemName })
+        );
+      }
+      setError([...details, ...summary].join('\n'));
+      setOpen?.(true);
+      throw new Error([...failures, ...summary].join('\n'));
+    }
 
     if (!options?.dryRun) {
       onClose();
@@ -575,9 +595,12 @@ export default function EditorDialog(props: EditorDialogProps) {
           successMessage: t('translation|Dry run passed for {{ newItemName }}.', {
             newItemName: resourceNames.join(','),
           }),
-          errorMessage: t('translation|Dry run failed for {{ newItemName }}.', {
-            newItemName: resourceNames.join(','),
-          }),
+          errorMessage:
+            newItemDefs.length > 1
+              ? undefined
+              : t('translation|Dry run failed for {{ newItemName }}.', {
+                  newItemName: resourceNames.join(','),
+                }),
         })
       );
       return;
@@ -601,9 +624,12 @@ export default function EditorDialog(props: EditorDialogProps) {
           successMessage: t('translation|Applied {{ newItemName }}.', {
             newItemName: resourceNames.join(','),
           }),
-          errorMessage: t('translation|Failed to apply {{ newItemName }}.', {
-            newItemName: resourceNames.join(','),
-          }),
+          errorMessage:
+            newItemDefs.length > 1
+              ? undefined
+              : t('translation|Failed to apply {{ newItemName }}.', {
+                  newItemName: resourceNames.join(','),
+                }),
         })
       );
 
@@ -879,7 +905,11 @@ export default function EditorDialog(props: EditorDialogProps) {
           </ConfirmButton>
         )}
         <div style={{ flex: '1 0 0' }} />
-        {errorLabel && <Typography color="error">{errorLabel}</Typography>}
+        {errorLabel && (
+          <Typography color="error" whiteSpace="pre-line">
+            {errorLabel}
+          </Typography>
+        )}
         <div style={{ flex: '1 0 0' }} />
         <Button
           onClick={handleCloseRequest}

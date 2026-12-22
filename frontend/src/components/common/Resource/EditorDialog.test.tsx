@@ -882,24 +882,48 @@ describe('EditorDialog', () => {
     expect(setOpen).toHaveBeenCalledWith(true);
   });
 
-  it('reports individual failures when applying multiple resources', async () => {
-    mockLoadAll.mockReturnValueOnce([
-      { apiVersion: 'v1', kind: 'Node', metadata: { name: 'node-1' } },
-      { apiVersion: 'v1', kind: 'Node', metadata: { name: 'node-2' } },
-    ]);
-    mockApply.mockRejectedValueOnce({}).mockResolvedValueOnce({});
-    renderEditorDialog();
+  it.each([
+    ['Save & Apply', 'Applied node-2.'],
+    ['Dry Run', 'Dry run passed for node-2.'],
+    ['Save & Apply', ''],
+  ])('reports every failure for %s with success message "%s"', async (button, outcome) => {
+    const onClose = vi.fn();
+    mockLoadAll.mockReturnValueOnce(
+      ['node-1', 'node-2', 'node-3'].map(name => ({
+        apiVersion: 'v1',
+        kind: 'Node',
+        metadata: { name },
+      }))
+    );
+    mockApply.mockRejectedValueOnce(new Error('Forbidden'));
+    if (!outcome) {
+      mockApply.mockRejectedValueOnce({});
+    } else {
+      mockApply.mockResolvedValueOnce({});
+    }
+    mockApply.mockRejectedValueOnce({});
+    renderEditorDialog({ onClose });
     fireEvent.change(screen.getByRole('textbox', { name: /code/i }), {
       target: { value: 'multiple resources' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /save & apply/i }));
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(button, 'i') }));
 
+    expect(mockClusterAction).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ errorMessage: undefined })
+    );
+    const first = 'Failed to create Node node-1 in v1.';
+    const last = 'Failed to create Node node-3 in v1.';
+    const messages = outcome
+      ? [first, last, outcome]
+      : [first, 'Failed to create Node node-2 in v1.', last];
     await act(async () => {
-      await expect(capturedAction.current?.()).rejects.toThrow(
-        'Failed to create Node node-1 in v1.'
-      );
+      await expect(capturedAction.current?.()).rejects.toEqual(new Error(messages.join('\n')));
     });
-    expect(screen.getByText('Failed to create Node node-1 in v1.')).toBeInTheDocument();
+    expect(screen.getByText(/Forbidden/)).toHaveTextContent(
+      [first, 'Forbidden', ...messages.slice(1)].join(' ')
+    );
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('shows an apply error when a manifest has no metadata block', async () => {
