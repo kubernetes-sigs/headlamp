@@ -25,9 +25,12 @@ vi.mock('react-i18next', () => ({
 // Hoist mock classes before imports so vi.mock can use them. We mock KubeObject/namespace
 // (rather than importing the real ones) to avoid a circular-import ordering issue in the
 // lib/k8s barrel when these modules are loaded first by a unit test.
-const { MockKubeObject, MockNamespace } = vi.hoisted(() => {
+const { MockKubeObject, MockNamespace, MockPod, settings } = vi.hoisted(() => {
+  const settings = { useEvict: true };
+
   class MockKubeObject {
     jsonData: any;
+    delete = vi.fn(async () => undefined);
     static kind = '';
     static apiGroupName = '';
     constructor(data: any) {
@@ -48,7 +51,6 @@ const { MockKubeObject, MockNamespace } = vi.hoisted(() => {
     getListLink() {
       return '/namespaces';
     }
-    delete = async () => undefined;
     _class() {
       return this.constructor as any;
     }
@@ -74,15 +76,21 @@ const { MockKubeObject, MockNamespace } = vi.hoisted(() => {
     }
   }
 
-  return { MockKubeObject, MockNamespace };
+  class MockPod extends MockKubeObject {
+    static kind = 'Pod';
+    evict = vi.fn(async () => undefined);
+  }
+
+  return { MockKubeObject, MockNamespace, MockPod, settings };
 });
 
 vi.mock('../../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
 vi.mock('../../../lib/k8s/namespace', () => ({ __esModule: true, default: MockNamespace }));
 vi.mock('../../../lib/k8s/pod', () => ({
   __esModule: true,
-  default: class Pod extends MockKubeObject {},
+  default: MockPod,
 }));
+vi.mock('../../App/Settings/hook', () => ({ useSettings: () => ({ ...settings }) }));
 
 import { TestContext } from '../../../test';
 import DeleteMultipleButton from './DeleteMultipleButton';
@@ -93,6 +101,14 @@ function makeNamespace(metadata: Record<string, any>) {
     apiVersion: 'v1',
     metadata: { uid: `uid-${metadata.name}`, ...metadata },
     status: { phase: 'Active' },
+  });
+}
+
+function makePod(name: string) {
+  return new (MockPod as any)({
+    kind: 'Pod',
+    apiVersion: 'v1',
+    metadata: { uid: `uid-${name}`, name },
   });
 }
 
@@ -173,4 +189,23 @@ describe('DeleteMultipleButton', () => {
     );
     expect(MockNamespace.PROTECTED_NAMESPACES).toEqual(RealNamespace.PROTECTED_NAMESPACES);
   });
+
+  it('uses the current eviction setting when confirming after a rerender', async () => {
+    settings.useEvict = true;
+    const pod = makePod('pod-1');
+    const rendered = renderButton([pod]);
+    await openDialog();
+
+    settings.useEvict = false;
+    rendered.rerender(
+      <TestContext>
+        <DeleteMultipleButton items={[pod]} />
+      </TestContext>
+    );
+
+    fireEvent.click(within(await screen.findByRole('dialog')).getByTestId('confirm-button'));
+
+    await waitFor(() => expect(pod.delete).toHaveBeenCalledTimes(1), { timeout: 9000 });
+    expect(pod.evict).not.toHaveBeenCalled();
+  }, 10000);
 });
