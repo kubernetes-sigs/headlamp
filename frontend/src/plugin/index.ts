@@ -231,6 +231,7 @@ export async function beforePluginStartupDeadline<T>(
 // alone: unminified plugins can have local variables with the same name.
 const MONACO_EDITOR_PROPERTY = /\.\s*MonacoEditor\b|\[\s*(['"`])MonacoEditor\1\s*\]/;
 const MUI_LAB_PROPERTY = /\.\s*MuiLab\b|\[\s*(['"`])MuiLab\1\s*\]/;
+const MUI_LAB_BINDING = /[{,]\s*(?:MuiLab|(['"])MuiLab\1)\s*[,}:=]/;
 
 /**
  * Loads monaco-editor into `pluginLib.MonacoEditor` when a plugin about to run reads it.
@@ -281,7 +282,10 @@ export function isPluginDevelopmentMode(
  * @param deadline Time by which plugin startup must finish.
  */
 export async function loadMuiLabForPlugins(sources: string[], deadline: number) {
-  if (window.pluginLib.MuiLab || !sources.some(source => MUI_LAB_PROPERTY.test(source))) {
+  if (
+    window.pluginLib.MuiLab ||
+    !sources.some(source => MUI_LAB_PROPERTY.test(source) || MUI_LAB_BINDING.test(source))
+  ) {
     return;
   }
 

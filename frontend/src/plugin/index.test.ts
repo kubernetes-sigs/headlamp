@@ -1175,6 +1175,9 @@ describe('@mui/lab for plugins', () => {
     { access: 'optional chaining', source: 'pluginLib?.MuiLab' },
     { access: 'bracket notation', source: "pluginLib['MuiLab']" },
     { access: 'an alias of pluginLib', source: 'const lib = window.pluginLib; lib.MuiLab' },
+    { access: 'destructuring', source: 'const { MuiLab } = window.pluginLib;' },
+    { access: 'renamed destructuring', source: 'const { React, MuiLab: Lab } = pluginLib;' },
+    { access: 'quoted destructuring', source: 'const {"MuiLab":Lab}=window.pluginLib;' },
   ])('loads it for a plugin that reads it with $access', async ({ source }) => {
     await loadMuiLabForPlugins([source], Date.now() + 30000);
 
