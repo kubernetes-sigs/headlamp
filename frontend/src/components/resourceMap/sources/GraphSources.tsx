@@ -23,6 +23,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { KubeObject } from '../../../lib/k8s/cluster';
@@ -204,71 +205,117 @@ export interface GraphSourceManagerProps {
   children: ReactNode;
   /** Relations between nodes */
   relations: Relation[];
+  /** Whether to restore and save the source selection in localStorage */
+  persistSelection?: boolean;
+}
+
+export const SELECTED_SOURCES_STORAGE_KEY = 'headlamp-map-selected-sources';
+
+function getDefaultSelectedSources(sources: GraphSource[]): Set<string> {
+  const _selectedSources = new Set<string>();
+
+  const step = (source: GraphSource) => {
+    if (source.isEnabledByDefault ?? true) {
+      _selectedSources.add(source.id);
+      if ('sources' in source) {
+        source.sources.forEach(step);
+      }
+    }
+  };
+  sources.forEach(step);
+  return _selectedSources;
+}
+
+function loadSelectedSources(sources: GraphSource[]): Set<string> {
+  try {
+    const raw = localStorage.getItem(SELECTED_SOURCES_STORAGE_KEY);
+    if (raw !== null) {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.every(item => typeof item === 'string')) {
+        return new Set(parsed);
+      }
+    }
+  } catch (err) {
+    console.warn(`Failed to read ${SELECTED_SOURCES_STORAGE_KEY} from localStorage:`, err);
+  }
+  return getDefaultSelectedSources(sources);
 }
 
 /**
  * Loads data from all the sources
  */
-export function GraphSourceManager({ sources, children, relations }: GraphSourceManagerProps) {
+export function GraphSourceManager({
+  sources,
+  children,
+  relations,
+  persistSelection = true,
+}: GraphSourceManagerProps) {
   const [sourceData, setSourceData] = useState(new Map<string, MaybeNodesAndEdges>());
-  const [selectedSources, setSelectedSources] = useState(() => {
-    const _selectedSources = new Set<string>();
+  const [selectedSources, setSelectedSourcesState] = useState(() =>
+    persistSelection ? loadSelectedSources(sources) : getDefaultSelectedSources(sources)
+  );
+  const shouldPersistRef = useRef(false);
 
-    const step = (source: GraphSource) => {
-      if (source.isEnabledByDefault ?? true) {
-        _selectedSources.add(source.id);
+  const setSelectedSources = useCallback((nextSources: Set<string>) => {
+    shouldPersistRef.current = true;
+    setSelectedSourcesState(nextSources);
+  }, []);
+
+  useEffect(() => {
+    if (!persistSelection || !shouldPersistRef.current) {
+      return;
+    }
+    try {
+      localStorage.setItem(
+        SELECTED_SOURCES_STORAGE_KEY,
+        JSON.stringify(Array.from(selectedSources))
+      );
+    } catch (err) {
+      console.warn(`Failed to save ${SELECTED_SOURCES_STORAGE_KEY} to localStorage:`, err);
+    }
+  }, [selectedSources, persistSelection]);
+
+  const toggleSelection = useCallback((source: GraphSource) => {
+    shouldPersistRef.current = true;
+    setSelectedSourcesState(selection => {
+      const isSelected = (source: GraphSource): boolean =>
+        'sources' in source ? source.sources.every(s => isSelected(s)) : selection.has(source.id);
+
+      const deselectAll = (source: GraphSource) => {
         if ('sources' in source) {
-          source.sources.forEach(step);
+          source.sources.forEach(deselectAll);
+        } else {
+          selection.delete(source.id);
+        }
+      };
+
+      const selectAll = (source: GraphSource) => {
+        if ('sources' in source) {
+          source.sources.forEach(s => selectAll(s));
+        } else {
+          selection.add(source.id);
+        }
+      };
+
+      if (!('sources' in source)) {
+        // not a group, just toggle the selection
+        if (selection.has(source.id)) {
+          selection.delete(source.id);
+        } else {
+          selection.add(source.id);
+        }
+      } else {
+        // if all children are selected, deselect them
+        if (source.sources.every(isSelected)) {
+          source.sources.forEach(deselectAll);
+          selection.delete(source.id);
+        } else {
+          source.sources.forEach(selectAll);
         }
       }
-    };
-    sources.map(step);
-    return _selectedSources;
-  });
-
-  const toggleSelection = useCallback(
-    (source: GraphSource) => {
-      setSelectedSources(selection => {
-        const isSelected = (source: GraphSource): boolean =>
-          'sources' in source ? source.sources.every(s => isSelected(s)) : selection.has(source.id);
-
-        const deselectAll = (source: GraphSource) => {
-          if ('sources' in source) {
-            source.sources.forEach(deselectAll);
-          } else {
-            selection.delete(source.id);
-          }
-        };
-
-        const selectAll = (source: GraphSource) => {
-          if ('sources' in source) {
-            source.sources.forEach(s => selectAll(s));
-          } else {
-            selection.add(source.id);
-          }
-        };
-
-        if (!('sources' in source)) {
-          // not a group, just toggle the selection
-          if (selection.has(source.id)) {
-            selection.delete(source.id);
-          } else {
-            selection.add(source.id);
-          }
-        } else {
-          // if all children are selected, deselect them
-          if (source.sources.every(isSelected)) {
-            source.sources.forEach(deselectAll);
-            selection.delete(source.id);
-          } else {
-            source.sources.forEach(selectAll);
-          }
-        }
-        return new Set(selection);
-      });
-    },
-    [setSelectedSources]
-  );
+      return new Set(selection);
+    });
+  }, []);
 
   const onData = useCallback(
     (id: string, data: MaybeNodesAndEdges) => {
@@ -390,7 +437,8 @@ export function GraphSourceManager({ sources, children, relations }: GraphSource
       // Only the sources that still exist count: a group can disappear while its sources are
       // selected and loading, such as Devices once no selected cluster serves its API.
       const isLoading =
-        sourceData.size === 0 || selectedSourceIds.some(id => sourceData.get(id) === null);
+        selectedSourceIds.length > 0 &&
+        (sourceData.size === 0 || selectedSourceIds.some(id => sourceData.get(id) === null));
 
       return {
         nodes,
