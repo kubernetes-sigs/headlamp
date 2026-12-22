@@ -514,6 +514,10 @@ export function DataField(props: DataFieldProps) {
 
   const [data, setData] = React.useState(value as string);
 
+  React.useEffect(() => {
+    setData(value as string);
+  }, [value]);
+
   const handleChange = (newValue: string | undefined) => {
     if (newValue !== undefined) {
       setData(newValue);
