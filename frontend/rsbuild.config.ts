@@ -19,10 +19,10 @@ import { pluginNodePolyfill } from '@rsbuild/plugin-node-polyfill';
 import { pluginReact } from '@rsbuild/plugin-react';
 import { pluginSvgr } from '@rsbuild/plugin-svgr';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-const lazyDatePickersPath = fileURLToPath(
-  new URL('./src/components/common/Table/lazyDatePickers.tsx', import.meta.url)
+const lazyDatePickersPath = resolve(
+  process.cwd(),
+  'src/components/common/Table/lazyDatePickers.tsx'
 );
 
 // Dynamically inject REACT_APP_ environment variables
