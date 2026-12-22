@@ -176,7 +176,7 @@
               </div>
             </div>
             <table
-              class="MuiTable-root css-r4i8ha-MuiTable-root"
+              class="MuiTable-root css-10t7vds-MuiTable-root"
             >
               <thead
                 class="MuiTableHead-root css-1tmrira-MuiTableHead-root"
@@ -920,7 +920,7 @@
                     />
                   </td>
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1hrdy1q-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1f6q1le-MuiTableCell-root"
                   >
                     <div
                       class="recharts-responsive-container css-a9n7s9"
@@ -956,7 +956,7 @@
                     default-pool
                   </td>
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-kxj8ha-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-11vpo2p-MuiTableCell-root"
                   />
                   <td
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1gqqop6-MuiTableCell-root"
@@ -1046,7 +1046,7 @@
                     />
                   </td>
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1hrdy1q-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1f6q1le-MuiTableCell-root"
                   >
                     <div
                       class="recharts-responsive-container css-a9n7s9"
@@ -1080,7 +1080,7 @@
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-l7wb3v-MuiTableCell-root"
                   />
                   <td
-                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-kxj8ha-MuiTableCell-root"
+                    class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-11vpo2p-MuiTableCell-root"
                   />
                   <td
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1gqqop6-MuiTableCell-root"
