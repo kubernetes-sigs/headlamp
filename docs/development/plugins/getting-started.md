@@ -98,11 +98,18 @@ plugins**. Packaged apps do not load plugins from the
 local development directory by default. Only enable this setting when you trust
 every plugin in that directory.
 
+Headlamp desktop development builds started from source, such as with
+`npm run start:app`, load local development plugins automatically. The
+**Advanced** setting is hidden in those builds, so there is nothing to enable in
+**Settings > Plugins** (see [Running the app](../index.md#running-the-app)).
+
 ### Step 5: See Your Plugin in Action
 
-1. **Desktop App**: Open Headlamp Desktop after enabling **Load development plugins**
-   under **Advanced** in **Settings > Plugins**; or
-2. **Run Headlamp in development mode**: Start the Headlamp development server (see [development guide](../index.md)).
+1. **Packaged desktop app**: Open Headlamp Desktop after enabling **Load development plugins**
+   under **Advanced** in **Settings > Plugins**;
+2. **Headlamp from source**: Run `npm run start:app` for the desktop development
+   build, or `npm start` for the web development server, and open the Headlamp UI
+   (see [development guide](../index.md)).
 
 You should see "Hello" text in the top navigation bar!
 
