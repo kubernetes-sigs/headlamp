@@ -255,15 +255,13 @@ to more folders.
 docker run --network="host" -p 127.0.0.1:4466:4466/tcp --mount type=bind,source="/home/rene/.minikube",target=$HOME/.minikube --mount type=bind,source="$HOME/.kube",target=/root/.kube ghcr.io/headlamp-k8s/headlamp:latest /headlamp/headlamp-server -html-static-dir /headlamp/frontend -plugins-dir=/headlamp/plugins
 ```
 
-If you want to make a new container image called `headlamp-k8s/headlamp:development`
+If you want to make a new container image called `ghcr.io/headlamp-k8s/headlamp:development`
 you can run it like this:
 
 ```bash
 $ DOCKER_IMAGE_VERSION=development npm run image:build
-...
-Successfully tagged headlamp-k8s/headlamp:development
 
-$ docker run --network="host" -p 127.0.0.1:4466:4466/tcp --mount type=bind,source="/home/rene/.minikube",target=$HOME/.minikube --mount type=bind,source="$HOME/.kube",target=/root/.kube headlamp-k8s/headlamp:development /headlamp/headlamp-server -html-static-dir /headlamp/frontend -plugins-dir=/headlamp/plugins
+$ docker run --network="host" -p 127.0.0.1:4466:4466/tcp --mount type=bind,source="/home/rene/.minikube",target=$HOME/.minikube --mount type=bind,source="$HOME/.kube",target=/root/.kube ghcr.io/headlamp-k8s/headlamp:development /headlamp/headlamp-server -html-static-dir /headlamp/frontend -plugins-dir=/headlamp/plugins
 ```
 
 Then go to <https://localhost:4466> in your browser.
@@ -290,7 +288,7 @@ DOCKER_IMAGE_VERSION=development npm run image:build
 #### Create a deployment yaml
 
 ```bash
-kubectl create deployment headlamp -n kube-system --image=headlamp-k8s/headlamp:development -o yaml --dry-run=client -- /headlamp/headlamp-server -html-static-dir /headlamp/frontend -in-cluster -watch-plugins-changes false -plugins-dir=/headlamp/plugins > minikube-headlamp.yaml
+kubectl create deployment headlamp -n kube-system --image=ghcr.io/headlamp-k8s/headlamp:development -o yaml --dry-run=client -- /headlamp/headlamp-server -html-static-dir /headlamp/frontend -in-cluster -watch-plugins-changes false -plugins-dir=/headlamp/plugins > minikube-headlamp.yaml
 ```
 
 To use the local container image we change the `imagePullPolicy` to Never.
@@ -324,7 +322,7 @@ spec:
             - /headlamp/frontend
             - -in-cluster
             - -plugins-dir=/headlamp/plugins
-          image: headlamp-k8s/headlamp:development
+          image: ghcr.io/headlamp-k8s/headlamp:development
           name: headlamp
           imagePullPolicy: Never
           resources: {}
