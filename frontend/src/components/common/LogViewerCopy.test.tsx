@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { Terminal } from '@xterm/xterm';
 import React from 'react';
 import { TestContext } from '../../test';
 import { LogViewer } from './LogViewer';
@@ -174,11 +175,20 @@ describe('LogViewer copy action', () => {
     }
 
     async function copy() {
+      const xtermRef: React.MutableRefObject<Terminal | null> = { current: null };
       render(
         <TestContext>
-          <LogViewer open logs={testLogs} title="test-pod" onClose={() => {}} noDialog />
+          <LogViewer
+            open
+            logs={testLogs}
+            title="test-pod"
+            onClose={() => {}}
+            noDialog
+            xtermRef={xtermRef}
+          />
         </TestContext>
       );
+      await waitFor(() => expect(xtermRef.current).not.toBeNull());
       await userEvent.click(screen.getByRole('button', { name: /copy to clipboard/i }));
     }
 

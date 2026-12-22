@@ -19,6 +19,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerminal } from '@xterm/xterm';
 import React from 'react';
 import { TestContext } from '../../test';
+import { loadXtermCore } from './loadXterm';
 import Terminal from './Terminal';
 
 const encoder = new TextEncoder();
@@ -53,6 +54,11 @@ function createMockPod(
 }
 
 describe('Terminal', () => {
+  beforeAll(async () => {
+    // Load xterm before the socket tests start advancing fake timers.
+    await loadXtermCore();
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
   });
