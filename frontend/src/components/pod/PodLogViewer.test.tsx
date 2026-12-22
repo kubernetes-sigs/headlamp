@@ -18,14 +18,20 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Terminal } from '@xterm/xterm';
 import React from 'react';
 import { TestContext } from '../../test';
+import * as xtermLoader from '../common/loadXterm';
 import { PodLogViewer } from './Details';
+import { ANSI_BLUE, ANSI_RESET } from './jsonHandling';
 
 vi.mock('../../lib/k8s', () => ({}));
 vi.mock('../../lib/k8s/pod', () => ({ default: vi.fn(), __esModule: true }));
 vi.mock('../../lib/k8s/cluster', () => ({}));
 
+const logPreferences = new Map<string, unknown>();
 vi.mock('../globalSearch/useLocalStorageState', () => ({
-  useLocalStorageState: (_key: string, defaultValue: any) => [defaultValue, vi.fn()],
+  useLocalStorageState: (key: string, defaultValue: unknown) => [
+    logPreferences.get(key) ?? defaultValue,
+    vi.fn(),
+  ],
 }));
 
 vi.mock('@xterm/xterm', () => ({
@@ -70,6 +76,57 @@ function makeMockPod(getLogs: (...args: any[]) => any) {
 }
 
 describe('PodLogViewer', () => {
+  it('filters and colorizes the first batch when it arrives before xterm loads', async () => {
+    const modules = await xtermLoader.loadXtermWithSearch();
+    const loading = Promise.withResolvers<xtermLoader.XtermWithSearchModules>();
+    vi.spyOn(xtermLoader, 'getLoadedXtermWithSearch').mockReturnValue(null);
+    const loadTerminal = vi
+      .spyOn(xtermLoader, 'loadXtermWithSearch')
+      .mockReturnValue(loading.promise);
+    logPreferences.set('headlamp.logs.severityFilter', ['error']);
+    logPreferences.set('headlamp.logs.prettifyLogs', true);
+    vi.mocked(Terminal).mockClear();
+
+    try {
+      const getLogs = vi.fn<
+        (
+          container: string,
+          onLogs: (batch: { logs: string[]; hasJsonLogs: boolean }) => void
+        ) => () => void
+      >(() => () => {});
+      render(
+        <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }}>
+          <PodLogViewer open item={makeMockPod(getLogs)} onClose={() => {}} />
+        </TestContext>
+      );
+
+      expect(loadTerminal).toHaveBeenCalled();
+      act(() => {
+        getLogs.mock.calls[0][1]({
+          logs: [
+            '{\n  "level": "info",\n  "message": "hide me"\n}\n',
+            '{\n  "level": "error",\n  "message": "keep me"\n}\n',
+          ],
+          hasJsonLogs: true,
+        });
+      });
+      expect(Terminal).not.toHaveBeenCalled();
+
+      await act(async () => loading.resolve(modules));
+
+      const { write } = vi.mocked(Terminal).mock.results[0].value;
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(write).toHaveBeenCalledWith(
+        expect.stringContaining(`${ANSI_BLUE}"message"${ANSI_RESET}:`)
+      );
+      expect(write.mock.calls[0][0]).toContain('keep me');
+      expect(write.mock.calls[0][0]).not.toContain('hide me');
+    } finally {
+      logPreferences.clear();
+      vi.restoreAllMocks();
+    }
+  });
+
   describe('initialContainer', () => {
     it('uses initialContainer when it matches a known container', () => {
       const getLogs = vi.fn(() => () => {});

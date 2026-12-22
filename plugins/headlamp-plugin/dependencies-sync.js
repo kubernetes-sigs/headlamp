@@ -48,6 +48,9 @@ const dependenciesFrontDoesNotHave = new Set([
   '@headlamp-k8s/pluginctl',
   'path-browserify',
   'process',
+  '@iconify/icons-mdi',
+  'yaml',
+  'spacetime',
 ]);
 
 // Dependencies from frontend/package.json that aren't wanted by headlamp-plugin.

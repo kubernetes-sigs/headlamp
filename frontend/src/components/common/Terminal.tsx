@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import '@xterm/xterm/css/xterm.css';
 import { Icon } from '@iconify/react';
 import Box from '@mui/material/Box';
 import { DialogProps } from '@mui/material/Dialog';
@@ -28,8 +27,8 @@ import MenuItem from '@mui/material/MenuItem';
 import Select from '@mui/material/Select';
 import { useTheme } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
-import { FitAddon } from '@xterm/addon-fit';
-import { Terminal as XTerminal } from '@xterm/xterm';
+import type { FitAddon } from '@xterm/addon-fit';
+import type { Terminal as XTerminal } from '@xterm/xterm';
 import _ from 'lodash';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -37,6 +36,7 @@ import { isElectron } from '../../helpers/isElectron';
 import { getDefaultContainer, resolveContainerName } from '../../helpers/podContainer';
 import Pod from '../../lib/k8s/pod';
 import { Dialog } from './Dialog';
+import { getLoadedXtermCore, loadXtermCore, XtermCoreModules } from './loadXterm';
 import { getXtermTheme } from './xtermTheme';
 
 const encoder = new TextEncoder();
@@ -96,6 +96,8 @@ export default function Terminal(props: TerminalProps) {
   const { t } = useTranslation(['translation', 'glossary']);
   const muiTheme = useTheme();
   const xtermTheme = React.useMemo(() => getXtermTheme(muiTheme), [muiTheme]);
+  const xtermThemeRef = React.useRef(xtermTheme);
+  xtermThemeRef.current = xtermTheme;
   const isMobile = useMediaQuery(muiTheme.breakpoints.down('sm'));
   const isDesktopApp = isElectron();
 
@@ -333,83 +335,111 @@ export default function Terminal(props: TerminalProps) {
         execOrAttachRef.current?.cancel();
       }
 
-      const isWindows = ['Windows', 'Win16', 'Win32', 'WinCE'].indexOf(navigator?.platform) >= 0;
-      decodersRef.current = {};
-      xtermRef.current = {
-        xterm: new XTerminal({
-          cursorBlink: true,
-          cursorStyle: 'underline',
-          scrollback: 10000,
-          rows: 30, // initial rows before fit
-          windowsMode: isWindows,
-          allowProposedApi: true,
-          theme: xtermTheme,
-        }),
-        connected: false,
-        reconnectOnEnter: false,
-      };
-
-      fitAddonRef.current = new FitAddon();
-      xtermRef.current.xterm.loadAddon(fitAddonRef.current);
-
       // cancel() can't stop a connection that is still being set up, so once this connection is
       // replaced or closed, ignore whatever it still sends.
       let isReplaced = false;
-      const onOutput = (items: ArrayBuffer) => {
-        if (!isReplaced) {
-          onData(xtermRef.current!, items);
-        }
-      };
-      const onFail = () => {
-        if (!isReplaced) {
-          shellConnectFailed(xtermRef.current!);
-        }
-      };
-
-      (async function () {
-        if (isAttach) {
-          xtermRef?.current?.xterm.writeln(
-            t('Trying to attach to the container {{ container }}…', { container }) + '\n'
-          );
-
-          execOrAttachRef.current = await item.attach(container, onOutput, { failCb: onFail });
-        } else {
-          const command = getCurrentShellCommand();
-
-          xtermRef?.current?.xterm.writeln(t('Trying to run "{{command}}"…', { command }) + '\n');
-
-          execOrAttachRef.current = await item.exec(container, onOutput, {
-            command: [command],
-            failCb: onFail,
-          });
-        }
-        setupTerminal(terminalContainerRef, xtermRef.current!.xterm, fitAddonRef.current!);
-      })();
+      let resizeAttached = false;
+      let keepAlive: ReturnType<typeof setInterval> | undefined;
 
       const handler = () => {
-        fitAddonRef.current!.fit();
+        fitAddonRef.current?.fit();
       };
 
-      window.addEventListener('resize', handler);
-
-      // Proxies and load balancers in front of Headlamp may close a WebSocket
-      // that stays quiet for too long, which kills an idle shell. Browsers
-      // can't send ping frames, so periodically re-send the current terminal
-      // size instead. The API server treats an unchanged size as a no-op.
-      const keepAlive = setInterval(() => {
-        const xterm = xtermRef.current?.xterm;
-        if (xterm) {
-          sendResize(xterm.cols, xterm.rows);
+      const startTerminal = ({ Terminal: XTerminal, FitAddon }: XtermCoreModules) => {
+        if (isReplaced) {
+          return;
         }
-      }, KEEPALIVE_INTERVAL);
+
+        const isWindows = ['Windows', 'Win16', 'Win32', 'WinCE'].indexOf(navigator?.platform) >= 0;
+        decodersRef.current = {};
+        xtermRef.current = {
+          xterm: new XTerminal({
+            cursorBlink: true,
+            cursorStyle: 'underline',
+            scrollback: 10000,
+            rows: 30, // initial rows before fit
+            windowsMode: isWindows,
+            allowProposedApi: true,
+            theme: xtermThemeRef.current,
+          }),
+          connected: false,
+          reconnectOnEnter: false,
+        };
+
+        fitAddonRef.current = new FitAddon();
+        xtermRef.current.xterm.loadAddon(fitAddonRef.current);
+
+        window.addEventListener('resize', handler);
+        resizeAttached = true;
+
+        // Proxies and load balancers in front of Headlamp may close a WebSocket
+        // that stays quiet for too long, which kills an idle shell. Browsers
+        // can't send ping frames, so periodically re-send the current terminal
+        // size instead. The API server treats an unchanged size as a no-op.
+        keepAlive = setInterval(() => {
+          const xterm = xtermRef.current?.xterm;
+          if (xterm) {
+            sendResize(xterm.cols, xterm.rows);
+          }
+        }, KEEPALIVE_INTERVAL);
+
+        const onOutput = (items: ArrayBuffer) => {
+          if (!isReplaced) {
+            onData(xtermRef.current!, items);
+          }
+        };
+        const onFail = () => {
+          if (!isReplaced) {
+            shellConnectFailed(xtermRef.current!);
+          }
+        };
+
+        (async function () {
+          if (isAttach) {
+            xtermRef?.current?.xterm.writeln(
+              t('Trying to attach to the container {{ container }}…', { container }) + '\n'
+            );
+
+            execOrAttachRef.current = await item.attach(container, onOutput, { failCb: onFail });
+          } else {
+            const command = getCurrentShellCommand();
+
+            xtermRef?.current?.xterm.writeln(t('Trying to run "{{command}}"…', { command }) + '\n');
+
+            execOrAttachRef.current = await item.exec(container, onOutput, {
+              command: [command],
+              failCb: onFail,
+            });
+          }
+
+          if (isReplaced) {
+            execOrAttachRef.current?.cancel();
+            execOrAttachRef.current = null;
+            return;
+          }
+
+          setupTerminal(terminalContainerRef, xtermRef.current!.xterm, fitAddonRef.current!);
+        })();
+      };
+
+      const loaded = getLoadedXtermCore();
+      if (loaded) {
+        startTerminal(loaded);
+      } else {
+        loadXtermCore().then(startTerminal);
+      }
 
       return function cleanup() {
-        clearInterval(keepAlive);
+        if (keepAlive !== undefined) {
+          clearInterval(keepAlive);
+        }
         isReplaced = true;
         xtermRef.current?.xterm.dispose();
         execOrAttachRef.current?.cancel();
         execOrAttachRef.current = null;
-        window.removeEventListener('resize', handler);
+        if (resizeAttached) {
+          window.removeEventListener('resize', handler);
+        }
       };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps

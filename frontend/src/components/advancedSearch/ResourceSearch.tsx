@@ -26,7 +26,7 @@ import {
   Tooltip,
   useTheme,
 } from '@mui/material';
-import * as monaco from 'monaco-editor';
+import type * as monaco from 'monaco-editor';
 import React from 'react';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
