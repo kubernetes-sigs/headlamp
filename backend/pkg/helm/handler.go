@@ -49,6 +49,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/restmapper"
 	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"sigs.k8s.io/yaml"
 )
 
@@ -991,7 +992,38 @@ func (r *restConfigGetter) ToRESTConfig() (*rest.Config, error) {
 }
 
 func (r *restConfigGetter) ToRawKubeConfigLoader() clientcmd.ClientConfig {
-	return r.clientConfig
+	if r.namespace == "" {
+		return r.clientConfig
+	}
+
+	return &namespacedClientConfig{clientConfig: r.clientConfig, namespace: r.namespace}
+}
+
+// namespacedClientConfig reports the namespace of the request as the default
+// namespace. Helm builds and deletes objects that do not set
+// metadata.namespace in that namespace, instead of the one in the kubeconfig
+// context, so a rollback or an uninstall has to see the request namespace here.
+// The client config interface cannot be embedded here because its ClientConfig
+// method shares its name with the embedded field.
+type namespacedClientConfig struct {
+	clientConfig clientcmd.ClientConfig
+	namespace    string
+}
+
+func (c *namespacedClientConfig) Namespace() (string, bool, error) {
+	return c.namespace, true, nil
+}
+
+func (c *namespacedClientConfig) RawConfig() (clientcmdapi.Config, error) {
+	return c.clientConfig.RawConfig()
+}
+
+func (c *namespacedClientConfig) ClientConfig() (*rest.Config, error) {
+	return c.clientConfig.ClientConfig()
+}
+
+func (c *namespacedClientConfig) ConfigAccess() clientcmd.ConfigAccess {
+	return c.clientConfig.ConfigAccess()
 }
 
 func (r *restConfigGetter) ToDiscoveryClient() (discovery.CachedDiscoveryInterface, error) {

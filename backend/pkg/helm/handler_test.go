@@ -346,7 +346,26 @@ func TestRestConfigGetterToRESTConfig(t *testing.T) {
 
 func TestRestConfigGetterToRawKubeConfigLoader(t *testing.T) {
 	cc := fakeClientConfig()
-	g := &restConfigGetter{clientConfig: cc, namespace: "default"}
+	g := &restConfigGetter{clientConfig: cc, namespace: "apps"}
+
+	loader := g.ToRawKubeConfigLoader()
+	namespace, explicit, err := loader.Namespace()
+	require.NoError(t, err)
+	assert.Equal(t, "apps", namespace)
+	assert.True(t, explicit)
+
+	// Everything else still comes from the client config.
+	expectedRaw, err := cc.RawConfig()
+	require.NoError(t, err)
+	rawConfig, err := loader.RawConfig()
+	require.NoError(t, err)
+	assert.Equal(t, expectedRaw, rawConfig)
+}
+
+func TestRestConfigGetterToRawKubeConfigLoaderWithoutNamespace(t *testing.T) {
+	cc := fakeClientConfig()
+	g := &restConfigGetter{clientConfig: cc}
+
 	assert.Equal(t, cc, g.ToRawKubeConfigLoader())
 }
 
