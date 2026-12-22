@@ -139,6 +139,11 @@ export default function ReleaseNotes() {
               // this check will help us later in determining whether we are on the latest release or not.
               const storedAppVersion = getAppVersion();
               let releaseNotes = '';
+              // Set when the notes for this build could not be downloaded. The
+              // stored version is only advanced once the notes are in hand, so
+              // a failed download is retried on the next start instead of
+              // leaving that version's notes permanently skipped.
+              let releaseNotesUnavailable = false;
 
               if (storedAppVersion && semver.lt(storedAppVersion, currentBuildAppVersion)) {
                 // get the release notes for the version with which the app was built
@@ -166,6 +171,7 @@ export default function ReleaseNotes() {
                   if ((err as Error)?.name === 'AbortError') {
                     throw err;
                   }
+                  releaseNotesUnavailable = true;
                   setReleaseFetchFailed(true);
                   console.error(
                     `Error getting release notes for version ${currentBuildAppVersion}:`,
@@ -179,8 +185,11 @@ export default function ReleaseNotes() {
               setFetchingRelease(false);
 
               // set the store version to the current so that we don't show release notes on
-              // every start of the app
-              setAppVersion(currentBuildAppVersion);
+              // every start of the app, but only once the notes for it have been
+              // downloaded: a failed download must not skip them for good
+              if (!releaseNotesUnavailable) {
+                setAppVersion(currentBuildAppVersion);
+              }
 
               // Calling this after setting the version above, so the release notes have the right version
               // set when they show it.

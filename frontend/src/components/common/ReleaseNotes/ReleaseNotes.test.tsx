@@ -163,6 +163,59 @@ describe('ReleaseNotes', () => {
     expect(screen.getByText(/Something worth mentioning changed/)).toBeInTheDocument();
   }, 40_000);
 
+  // Regression test for https://github.com/kubernetes-sigs/headlamp/issues/9724:
+  // the stored app_version was advanced even when the notes download failed,
+  // so the next start saw a matching version and never asked for them again.
+  it('keeps app_version unset for a retry when the release-notes download fails', async () => {
+    localStorage.setItem('app_version', '1.0.0');
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.endsWith('/releases')) {
+        return {
+          ok: true,
+          json: async () => [{ name: 'v1.9.9', html_url: 'https://example.com', body: '' }],
+        };
+      }
+      if (url.endsWith('/releases/tags/v1.9.9')) {
+        return { ok: false, status: 503, json: async () => ({}) };
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: true });
+
+    render(<ReleaseNotes />);
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        'https://api.github.com/repos/kinvolk/headlamp/releases/tags/v1.9.9',
+        expect.anything()
+      )
+    );
+    await waitFor(() => expect(localStorage.getItem('app_version')).toBe('1.0.0'));
+  }, 30_000);
+
+  it('stores app_version once the release notes are downloaded', async () => {
+    localStorage.setItem('app_version', '1.0.0');
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.endsWith('/releases')) {
+        return {
+          ok: true,
+          json: async () => [{ name: 'v1.9.9', html_url: 'https://example.com', body: '' }],
+        };
+      }
+      if (url.endsWith('/releases/tags/v1.9.9')) {
+        return { ok: true, json: async () => ({ body: '## Test release\n\nSomething new.' }) };
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: true });
+
+    render(<ReleaseNotes />);
+
+    await waitFor(() => expect(localStorage.getItem('app_version')).toBe('1.9.9'));
+  }, 30_000);
+
   // Regression test: releaseDownloadURL (UpdatePopup's "update available"
   // Snackbar) and releaseNotes (the ReleaseNotesModal dialog) can both be set
   // from the same fetch. MUI's default z-index puts Snackbars (1400) above
