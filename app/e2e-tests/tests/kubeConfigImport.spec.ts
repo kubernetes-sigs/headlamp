@@ -58,7 +58,7 @@ async function chooseFiles(files: string[]) {
   try {
     const [chooser] = await Promise.all([
       page.waitForEvent('filechooser'),
-      page.getByRole('button', { name: 'Drag & drop or choose kubeconfig files here' }).click(),
+      page.locator('button').filter({ hasText: 'Choose files' }).click(),
     ]);
     expect(chooser.isMultiple()).toBe(true);
     await chooser.setFiles(files);
@@ -436,7 +436,7 @@ test('reports all invalid files without submitting them to the backend', async (
   });
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
-    page.getByRole('button', { name: 'Drag & drop or choose kubeconfig files here' }).click(),
+    page.locator('button').filter({ hasText: 'Choose files' }).click(),
   ]);
   await chooser.setFiles([
     writeConfig('empty.yaml', {}),
