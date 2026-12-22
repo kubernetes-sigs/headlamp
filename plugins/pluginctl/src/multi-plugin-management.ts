@@ -20,6 +20,7 @@ import yaml from 'js-yaml';
 import path from 'path';
 import semver from 'semver';
 import {
+  consumeInstalledBundleName,
   defaultUserPluginsDir,
   listStagedPluginBundleNames,
   PluginManager,
@@ -27,6 +28,22 @@ import {
 } from './plugin-management';
 
 const configurationLocks = new Map<string, Promise<void>>();
+const installedBundles = new WeakMap<BulkProgressCallback, string>();
+
+function getSourcePackageName(source: string): string {
+  try {
+    const parts = new URL(source).pathname.split('/').filter(Boolean);
+    if (parts[0] === 'packages' && parts[1] === 'headlamp' && parts[2] && parts[3]) {
+      return decodeURIComponent(parts[3]);
+    }
+    return parts.pop() ?? '';
+  } catch {
+    return source
+      .replace(/^\/+|\/+$/g, '')
+      .split('/')
+      .pop()!;
+  }
+}
 
 function configurationLifecycleKey(pluginsDir: string): string {
   let current = path.resolve(pluginsDir);
@@ -348,6 +365,7 @@ export class MultiPluginManager {
     // Create dependency graph and determine installation order
     const graph = this._createDependencyGraph(config.plugins);
     const pluginsNames = config.plugins.map(p => p.name);
+    const configuredPlugins = new Set<string>();
     const failedPlugins = new Set();
     const skippedPlugins = new Set();
 
@@ -391,13 +409,18 @@ export class MultiPluginManager {
           }
 
           return this.installPlugin(plugin, progressCallback).then(
-            () =>
+            () => {
+              const installedBundle = installedBundles.get(progressCallback);
+              installedBundles.delete(progressCallback);
+              configuredPlugins.add(installedBundle ?? getSourcePackageName(plugin.source));
               progressCallback({
                 name: pluginName,
                 type: 'success',
                 message: 'Plugin installed successfully',
-              }),
+              });
+            },
             error => {
+              installedBundles.delete(progressCallback);
               failedPlugins.add(pluginName);
               progressCallback({
                 name: pluginName,
@@ -443,12 +466,16 @@ export class MultiPluginManager {
 
         try {
           await this.installPlugin(plugin, progressCallback);
+          const installedBundle = installedBundles.get(progressCallback);
+          installedBundles.delete(progressCallback);
+          configuredPlugins.add(installedBundle ?? getSourcePackageName(plugin.source));
           progressCallback({
             name: pluginName,
             status: 'success',
             message: 'Plugin installed successfully',
           });
         } catch (error) {
+          installedBundles.delete(progressCallback);
           failedPlugins.add(pluginName);
           progressCallback({
             name: pluginName,
@@ -460,17 +487,11 @@ export class MultiPluginManager {
       }
     }
 
-    // after installation, clean up plugins that are not in the config
-    const configuredPlugins = new Set<string>(
-      config.plugins.map(
-        p =>
-          p.source
-            .replace(/^\/+|\/+$/g, '') // remove leading and trailing slashes
-            .split('/')
-            .pop()!
-      )
-    );
-    this._cleanupUnusedPlugins(configuredPlugins);
+    // after installation, clean up plugins that are not in the config.
+    // Skip cleanup when any install failed or was skipped so existing installs are preserved.
+    if (failedPlugins.size === 0 && skippedPlugins.size === 0) {
+      this._cleanupUnusedPlugins(configuredPlugins);
+    }
 
     const result = {
       total: pluginsNames.length,
@@ -605,15 +626,23 @@ export class MultiPluginManager {
       }
     };
 
-    await PluginManager.install(
-      plugin.source,
-      this.pluginsDir || undefined,
-      this.headlampVersion || undefined,
-      installationProgress,
-      this.signal,
-      plugin.version || undefined
-    );
+    let installedBundle: string | undefined;
+    try {
+      await PluginManager.install(
+        plugin.source,
+        this.pluginsDir || undefined,
+        this.headlampVersion || undefined,
+        installationProgress,
+        this.signal,
+        plugin.version || undefined
+      );
+    } finally {
+      installedBundle = consumeInstalledBundleName(installationProgress);
+    }
     if (installationError) throw installationError;
+    if (installedBundle) {
+      installedBundles.set(progressCallback, installedBundle);
+    }
   }
 
   /**
