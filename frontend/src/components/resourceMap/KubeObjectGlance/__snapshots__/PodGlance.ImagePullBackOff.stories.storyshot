@@ -1,0 +1,43 @@
+<body>
+  <div>
+    <div
+      class="MuiBox-root css-z3d2gu"
+    >
+      <div
+        class="MuiBox-root css-0"
+      >
+        <div
+          class="MuiBox-root css-axw7ok"
+        >
+          <div
+            aria-label="Back-off pulling image "doesnotexist:nover""
+            class="MuiBox-root css-6n7j50"
+            data-mui-internal-clone-element="true"
+          >
+            <span
+              class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+            >
+              ImagePullBackOff
+            </span>
+          </div>
+          <div
+            class="MuiBox-root css-1utx3w7"
+          />
+        </div>
+      </div>
+      <span
+        class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+      >
+        Container
+        : 
+        imagepullbackoff
+      </span>
+      <span
+        class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+      >
+        IP: 
+        0.0.0.2
+      </span>
+    </div>
+  </div>
+</body>

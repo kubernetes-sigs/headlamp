@@ -29,7 +29,11 @@ const child_process = require('child_process');
 const validate = require('validate-npm-package-name');
 const yargs = require('yargs/yargs');
 const headlampPluginPkg = require('../package.json');
-const { getNativeTypeScriptCommand, getUpgradeOverrides } = require('./typescript');
+const {
+  assertSupportedLegacyTypeScript,
+  getNativeTypeScriptCommand,
+  getUpgradeOverrides,
+} = require('./typescript');
 const { readTestConfiguration } = require('./test-config');
 const { PluginManager, MultiPluginManager } = require('@headlamp-k8s/pluginctl');
 const { table } = require('table');
@@ -1442,6 +1446,16 @@ function upgrade(packageFolder, skipPackageUpdates, headlampPluginVersion) {
 }
 
 /**
+ * Check that the legacy TypeScript compiler used by plugin tooling is supported.
+ * @param {string} projectDirectory
+ * @returns {undefined}
+ */
+function legacyTypeScriptCommand(projectDirectory) {
+  assertSupportedLegacyTypeScript(projectDirectory);
+  return undefined;
+}
+
+/**
  * Lint code with eslint. Lint the plugin package or folder of packages.
  *
  * @param packageFolder {string} - folder where the package, or folder of packages is.
@@ -1452,7 +1466,7 @@ function lint(packageFolder, fix) {
   const script = `eslint --cache -c package.json --max-warnings 0 --ext .js,.ts,.tsx src/${
     fix ? ' --fix' : ''
   }`;
-  return runScriptOnPackages(packageFolder, 'lint', script, {});
+  return runScriptOnPackages(packageFolder, 'lint', script, {}, legacyTypeScriptCommand);
 }
 
 /**
@@ -1463,7 +1477,10 @@ function lint(packageFolder, fix) {
  */
 function tsc(packageFolder) {
   const script = 'tsc --noEmit';
-  return runScriptOnPackages(packageFolder, 'tsc', script, {}, getNativeTypeScriptCommand);
+  return runScriptOnPackages(packageFolder, 'tsc', script, {}, projectDirectory => {
+    assertSupportedLegacyTypeScript(projectDirectory);
+    return getNativeTypeScriptCommand(projectDirectory);
+  });
 }
 
 /**
@@ -1474,7 +1491,7 @@ function tsc(packageFolder) {
  */
 function storybook(packageFolder) {
   const script = `storybook dev -p 6007 -c node_modules/@kinvolk/headlamp-plugin/config/.storybook`;
-  return runScriptOnPackages(packageFolder, 'storybook dev', script, {});
+  return runScriptOnPackages(packageFolder, 'storybook dev', script, {}, legacyTypeScriptCommand);
 }
 
 /**
@@ -1485,7 +1502,7 @@ function storybook(packageFolder) {
  */
 function storybook_build(packageFolder) {
   const script = `storybook build -c node_modules/@kinvolk/headlamp-plugin/config/.storybook`;
-  return runScriptOnPackages(packageFolder, 'storybook build', script, {});
+  return runScriptOnPackages(packageFolder, 'storybook build', script, {}, legacyTypeScriptCommand);
 }
 
 /**
@@ -1561,6 +1578,8 @@ function setupI18n(packageFolder) {
     console.log(`Setting up i18n for "${folder}"...`);
 
     try {
+      assertSupportedLegacyTypeScript(process.cwd());
+
       // Read and update package.json
       const packageJsonPath = 'package.json';
       const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
@@ -1737,6 +1756,7 @@ function extractI18n(packageFolder, newLocale) {
       return 1;
     }
 
+    assertSupportedLegacyTypeScript(process.cwd());
     const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
 
     // Auto-setup i18n if not already configured
