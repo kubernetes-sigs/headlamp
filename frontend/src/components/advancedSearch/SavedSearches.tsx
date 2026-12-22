@@ -235,6 +235,8 @@ export function SavedSearches({
                       label={t('Name')}
                       variant="outlined"
                       size="small"
+                      // eslint-disable-next-line jsx-a11y/no-autofocus -- Rename explicitly starts editing.
+                      autoFocus
                       value={editName}
                       onChange={e => setEditName(e.target.value)}
                       onKeyDown={e => {
