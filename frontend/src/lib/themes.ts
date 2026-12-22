@@ -449,7 +449,7 @@ export function createMuiTheme(currentTheme: AppTheme) {
           ...green,
         },
         warning: {
-          main: 'rgb(255 181 104)', // orange
+          main: 'rgb(255, 181, 104)', // orange
           light: 'rgba(255, 152, 0, 0.15)',
           ...orange,
         },
