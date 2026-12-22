@@ -80,15 +80,6 @@ export function AdvancedSearch() {
     setSelectedResources(new Set(resources.map(resource => apiResourceId(resource))));
   }
 
-  // Sync selected resources query parameter
-  useEffect(() => {
-    if (!selectedResources) return;
-
-    setSelectedResourcesState(() =>
-      getSelectedResourcesValue(selectedResources, resources?.length)
-    );
-  }, [selectedResources, resources, setSelectedResourcesState]);
-
   const resourcesList = useMemo(
     () => resources?.filter(resource => selectedResources?.has(apiResourceId(resource))),
     [resources, selectedResources]
@@ -99,8 +90,17 @@ export function AdvancedSearch() {
       return selectedResourcesState || '';
     }
 
-    return getSelectedResourcesValue(selectedResources, resources?.length);
+    return getSelectedResourcesValue(
+      selectedResources,
+      resources?.map(resource => apiResourceId(resource))
+    );
   }, [resources, selectedResources, selectedResourcesState]);
+
+  useEffect(() => {
+    if (!selectedResources) return;
+
+    setSelectedResourcesState(() => selectedResourcesValue);
+  }, [selectedResources, selectedResourcesValue, setSelectedResourcesState]);
 
   const restoreSavedSearch = useCallback(
     (search: SavedAdvancedSearch) => {

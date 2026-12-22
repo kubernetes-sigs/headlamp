@@ -16,9 +16,13 @@
 
 export function getSelectedResourcesValue(
   selectedResources: Set<string>,
-  resourceCount: number | undefined
+  availableIds: readonly string[] | undefined
 ) {
-  if ((resourceCount ?? 0) > 0 && selectedResources.size === resourceCount) {
+  if (
+    selectedResources.size > 0 &&
+    availableIds?.length === selectedResources.size &&
+    availableIds.every(id => selectedResources.has(id))
+  ) {
     return 'all';
   }
 
