@@ -653,7 +653,83 @@ describe('environment variable resolution', () => {
     }
   });
 
-  it('reports missing containers and missing requested resources rather than displaying zero', () => {
+  it('uses zero for unset requests for supported resources', () => {
+    const spec = { ...pod.spec, containers: [{ ...container, resources: undefined }] };
+    const variables = build(
+      ['cpu', 'memory', 'ephemeral-storage', 'hugepages-2Mi'].map(resource => ({
+        name: resource,
+        type: 'resourceField',
+        resource: `requests.${resource}`,
+      })),
+      undefined,
+      undefined,
+      { ...pod, spec }
+    );
+    expect(variables.map(({ key, value, isError }) => ({ key, value, isError }))).toEqual([
+      { key: 'cpu', value: '0', isError: false },
+      { key: 'ephemeral-storage', value: '0', isError: false },
+      { key: 'hugepages-2Mi', value: '0', isError: false },
+      { key: 'memory', value: '0', isError: false },
+    ]);
+  });
+
+  it.each(['-1', '0m'])('validates divisor %s for an unset CPU request', divisor => {
+    const spec = { ...pod.spec, containers: [{ ...container, resources: {} }] };
+    const [variable] = build(
+      [{ name: 'CPU', type: 'resourceField', resource: 'requests.cpu', divisor }],
+      undefined,
+      undefined,
+      { ...pod, spec }
+    );
+    expect(variable).toMatchObject({
+      value: `Divisor must be greater than 0: ${divisor}`,
+      isError: true,
+    });
+  });
+
+  it.each(['requests.foo', 'requests.cpu.extra', 'requests.hugepages-invalid'])(
+    'reports unsupported resource %s',
+    resource => {
+      const [variable] = build([{ name: 'RESOURCE', type: 'resourceField', resource }]);
+      expect(variable).toMatchObject({
+        value: `Resource ${resource} not found for container app`,
+        isError: true,
+      });
+    }
+  );
+
+  it.each(['Deployment', 'CronJob'])('uses limits for unset requests in %s templates', kind => {
+    const template = {
+      spec: {
+        containers: [
+          {
+            ...container,
+            resources: { limits: { cpu: '250m', memory: '128Mi' }, requests: { memory: '0' } },
+          },
+        ],
+      },
+    };
+    const spec = {
+      ...pod.spec,
+      containers: [],
+      ...(kind === 'Deployment' ? { template } : { jobTemplate: { spec: { template } } }),
+    };
+    const variables = build(
+      [
+        { name: 'CPU', type: 'resourceField', resource: 'requests.cpu', divisor: '1m' },
+        { name: 'MEMORY', type: 'resourceField', resource: 'requests.memory', divisor: '1Mi' },
+      ],
+      undefined,
+      undefined,
+      { ...pod, kind, spec }
+    );
+    expect(variables.map(({ key, value, isError }) => ({ key, value, isError }))).toEqual([
+      { key: 'CPU', value: '250', isError: false },
+      { key: 'MEMORY', value: '0', isError: false },
+    ]);
+  });
+
+  it('reports missing containers and missing limits', () => {
     const variables = build([
       { name: 'CONTAINER', type: 'resourceField', resource: 'requests.cpu', containerName: 'gone' },
       { name: 'RESOURCE', type: 'resourceField', resource: 'limits.cpu' },
