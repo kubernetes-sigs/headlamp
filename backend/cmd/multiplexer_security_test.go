@@ -1646,9 +1646,9 @@ func TestMonitorConnectionSupersededWatchRetriesAfterFailure(t *testing.T) {
 
 //nolint:funlen // Exercises queued retry and explicit watch reopening through the real authenticated client handler.
 func TestMultiplexerWatchRetryPreservesSubscriptionQuery(t *testing.T) {
-	started, releaseDial, holdSecond := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	started, releaseDial, holdWatches := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	unblockDial := sync.OnceFunc(func() { close(releaseDial) })
-	unblockSecond := sync.OnceFunc(func() { close(holdSecond) })
+	unblockWatches := sync.OnceFunc(func() { close(holdWatches) })
 
 	var dials atomic.Int32
 
@@ -1680,15 +1680,11 @@ func TestMultiplexerWatchRetryPreservesSubscriptionQuery(t *testing.T) {
 
 		_ = ws.WriteMessage(websocket.TextMessage, []byte(r.URL.RawQuery+":"+string(payload)))
 
-		if index == 2 {
-			<-holdSecond
-		}
-
-		_ = ws.WriteControl(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
+		// Keep the watches open so only the client's explicit reopen starts a replacement.
+		<-holdWatches
 	}))
 	t.Cleanup(upstream.Close)
-	t.Cleanup(unblockSecond)
+	t.Cleanup(unblockWatches)
 	t.Cleanup(unblockDial)
 
 	store := kubeconfig.NewContextStore()
@@ -1705,8 +1701,8 @@ func TestMultiplexerWatchRetryPreservesSubscriptionQuery(t *testing.T) {
 	}
 	require.NoError(t, client.WriteJSON(msg))
 	readMultiplexerTestMessage(t, client, "STATUS")
-	readMultiplexerTestMessage(t, client, "DATA")
-	readMultiplexerTestMessage(t, client, "STATUS")
+	initial := readMultiplexerTestMessage(t, client, "DATA")
+	require.Equal(t, msg.Query+":initial", initial.Data)
 
 	msg.Data = "replacement"
 	msg.Reopen = true
