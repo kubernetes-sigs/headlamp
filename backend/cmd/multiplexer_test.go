@@ -1716,30 +1716,30 @@ func TestSendIfNewResourceVersion_VersionComparison(t *testing.T) {
 
 	// Test initial version
 	message := []byte(`{"metadata":{"resourceVersion":"100"}}`)
-	err := m.sendIfNewResourceVersion(message, conn, clientConn, &lastVersion)
+	_, err := m.sendIfNewResourceVersion(message, conn, clientConn, &lastVersion)
 	require.NoError(t, err)
 	assert.Equal(t, "100", lastVersion)
 
 	// Test same version - should not send
-	err = m.sendIfNewResourceVersion(message, conn, clientConn, &lastVersion)
+	_, err = m.sendIfNewResourceVersion(message, conn, clientConn, &lastVersion)
 	require.NoError(t, err)
 	assert.Equal(t, "100", lastVersion)
 
 	// Test newer version
 	message = []byte(`{"metadata":{"resourceVersion":"200"}}`)
-	err = m.sendIfNewResourceVersion(message, conn, clientConn, &lastVersion)
+	_, err = m.sendIfNewResourceVersion(message, conn, clientConn, &lastVersion)
 	require.NoError(t, err)
 	assert.Equal(t, "200", lastVersion)
 
 	// Test invalid JSON
 	message = []byte(`invalid json`)
-	err = m.sendIfNewResourceVersion(message, conn, clientConn, &lastVersion)
+	_, err = m.sendIfNewResourceVersion(message, conn, clientConn, &lastVersion)
 	assert.NoError(t, err)
 	assert.Equal(t, "200", lastVersion) // Version should not change on error
 
 	// Test missing resourceVersion
 	message = []byte(`{"metadata":{}}`)
-	err = m.sendIfNewResourceVersion(message, conn, clientConn, &lastVersion)
+	_, err = m.sendIfNewResourceVersion(message, conn, clientConn, &lastVersion)
 	require.NoError(t, err) // Should not error, but also not update version
 	assert.Equal(t, "200", lastVersion)
 }
@@ -2371,7 +2371,7 @@ func BenchmarkSendIfNewResourceVersion(b *testing.B) {
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		_ = m.sendIfNewResourceVersion(benchWatchEventMsg, conn, clientConn, &lastRV)
+		_, _ = m.sendIfNewResourceVersion(benchWatchEventMsg, conn, clientConn, &lastRV)
 	}
 }
 
@@ -2402,7 +2402,7 @@ func BenchmarkSendIfNewResourceVersion_DirectMetadata(b *testing.B) {
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		_ = m.sendIfNewResourceVersion(directMsg, conn, clientConn, &lastRV)
+		_, _ = m.sendIfNewResourceVersion(directMsg, conn, clientConn, &lastRV)
 	}
 }
 
@@ -2901,6 +2901,7 @@ func TestResumeCursorAdvancesOnlyAfterForwarding(t *testing.T) {
 	var writeErr clientWriteError
 	require.ErrorAs(t, err, &writeErr)
 	assert.Equal(t, "100", conn.resourceVersion, "a reconnect must replay the event the client missed")
+	assert.False(t, conn.initialEventsComplete, "a failed bookmark write must not mark the initial snapshot complete")
 }
 
 func TestSupersededConnectionStopsForwarding(t *testing.T) {
@@ -3063,15 +3064,30 @@ func TestReconnectHandshakeExpiryEndsWatch(t *testing.T) {
 }
 
 func TestResumeWatchQuery(t *testing.T) {
-	assert.Equal(t, "resourceVersion=250&watch=1", resumeWatchQuery("resourceVersion=100&watch=1", "250"))
-	assert.Equal(t, "resourceVersion=250&watch=1", resumeWatchQuery("resourceVersion=&watch=1", "250"))
+	assertResumed := func(query, want string, initialEventsComplete bool) {
+		t.Helper()
+
+		resumed, err := resumeWatchQuery(query, "250", initialEventsComplete)
+		require.NoError(t, err)
+		assert.Equal(t, want, resumed)
+	}
+	assertResumed("resourceVersion=100&watch=1", "resourceVersion=250&watch=1", false)
+	assertResumed("resourceVersion=&watch=1", "resourceVersion=250&watch=1", false)
 
 	// A watch subscribed without a resource version, such as a single object's, starts again
 	// from the current state: resuming it could hit an expired version it never asked for.
 	single := "fieldSelector=metadata.name%3Dmy-pod&watch=1"
-	assert.Equal(t, single, resumeWatchQuery(single, "250"))
+	assertResumed(single, single, false)
+	assertResumed("resourceVersion=100", "resourceVersion=100", false)
 
-	assert.Equal(t, "resourceVersion=100", resumeWatchQuery("resourceVersion=100", "250"), "not a watch")
+	for _, query := range []string{
+		"allowWatchBookmarks=true&resourceVersion=&resourceVersionMatch=NotOlderThan&sendInitialEvents=true&watch=1",
+		"allowWatchBookmarks=true&resourceVersionMatch=NotOlderThan&sendInitialEvents=true&watch=1",
+	} {
+		_, err := resumeWatchQuery(query, "250", false)
+		require.ErrorIs(t, err, errWatchExpired)
+		assertResumed(query, "allowWatchBookmarks=true&resourceVersion=250&watch=1", true)
+	}
 }
 
 func TestFirstDialExpiryAsksClientToRelist(t *testing.T) {
@@ -3567,4 +3583,52 @@ func TestGetOrCreateConnection_InFlightWaiterCancellation(t *testing.T) {
 	require.NoError(t, result.err)
 	assert.EqualValues(t, 1, g.upgrades.Load())
 	m.cleanupConnections()
+}
+
+func TestStreamingListInterruptedRequestsResync(t *testing.T) {
+	for _, heartbeat := range []bool{false, true} {
+		t.Run(fmt.Sprintf("heartbeat=%t", heartbeat), func(t *testing.T) {
+			m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+
+			client, clientServer := createTestWebSocketConnection()
+			defer clientServer.Close()
+
+			cluster, clusterServer := createTestWebSocketConn()
+			defer clusterServer.Close()
+
+			query := "resourceVersionMatch=NotOlderThan&sendInitialEvents=true&watch=1"
+			conn := m.createConnection("test-cluster", "test-user", "/api/v1/pods", query, client, nil)
+			conn.WSConn = cluster
+			conn.Status.State = StateError
+			key := m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID, client, query)
+			m.connections[key] = conn
+
+			// Initial ADDED events carry object versions, not a consistent snapshot cursor.
+			event := []byte(`{"type":"ADDED","object":{"metadata":{"resourceVersion":"250"}}}`)
+			require.NoError(t, cluster.WriteMessage(websocket.TextMessage, event))
+
+			var lastVersion string
+			require.NoError(t, m.processClusterMessage(conn, client, &lastVersion))
+			require.False(t, conn.initialEventsComplete)
+			require.JSONEq(t, string(event), readClientDataMessage(t, client).Data)
+
+			if heartbeat {
+				failures := 0
+				replacement, stop := m.handleHeartbeatTick(conn, &failures, nil)
+				require.Nil(t, replacement)
+				require.True(t, stop)
+				require.JSONEq(t, watchExpiredEvent, readClientDataMessage(t, client).Data)
+			} else {
+				replacement, err := m.reconnect(conn, query, nil)
+				require.Nil(t, replacement)
+				require.ErrorIs(t, err, errWatchExpired)
+			}
+
+			require.True(t, conn.IsClosed())
+			m.mutex.RLock()
+			_, registered := m.connections[key]
+			m.mutex.RUnlock()
+			require.False(t, registered)
+		})
+	}
 }
