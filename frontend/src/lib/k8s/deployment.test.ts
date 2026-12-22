@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { applyPatch } from 'fast-json-patch';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
 import { jsonPatch } from './api/v1/clusterRequests';
@@ -167,6 +168,23 @@ describe('Deployment class', () => {
     spy.mockRestore();
   });
 
+  it('prevents a rollback from changing a replacement Deployment with the same name', async () => {
+    const dep = makeDeployment();
+    vi.spyOn(dep, 'getOwnedReplicaSets').mockResolvedValue([
+      makeReplicaSet('rs1', dep.metadata.uid, '1'),
+      makeReplicaSet('rs2', dep.metadata.uid, '2'),
+    ]);
+
+    await dep.rollback(1);
+
+    const patch = vi.mocked(jsonPatch).mock.calls[0][1];
+    const replacement = makeDeployment({ metadata: { uid: 'new-uid' } });
+    applyPatch(dep.jsonData, patch);
+    expect(dep.getContainers()[0].image).toBe('nginx:1.0');
+    expect(() => applyPatch(replacement.jsonData, patch)).toThrow('Test operation failed');
+    expect(replacement.getContainers()[0].image).toBe('nginx:2.0');
+  });
+
   it('rolls back to previous or specific revision and supports dryRun', async () => {
     const rs1 = makeReplicaSet('rs1', 'dep-uid', '1', 'nginx:1.0');
     const rs2 = makeReplicaSet('rs2', 'dep-uid', '2', 'nginx:2.0');
@@ -189,6 +207,7 @@ describe('Deployment class', () => {
     expect(jsonPatch).toHaveBeenLastCalledWith(
       '/apis/apps/v1/namespaces/default/deployments/web?dryRun=All',
       [
+        { op: 'test', path: '/metadata/uid', value: dep.metadata.uid },
         {
           op: 'replace',
           path: '/spec/template',
