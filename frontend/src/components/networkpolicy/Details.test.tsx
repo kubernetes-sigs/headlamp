@@ -21,7 +21,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import type { NetworkPolicyPeer } from '../../lib/k8s/networkpolicy';
+import type { NetworkPolicyPeer, NetworkPolicyPort } from '../../lib/k8s/networkpolicy';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import { lightTheme } from '../App/defaultAppThemes';
@@ -128,5 +128,55 @@ describe.each(['ingress', 'egress'] as const)('%s peer grouping', direction => {
     ).toBeInTheDocument();
     expect(screen.queryAllByRole('group', { name: /Peer/ })).toHaveLength(peerCount);
     expect(screen.queryByText('OR')).not.toBeInTheDocument();
+  });
+});
+
+function renderPorts(direction: 'ingress' | 'egress', ports?: NetworkPolicyPort[]) {
+  const rules = [{ ports }];
+  const policy = {
+    ...NETWORK_POLICY_DETAIL,
+    spec: {
+      ...NETWORK_POLICY_DETAIL.spec,
+      ingress: direction === 'ingress' ? rules : [],
+      egress: direction === 'egress' ? rules : [],
+    },
+  };
+  server.use(http.get(/networkpolicies/, () => HttpResponse.json(policy)));
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider theme={createMuiTheme(lightTheme)}>
+        <TestContext>
+          <NetworkPolicyDetails name="allow-frontend-traffic" namespace="default" />
+        </TestContext>
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+}
+
+describe.each(['ingress', 'egress'] as const)('%s ports', direction => {
+  it.each([
+    { name: 'an omitted list', ports: undefined, label: 'All ports' },
+    { name: 'an empty list', ports: [], label: 'All ports' },
+    { name: 'an entry without port or protocol', ports: [{}], label: 'All ports' },
+    { name: 'a TCP entry without a port', ports: [{ protocol: 'TCP' }], label: 'All TCP ports' },
+    { name: 'a UDP entry without a port', ports: [{ protocol: 'UDP' }], label: 'All UDP ports' },
+  ])('shows $label for $name', async ({ ports, label }) => {
+    renderPorts(direction, ports);
+
+    expect(await screen.findByText(label)).toBeInTheDocument();
+  });
+
+  it('shows numbered, named and ranged ports as before', async () => {
+    renderPorts(direction, [
+      { protocol: 'TCP', port: 80 },
+      { protocol: 'TCP', port: 'http' },
+      { protocol: 'TCP', port: 32000, endPort: 32768 },
+    ]);
+
+    expect(await screen.findByText('TCP:80')).toBeInTheDocument();
+    expect(screen.getByText('TCP:http')).toBeInTheDocument();
+    expect(screen.getByText('TCP:32000:32768')).toBeInTheDocument();
+    expect(screen.queryByText(/^All .*ports$/)).not.toBeInTheDocument();
   });
 });
