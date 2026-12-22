@@ -46,14 +46,7 @@ export function drainNode(cluster: string, nodeName: string) {
       cluster,
       nodeName,
     }),
-  }).then(response => {
-    return response.json().then(data => {
-      if (!response.ok) {
-        throw new Error('Something went wrong');
-      }
-      return data;
-    });
-  });
+  }).then(response => response.json());
 }
 
 /**
@@ -87,12 +80,5 @@ export function drainNodeStatus(cluster: string, nodeName: string): Promise<Drai
     cluster,
     method: 'GET',
     headers: headers,
-  }).then(response => {
-    return response.json().then((data: DrainNodeStatus) => {
-      if (!response.ok) {
-        throw new Error('Something went wrong');
-      }
-      return data;
-    });
-  });
+  }).then(response => response.json() as Promise<DrainNodeStatus>);
 }
