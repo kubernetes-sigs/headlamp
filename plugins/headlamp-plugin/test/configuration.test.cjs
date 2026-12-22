@@ -92,7 +92,18 @@ test('Vite configuration keeps external globals and k8s aliases compatible with 
   assert.equal(globals('react'), 'pluginLib.React');
   assert.equal(globals('@mui/material/Button'), 'pluginLib.MuiMaterial.Button');
   assert.equal(globals('unrecognized'), 'unrecognized');
-  assert.ok(config.build.rollupOptions.external.some(item => item === 'react'));
+  const isExternal = specifier =>
+    config.build.rollupOptions.external.some(item =>
+      typeof item === 'string' ? item === specifier : item.test(specifier)
+    );
+  assert.ok(isExternal('react'));
+  assert.ok(isExternal('lodash'));
+  assert.ok(isExternal('lodash/merge'));
+  assert.ok(isExternal('@mui/material/Button'));
+  assert.equal(isExternal('lodash-es'), false);
+  assert.equal(isExternal('lodash.debounce'), false);
+  assert.equal(isExternal('recharts-scale'), false);
+  assert.equal(isExternal('monaco-editor-webpack-plugin'), false);
   assert.ok(
     config.resolve.alias.some(item => item.find.test('@kinvolk/headlamp-plugin/lib/K8s/pod'))
   );

@@ -68,6 +68,8 @@ const noSubmodules = [
   'react/jsx-runtime',
 ];
 
+const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 export default defineConfig({
   define: {
     global: 'globalThis',
@@ -135,7 +137,7 @@ export default defineConfig({
       // Workaround for https://github.com/vitejs/vite/issues/19410
       maxParallelFileOps: 500,
       external: Object.keys(externalModules).map(key =>
-        noSubmodules.includes(key) ? key : new RegExp(`^${key}`)
+        noSubmodules.includes(key) ? key : new RegExp(`^${escapeRegExp(key)}(?:/|$)`)
       ),
       output: {
         interop: 'compat',
