@@ -47,13 +47,53 @@ function isServerManagedPath(path: string): boolean {
  *
  * Also filters non-standard operations (e.g. fast-json-patch's `_get`)
  * to ensure only valid RFC 6902 ops are sent to the API server.
+ *
+ * When an op changes an item inside a list, a `test` op for that list is
+ * added first, see `listGuardOperations`.
  */
 export function computePatchOperations(
   original: KubeObjectInterface,
   modified: KubeObjectInterface
 ): OpPatch[] {
   const allOps = jsonPatchCompare(original, modified);
-  return allOps.filter(op => isStandardOp(op) && !isServerManagedPath(op.path)) as OpPatch[];
+  const ops = allOps.filter(op => isStandardOp(op) && !isServerManagedPath(op.path)) as OpPatch[];
+  return [...listGuardOperations(original, ops), ...ops];
+}
+
+/**
+ * JSON Patch points at list items by index, so if a list gets an item added or
+ * removed on the server after `original` was read, an op like
+ * `/spec/template/spec/containers/1/image` ends up changing a different item.
+ *
+ * For every list the ops reach into by index, or remove or replace as a whole,
+ * this returns a `test` op that checks the list is still the same as in `original`. If it isn't, the API
+ * server rejects the whole patch instead of applying it to the wrong item.
+ * Changes elsewhere (like status updates) don't affect these checks.
+ */
+function listGuardOperations(original: KubeObjectInterface, ops: OpPatch[]): OpPatch[] {
+  const lists = new Map<string, unknown[]>();
+
+  for (const op of ops) {
+    const segments = op.path.split('/').slice(1);
+    let current: any = original;
+
+    // Walk every segment, so an op that removes or replaces a whole list checks it too,
+    // the same as one that empties it item by item. Adding a list that wasn't there has
+    // nothing to check.
+    for (let i = 0; i < segments.length && current && typeof current === 'object'; i++) {
+      current = current[segments[i].replace(/~1/g, '/').replace(/~0/g, '~')];
+      if (Array.isArray(current)) {
+        lists.set('/' + segments.slice(0, i + 1).join('/'), current);
+        break;
+      }
+    }
+  }
+
+  return [...lists].map(([path, value]) => ({
+    op: 'test',
+    path,
+    value: cloneDeep(value),
+  })) as OpPatch[];
 }
 
 /**

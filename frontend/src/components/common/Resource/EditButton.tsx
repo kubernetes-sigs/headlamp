@@ -50,9 +50,16 @@ interface EditButtonProps {
   afterConfirm?: () => void;
 }
 
+// What the API server says when a JSON Patch can't be applied to the current object,
+// e.g. when one of our list `test` ops fails because the list changed meanwhile.
+const PATCH_NOT_APPLICABLE_MESSAGE =
+  'the server rejected our request due to an error in our request';
+
 function makeErrorMessage(err: any, t: TFunction) {
   const status = err?.status;
-  if (status === 409) {
+  const patchNotApplicable =
+    status === 422 && String(err?.message ?? '').includes(PATCH_NOT_APPLICABLE_MESSAGE);
+  if (status === 409 || patchNotApplicable) {
     return t(
       'translation|This resource was modified by another process. Close the editor, review the latest version, and reapply your changes.'
     );
@@ -162,11 +169,10 @@ function EditorActivityContent({
     [watchedVersion, Boolean(watchedItem)]
   );
 
-  // Keep the patch baseline tied to the fetched object the user started editing.
-  // Later watch updates must not rebase unsaved edits onto a different server version.
-  const originalItemRef = React.useRef<KubeObjectInterface>(
-    normalizeBaselineForPatch(item.getEditableObject() as KubeObjectInterface)
-  );
+  // Keep the patch baseline tied to the object the editor opens with, which can be a
+  // newer watched version than `item`. Later watch updates must not rebase unsaved
+  // edits onto a different server version.
+  const originalItemRef = React.useRef<KubeObjectInterface>(normalizeBaselineForPatch(editorItem));
 
   async function updateFunc(newItem: KubeObjectInterface) {
     if (identityGeneration !== getClusterIdentityGeneration(item.cluster)) {
@@ -192,7 +198,8 @@ function EditorActivityContent({
   const applyFunc = React.useCallback(updateFunc, [item, activityId, identityGeneration, t]);
 
   // Called when the user discards their edits via "Undo Changes" while a conflict
-  // warning is showing — rebase the patch baseline to match, so a subsequent edit +
+  // warning is showing, or when the editor picks up a newer version before the user
+  // has typed anything. Rebase the patch baseline to match, so a subsequent edit +
   // save diffs against the version the editor now shows rather than the stale one.
   // Never called while the user's unsaved edits are being preserved (no Undo click),
   // so a plain "keep editing through the warning" save still diffs against the
