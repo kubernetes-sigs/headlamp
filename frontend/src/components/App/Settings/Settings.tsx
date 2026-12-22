@@ -37,6 +37,7 @@ import TimezoneSelect from '../../common/TimezoneSelect';
 import { PreferredThemeSelectors } from '../../Sidebar/ThemeToggleButton/PreferredThemeSelectors';
 import { rememberThemeChoiceIfEnabled } from '../../Sidebar/ThemeToggleButton/ThemeToggleButton';
 import { setTheme, useAppThemes } from '../themeSlice';
+import ActionDelayInput from './ActionDelayInput';
 import DrawerModeSettings from './DrawerModeSettings';
 import NumRowsInput from './NumRowsInput';
 import { ShortcutsList } from './ShortcutsSettings';
@@ -70,6 +71,7 @@ export default function Settings() {
   const theme = useTheme();
   const timezone = useSetting<string>('timezone');
   const tableRows = useSetting<number[]>('tableRowsPerPageOptions');
+  const actionDelay = useSetting<number>('actionDelay');
   const sidebarSort = useSetting<boolean>('sidebarSortAlphabetically');
   const expandGraphSetting = useSetting<boolean>('expandLargeGraph');
   const evict = useSetting<boolean>('useEvict');
@@ -155,6 +157,19 @@ export default function Settings() {
             ),
             nameID: tableRowsLabelID,
             hide: tableRows.hidden,
+          },
+          {
+            name: t('translation|Action delay'),
+            value: (
+              <AdminControlled disabled={actionDelay.disabled} t={t}>
+                <ActionDelayInput
+                  nameLabelID="action-delay-label"
+                  disabled={actionDelay.disabled}
+                />
+              </AdminControlled>
+            ),
+            nameID: 'action-delay-label',
+            hide: actionDelay.hidden,
           },
           {
             name: t('translation|Timezone to display for dates'),
