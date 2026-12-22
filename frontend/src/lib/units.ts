@@ -27,6 +27,20 @@ export const TO_GB = 1024 * 1024 * 1024;
 export const TO_ONE_M_CPU = 1000000;
 export const TO_ONE_CPU = 1000000000;
 
+// Exponents of the decimal SI suffixes allowed in Kubernetes CPU quantities.
+const CPU_SUFFIX_EXPONENT: Record<string, number> = {
+  n: -9,
+  u: -6,
+  m: -3,
+  '': 0,
+  k: 3,
+  M: 6,
+  G: 9,
+  T: 12,
+  P: 15,
+  E: 18,
+};
+
 export function parseDiskSpace(value: string) {
   return parseUnitsOfBytes(value);
 }
@@ -95,13 +109,21 @@ export function unparseRam(value: number) {
 export function parseCpu(value: string) {
   if (!value) return 0;
 
-  // parseFloat (not parseInt) so decimal-core quantities like "0.5" or "1.5"
-  // keep their fractional part. Suffixed forms still parse ("500m" -> 500).
-  const number = parseFloat(value);
-  if (value.endsWith('n')) return number;
-  if (value.endsWith('u')) return number * 1000;
-  if (value.endsWith('m')) return number * 1000 * 1000;
-  return number * 1000 * 1000 * 1000;
+  // Kubernetes CPU quantities are decimal SI: a number with an optional
+  // suffix (n, u, m, k, M, G, ...) or an exponent. The result is in nanocores,
+  // so "1k" is 1000 cores, not one core.
+  const match = value
+    .trim()
+    .match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)([numkMGTPE]?)$/);
+
+  if (!match) {
+    // Keep the historical fallback for inputs that are not valid quantities.
+    return parseFloat(value) * TO_ONE_CPU;
+  }
+
+  const number = parseFloat(match[1]);
+  const exponent = CPU_SUFFIX_EXPONENT[match[2]];
+  return number * 10 ** (exponent + 9);
 }
 
 export function unparseCpu(value: string) {
