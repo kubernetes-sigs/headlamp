@@ -44,7 +44,7 @@
     ]
   },
   "devDependencies": {
-    "@kinvolk/headlamp-plugin": "^0.15.0-alpha.1"
+    "@kinvolk/headlamp-plugin": "^0.15.0-alpha.2"
   },
   "overrides": {
     "crypto-browserify": "npm:dry-uninstall",
