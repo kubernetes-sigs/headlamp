@@ -513,6 +513,60 @@ describe('environment variable resolution', () => {
     ]);
   });
 
+  it('marks values out of sync when their source was edited after the container started', () => {
+    const editedAt = (time: string) => ({
+      ...metadata,
+      managedFields: [
+        {
+          apiVersion: 'v1',
+          fieldsType: 'FieldsV1',
+          fieldsV1: {},
+          manager: 'kubectl',
+          operation: 'Update',
+          subresource: '',
+          time: metadata.creationTimestamp,
+        },
+        {
+          apiVersion: 'v1',
+          fieldsType: 'FieldsV1',
+          fieldsV1: {},
+          manager: 'headlamp',
+          operation: 'Update',
+          subresource: '',
+          time,
+        },
+      ],
+    });
+    const configMap = (time: string) =>
+      new ConfigMap({ kind: 'ConfigMap', metadata: editedAt(time), data: { MODE: 'new' } });
+    const secret = (time: string) =>
+      new Secret({
+        kind: 'Secret',
+        metadata: editedAt(time),
+        data: { TOKEN: 'bmV3' },
+        type: 'Opaque',
+      });
+    const outOfSync = (time: string) =>
+      build(
+        [
+          { name: 'MODE', type: 'configMap', resourceName: 'config', key: 'MODE' },
+          { name: 'secret', type: 'secretRef', resourceName: 'secret' },
+        ],
+        new Map([['secret', { resource: secret(time), error: null }]]),
+        new Map([['config', { resource: configMap(time), error: null }]])
+      ).map(({ key, isOutOfSync }) => [key, isOutOfSync]);
+
+    // Created before the container started on 2025-01-02, then edited after it.
+    expect(outOfSync('2025-01-03T00:00:00Z')).toEqual([
+      ['MODE', true],
+      ['TOKEN', true],
+    ]);
+    expect(outOfSync('2025-01-01T12:00:00Z')).toEqual([
+      ['MODE', false],
+      ['TOKEN', false],
+    ]);
+  });
+
   it('handles empty secret keys and config maps without data without inventing entries', () => {
     const secret = new Secret({ kind: 'Secret', metadata, data: { EMPTY: '' }, type: 'Opaque' });
     const configMap = new ConfigMap({ kind: 'ConfigMap', metadata });

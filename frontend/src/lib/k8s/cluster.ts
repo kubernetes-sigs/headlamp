@@ -170,7 +170,11 @@ export interface KubeManagedFieldsEntry {
    * fields value or removes a field. The timestamp does not update when a field is
    * removed from the entry because another manager took it over.
    */
-  timestamp: string;
+  time?: string;
+  /**
+   * @deprecated Kubernetes sends this value as `time`. This field is never set.
+   */
+  timestamp?: string;
 }
 
 /**
