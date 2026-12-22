@@ -21,8 +21,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
 import { Activity } from '../activity/Activity';
+import DetailsDrawerRoute, { detailsDrawerSearch } from '../App/DetailsDrawerRoute';
 import Link from './Link';
-import DetailsDrawerRoute, { detailsDrawerSearch } from './Resource/DetailsDrawerRoute';
 
 // The resource shown by the drawer that is currently in front.
 function shownResource() {

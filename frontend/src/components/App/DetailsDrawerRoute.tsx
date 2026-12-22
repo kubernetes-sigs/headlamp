@@ -16,10 +16,10 @@
 
 import React, { useEffect, useState } from 'react';
 import { useHistory, useLocation } from 'react-router-dom';
-import { useTypedSelector } from '../../../redux/hooks';
-import { Activity } from '../../activity/Activity';
-import { canRenderDetails } from '../../resourceMap/details/supportedKinds';
-import { KubeIcon } from '../../resourceMap/kubeIcon/KubeIcon';
+import { useTypedSelector } from '../../redux/hooks';
+import { Activity } from '../activity/Activity';
+import { canRenderDetails } from '../resourceMap/details/supportedKinds';
+import { KubeIcon } from '../resourceMap/kubeIcon/KubeIcon';
 
 type KubeObjectDetailsProps = {
   resource: {
@@ -36,7 +36,7 @@ function KubeObjectDetailsLoader(props: KubeObjectDetailsProps) {
   useEffect(() => {
     let mounted = true;
 
-    void import('../../resourceMap/details/KubeNodeDetails').then(({ KubeObjectDetails }) => {
+    void import('../resourceMap/details/KubeNodeDetails').then(({ KubeObjectDetails }) => {
       if (mounted) {
         setDetails(() => KubeObjectDetails);
       }

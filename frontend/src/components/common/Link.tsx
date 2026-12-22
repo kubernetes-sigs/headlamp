@@ -25,8 +25,8 @@ import type { KubeObject } from '../../lib/k8s/KubeObject';
 import type { RouteURLProps } from '../../lib/router/createRouteURL';
 import { createRouteURL } from '../../lib/router/createRouteURL';
 import { useTypedSelector } from '../../redux/hooks';
+import { detailsDrawerSearch, focusDetailsDrawer } from '../App/DetailsDrawerRoute';
 import { canRenderDetails } from '../resourceMap/details/supportedKinds';
-import { detailsDrawerSearch, focusDetailsDrawer } from './Resource/DetailsDrawerRoute';
 import { LightTooltip } from './Tooltip';
 
 export interface LinkBaseProps {
