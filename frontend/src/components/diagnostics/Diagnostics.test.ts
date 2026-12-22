@@ -206,6 +206,73 @@ describe('diagnostics helpers', () => {
     );
   });
 
+  describe('dominant reason with a recovered container', () => {
+    const workload = {
+      kind: 'Deployment',
+      metadata: { name: 'diag-repro', namespace: 'default' },
+      spec: { replicas: 1 },
+      status: { readyReplicas: 0, availableReplicas: 0, unavailableReplicas: 1 },
+    } as any;
+
+    // Recovered from an earlier OOM kill and running fine now
+    const recoveredMain = {
+      name: 'main',
+      state: { running: { startedAt: '2026-12-15T14:19:39Z' } },
+      lastState: { terminated: { exitCode: 137, reason: 'OOMKilled' } },
+      ready: true,
+      restartCount: 1,
+      image: 'busybox:1.36',
+      imageID: '',
+    };
+
+    // Failing right now on a missing image
+    const pullingWorker = {
+      name: 'worker',
+      state: { waiting: { reason: 'ImagePullBackOff' } },
+      lastState: {},
+      ready: false,
+      restartCount: 0,
+      image: 'busybox:this-tag-does-not-exist',
+      imageID: '',
+    };
+
+    function podWith(containerStatuses: any[]) {
+      return makePod({ status: { ...makePod().status, containerStatuses } });
+    }
+
+    function titles(pod: any) {
+      return getWorkloadDiagnostics(workload, [pod]).map(item => item.title);
+    }
+
+    it("reports a current failure over another container's previous termination", () => {
+      const result = titles(podWith([recoveredMain, pullingWorker]));
+      expect(result).toContain('1 pod is failing with ImagePullBackOff');
+      expect(result).not.toContain('1 pod is failing with OOMKilled');
+    });
+
+    it('reports the same reason when the failing container comes first', () => {
+      expect(titles(podWith([pullingWorker, recoveredMain]))).toContain(
+        '1 pod is failing with ImagePullBackOff'
+      );
+    });
+
+    it('reports a container that has just crashed over a previous termination', () => {
+      const crashedWorker = {
+        ...pullingWorker,
+        state: { terminated: { exitCode: 1, reason: 'Error' } },
+      };
+      expect(titles(podWith([recoveredMain, crashedWorker]))).toContain(
+        '1 pod is failing with Error'
+      );
+    });
+
+    it('falls back to a previous termination when no current failure reason exists', () => {
+      expect(titles(podWith([{ ...recoveredMain, ready: false }]))).toContain(
+        '1 pod is failing with OOMKilled'
+      );
+    });
+  });
+
   it('surfaces ReplicaFailure=True controller condition when ReplicaSet is blocked by quota with no pods', () => {
     const replicaSet = {
       kind: 'ReplicaSet',
