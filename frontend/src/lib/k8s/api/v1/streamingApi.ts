@@ -333,6 +333,16 @@ export interface StreamArgs {
 }
 
 /**
+ * Handle for an active WebSocket stream.
+ */
+export interface StreamHandle {
+  /** Stops the stream and closes its WebSocket connection. */
+  cancel: () => void;
+  /** Returns the active WebSocket, or null when it is not connected yet. */
+  getSocket: () => WebSocket | null;
+}
+
+/**
  * Establishes a WebSocket connection to the specified URL and streams the results
  * to the provided callback function.
  *
@@ -343,7 +353,7 @@ export interface StreamArgs {
  * @returns An object with two functions: `cancel`, which can be called to cancel
  * the stream, and `getSocket`, which returns the WebSocket object.
  */
-export function stream<T>(url: string, cb: StreamResultsCb<T>, args: StreamArgs) {
+export function stream<T>(url: string, cb: StreamResultsCb<T>, args: StreamArgs): StreamHandle {
   let connection: StreamConnection | null = null;
   let isCancelled = false;
   const { failCb, cluster = '' } = args;
