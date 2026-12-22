@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
@@ -30,10 +32,26 @@ import (
 // upstream status code, Content-Type, and response body into w. The body is
 // never fully buffered, so an upstream that returns an arbitrarily large
 // response cannot exhaust server memory.
+// Redirects must retain the service's scheme, host, and port.
 func HTTPGetStream(ctx context.Context, uri string, w http.ResponseWriter) error {
 	setResponseSecurityHeaders(w)
 
-	cli := &http.Client{Timeout: 10 * time.Second}
+	cli := &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
+
+			// Check every hop against the original service, not the previous redirect.
+			origin := via[0].URL
+			if !sameServiceOrigin(origin, req.URL) {
+				return fmt.Errorf("redirect target must use the service origin")
+			}
+
+			return nil
+		},
+	}
 
 	logger.Log(logger.LevelInfo, nil, nil, fmt.Sprintf("make request to %s", uri))
 
@@ -54,6 +72,27 @@ func HTTPGetStream(ctx context.Context, uri string, w http.ResponseWriter) error
 	}
 
 	return nil
+}
+
+func sameServiceOrigin(origin, target *url.URL) bool {
+	return origin.Scheme == target.Scheme &&
+		strings.EqualFold(origin.Hostname(), target.Hostname()) &&
+		effectivePort(origin) == effectivePort(target)
+}
+
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+
+	switch u.Scheme {
+	case "http":
+		return "80"
+	case "https":
+		return "443"
+	default:
+		return ""
+	}
 }
 
 func setResponseSecurityHeaders(w http.ResponseWriter) {
