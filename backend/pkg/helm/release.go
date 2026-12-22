@@ -604,7 +604,7 @@ func (h *Handler) uninstallRelease(
 type RollbackReleaseRequest struct {
 	Name      string `json:"name" validate:"required"`
 	Namespace string `json:"namespace" validate:"required"`
-	Revision  int    `json:"revision" validate:"required"`
+	Revision  int    `json:"revision" validate:"required,min=1"`
 }
 
 func (req *RollbackReleaseRequest) Validate() error {
