@@ -17,7 +17,7 @@
 import { render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
-import HpaDetails, { scalingPolicyText } from './Details';
+import HpaDetails, { scalingPolicyText, scalingToleranceText } from './Details';
 
 const { mockDetailsGrid } = vi.hoisted(() => ({
   mockDetailsGrid: vi.fn(),
@@ -173,6 +173,30 @@ describe('HpaDetails', () => {
         spec: { ...hpa.spec, behavior: { scaleDown: { stabilizationWindowSeconds: 300 } } },
       })
     ).toContain('headlamp.hpa-scaling-behavior');
+  });
+
+  it('adds the scaling behavior section when only a tolerance is set', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'web-hpa' }}>
+        <HpaDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const sectionIds = (item: any) => props.extraSections(item).map((s: any) => s.id);
+
+    expect(
+      sectionIds({
+        ...hpa,
+        spec: { ...hpa.spec, behavior: { scaleUp: { tolerance: '50m' } } },
+      })
+    ).toContain('headlamp.hpa-scaling-behavior');
+  });
+
+  it('shows the tolerance quantity as-is and "-" when omitted', () => {
+    expect(scalingToleranceText('50m')).toBe('50m');
+    expect(scalingToleranceText('0')).toBe('0');
+    expect(scalingToleranceText(undefined)).toBe('-');
   });
 
   it('describes pod and percent scaling policies', () => {
