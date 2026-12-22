@@ -22,6 +22,27 @@ import { KubeObject } from './KubeObject';
 import { KubePodSpec } from './pod';
 import type { WorkloadHealthCategory } from './Workload';
 
+export interface KubeJobPodFailurePolicyOnExitCodes {
+  containerName?: string;
+  operator: 'In' | 'NotIn';
+  values: number[];
+}
+
+export interface KubeJobPodFailurePolicyOnPodConditions {
+  type: string;
+  status?: string;
+}
+
+export interface KubeJobPodFailurePolicyRule {
+  action: 'FailJob' | 'FailIndex' | 'Ignore' | 'Count';
+  onExitCodes?: KubeJobPodFailurePolicyOnExitCodes;
+  onPodConditions?: KubeJobPodFailurePolicyOnPodConditions[];
+}
+
+export interface KubeJobPodFailurePolicy {
+  rules: KubeJobPodFailurePolicyRule[];
+}
+
 export interface KubeJob extends KubeObjectInterface {
   spec: {
     selector?: LabelSelector;
@@ -36,6 +57,7 @@ export interface KubeJob extends KubeObjectInterface {
     backoffLimit?: number;
     activeDeadlineSeconds?: number;
     ttlSecondsAfterFinished?: number;
+    podFailurePolicy?: KubeJobPodFailurePolicy;
     [otherProps: string]: any;
   };
   status: {
