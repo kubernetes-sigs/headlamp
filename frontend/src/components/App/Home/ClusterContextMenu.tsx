@@ -191,7 +191,8 @@ export default function ClusterContextMenu({
             setAnchorEl(event.currentTarget);
           }}
           aria-haspopup="menu"
-          aria-controls={menuId}
+          aria-expanded={Boolean(anchorEl) || undefined}
+          aria-controls={anchorEl ? menuId : undefined}
           aria-label={t('Actions')}
         >
           <Icon icon="mdi:more-vert" />

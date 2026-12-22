@@ -864,4 +864,27 @@ describe('ClusterContextMenu', () => {
     expect(screen.getByText('View')).toBeInTheDocument();
     expect(screen.queryByText('Delete')).not.toBeInTheDocument();
   });
+
+  it('sets aria-controls and aria-expanded only while the menu is open', () => {
+    render(
+      <SnackbarProvider>
+        <MemoryRouter>
+          <ClusterContextMenu
+            cluster={{ name: 'dev', auth_type: '', meta_data: { source: 'kubeconfig' } } as Cluster}
+          />
+        </MemoryRouter>
+      </SnackbarProvider>
+    );
+
+    const button = screen.getByRole('button', { name: 'Actions' });
+    expect(button).not.toHaveAttribute('aria-controls');
+    expect(button).not.toHaveAttribute('aria-expanded');
+
+    fireEvent.click(button);
+
+    const controlsId = button.getAttribute('aria-controls');
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(controlsId).toBeTruthy();
+    expect(document.getElementById(controlsId!)).toContainElement(screen.getByRole('menu'));
+  });
 });
