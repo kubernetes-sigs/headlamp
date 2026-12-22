@@ -1,0 +1,5 @@
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    interval: "invalid"
