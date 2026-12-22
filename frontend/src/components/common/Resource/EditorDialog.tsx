@@ -147,10 +147,18 @@ export default function EditorDialog(props: EditorDialogProps) {
 
   const theme = useCurrentAppTheme();
 
-  const [hideManagedFields, setHideManagedFields] = useLocalStorageState<boolean>(
+  const [preferredHideManagedFields, setPreferredHideManagedFields] = useLocalStorageState<boolean>(
     'hideManagedFields',
     true
   );
+  // The preference is shared across windows. Only follow it while the editor
+  // is clean, since changing the setting reloads the item over the draft.
+  const [hideManagedFields, setHideManagedFields] = React.useState(preferredHideManagedFields);
+  const hasDraft = !isReadOnly() && originalCodeRef.current.code !== code.code;
+  if (!hasDraft && hideManagedFields !== preferredHideManagedFields) {
+    setHideManagedFields(preferredHideManagedFields);
+  }
+
   const [useSimpleEditor, setUseSimpleEditor] = useLocalStorageState<boolean>(
     'useSimpleEditor',
     false
@@ -779,8 +787,9 @@ export default function EditorDialog(props: EditorDialogProps) {
                   <FormControlLabel
                     control={
                       <Switch
+                        disabled={hasDraft}
                         checked={hideManagedFields}
-                        onChange={() => setHideManagedFields(() => !hideManagedFields)}
+                        onChange={(_, checked) => setPreferredHideManagedFields(checked)}
                         name="hideManagedFields"
                       />
                     }
