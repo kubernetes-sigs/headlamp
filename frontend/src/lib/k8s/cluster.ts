@@ -93,6 +93,11 @@ export interface Cluster {
    * account token, in which case a user-supplied token is never applied.
    */
   uses_service_account_token?: boolean;
+  /**
+   * Whether users can download a kubeconfig that sends kubectl requests through Headlamp,
+   * signed in with their own OIDC account.
+   */
+  kubeconfig_download?: boolean;
   [propName: string]: any;
 }
 

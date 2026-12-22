@@ -2145,6 +2145,42 @@ func TestParseNamespaceDiscoveryRequiresInCluster(t *testing.T) {
 	assert.True(t, conf.EnableNamespaceDiscovery)
 }
 
+func TestParseKubeconfigDownload(t *testing.T) {
+	conf, err := config.Parse([]string{"go run ./cmd"})
+	require.NoError(t, err)
+	assert.False(t, conf.EnableKubeconfigDownload)
+	assert.Empty(t, conf.OidcCLIClientID)
+
+	conf, err = config.Parse([]string{
+		"go run ./cmd", "--in-cluster", "--enable-kubeconfig-download", "--oidc-cli-client-id=headlamp-cli",
+	})
+	require.NoError(t, err)
+	assert.True(t, conf.EnableKubeconfigDownload)
+	assert.Equal(t, "headlamp-cli", conf.OidcCLIClientID)
+
+	conf, err = config.Parse([]string{"go run ./cmd", "--oidc-use-cookie", "--enable-kubeconfig-download"})
+	require.NoError(t, err)
+	assert.True(t, conf.EnableKubeconfigDownload)
+}
+
+func TestParseKubeconfigDownloadEnvironmentVariables(t *testing.T) {
+	t.Setenv("HEADLAMP_CONFIG_ENABLE_KUBECONFIG_DOWNLOAD", "true")
+	t.Setenv("HEADLAMP_CONFIG_OIDC_CLI_CLIENT_ID", "headlamp-cli")
+
+	conf, err := config.Parse([]string{"go run ./cmd", "--in-cluster"})
+	require.NoError(t, err)
+	assert.True(t, conf.EnableKubeconfigDownload)
+	assert.Equal(t, "headlamp-cli", conf.OidcCLIClientID)
+}
+
+func TestParseKubeconfigDownloadValidation(t *testing.T) {
+	_, err := config.Parse([]string{"go run ./cmd", "--enable-kubeconfig-download"})
+	require.ErrorContains(t, err, "--enable-kubeconfig-download is only meant to be used in inCluster mode")
+
+	_, err = config.Parse([]string{"go run ./cmd", "--in-cluster", "--oidc-cli-client-id=headlamp-cli"})
+	require.ErrorContains(t, err, "--oidc-cli-client-id requires --enable-kubeconfig-download")
+}
+
 func TestParseNamespaceDiscoveryLimits(t *testing.T) {
 	conf, err := config.Parse([]string{"go run ./cmd", "--in-cluster", "--enable-namespace-discovery"})
 	require.NoError(t, err)

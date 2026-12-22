@@ -263,6 +263,32 @@ export const DynamicCluster: StoryFn = () => {
 };
 
 /**
+ * Cluster that offers a kubeconfig download for kubectl.
+ */
+export const WithKubeconfigDownload: StoryFn = () => {
+  const kubeconfigDownloadClusters = {
+    [mockClusterName]: {
+      ...mockClusters[mockClusterName],
+      kubeconfig_download: true,
+    },
+  };
+
+  setupLocalStorage(mockClusterName, {
+    defaultNamespace: '',
+    allowedNamespaces: [],
+  });
+
+  return (
+    <TestContext
+      store={getMockStore(kubeconfigDownloadClusters)}
+      urlSearchParams={{ c: mockClusterName }}
+    >
+      <SettingsCluster />
+    </TestContext>
+  );
+};
+
+/**
  * Multiple allowed namespaces displayed as chips.
  */
 export const MultipleAllowedNamespaces: StoryFn = () => {

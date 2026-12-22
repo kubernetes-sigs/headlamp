@@ -40,6 +40,7 @@ type HeadlampConfig struct {
 	*HeadlampCFG
 	OidcAutoLogin             bool
 	OidcClientID              string
+	OidcCLIClientID           string
 	OidcValidatorClientID     string
 	OidcClientSecret          string
 	OidcIdpIssuerURL          string
@@ -128,6 +129,7 @@ type HeadlampCFG struct {
 	EnableNamespaceDiscovery     bool
 	NamespaceDiscoveryQPS        float64
 	NamespaceDiscoveryTimeout    time.Duration
+	EnableKubeconfigDownload     bool
 
 	DiscoverySources map[string]clusterdiscovery.Settings
 }

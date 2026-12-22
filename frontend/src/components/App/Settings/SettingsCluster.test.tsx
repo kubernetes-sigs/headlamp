@@ -154,6 +154,10 @@ vi.mock('./IconPicker', () => ({
 }));
 vi.mock('./NodeShellSettings', () => ({ default: () => null }));
 vi.mock('./PodDebugSettings', () => ({ default: () => null }));
+vi.mock('../Home/KubeconfigDownloadDialog', () => ({
+  default: ({ open, cluster }: { open: boolean; cluster: string }) =>
+    open ? <div>Kubeconfig download dialog for {cluster}</div> : null,
+}));
 
 function renderSettings(
   settings: Record<string, unknown> = {},
@@ -1041,5 +1045,20 @@ describe('SettingsCluster states and namespaces', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Remove Cluster' }));
     await waitFor(() => expect(mockDeleteCluster).toHaveBeenCalledWith(clusterName));
+  });
+
+  it('opens the kubeconfig download for a cluster that offers it', async () => {
+    mockState.clustersConf[clusterName].kubeconfig_download = true;
+    renderSettings();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Download kubeconfig' }));
+
+    expect(screen.getByText(`Kubeconfig download dialog for ${clusterName}`)).toBeInTheDocument();
+  });
+
+  it('does not offer the kubeconfig download for a cluster without it', () => {
+    renderSettings();
+
+    expect(screen.queryByRole('button', { name: 'Download kubeconfig' })).not.toBeInTheDocument();
   });
 });
