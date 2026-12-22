@@ -31,8 +31,10 @@ import (
 	"time"
 )
 
-const headlessPairingPath = "/auth/headless-pairing"
-const headlessSessionCookie = "headlamp-headless-session"
+const (
+	headlessPairingPath   = "/auth/headless-pairing"
+	headlessSessionCookie = "headlamp-headless-session"
+)
 
 type headlessBrowserProofKey struct{}
 
@@ -102,6 +104,7 @@ func (p *HeadlessPairing) Handler(next http.Handler) http.Handler {
 		if _, cookieErr := r.Cookie(headlessSessionCookie); cookieErr == nil {
 			cookies := r.Cookies()
 			r.Header.Del("Cookie")
+
 			for _, cookie := range cookies {
 				if cookie.Name != headlessSessionCookie {
 					r.AddCookie(cookie)
@@ -129,11 +132,13 @@ func (p *HeadlessPairing) servePairing(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid or expired pairing code", http.StatusForbidden)
 			return
 		}
+		// #nosec G124 -- The launcher may serve HTTP on its private loopback endpoint.
 		http.SetCookie(w, &http.Cookie{
 			Name:     headlessSessionCookie,
 			Value:    p.cookie,
 			Path:     "/",
 			HttpOnly: true,
+			Secure:   r.TLS != nil,
 			SameSite: http.SameSiteStrictMode,
 		})
 		w.Header().Set("Content-Type", "application/json")

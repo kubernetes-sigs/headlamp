@@ -55,7 +55,7 @@ func pairTestBrowser(t *testing.T) (http.Handler, string, *http.Cookie) {
 	handler := pairing.Handler(downstream)
 
 	exchange := func(requestOrigin, body string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodPost, pairingTestOrigin+headlessPairingPath, strings.NewReader(body))
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, pairingTestOrigin+headlessPairingPath, strings.NewReader(body))
 		r.RemoteAddr = "127.0.0.1:12345"
 		r.Header.Set("Origin", requestOrigin)
 		w := httptest.NewRecorder()
@@ -77,7 +77,11 @@ func pairTestBrowser(t *testing.T) (http.Handler, string, *http.Cookie) {
 		t.Fatal("pairing did not return a browser proof")
 	}
 	result := first.Result()
-	defer result.Body.Close()
+	t.Cleanup(func() {
+		if err := result.Body.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 
 	cookies := result.Cookies()
 	if len(cookies) != 1 || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode {
@@ -114,7 +118,7 @@ func TestHeadlessPairingBrowserSession(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := httptest.NewRequest(http.MethodGet, pairingTestOrigin+tc.path, nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, pairingTestOrigin+tc.path, nil)
 			r.RemoteAddr = "127.0.0.1:12345"
 			if tc.origin != "" {
 				r.Header.Set("Origin", tc.origin)
@@ -137,7 +141,7 @@ func TestHeadlessPairingBrowserSession(t *testing.T) {
 func TestHeadlessPairingWebSocket(t *testing.T) {
 	handler, proof, cookie := pairTestBrowser(t)
 
-	r := httptest.NewRequest(http.MethodGet, pairingTestOrigin+"/wsMultiplexer", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, pairingTestOrigin+"/wsMultiplexer", nil)
 	r.RemoteAddr = "127.0.0.1:12345"
 	r.Header.Set("Origin", pairingTestOrigin)
 	r.Header.Set("Connection", "Upgrade")
