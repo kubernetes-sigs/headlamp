@@ -135,6 +135,59 @@ func TestWatch(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// A plugin's main.js often arrives just after its folder is created. It must be
+// noticed right away, not at the next periodic scan (every 5 seconds).
+func TestWatchNoticesFilesInNewFolderBeforeNextScan(t *testing.T) {
+	t.Parallel()
+
+	pluginsDir := t.TempDir()
+	events := make(chan string, 100)
+	ready := make(chan struct{}, 1)
+
+	done := make(chan struct{})
+
+	ctx, cancel := context.WithCancel(context.Background())
+
+	// Wait for Watch to exit before the temp dir is removed, as Windows can't
+	// delete folders that are still being watched.
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	go func() {
+		defer close(done)
+
+		plugins.Watch(ctx, pluginsDir, events, ready)
+	}()
+
+	select {
+	case <-ready:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Watch did not signal readiness")
+	}
+
+	pluginDir := filepath.Join(pluginsDir, "my-plugin")
+	require.NoError(t, os.Mkdir(pluginDir, 0o750))
+	requireEvent(t, events, pluginDir+":CREATE")
+
+	mainJS := filepath.Join(pluginDir, "main.js")
+	require.NoError(t, os.WriteFile(mainJS, []byte("1"), 0o600))
+
+	timeout := time.After(2 * time.Second)
+
+	for {
+		select {
+		case event := <-events:
+			if event == mainJS+":CREATE" {
+				return
+			}
+		case <-timeout:
+			t.Fatal("main.js was not noticed within 2 seconds of being created")
+		}
+	}
+}
+
 //nolint:funlen // Subtest scenarios verify plugin catalog directory operations.
 func TestGeneratePluginPaths(t *testing.T) {
 	tempDir := t.TempDir()

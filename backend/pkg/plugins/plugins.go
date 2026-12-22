@@ -79,6 +79,10 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 
 	defer func() { _ = watcher.Close() }()
 
+	// rescan asks the scanning goroutine to look for new folders right away.
+	// One slot is enough: a request made during a scan stays queued for the next one.
+	rescan := make(chan struct{}, 1)
+
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -93,7 +97,7 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 			r = ready[0]
 		}
 
-		periodicallyWatchSubfolders(ctx, watcher, notify, watchPath, subFolderWatchInterval, r)
+		periodicallyWatchSubfolders(ctx, watcher, notify, watchPath, subFolderWatchInterval, rescan, r)
 	}()
 
 	for {
@@ -103,6 +107,14 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 
 			return
 		case event := <-watcher.Events:
+			if event.Has(fsnotify.Create) {
+				// Never block here: this loop must keep draining watcher.Events.
+				select {
+				case rescan <- struct{}{}:
+				default:
+				}
+			}
+
 			select {
 			case notify <- event.Name + ":" + event.Op.String():
 			case <-ctx.Done():
@@ -124,6 +136,7 @@ func periodicallyWatchSubfolders(
 	notify chan<- string,
 	dirPath string,
 	interval time.Duration,
+	rescan <-chan struct{},
 	ready chan<- struct{},
 ) {
 	walk := func() {
@@ -173,13 +186,21 @@ func periodicallyWatchSubfolders(
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			walk()
-		}
+	for waitForNextScan(ctx, ticker.C, rescan) {
+		walk()
+	}
+}
+
+// waitForNextScan blocks until the next scan is due, either because the interval
+// passed or because a rescan was requested. It returns false once ctx is cancelled.
+func waitForNextScan(ctx context.Context, tick <-chan time.Time, rescan <-chan struct{}) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-tick:
+		return true
+	case <-rescan:
+		return true
 	}
 }
 

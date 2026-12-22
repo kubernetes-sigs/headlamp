@@ -163,7 +163,7 @@ func TestPluginsWatchAndCatalogHelpers(t *testing.T) {
 			cancel()
 		}()
 
-		periodicallyWatchSubfolders(ctx, w, notify, rootDir, time.Hour, ready)
+		periodicallyWatchSubfolders(ctx, w, notify, rootDir, time.Hour, nil, ready)
 		assert.NotEmpty(t, notify)
 	})
 }
