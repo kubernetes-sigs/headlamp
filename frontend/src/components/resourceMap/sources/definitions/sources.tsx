@@ -91,19 +91,19 @@ import { makeKubeObjectNode } from '../GraphSources';
 import { makeCRSourceId, makeKubeSourceId } from './graphDefinitionUtils';
 
 /**
- * List of kinds that are already handled by built-in sources, to avoid duplicates
- * in the Custom Resources section.
+ * Classes of the kinds that are already handled by built-in sources, to avoid duplicates
+ * in the Custom Resources section. A CRD matches one only when both its group and kind do,
+ * so a kind of the same name from another API group (such as Istio's Gateway) is kept.
  */
-const BUILTIN_CRD_KINDS = [
-  'VerticalPodAutoscaler',
-  'Gateway',
-  'GatewayClass',
-  'HTTPRoute',
-  'GRPCRoute',
-  'ReferenceGrant',
-  'BackendTLSPolicy',
-  'BackendTrafficPolicy',
-  'XBackendTrafficPolicy',
+const BUILTIN_CRD_CLASSES: KubeObjectClass[] = [
+  VPA,
+  Gateway,
+  GatewayClass,
+  HTTPRoute,
+  GRPCRoute,
+  ReferenceGrant,
+  BackendTLSPolicy,
+  BackendTrafficPolicy,
 ];
 
 /**
@@ -153,10 +153,10 @@ const generateCRSources = (crds: CRD[], vpaEnabled: boolean): GraphSource[] => {
     const isGatewayL4Route =
       crd.spec?.group === 'gateway.networking.k8s.io' &&
       (kind === 'TCPRoute' || kind === 'UDPRoute');
-    if (
-      isGatewayL4Route ||
-      (BUILTIN_CRD_KINDS.includes(kind) && (kind !== 'VerticalPodAutoscaler' || vpaEnabled))
-    ) {
+    const isBuiltinKind = BUILTIN_CRD_CLASSES.some(
+      cl => cl.kind === kind && cl.apiGroupName === crd.spec?.group
+    );
+    if (isGatewayL4Route || (isBuiltinKind && (kind !== 'VerticalPodAutoscaler' || vpaEnabled))) {
       continue;
     }
 
