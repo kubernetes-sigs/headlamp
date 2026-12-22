@@ -1372,6 +1372,8 @@ func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
 	if restConf.ExecProvider != nil &&
 		restConf.BearerToken == "" && restConf.BearerTokenFile == "" && restConf.Username == "" {
 		roundTripper = &execCredentialRetryRoundTripper{base: roundTripper}
+		// The gate goes outside the retry so that both attempts share one slot.
+		roundTripper = &execLoginGateRoundTripper{base: roundTripper, slot: execLoginSlot}
 	}
 
 	// Wrap the round tripper to add Headlamp User-Agent
