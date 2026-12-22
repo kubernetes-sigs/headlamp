@@ -118,4 +118,43 @@ describe('LinkStringFormat', () => {
     expect(screen.getByRole('link', { name: '/unknown' })).toBeInTheDocument();
     expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
   });
+
+  it('shows the pathType of a path in a rule without a host', () => {
+    // Exact and Prefix match differently, so two hostless rules for the same path
+    // must not look the same.
+    const item = makeIngress({
+      rules: [
+        { http: { paths: [{ path: '/api', pathType: 'Exact', backend }] } },
+        { http: { paths: [{ path: '/api', pathType: 'Prefix', backend }] } },
+      ] as any,
+    });
+
+    const { unmount } = render(
+      <LinkStringFormat url="*" item={item} urlPath="/api" pathType="Exact" />
+    );
+    expect(screen.getByText('/api')).toBeInTheDocument();
+    expect(screen.getByText('(Exact)')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    unmount();
+
+    render(<LinkStringFormat url="*" item={item} urlPath="/api" pathType="Prefix" />);
+    expect(screen.getByText('(Prefix)')).toBeInTheDocument();
+  });
+
+  it('looks up the pathType of a hostless path when the caller does not pass it', () => {
+    const item = makeIngress({
+      rules: [
+        {
+          host: 'foo.example.com',
+          http: { paths: [{ path: '/api', pathType: 'Prefix', backend }] },
+        },
+        { http: { paths: [{ path: '/api', pathType: 'Exact', backend }] } },
+      ] as any,
+    });
+
+    render(<LinkStringFormat url="" item={item} urlPath="/api" />);
+
+    expect(screen.getByText('(Exact)')).toBeInTheDocument();
+    expect(screen.queryByText('(Prefix)')).not.toBeInTheDocument();
+  });
 });
