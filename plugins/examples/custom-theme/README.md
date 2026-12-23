@@ -50,11 +50,6 @@ To keep terminal output readable, `terminal.foreground` should have a 4.5:1
 contrast ratio against `terminal.background` (WCAG 2.1 AA), and the cursor
 should remain clearly visible on the same background.
 
-[`src/themeAccessibility.test.ts`](src/themeAccessibility.test.ts) shows how
-to assert this from a plugin's own test suite using a small WCAG contrast
-helper, so a regression in the theme colors fails the test.
-
-```bash
-cd plugins/examples/custom-theme
-npm test
-```
+You can assert this from your plugin's own test suite with a small WCAG
+contrast helper, so a regression in the theme colors fails the test. Run
+your plugin's tests with `npm test`.
