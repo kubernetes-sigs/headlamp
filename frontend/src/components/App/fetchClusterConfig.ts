@@ -32,23 +32,47 @@ let pendingConfigFetch: ReturnType<typeof fetchServerConfig> | undefined;
 
 export function fetchClusterConfig(dispatch: Dispatch<UnknownAction>) {
   if (!pendingConfigFetch) {
-    pendingConfigFetch = enqueueConfigOperation(() => fetchServerConfig(dispatch)).finally(() => {
-      pendingConfigFetch = undefined;
-    });
+    pendingConfigFetch = enqueueConfigOperation(() => fetchServerConfig(dispatch))
+      .then(async config => {
+        if (config.isDynamicClusterEnabled) {
+          await fetchStatelessClusterKubeConfigs(dispatch);
+        }
+        return config;
+      })
+      .finally(() => {
+        pendingConfigFetch = undefined;
+      });
   }
   return pendingConfigFetch;
 }
 
+/**
+ * Fetches /config and stores the server clusters, keeping stateless clusters
+ * from local storage instead of any the server lists. Shared deployments list
+ * stateless clusters only for the owner session that created them.
+ *
+ * @param dispatch - Redux dispatch for the config updates.
+ * @returns The config that was stored.
+ * @throws If the cluster config changed while the request was in flight.
+ */
 async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
   const submittedIdentity = getClusterConfigIdentity(store.getState().config.clusters);
   const config = await request('/config', { timeout: 30 * 1000 }, false, false);
-  const { clusters, statelessClusters, clusterSources, backstageOrigin } = store.getState().config;
+  const { clusters, statelessClusters, clusterSources, backstageOrigin, isDynamicClusterEnabled } =
+    store.getState().config;
   if (getClusterConfigIdentity(clusters) !== submittedIdentity) {
     throw new Error('Cluster configuration changed while fetching cluster config');
   }
   const clustersToConfig: NonNullable<ConfigState['clusters']> = {};
   config?.clusters.forEach((cluster: Cluster) => {
     const name = cluster.meta_data?.extensions?.headlamp_info?.customName || cluster.name;
+    if (
+      cluster.meta_data?.source === 'dynamic_cluster' &&
+      cluster.meta_data?.isStateless === true
+    ) {
+      return;
+    }
+
     clustersToConfig[name] = { ...cluster, name };
   });
 
@@ -65,11 +89,13 @@ async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
     dispatch(setConfig(configToStore));
   } else if (
     isEqualClusterConfigs(clusters, clustersToConfig) ||
+    (config.isDynamicClusterEnabled ?? isDynamicClusterEnabled) !== isDynamicClusterEnabled ||
     (backstageOrigin ?? '') !== nextBackstageOrigin ||
     !isEqual(clusterSources, configToStore.clusterSources)
   ) {
     const mergedClusters = { ...clustersToConfig };
-    Object.entries(statelessClusters ?? {}).forEach(([key, cluster]) => {
+    const browserClusters = config.isDynamicClusterEnabled === false ? null : statelessClusters;
+    Object.entries(browserClusters ?? {}).forEach(([key, cluster]) => {
       if (!mergedClusters[key]) {
         mergedClusters[key] = cluster;
       }
@@ -81,8 +107,21 @@ async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
     });
     dispatch(setConfig({ ...configToStore, clusters: mergedClusters }));
   }
-  if (config?.adminSettings) {
-    dispatch(setAdminSettings(parseAdminSettings(config.adminSettings)));
+  const nextAdminSettings = parseAdminSettings(config?.adminSettings ?? {});
+  const currentAdminSettings = store.getState().adminSettings;
+  if (
+    !isEqual(
+      {
+        defaults: currentAdminSettings.defaults,
+        display: currentAdminSettings.display,
+        clusterDefinedSettings: currentAdminSettings.clusterDefinedSettings,
+        clusterDefined: currentAdminSettings.clusterDefined,
+        sources: currentAdminSettings.sources,
+      },
+      nextAdminSettings
+    )
+  ) {
+    dispatch(setAdminSettings(nextAdminSettings));
   }
   dispatch(
     applyBackendThemeConfig({
@@ -92,9 +131,5 @@ async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
     })
   );
 
-  // Do not await a nested operation on this queue.
-  if (config?.isDynamicClusterEnabled) {
-    fetchStatelessClusterKubeConfigs(dispatch);
-  }
   return configToStore;
 }

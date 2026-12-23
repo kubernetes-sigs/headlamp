@@ -17,8 +17,20 @@
 import { afterEach, beforeEach, describe, expect, it, Mock, vi } from 'vitest';
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
+import { setConfig, setStatelessConfig } from '../../../../redux/configSlice';
+import store from '../../../../redux/stores/store';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import {
+  beginClusterConnectionPreparation,
+  completeClusterConnectionPreparation,
+  failClusterConnectionPreparation,
+  getClusterConnectionCapability,
+  rememberClusterConnectionCapability,
+  resetPreparedClusterConnections,
+} from '../../../preparedClusterConnection';
+import { HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL } from '../../discoveryOrigin';
+import { ensureClusterConnectionCapability } from '../v2/connectionCapability';
 import { clusterRequest } from './clusterRequests';
 import {
   connectStreamWithParams,
@@ -43,8 +55,19 @@ vi.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
 vi.mock('../../../../helpers/debugVerbose', () => ({
   isDebugVerbose: vi.fn(() => false),
 }));
+vi.mock('../v2/connectionCapability', () => ({
+  BACKEND_CONNECTION_PROTOCOL: 'headlamp.backend.connection.k8s.io',
+  ensureClusterConnectionCapability: vi.fn(),
+}));
 
 describe('connectStreamWithParams protocols', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetPreparedClusterConnections();
+    vi.mocked(ensureClusterConnectionCapability).mockImplementation(async (cluster, kubeconfig) =>
+      getClusterConnectionCapability(cluster, kubeconfig)
+    );
+  });
   afterEach(() => {
     setBackendToken(null);
     vi.unstubAllGlobals();
@@ -67,7 +90,7 @@ describe('connectStreamWithParams protocols', () => {
       return socket;
     });
     vi.stubGlobal('WebSocket', WebSocketMock);
-    (findKubeconfigByClusterName as Mock).mockResolvedValue({});
+    (findKubeconfigByClusterName as Mock).mockResolvedValue('mock-kubeconfig');
     (getUserIdFromLocalStorage as Mock).mockReturnValue('stateless-user');
     setBackendToken(testCase.token);
 
@@ -84,6 +107,50 @@ describe('connectStreamWithParams protocols', () => {
         ...(testCase.backendProtocol ? [testCase.backendProtocol] : []),
         'base64url.headlamp.authorization.k8s.io.stateless-user',
       ]
+    );
+  });
+
+  it('bootstraps a capability before dialing an accepted connection', async () => {
+    const socket = { addEventListener: vi.fn(), binaryType: '' };
+    const WebSocketMock = vi.fn(function () {
+      return socket;
+    });
+    vi.stubGlobal('WebSocket', WebSocketMock);
+    (findKubeconfigByClusterName as Mock).mockResolvedValue('accepted-kubeconfig');
+    (getUserIdFromLocalStorage as Mock).mockReturnValue('stateless-user');
+    vi.mocked(ensureClusterConnectionCapability).mockResolvedValue(`connection-${'a'.repeat(64)}`);
+
+    await connectStreamWithParams('/api/v1/pods', vi.fn(), vi.fn(), {
+      cluster: 'test-cluster',
+    });
+
+    expect(WebSocketMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.arrayContaining([
+        `base64url.headlamp.connection.authorization.k8s.io.connection-${'a'.repeat(64)}`,
+        'base64url.headlamp.authorization.k8s.io.stateless-user',
+      ])
+    );
+    expect(ensureClusterConnectionCapability).toHaveBeenCalledWith(
+      'test-cluster',
+      'accepted-kubeconfig'
+    );
+  });
+
+  it.each(['%41', '50%off'])('encodes the WebSocket cluster path segment %s', async cluster => {
+    const WebSocketMock = vi.fn(function () {
+      return { addEventListener: vi.fn(), binaryType: '' };
+    });
+    vi.stubGlobal('WebSocket', WebSocketMock);
+    (findKubeconfigByClusterName as Mock).mockResolvedValue(null);
+
+    await connectStreamWithParams('/api/v1/pods', vi.fn(), vi.fn(), {
+      cluster,
+    });
+
+    expect(WebSocketMock).toHaveBeenCalledWith(
+      expect.stringContaining(`/clusters/${encodeURIComponent(cluster)}/api/v1/pods`),
+      expect.any(Array)
     );
   });
 
@@ -109,9 +176,64 @@ describe('connectStreamWithParams protocols', () => {
       cluster: 'test-cluster',
       isJson: true,
     });
+
     listeners.message(new MessageEvent('message', { data: JSON.stringify({ kind: 'Pod' }) }));
 
     expect(onMessage).toHaveBeenCalledWith({ kind: 'Pod' });
+  });
+
+  it.each(['pending', 'failed'])(
+    'keeps v1 stored WebSocket provenance while replacement is %s',
+    async state => {
+      const socket = { addEventListener: vi.fn(), binaryType: '' };
+      const WebSocketMock = vi.fn(function () {
+        return socket;
+      });
+      vi.stubGlobal('WebSocket', WebSocketMock);
+      completeClusterConnectionPreparation('test-cluster', {
+        stored: true,
+        kubeconfig: 'prepared-kubeconfig',
+      });
+      rememberClusterConnectionCapability(
+        'test-cluster',
+        'prepared-kubeconfig',
+        `connection-${'c'.repeat(64)}`
+      );
+      beginClusterConnectionPreparation('test-cluster');
+      if (state === 'failed') failClusterConnectionPreparation('test-cluster');
+      (findKubeconfigByClusterName as Mock).mockResolvedValue('replacement-kubeconfig');
+      (getUserIdFromLocalStorage as Mock).mockReturnValue('prepared-user');
+
+      await connectStreamWithParams('/api/v1/pods', vi.fn(), vi.fn(), {
+        cluster: 'test-cluster',
+      });
+
+      expect(findKubeconfigByClusterName).not.toHaveBeenCalled();
+      expect(WebSocketMock).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.arrayContaining([
+          'base64url.headlamp.authorization.k8s.io.prepared-user',
+          `base64url.headlamp.connection.authorization.k8s.io.connection-${'c'.repeat(64)}`,
+        ])
+      );
+    }
+  );
+
+  it('does not open a backend watch before replacement preparation succeeds', async () => {
+    const WebSocketMock = vi.fn();
+    vi.stubGlobal('WebSocket', WebSocketMock);
+    completeClusterConnectionPreparation('test-cluster', {
+      stored: false,
+      kubeconfig: null,
+    });
+    beginClusterConnectionPreparation('test-cluster');
+
+    await expect(
+      connectStreamWithParams('/api/v1/pods', vi.fn(), vi.fn(), {
+        cluster: 'test-cluster',
+      })
+    ).rejects.toThrow('Cluster test-cluster is still being prepared.');
+    expect(WebSocketMock).not.toHaveBeenCalled();
   });
 
   it('returns a closable connection when socket construction fails', async () => {
@@ -235,7 +357,9 @@ describe('cancelling a stream from its first callback', () => {
     ).then(cancelStream => {
       cancel = cancelStream;
     });
-    respond({ metadata: { uid: 'pod-1', name: 'my-pod', resourceVersion: '1' } });
+    respond({
+      metadata: { uid: 'pod-1', name: 'my-pod', resourceVersion: '1' },
+    });
     await settle();
 
     expect(cb).toHaveBeenCalledTimes(1);
@@ -252,7 +376,11 @@ describe('cancelling a stream from its first callback', () => {
       errCb: vi.fn(),
       cluster: 'test-cluster',
     });
-    respond({ kind: 'ReplicaSetList', items: [], metadata: { resourceVersion: '1' } });
+    respond({
+      kind: 'ReplicaSetList',
+      items: [],
+      metadata: { resourceVersion: '1' },
+    });
     await settle();
 
     expect(WebSocketMock).toHaveBeenCalledTimes(1);
@@ -325,12 +453,17 @@ describe('streamResults, watch updates, limits, errors, and reconnection', () =>
     });
 
     const cb = vi.fn();
-    const cancel = await streamResults('/api/v1/pods', cb, vi.fn(), { limit: '2' });
+    const cancel = await streamResults('/api/v1/pods', cb, vi.fn(), {
+      limit: '2',
+    });
     await new Promise(resolve => setTimeout(resolve, 0));
 
     expect(cb).toHaveBeenLastCalledWith(
       expect.arrayContaining([
-        expect.objectContaining({ kind: 'Pod', metadata: expect.objectContaining({ uid: 'u1' }) }),
+        expect.objectContaining({
+          kind: 'Pod',
+          metadata: expect.objectContaining({ uid: 'u1' }),
+        }),
       ])
     );
 
@@ -356,7 +489,9 @@ describe('streamResults, watch updates, limits, errors, and reconnection', () =>
     // MODIFIED with newer resourceVersion updates existing
     sendUpdate({
       type: 'MODIFIED',
-      object: { metadata: { uid: 'u2', name: 'p2-updated', resourceVersion: '5' } },
+      object: {
+        metadata: { uid: 'u2', name: 'p2-updated', resourceVersion: '5' },
+      },
     });
     expect(cb.mock.calls.at(-1)?.[0].find((x: any) => x.metadata.uid === 'u2').metadata.name).toBe(
       'p2-updated'
@@ -365,14 +500,19 @@ describe('streamResults, watch updates, limits, errors, and reconnection', () =>
     // MODIFIED with same resourceVersion is ignored
     sendUpdate({
       type: 'MODIFIED',
-      object: { metadata: { uid: 'u2', name: 'p2-same-rv', resourceVersion: '5' } },
+      object: {
+        metadata: { uid: 'u2', name: 'p2-same-rv', resourceVersion: '5' },
+      },
     });
     expect(cb.mock.calls.at(-1)?.[0].find((x: any) => x.metadata.uid === 'u2').metadata.name).toBe(
       'p2-updated'
     );
 
     // MODIFIED missing resourceVersion applies update
-    sendUpdate({ type: 'MODIFIED', object: { metadata: { uid: 'u2', name: 'p2-no-rv' } } });
+    sendUpdate({
+      type: 'MODIFIED',
+      object: { metadata: { uid: 'u2', name: 'p2-no-rv' } },
+    });
     expect(cb.mock.calls.at(-1)?.[0].find((x: any) => x.metadata.uid === 'u2').metadata.name).toBe(
       'p2-no-rv'
     );
@@ -409,19 +549,24 @@ describe('streamResults, watch updates, limits, errors, and reconnection', () =>
     const errCb1 = vi.fn();
     await streamResult('/api/v1/pods', 'p1', vi.fn(), errCb1, undefined, 'c1');
     const errCb2 = vi.fn();
-    await streamResultsForCluster('/api/v1/pods', { cb: vi.fn(), errCb: errCb2, cluster: 'c1' });
+    await streamResultsForCluster('/api/v1/pods', {
+      cb: vi.fn(),
+      errCb: errCb2,
+      cluster: 'c1',
+    });
     await new Promise(resolve => setTimeout(resolve, 0));
 
     expect(errCb1).toHaveBeenCalledWith(err, expect.any(Function));
     expect(errCb2).toHaveBeenCalledWith(err, expect.any(Function));
   });
 
-  it('handles close, error, kubeconfig lookup failure, and reconnect in stream()', async () => {
+  it('propagates kubeconfig lookup failure through stream failure and reconnect', async () => {
+    vi.useFakeTimers();
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     (findKubeconfigByClusterName as Mock).mockRejectedValue(new Error('kubeconfig err'));
 
-    const { listeners, sockets } = stubSocketWithListeners();
+    const { sockets } = stubSocketWithListeners();
     const connectCb = vi.fn();
     const failCb = vi.fn();
 
@@ -433,29 +578,171 @@ describe('streamResults, watch updates, limits, errors, and reconnection', () =>
     });
     expect(handle.getSocket()).toBeNull();
 
-    // Let connectStreamWithParams resolve
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await vi.advanceTimersByTimeAsync(0);
     expect(connectCb).toHaveBeenCalledTimes(1);
-    expect(sockets).toHaveLength(1);
-    const initialSocket = sockets[0];
-    expect(handle.getSocket()).toBe(initialSocket);
-
-    listeners.error(new Event('error'));
-    vi.useFakeTimers();
-    listeners.close(new CloseEvent('close'));
-
-    expect(initialSocket.removeEventListener).toHaveBeenCalled();
     expect(failCb).toHaveBeenCalledTimes(1);
+    expect(sockets).toHaveLength(0);
+    expect(handle.getSocket()).toBeNull();
 
     await vi.advanceTimersByTimeAsync(3000);
     expect(connectCb).toHaveBeenCalledTimes(2);
-    expect(sockets).toHaveLength(2);
-    const replacementSocket = sockets[1];
-    expect(replacementSocket).not.toBe(initialSocket);
-    expect(handle.getSocket()).toBe(replacementSocket);
+    expect(failCb).toHaveBeenCalledTimes(2);
+    expect(sockets).toHaveLength(0);
+    expect(handle.getSocket()).toBeNull();
 
     handle.cancel();
-    expect(replacementSocket.close).toHaveBeenCalled();
-    expect(initialSocket.close).not.toHaveBeenCalled();
+  });
+
+  it('closes a socket that finishes bootstrapping after the stream is cancelled', async () => {
+    let finishLookup!: (value: string) => void;
+    (findKubeconfigByClusterName as Mock).mockReturnValue(
+      new Promise<string>(resolve => {
+        finishLookup = resolve;
+      })
+    );
+    const { sockets } = stubSocketWithListeners();
+    const handle = stream('/api/v1/pods', vi.fn(), {
+      cluster: 'c1',
+      failCb: vi.fn(),
+      reconnectOnFailure: true,
+    });
+
+    handle.cancel();
+    finishLookup('accepted-kubeconfig');
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0].close).toHaveBeenCalledOnce();
+    expect(handle.getSocket()).toBeNull();
+  });
+
+  it.each(['lookup', 'bootstrap'])('rechecks discovery after an asynchronous %s', async phase => {
+    const previous = store.getState().config;
+    const hub = { name: 'management', auth_type: '' };
+    const member = {
+      name: 'spoke',
+      auth_type: '',
+      meta_data: {
+        discoveryOrigin: {
+          cluster: 'management',
+          resource: {
+            apiVersion: 'v1',
+            plural: 'fleets',
+            namespace: 'default',
+            name: 'spoke',
+            uid: '1',
+          },
+          entryKey: 'spoke',
+        },
+      },
+    };
+    store.dispatch(setConfig({ clusters: { management: hub }, isDynamicClusterEnabled: true }));
+    store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+    let finish!: (value: string) => void;
+    const gate = new Promise<string>(resolve => {
+      finish = resolve;
+    });
+    vi.mocked(findKubeconfigByClusterName).mockImplementation(() =>
+      phase === 'lookup' ? gate : Promise.resolve('browser-kubeconfig')
+    );
+    vi.mocked(ensureClusterConnectionCapability).mockImplementation(() => gate);
+    vi.mocked(getUserIdFromLocalStorage).mockReturnValue('browser-user');
+    const socket = vi.fn(function () {
+      return { binaryType: '', addEventListener: vi.fn() };
+    });
+    vi.stubGlobal('WebSocket', socket);
+    try {
+      const opening = connectStreamWithParams('/api/v1/pods', vi.fn(), vi.fn(), {
+        cluster: 'management',
+      });
+      if (phase === 'bootstrap')
+        await vi.waitFor(() => expect(ensureClusterConnectionCapability).toHaveBeenCalled());
+      else expect(findKubeconfigByClusterName).toHaveBeenCalledWith('management');
+      store.dispatch(setConfig({ clusters: { management: hub, spoke: member } }));
+      finish(phase === 'lookup' ? 'browser-kubeconfig' : `connection-${'a'.repeat(64)}`);
+      await opening;
+      expect(socket).toHaveBeenCalledOnce();
+      expect(socket).toHaveBeenCalledWith(expect.any(String), [
+        'base64.binary.k8s.io',
+        HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL,
+      ]);
+    } finally {
+      store.dispatch(
+        setConfig({
+          clusters: previous.clusters,
+          isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+        })
+      );
+      store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
+    }
+  });
+
+  it('sends the server-context subprotocol for discovery-pinned clusters even when a browser kubeconfig exists', async () => {
+    const previous = store.getState().config;
+    const hub = { name: 'management', auth_type: '' };
+    const spoke = {
+      name: 'spoke',
+      auth_type: '',
+      meta_data: {
+        discoveryOrigin: {
+          cluster: 'management',
+          resource: {
+            apiVersion: 'multicluster.x-k8s.io/v1alpha1',
+            plural: 'clusterprofiles',
+            namespace: 'fleet',
+            name: 'spoke',
+            uid: 'uid-1',
+          },
+          entryKey: 'provider',
+        },
+      },
+    };
+    store.dispatch(
+      setConfig({
+        clusters: { management: hub, spoke },
+        isDynamicClusterEnabled: true,
+      })
+    );
+    store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+    (findKubeconfigByClusterName as Mock).mockClear();
+    (findKubeconfigByClusterName as Mock).mockResolvedValue('browser-kubeconfig');
+    (getUserIdFromLocalStorage as Mock).mockReturnValue('browser-user');
+
+    const capturedProtocols: string[][] = [];
+    vi.stubGlobal(
+      'WebSocket',
+      vi.fn(function (_url: string, protocols: string[]) {
+        capturedProtocols.push(protocols);
+        return {
+          binaryType: '',
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          close: vi.fn(),
+        };
+      })
+    );
+
+    try {
+      await connectStreamWithParams('/api/v1/pods', vi.fn(), vi.fn(), {
+        cluster: 'management',
+      });
+      await connectStreamWithParams('/api/v1/pods', vi.fn(), vi.fn(), {
+        cluster: 'spoke',
+      });
+
+      for (const protocols of capturedProtocols) {
+        expect(protocols).toContain(HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL);
+        expect(protocols).not.toContain('base64url.headlamp.authorization.k8s.io.browser-user');
+      }
+      expect(findKubeconfigByClusterName).not.toHaveBeenCalled();
+    } finally {
+      store.dispatch(
+        setConfig({
+          clusters: previous.clusters,
+          isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+        })
+      );
+      store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
+    }
   });
 });

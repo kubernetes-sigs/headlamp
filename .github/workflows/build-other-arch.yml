@@ -10,6 +10,7 @@ on:
   push:
     branches:
       - main
+      - hl-rc-*
       - rc-*
       - testing-rc-*
 
@@ -59,7 +60,7 @@ jobs:
             -e GOPROXY=off \
             -e GONOSUMDB='*' \
             -w /backend \
-            golang:1.26.10@sha256:5c3f3f28a273c9b61698b2d34f18375929790ab1f1d3835d032d21e2b31eae0c \
+            golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f \
             sh -c "go build ./... && go test ./..."
       - name: Build ${{ matrix.arch }} container image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0

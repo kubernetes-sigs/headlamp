@@ -20,7 +20,11 @@ import { baseMocks } from '../../../.storybook/baseMocks';
 import type { KubeResourceClaim } from '../../lib/k8s/resourceClaim';
 import { API_BASE, TestContext } from '../../test';
 import ResourceClaimDetails from './ResourceClaimDetails';
-import { DEVICE_HEALTH_POD, RESOURCE_CLAIM_DUMMY_DATA } from './storyHelper';
+import {
+  DEVICE_HEALTH_POD,
+  RESOURCE_CLAIM_CONSUMABLE_CAPACITY,
+  RESOURCE_CLAIM_DUMMY_DATA,
+} from './storyHelper';
 
 const [pendingClaim, sharedClaim, fallbackClaim, trainerClaim] = RESOURCE_CLAIM_DUMMY_DATA;
 const namespace = 'default';
@@ -126,4 +130,11 @@ Error.parameters = {
       ],
     },
   },
+};
+
+/** Kubernetes 1.38 fields: capacity requests, shared allocations, and device conditions. */
+export const ConsumableCapacity = Template.bind({});
+ConsumableCapacity.args = { name: RESOURCE_CLAIM_CONSUMABLE_CAPACITY.metadata.name };
+ConsumableCapacity.parameters = {
+  msw: { handlers: { story: handlersFor(RESOURCE_CLAIM_CONSUMABLE_CAPACITY) } },
 };

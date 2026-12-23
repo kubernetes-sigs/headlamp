@@ -64,6 +64,19 @@ export interface PodExtendedResourceClaimStatus {
   }[];
 }
 
+export interface PodResourceRequirements {
+  /**
+   * Maximum quantities for each Pod-level resource, keyed by resource name and
+   * encoded as Kubernetes quantity strings such as `1` or `2Gi`.
+   */
+  limits?: Record<string, string>;
+  /**
+   * Minimum quantities reserved for the Pod, keyed by resource name and encoded as
+   * Kubernetes quantity strings. This field is independent of `limits`.
+   */
+  requests?: Record<string, string>;
+}
+
 export interface PodClaimReference {
   source: 'claim' | 'template' | 'extendedResource';
   podClaimName?: string;
@@ -74,6 +87,12 @@ export interface PodClaimReference {
 
 export interface KubePodSpec {
   containers: KubeContainer[];
+  /**
+   * Compute resources requested and limited for the Pod as a whole. This is separate
+   * from each container's `resources` field and may be absent on older clusters or
+   * when Pod-level resources are disabled.
+   */
+  resources?: PodResourceRequirements;
   nodeName: string;
   nodeSelector?: {
     [key: string]: string;
@@ -120,6 +139,8 @@ export interface KubePod extends KubeObjectInterface {
     reason?: string;
     nominatedNodeName?: string;
     startTime: Time;
+    /** Pod-level resources applied by the kubelet, when reported during resize. */
+    resources?: PodResourceRequirements;
     resourceClaimStatuses?: PodResourceClaimStatus[];
     extendedResourceClaimStatus?: PodExtendedResourceClaimStatus;
     [other: string]: any;

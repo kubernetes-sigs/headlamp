@@ -1,0 +1,11 @@
+config:
+  pluginsDir: /home/headlamp/.config/Headlamp/plugins
+env:
+  - name: HEADLAMP_CONFIG_PLUGINS_DIR
+    value: /ignored/plugins
+volumeMounts:
+  - name: plugins
+    mountPath: /home/headlamp/.config/Headlamp/plugins
+volumes:
+  - name: plugins
+    emptyDir: {}

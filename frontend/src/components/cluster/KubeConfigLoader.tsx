@@ -35,9 +35,18 @@ import { useHistory } from 'react-router-dom';
 import { encodeBase64 } from '../../helpers/base64';
 import { useClustersConf } from '../../lib/k8s';
 import { setCluster } from '../../lib/k8s/api/v1/clusterApi';
+import {
+  getAcceptedStoredKubeconfigs,
+  rememberAcceptedStoredKubeconfigs,
+  rememberImportedStoredKubeconfig,
+} from '../../lib/preparedClusterConnection';
 import { setStatelessConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
-import { mergeStatelessConfigState } from '../../stateless';
+import { getStatelessClusterKubeConfigs, mergeStatelessConfigState } from '../../stateless';
+import {
+  fingerprintStatelessConfig,
+  fingerprintStatelessConnections,
+} from '../../stateless/configFingerprint';
 import { DialogTitle } from '../common/Dialog';
 import { DropZoneBox } from '../common/DropZoneBox';
 import Loader from '../common/Loader';
@@ -486,14 +495,71 @@ function KubeConfigLoader() {
     if (state === Step.ConfigureClusters) {
       function loadClusters() {
         const selectedClusterConfig = configWithSelectedClusters(fileContent, selectedClusters);
-        setCluster({ kubeconfig: encodeBase64(yaml.dump(selectedClusterConfig)) })
-          .then(parsedConfig => {
+        const kubeconfig = encodeBase64(yaml.dump(selectedClusterConfig));
+        const startingConfig = store.getState().config;
+        const startingRevision = startingConfig.statelessConfigRevision ?? 0;
+        const startingSnapshotRevision = startingConfig.statelessConfigSnapshotRevision ?? 0;
+        const startingFingerprint = startingConfig.statelessConfigFingerprint;
+        const startingSnapshot = getAcceptedStoredKubeconfigs(startingRevision);
+        const submitted = setCluster({ kubeconfig });
+        const storedDuringImport: Promise<string[]> = getStatelessClusterKubeConfigs().catch(
+          (): string[] => []
+        );
+        submitted
+          .then(async parsedConfig => {
+            const initialStored = await storedDuringImport;
+            const removedDuringImport =
+              initialStored.includes(kubeconfig) &&
+              !(await getStatelessClusterKubeConfigs().catch(() => initialStored)).includes(
+                kubeconfig
+              );
+            if (removedDuringImport) {
+              setState(Step.Success);
+              return;
+            }
             if (parsedConfig?.clusters?.length > 0) {
-              const currentStatelessClusters = store.getState().config.statelessClusters;
+              const currentConfig = store.getState().config;
+              const currentRevision = currentConfig.statelessConfigRevision ?? 0;
+              const currentSnapshot = getAcceptedStoredKubeconfigs(currentRevision);
+              const alreadyAccepted = currentSnapshot.includes(kubeconfig);
+              const superseded =
+                currentRevision !== startingRevision ||
+                (currentConfig.statelessConfigSnapshotRevision ?? 0) !== startingSnapshotRevision ||
+                currentConfig.statelessConfigFingerprint !== startingFingerprint ||
+                currentSnapshot.length !== startingSnapshot.length ||
+                currentSnapshot.some((document, index) => document !== startingSnapshot[index]);
+              if (!alreadyAccepted && superseded) {
+                setState(Step.Success);
+                return;
+              }
+              const connectionFingerprint = fingerprintStatelessConnections(
+                alreadyAccepted ? currentSnapshot : [...currentSnapshot, kubeconfig]
+              );
+              const nextRevision =
+                currentConfig.statelessConfigConnectionFingerprint !== connectionFingerprint
+                  ? currentRevision + 1
+                  : currentRevision;
+              const snapshot = alreadyAccepted
+                ? currentSnapshot
+                : rememberImportedStoredKubeconfig(currentRevision, nextRevision, kubeconfig);
+              // The SDK may already have appended at the current revision; the
+              // loader still owns publishing that exact snapshot at its next revision.
+              if (alreadyAccepted && nextRevision !== currentRevision) {
+                rememberAcceptedStoredKubeconfigs(nextRevision, snapshot);
+              }
               dispatch(
-                setStatelessConfig(
-                  mergeStatelessConfigState(currentStatelessClusters, parsedConfig)
-                )
+                setStatelessConfig({
+                  // The full poll may have accepted this import and a later same-name
+                  // document. Its map, unlike this delayed parse, matches that snapshot.
+                  statelessClusters: alreadyAccepted
+                    ? currentConfig.statelessClusters ??
+                      mergeStatelessConfigState(null, parsedConfig).statelessClusters
+                    : mergeStatelessConfigState(currentConfig.statelessClusters, parsedConfig)
+                        .statelessClusters,
+                  statelessConfigLoaded: currentConfig.statelessConfigLoaded ?? false,
+                  statelessConfigFingerprint: fingerprintStatelessConfig(snapshot),
+                  statelessConfigConnectionFingerprint: connectionFingerprint,
+                })
               );
             }
             setState(Step.Success);

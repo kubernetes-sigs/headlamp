@@ -1,20 +1,47 @@
-{{- if .Values.clusterRoleBinding.create -}}
+{{- $create := .Values.clusterRoleBinding.create -}}
+{{- $state := include "headlamp.clusterRoleBinding.state" . | fromJson -}}
+{{- $name := $state.name -}}
+{{- $existing := $state.existing -}}
+{{- $preserveExisting := $state.enabled -}}
+{{- if and $state.automaticUpgrade (not $state.deploymentFound) -}}
+  {{- /* New names or namespaces cannot be correlated with the previous live
+         release safely. Require an explicit decision instead of deleting a
+         binding at an unknown old identity. */}}
+  {{- fail (printf "Cannot resolve the previous Deployment for Helm release %q; set clusterRoleBinding.create explicitly to true or false. Client-side dry runs and helm diff cannot read the cluster; use --dry-run=server instead" .Release.Name) -}}
+{{- end -}}
+{{- if and $state.automaticUpgrade $state.previouslyManaged (not (empty $existing)) (not $state.owned) -}}
+  {{- /* Do not adopt or overwrite a binding that a previously managed
+         release can no longer prove it owns. A missing tracking annotation
+         is ambiguous because the previous release manifest may contain it. */}}
+  {{- fail (printf "ClusterRoleBinding %q exists but is not owned by Helm release %q in namespace %q" $name .Release.Name .Release.Namespace) -}}
+{{- end -}}
+{{- $shouldCreate := $preserveExisting -}}
+{{- $roleRef := dict "apiGroup" "rbac.authorization.k8s.io" "kind" "ClusterRole" "name" .Values.clusterRoleBinding.clusterRoleName -}}
+{{- $subjects := list (dict "kind" "ServiceAccount" "name" (include "headlamp.serviceAccountName" .) "namespace" (include "headlamp.namespace" .)) -}}
+{{- $annotations := .Values.clusterRoleBinding.annotations -}}
+{{- if kindIs "bool" $create -}}
+  {{- $shouldCreate = $create -}}
+{{- else if $preserveExisting -}}
+  {{- if not $state.bindsServiceAccount -}}
+    {{- fail (printf "ClusterRoleBinding %q does not bind ServiceAccount %s/%s; set clusterRoleBinding.create explicitly to true or false" $name $state.serviceAccountNamespace $state.serviceAccountName) -}}
+  {{- end -}}
+  {{- $roleRef = $existing.roleRef -}}
+  {{- $subjects = $existing.subjects -}}
+  {{- $annotations = default (dict) $existing.metadata.annotations -}}
+{{- end -}}
+{{- if $shouldCreate -}}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: {{ include "headlamp.fullname" . }}-admin
+  name: {{ $name }}
   labels:
     {{- include "headlamp.labels" . | nindent 4 }}
-  {{- with .Values.clusterRoleBinding.annotations }}
+  {{- with $annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: {{ .Values.clusterRoleBinding.clusterRoleName }}
+  {{- toYaml $roleRef | nindent 2 }}
 subjects:
-- kind: ServiceAccount
-  name: {{ include "headlamp.serviceAccountName" . }}
-  namespace: {{ include "headlamp.namespace" . }}
+  {{- toYaml $subjects | nindent 2 }}
 {{- end }}

@@ -1,0 +1,5 @@
+config:
+  enableHelm: false
+env:
+  - name: HEADLAMP_CONFIG_ENABLE_HELM
+    value: "true"

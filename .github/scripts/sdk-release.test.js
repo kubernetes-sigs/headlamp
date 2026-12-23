@@ -19,15 +19,20 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { execFile, spawnSync } = require('node:child_process');
+const http = require('node:http');
+const { promisify } = require('node:util');
 const { test } = require('node:test');
 const semver = require('../../tools/releaser/node_modules/semver');
 const {
   validate,
   validateAvailability,
   inspectPackage,
+  prepareVerification,
   verifyProvenance,
 } = require('./sdk-release');
+
+const execFileAsync = promisify(execFile);
 
 const manifest = {
   name: '@kinvolk/headlamp-plugin',
@@ -308,5 +313,174 @@ test('verified provenance must identify the exact SDK source and authorized work
         'expected-commit'
       ),
     /invalid signatures/
+  );
+});
+
+test('verification lockfile pins only the published SDK tarball and rejects bad metadata', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-sdk-verify-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const integrity = 'sha512-' + crypto.createHash('sha512').update('sdk-tarball').digest('base64');
+  const tarball = `https://registry.npmjs.org/@kinvolk/headlamp-plugin/-/headlamp-plugin-${manifest.version}.tgz`;
+  const metadata = { dist: { integrity, tarball } };
+
+  prepareVerification(metadata, manifest.version, integrity, directory);
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
+  const lock = JSON.parse(fs.readFileSync(path.join(directory, 'package-lock.json'), 'utf8'));
+  assert.deepEqual(pkg.dependencies, { '@kinvolk/headlamp-plugin': manifest.version });
+  assert.equal(lock.lockfileVersion, 3);
+  assert.deepEqual(Object.keys(lock.packages), ['', 'node_modules/@kinvolk/headlamp-plugin']);
+  assert.deepEqual(lock.packages['node_modules/@kinvolk/headlamp-plugin'], {
+    version: manifest.version,
+    resolved: tarball,
+    integrity,
+  });
+
+  // CLI mode matches prepareVerification
+  const cliDir = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-sdk-verify-cli-'));
+  t.after(() => fs.rmSync(cliDir, { recursive: true, force: true }));
+  const distFile = path.join(cliDir, 'published-dist.json');
+  const outDir = path.join(cliDir, 'out');
+  fs.mkdirSync(outDir);
+  fs.writeFileSync(distFile, JSON.stringify(metadata));
+  const cliResult = spawnSync(
+    process.execPath,
+    [path.join(__dirname, 'sdk-release.js'), 'prepare-verify', distFile, outDir],
+    {
+      env: { ...process.env, SDK_VERSION: manifest.version, SDK_INTEGRITY: integrity },
+      encoding: 'utf8',
+    }
+  );
+  if (cliResult.error) throw cliResult.error;
+  assert.equal(cliResult.status, 0, cliResult.stderr);
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(path.join(outDir, 'package-lock.json'), 'utf8')),
+    lock
+  );
+
+  assert.throws(
+    () => prepareVerification(metadata, '../0.15.0', integrity, directory),
+    /exact SDK version/
+  );
+  assert.throws(
+    () => prepareVerification(metadata, manifest.version, 'sha256-weak', directory),
+    /SHA-512/
+  );
+  assert.throws(
+    () =>
+      prepareVerification(
+        { dist: { integrity: 'sha512-' + 'A'.repeat(86) + '==', tarball } },
+        manifest.version,
+        integrity,
+        directory
+      ),
+    /integrity mismatch/
+  );
+  for (const [badTarball, pattern] of [
+    [`https://evil.example/@kinvolk/headlamp-plugin/-/headlamp-plugin-${manifest.version}.tgz`, /canonical npm registry/],
+    [`http://registry.npmjs.org/@kinvolk/headlamp-plugin/-/headlamp-plugin-${manifest.version}.tgz`, /canonical npm registry/],
+    [`https://user:pass@registry.npmjs.org/@kinvolk/headlamp-plugin/-/headlamp-plugin-${manifest.version}.tgz`, /credentials/],
+    [`https://registry.npmjs.org/@kinvolk/headlamp-plugin/-/headlamp-plugin-0.14.0.tgz`, /does not match/],
+    [`https://registry.npmjs.org/@kinvolk/headlamp-plugin/-/../headlamp-plugin-${manifest.version}.tgz`, /does not match/],
+    [`${tarball}?extra=1`, /query parameters/],
+    [`${tarball}#frag`, /fragment/],
+  ]) {
+    assert.throws(
+      () => prepareVerification({ dist: { integrity, tarball: badTarball } }, manifest.version, integrity, directory),
+      pattern
+    );
+  }
+});
+
+test('single-package verification lockfile installs via npm ci and rejects tampered tarballs', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-sdk-ci-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const cacheDir = path.join(directory, 'cache');
+  const pkgDir = path.join(directory, 'src');
+  fs.mkdirSync(pkgDir);
+  fs.writeFileSync(
+    path.join(pkgDir, 'package.json'),
+    JSON.stringify({
+      ...manifest,
+      dependencies: { 'uninstalled-transitive-dep': '^1.0.0' },
+    })
+  );
+  const packResult = await execFileAsync(
+    'npm',
+    ['pack', '--json', '--ignore-scripts', '--offline', '--cache', cacheDir],
+    { cwd: pkgDir }
+  );
+  const [{ filename }] = JSON.parse(packResult.stdout);
+  const tarballBytes = fs.readFileSync(path.join(pkgDir, filename));
+  const integrity = 'sha512-' + crypto.createHash('sha512').update(tarballBytes).digest('base64');
+
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+    res.end(tarballBytes);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+
+  const { port } = server.address();
+  const canonicalTarball = `https://registry.npmjs.org/@kinvolk/headlamp-plugin/-/headlamp-plugin-${manifest.version}.tgz`;
+  const verifyDir = path.join(directory, 'verify');
+  fs.mkdirSync(verifyDir);
+  prepareVerification(
+    { dist: { integrity, tarball: canonicalTarball } },
+    manifest.version,
+    integrity,
+    verifyDir
+  );
+  const lockPath = path.join(verifyDir, 'package-lock.json');
+  const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+  lock.packages['node_modules/@kinvolk/headlamp-plugin'].resolved = `http://127.0.0.1:${port}/${filename}`;
+  fs.writeFileSync(lockPath, JSON.stringify(lock, null, 2) + '\n');
+
+  await execFileAsync(
+    'npm',
+    [
+      `--userconfig=${os.devNull}`,
+      '--cache',
+      cacheDir,
+      'ci',
+      '--ignore-scripts',
+      '--no-audit',
+      '--no-fund',
+      '--fetch-retries=0',
+    ],
+    { cwd: verifyDir }
+  );
+  assert.equal(
+    fs.existsSync(path.join(verifyDir, 'node_modules/@kinvolk/headlamp-plugin/package.json')),
+    true
+  );
+  assert.equal(
+    fs.existsSync(path.join(verifyDir, 'node_modules/uninstalled-transitive-dep')),
+    false
+  );
+
+  // Tampered integrity must fail npm ci
+  const tamperDir = path.join(directory, 'tamper');
+  fs.mkdirSync(tamperDir);
+  fs.copyFileSync(path.join(verifyDir, 'package.json'), path.join(tamperDir, 'package.json'));
+  lock.packages['node_modules/@kinvolk/headlamp-plugin'].integrity =
+    'sha512-' + 'A'.repeat(86) + '==';
+  fs.writeFileSync(path.join(tamperDir, 'package-lock.json'), JSON.stringify(lock, null, 2) + '\n');
+  await assert.rejects(
+    execFileAsync(
+      'npm',
+      [
+        `--userconfig=${os.devNull}`,
+        '--cache',
+        cacheDir,
+        'ci',
+        '--ignore-scripts',
+        '--no-audit',
+        '--no-fund',
+        '--fetch-retries=0',
+      ],
+      { cwd: tamperDir }
+    ),
+    /EINTEGRITY/
   );
 });

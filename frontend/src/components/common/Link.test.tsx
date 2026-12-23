@@ -16,16 +16,25 @@
 
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createBrowserHistory, createHashHistory } from 'history';
 import React from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Router } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getSelectedClusters } from '../../lib/cluster';
 import { kubeObjectQueryKey } from '../../lib/k8s/api/v2/hooks';
 import ConfigMap from '../../lib/k8s/configMap';
 import Secret from '../../lib/k8s/secret';
+import { createClusterHistory } from '../../lib/router/clusterHistory';
 import Link from './Link';
 
 vi.mock('../../redux/hooks', () => ({
   useTypedSelector: () => false,
+}));
+vi.mock('../../lib/router/getRoute', () => ({
+  getRoute: (name: string) =>
+    name === 'settingsCluster' || name === 'settingsClusterHomeContext'
+      ? { path: '/settings/cluster', useClusterURL: false }
+      : undefined,
 }));
 vi.mock('../../lib/k8s/api/v2/hooks', async importOriginal => ({
   ...(await importOriginal<typeof import('../../lib/k8s/api/v2/hooks')>()),
@@ -92,6 +101,109 @@ function renderSecretLink(dataCount?: number, cached = false, missingKind = fals
   fireEvent.click(screen.getByRole('link', { name: 'example' }));
   return { client, key, full, fetch, unsubscribe };
 }
+
+it.each(['browser', 'hash'] as const)(
+  'preserves resource detail link identity in %s history',
+  mode => {
+    const previousUrl = window.location.pathname + window.location.search + window.location.hash;
+    for (const [path, cluster] of [
+      ['/c/50%25off/pods/default/example', '50%off'],
+      ['/c/M%C3%BCnchen/pods/default/example', 'München'],
+      ['/c/team%2Bprod/pods/default/example', 'team+prod'],
+      ['/c/%2541/pods/default/example', '%41'],
+    ]) {
+      window.history.replaceState({}, '', mode === 'browser' ? '/settings' : '/#/settings');
+      const makeHistory = () => (mode === 'browser' ? createBrowserHistory() : createHashHistory());
+      const navigation = createClusterHistory(makeHistory());
+      const cleanup = navigation.start();
+      const client = new QueryClient();
+      clients.push(client);
+      const object = new ConfigMap(
+        {
+          apiVersion: 'v1',
+          kind: 'ConfigMap',
+          metadata: {
+            name: 'example',
+            namespace: 'default',
+            uid: 'example',
+            creationTimestamp: '2026-01-01T00:00:00Z',
+          },
+        },
+        cluster
+      );
+      vi.spyOn(object, 'getDetailsLink').mockReturnValue(path);
+      const view = render(
+        <QueryClientProvider client={client}>
+          <Router history={navigation.history}>
+            <Link kubeObject={object}>example</Link>
+          </Router>
+        </QueryClientProvider>
+      );
+      try {
+        const href = `${mode === 'hash' ? '#' : ''}${path}`;
+        const link = view.getByRole('link', { name: 'example' });
+        expect(link.getAttribute('href')).toBe(href);
+        fireEvent.click(link);
+        expect(getSelectedClusters([], navigation.getPending()?.location.pathname)).toEqual([
+          cluster,
+        ]);
+        navigation.commit(navigation.getPending()!);
+        expect(getSelectedClusters()).toEqual([cluster]);
+        expect(
+          getSelectedClusters([], createClusterHistory(makeHistory()).history.location.pathname)
+        ).toEqual([cluster]);
+      } finally {
+        view.unmount();
+        cleanup();
+      }
+    }
+    window.history.replaceState({}, '', previousUrl);
+  }
+);
+
+describe('settings links', () => {
+  it.each([
+    [undefined, undefined, 'east', { c: 'east' }],
+    ['', undefined, 'east', { c: 'east' }],
+    [{}, undefined, 'east', { c: 'east' }],
+    ['?tab=access', undefined, 'east', { c: 'east', tab: 'access' }],
+    [{ tab: 'access', c: 'other' }, 'east', 'other', { c: 'east', tab: 'access' }],
+    ['?tab=access', 'east', undefined, { c: 'east', tab: 'access' }],
+  ] as const)(
+    'merges search %s without dropping the explicit cluster',
+    (search, cluster, active, expected) => {
+      const view = render(
+        <MemoryRouter>
+          <Link
+            routeName="settingsCluster"
+            params={{ cluster }}
+            activeCluster={active}
+            search={search}
+          >
+            settings
+          </Link>
+        </MemoryRouter>
+      );
+      const href = view.getByRole('link', { name: 'settings' }).getAttribute('href')!;
+      expect(Object.fromEntries(new URL(href, 'http://localhost').searchParams)).toEqual(expected);
+    }
+  );
+
+  it('adds an explicit cluster to the home-context settings URL', () => {
+    const view = render(
+      <MemoryRouter>
+        <Link routeName="settingsClusterHomeContext" activeCluster="team+prod" search="?tab=access">
+          settings
+        </Link>
+      </MemoryRouter>
+    );
+    const href = view.getByRole('link', { name: 'settings' }).getAttribute('href')!;
+    expect(Object.fromEntries(new URL(href, 'http://localhost').searchParams)).toEqual({
+      c: 'team+prod',
+      tab: 'access',
+    });
+  });
+});
 
 describe('Secret detail cache when following a resource link', () => {
   it('uses the Secret class when compact row kind is absent', () => {

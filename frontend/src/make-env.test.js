@@ -342,7 +342,9 @@ test('container build entry points pass the source revision', () => {
   const rootPackage = JSON.parse(
     fs.readFileSync(path.join(repositoryDirectory, 'package.json'), 'utf8')
   );
-  const dockerfile = fs.readFileSync(path.join(repositoryDirectory, 'Dockerfile'), 'utf8');
+  const dockerfile = fs
+    .readFileSync(path.join(repositoryDirectory, 'Dockerfile'), 'utf8')
+    .replace(/\r\n/g, '\n');
   const dependencyInstall = dockerfile.indexOf('RUN cd ./frontend && npm ci --only=prod');
   const sourceCommitArgument = dockerfile.indexOf('ARG HEADLAMP_SOURCE_COMMIT');
 
@@ -383,7 +385,10 @@ test('container workflows pass the checked-out source revision', () => {
   const publishWorkflow = dockerWorkflows.find(
     ({ fileName }) => fileName === 'container-publish.yml'
   ).contents;
-  expect(publishWorkflow.indexOf('git checkout ${{ env.BUILD_TAG }}')).toBeLessThan(
-    publishWorkflow.indexOf('HEADLAMP_SOURCE_COMMIT=$(git rev-parse HEAD)')
+  const checkout = publishWorkflow.indexOf(
+    'node tools/releaser/dist/workflows/distribution.js checkout'
   );
+  expect(checkout).toBeGreaterThan(-1);
+  expect(checkout).toBeLessThan(publishWorkflow.indexOf('docker/build-push-action@'));
+  expect(publishWorkflow).toContain('HEADLAMP_SOURCE_COMMIT=${{ env.HEADLAMP_SOURCE_COMMIT }}');
 });

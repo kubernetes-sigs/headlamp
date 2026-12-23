@@ -23,18 +23,14 @@
  * file as `app-build-manifest.json`, because the packaged app reads that fixed
  * runtime filename from its resources directory.
  */
-import {
-  type AfterPackContext,
-  type BeforeBuildContext,
-  type Configuration,
-  DIR_TARGET,
-} from 'electron-builder';
+import type { AfterPackContext, BeforeBuildContext, Configuration } from 'electron-builder';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   applyBuildResources,
   applyBuildTargets,
+  applyNativeBuildVersion,
   applyPlatformMetadata,
   applyProductMetadata,
   DEFAULT_MANIFEST_FILE,
@@ -120,7 +116,7 @@ export function createBuildTimingHooks({
         ).toFixed(3)}s`
       );
     }
-    if (context.targets.length > 0 && context.targets.every(target => target.name === DIR_TARGET)) {
+    if (context.targets.length > 0 && context.targets.every(target => target.name === 'dir')) {
       return;
     }
     const postPackStartedAt = now();
@@ -164,30 +160,43 @@ export function createBuildTimingHooks({
 
 const timingHooks = createBuildTimingHooks({ existingBeforeBuild, existingAfterPack });
 
-const config: Configuration = applyBuildResources(
-  applyBuildTargets(
-    applyPlatformMetadata(
-      applyProductMetadata(
-        {
-          ...packageBuild,
-          ...timingHooks,
-          extraResources: packageBuild.extraResources.map(resource => {
-            // Preserve every resource except the default manifest entry.
-            if (
-              typeof resource === 'string' ||
-              path.resolve(configDirectory, resource.from) !== defaultManifest
-            ) {
-              return resource;
-            }
-            return { ...resource, from: manifestFile, to: 'app-build-manifest.json' };
-          }),
-        },
-        manifest
-      ),
+const platformConfig = applyBuildTargets(
+  applyPlatformMetadata(
+    applyProductMetadata(
+      {
+        ...packageBuild,
+        ...timingHooks,
+        extraResources: packageBuild.extraResources.map(resource => {
+          // Preserve every resource except the default manifest entry.
+          if (
+            typeof resource === 'string' ||
+            path.resolve(configDirectory, resource.from) !== defaultManifest
+          ) {
+            return resource;
+          }
+          return { ...resource, from: manifestFile, to: 'app-build-manifest.json' };
+        }),
+      },
       manifest
     ),
     manifest
   ),
+  manifest
+);
+const extraMetadata = (
+  platformConfig as {
+    /** Package metadata supplied by a product manifest rather than the default app. */
+    extraMetadata?: {
+      /** Use the override for native build versions only when it is a string. */
+      version?: unknown;
+    };
+  }
+).extraMetadata;
+const applicationVersion =
+  typeof extraMetadata?.version === 'string' ? extraMetadata.version : packageJson.version;
+
+const config: Configuration = applyBuildResources(
+  applyNativeBuildVersion(platformConfig, applicationVersion),
   manifest,
   manifestFile
 );

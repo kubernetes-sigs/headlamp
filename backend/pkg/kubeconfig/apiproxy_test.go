@@ -156,7 +156,7 @@ users:
 func TestAPIProxyFromLoadedKubeconfig(t *testing.T) {
 	t.Run("all_fields_from_file", func(t *testing.T) {
 		contexts, contextErrors, err := kubeconfig.LoadContextsFromFile(
-			filepath.Join(getTestDataPath(), "kubeconfig_oidc_api_proxy"), kubeconfig.DynamicCluster)
+			filepath.Join(getTestDataPath(), "kubeconfig_oidc_api_proxy"), kubeconfig.KubeConfig)
 		require.NoError(t, err)
 		require.Empty(t, contextErrors)
 		require.Len(t, contexts, 1)
@@ -179,7 +179,7 @@ func TestAPIProxyFromLoadedKubeconfig(t *testing.T) {
 		tempFile := createTempKubeconfig(t, oidcKubeconfig(""))
 		defer func() { _ = os.Remove(tempFile) }()
 
-		contexts, contextErrors, err := kubeconfig.LoadContextsFromFile(tempFile, kubeconfig.DynamicCluster)
+		contexts, contextErrors, err := kubeconfig.LoadContextsFromFile(tempFile, kubeconfig.KubeConfig)
 		require.NoError(t, err)
 		require.Empty(t, contextErrors)
 		require.Len(t, contexts, 1)
@@ -194,7 +194,7 @@ func TestAPIProxyFromLoadedKubeconfig(t *testing.T) {
 `))
 		defer func() { _ = os.Remove(tempFile) }()
 
-		contexts, contextErrors, err := kubeconfig.LoadContextsFromFile(tempFile, kubeconfig.DynamicCluster)
+		contexts, contextErrors, err := kubeconfig.LoadContextsFromFile(tempFile, kubeconfig.KubeConfig)
 		require.NoError(t, err)
 		require.Empty(t, contexts, "a context with an invalid api-proxy must not be loaded")
 		require.Len(t, contextErrors, 1)

@@ -29,6 +29,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestKubeConfigsDirDoesNotCreateDirectories(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing", "persistence")
+	resolved, err := config.KubeConfigsDir(path)
+	require.NoError(t, err)
+	require.Equal(t, path, resolved)
+	require.NoDirExists(t, filepath.Dir(path))
+	created, err := config.MakeKubeConfigsDir(path)
+	require.NoError(t, err)
+	require.Equal(t, resolved, created)
+	require.DirExists(t, path)
+}
+
 func TestMain(m *testing.M) {
 	clusterInventoryEnv := []string{
 		"HEADLAMP_CONFIG_ENABLE_CLUSTER_INVENTORY",
@@ -157,6 +169,54 @@ func TestParseOidcAutoLogin(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, conf)
 	assert.True(t, conf.OidcAutoLogin)
+}
+
+func TestParseEnableServiceProxy(t *testing.T) {
+	const key = "HEADLAMP_CONFIG_ENABLE_SERVICE_PROXY"
+
+	t.Setenv(key, "")
+	require.NoError(t, os.Unsetenv(key))
+
+	for _, tc := range []struct {
+		name string
+		flag string
+		env  *string
+		want *bool
+	}{
+		{name: "unset"},
+		{name: "empty environment", env: new("")},
+		{name: "bare flag", flag: "--enable-service-proxy", want: new(true)},
+		{name: "explicit true", flag: "--enable-service-proxy=true", want: new(true)},
+		{name: "explicit false", flag: "--enable-service-proxy=false", want: new(false)},
+		{name: "single dash true", flag: "-enable-service-proxy=true", want: new(true)},
+		{name: "single dash false", flag: "-enable-service-proxy=false", want: new(false)},
+		{name: "environment true", env: new("true"), want: new(true)},
+		{name: "environment false", env: new("false"), want: new(false)},
+		{name: "flag enables", flag: "--enable-service-proxy=true", env: new("false"), want: new(true)},
+		{name: "flag disables", flag: "--enable-service-proxy=false", env: new("true"), want: new(false)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.env != nil {
+				t.Setenv(key, *tc.env)
+			}
+
+			args := []string{"headlamp-server"}
+			if tc.flag != "" {
+				args = append(args, tc.flag)
+			}
+
+			conf, err := config.Parse(args)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, conf.EnableServiceProxy)
+		})
+	}
+
+	for _, value := range []string{" ", "notabool"} {
+		t.Setenv(key, value)
+
+		_, err := config.Parse(nil)
+		require.ErrorContains(t, err, "enable-service-proxy")
+	}
 }
 
 func TestParseCacheMaxClientsets(t *testing.T) {
@@ -511,6 +571,26 @@ var parseFlagTests = []parseFlagTest{
 		args: []string{"go run ./cmd", "--enable-dynamic-clusters"},
 		verify: func(t *testing.T, conf *config.Config) {
 			assert.Equal(t, true, conf.EnableDynamicClusters)
+		},
+	},
+	{
+		name: "dynamic_cluster_allowed_networks",
+		args: []string{
+			"go run ./cmd",
+			"--dynamic-cluster-allowed-networks=10.0.0.0/8,fd00::/8",
+		},
+		verify: func(t *testing.T, conf *config.Config) {
+			assert.Equal(t, "10.0.0.0/8,fd00::/8", conf.DynamicClusterAllowedNetworks)
+		},
+	},
+	{
+		name: "dynamic_cluster_allowed_ports",
+		args: []string{
+			"go run ./cmd",
+			"--dynamic-cluster-allowed-ports=8443,30000-32767",
+		},
+		verify: func(t *testing.T, conf *config.Config) {
+			assert.Equal(t, "8443,30000-32767", conf.DynamicClusterAllowedPorts)
 		},
 	},
 	{
@@ -1532,6 +1612,22 @@ func TestValidateLogLevel(t *testing.T) {
 	}
 }
 
+func TestValidateDynamicClusterAllowedNetworks(t *testing.T) {
+	_, err := config.Parse([]string{
+		"go run ./cmd",
+		"--dynamic-cluster-allowed-networks=10.0.0.0/99",
+	})
+	require.ErrorContains(t, err, "dynamic-cluster-allowed-networks")
+}
+
+func TestValidateDynamicClusterAllowedPorts(t *testing.T) {
+	_, err := config.Parse([]string{
+		"go run ./cmd",
+		"--dynamic-cluster-allowed-ports=30000-29999",
+	})
+	require.ErrorContains(t, err, "dynamic-cluster-allowed-ports")
+}
+
 func TestValidateTLSPaths(t *testing.T) {
 	tlsTestDataPath := filepath.Join("..", "..", "cmd", "headlamp_testdata")
 	validCertPath := filepath.Join(tlsTestDataPath, "headlamp.crt")
@@ -1702,7 +1798,13 @@ func TestMakeKubeConfigsDir(t *testing.T) {
 
 		dir, err := config.MakeKubeConfigsDir("")
 		require.NoError(t, err)
-		assert.Contains(t, dir, filepath.Join("Headlamp", "kubeconfigs"))
+
+		expected := filepath.Join("Headlamp", "kubeconfigs")
+		if runtime.GOOS == "windows" {
+			expected = filepath.Join("Headlamp", "Config", "kubeconfigs")
+		}
+
+		assert.Contains(t, dir, expected)
 	})
 
 	t.Run("falls back to the executable directory", func(t *testing.T) {
@@ -1728,6 +1830,39 @@ func TestMakeKubeConfigsDir(t *testing.T) {
 		_, err := config.MakeKubeConfigsDir(filepath.Join(parentFile, "kubeconfigs"))
 		require.Error(t, err)
 	})
+}
+
+func TestKubeConfigsDirFallsBackWhenDefaultCannotBeCreated(t *testing.T) {
+	root := t.TempDir()
+	setUserConfigDir(t, root)
+
+	userConfigDir, err := os.UserConfigDir()
+	require.NoError(t, err)
+
+	blocker := filepath.Join(userConfigDir, "Headlamp")
+	require.NoError(t, os.MkdirAll(filepath.Dir(blocker), 0o700))
+	require.NoError(t, os.WriteFile(blocker, []byte("not a directory"), 0o600))
+
+	executable, err := os.Executable()
+	require.NoError(t, err)
+
+	fallback := filepath.Dir(executable)
+
+	selected, err := config.KubeConfigsDir("")
+	require.NoError(t, err)
+	require.Equal(t, fallback, selected)
+
+	created, err := config.MakeKubeConfigsDir("")
+	require.NoError(t, err)
+	require.Equal(t, selected, created)
+
+	path, err := config.DefaultKubeConfigFile("")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(selected, "config"), path)
+
+	defaultPath, err := config.DefaultHeadlampKubeConfigFile()
+	require.NoError(t, err)
+	require.Equal(t, path, defaultPath)
 }
 
 func TestDefaultHeadlampKubeConfigFile(t *testing.T) {

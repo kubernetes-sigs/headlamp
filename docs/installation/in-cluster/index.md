@@ -29,6 +29,15 @@ helm install my-headlamp headlamp/headlamp --namespace kube-system -f values.yam
 helm install my-headlamp headlamp/headlamp --namespace kube-system --set replicaCount=2
 ```
 
+By default, a fresh install of the chart creates the Headlamp ServiceAccount
+but does not bind it to `cluster-admin` or any other role. During a Helm upgrade,
+the chart's automatic value preserves an existing legacy binding until an
+administrator explicitly migrates it. Users continue to access Kubernetes with
+their own credentials and permissions. See the chart's
+[ServiceAccount permissions and migration](https://github.com/kubernetes-sigs/headlamp/blob/main/charts/headlamp/README.md#serviceaccount-permissions-and-migration)
+guidance when enabling a server-side discovery feature or upgrading an older
+release.
+
 ### Cluster Inventory
 
 Cluster Inventory lets a shared Headlamp deployment discover clusters from
@@ -56,10 +65,10 @@ requires that scope. Enabling Inventory without an OIDC client ID and issuer is
 an error. Inventory remains an experimental/alpha feature and is disabled by
 default.
 
-| Connection | Credential used | Required permission |
-| --- | --- | --- |
-| Headlamp reads ClusterProfiles on the inventory root | Pod service account | Get, list, and watch ClusterProfiles in the watched namespaces |
-| A user opens a discovered cluster | That user's OIDC token | RBAC granted to that user on the discovered cluster |
+| Connection                                           | Credential used        | Required permission                                            |
+| ---------------------------------------------------- | ---------------------- | -------------------------------------------------------------- |
+| Headlamp reads ClusterProfiles on the inventory root | Pod service account    | Get, list, and watch ClusterProfiles in the watched namespaces |
+| A user opens a discovered cluster                    | That user's OIDC token | RBAC granted to that user on the discovered cluster            |
 
 Without an explicit namespace list, Headlamp watches its pod namespace. Set
 `namespaces: ["*"]` to watch all namespaces with equivalent cluster-wide
@@ -67,7 +76,8 @@ ClusterProfile access; `*` cannot be combined with named namespaces. The default
 label selector excludes profiles carrying `headlamp.dev/ignore`.
 
 Each valid `status.accessProviders` entry becomes a selectable connection, with
-`-<access-provider-name>` appended to its context name. Its `cluster` supplies the
+`-<access-provider-name>` and a hash of the ClusterProfile's UID appended to its
+context name. Its `cluster` supplies the
 HTTPS endpoint, inline CA data, TLS settings, and proxy URL. Invalid entries are
 excluded independently. Provider names do not select credentials.
 Headlamp does not execute access-provider plugins or read cluster credentials
@@ -95,6 +105,14 @@ The management identity needs `get`, `list`, and `watch` on `clusters` in
 See [Cluster API discovery](../../development/cluster-api-discovery.md) for the Secret
 contract and supported settings.
 
+### Upgrading Cluster Inventory and Cluster API connections
+
+Cluster Inventory and Cluster API connection names now include a hash of the
+ClusterProfile or Cluster UID. When upgrading from a version without this suffix,
+existing connections receive new names even if the Kubernetes resources are
+unchanged. Open each connection and sign in again, update bookmarked URLs, and
+reapply any Headlamp settings saved under the old connection name.
+
 ### Namespace discovery for namespace-scoped users
 
 Users who may not list namespaces (for example OIDC users with only
@@ -111,8 +129,8 @@ config:
 How it works:
 
 - The Headlamp service account lists the namespace **names**. This is the only
-  request made with the service account, so it needs `list` on `namespaces`
-  (the chart's default `cluster-admin` binding covers that).
+  request made with the service account, so it needs `list` on `namespaces`.
+  Grant this separately; the chart does not provide that permission by default.
 - For each namespace, Headlamp sends a SelfSubjectAccessReview **with the
   user's own token**. A namespace is shown when the user may get that
   namespace or list pods, deployments, services or configmaps there. Users
@@ -146,7 +164,15 @@ to the behaviour without discovery.
 
 We also maintain a simple/vanilla [file](https://github.com/kubernetes-sigs/headlamp/blob/main/kubernetes-headlamp.yaml)
 for setting up a Headlamp deployment and service. Be sure to review it and change
-anything you need.
+anything you need. Like the Helm chart, the sample now runs Headlamp with a
+read-only root filesystem as UID/GID 100/101. It mounts `emptyDir` volumes at
+`/tmp` and places Headlamp's XDG and user-plugin configuration below it. The
+raw manifest leaves Helm disabled, so it does not grant Helm-specific
+configuration, cache, or data paths. Its `/headlamp/plugins` image directory
+remains read-only; catalog-installed user plugins use
+`/tmp/.config/Headlamp/user-plugins` and remain writable. This keeps readiness
+and user-plugin updates writable without masking image-baked plugins or making
+other image paths writable.
 
 If you're happy with the options in this deployment file, and assuming
 you have a running Kubernetes cluster and your `kubeconfig` pointing to it,
@@ -155,6 +181,36 @@ you can run:
 ```bash
 kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/headlamp/main/kubernetes-headlamp.yaml
 ```
+
+**Custom images/plugins that write outside `/tmp`, configured XDG/Helm paths,
+or the configured plugin directory require extra narrow mounts or the
+documented opt-out.** Mount only the specific additional path at the required
+permissions; do not make the root filesystem writable for one custom path.
+For example:
+
+```yaml
+containers:
+  - name: headlamp
+    volumeMounts:
+      - name: custom-data
+        mountPath: /var/lib/headlamp-custom
+volumes:
+  - name: custom-data
+    emptyDir: {}
+```
+
+Custom `plugins-dir` paths likewise need their own writable mount. If you
+intentionally need the previous compatibility behavior, set
+`readOnlyRootFilesystem: false` in the Headlamp container's `securityContext`;
+this is the raw-YAML equivalent of the chart opt-out. Changing only the chart
+value does not affect this manifest. When enabling Helm, add only the writable
+configuration, cache, and data paths it needs. When overriding XDG or Helm
+environment paths, add writable volumes only at the selected paths.
+
+To reproduce the former raw-manifest locations rather than merely re-enable
+root writes, also remove `XDG_CONFIG_HOME=/tmp/.config` (or point it back to
+the desired mounted path) and adjust any existing mounts for kubeconfigs and
+catalog-installed user plugins.
 
 ## Optional TLS Backend Termination
 
@@ -173,11 +229,26 @@ Mounting extra kubeconfig files is only needed if you want Headlamp to show
 **additional** clusters besides the one it is deployed to.
 
 :::note
-In in-cluster mode, the `KUBECONFIG` environment variable is ignored. To point
-Headlamp at kubeconfig files, either mount them at the default location shown
-below, pass the `-kubeconfig` argument, or set the `HEADLAMP_CONFIG_KUBECONFIG`
-environment variable. Kubeconfig files are read when the server starts, so
+In in-cluster mode, the standard `KUBECONFIG` environment variable is
+ignored. Mounting a file is not enough: explicitly pass its path with
+`-kubeconfig` or set `HEADLAMP_CONFIG_KUBECONFIG`. This declaration marks the
+connection as operator-trusted. The desktop dynamic-persistence path under
+`/home/headlamp/.config/Headlamp/kubeconfigs` is deliberately not loaded in
+shared deployments. Kubeconfig files are read when the server starts, so
 restart the pod after changing them.
+:::
+
+:::warning Upgrading a deployment that mounts the default kubeconfig path
+Earlier versions loaded a kubeconfig mounted at
+`/home/headlamp/.config/Headlamp/kubeconfigs/config` without any argument.
+That is where desktop Headlamp saves the clusters users add, so in-cluster mode
+no longer loads it: its clusters would be shared with every user. A deployment
+that still mounts a kubeconfig there starts without those clusters and logs a
+warning. Do not reuse that managed persistence path as an administrator
+kubeconfig: Headlamp now rejects the overlap. Move the administrator kubeconfig
+to a separate path and pass that path with `-kubeconfig` in `config.extraArgs`,
+as shown below. The clusters are then listed with the origin _Kubeconfig_
+instead of _Plugin_.
 :::
 
 First, store the kubeconfig for the extra cluster(s) in a Secret. The examples
@@ -189,32 +260,10 @@ kubectl create secret generic headlamp-kubeconfig \
   --namespace kube-system
 ```
 
-### Option 1: Mount the kubeconfig at the default location
+### Mount a trusted kubeconfig with the -kubeconfig argument
 
-Headlamp loads a kubeconfig file from
-`/home/headlamp/.config/Headlamp/kubeconfigs/config` at startup. Mount the
-Secret at that directory with these Helm values (the key inside the Secret
-must be named `config`):
-
-```yaml
-volumeMounts:
-  - name: kubeconfig
-    mountPath: /home/headlamp/.config/Headlamp/kubeconfigs
-    readOnly: true
-volumes:
-  - name: kubeconfig
-    secret:
-      secretName: headlamp-kubeconfig
-```
-
-```bash
-helm install my-headlamp headlamp/headlamp --namespace kube-system -f values.yaml
-```
-
-### Option 2: Mount the kubeconfig anywhere and use the -kubeconfig argument
-
-If you prefer an explicit path, mount the Secret wherever you like and pass
-the path with the `-kubeconfig` argument through `config.extraArgs`:
+Mount the Secret wherever you like and pass the path with the `-kubeconfig`
+argument through `config.extraArgs`:
 
 ```yaml
 config:
@@ -272,9 +321,9 @@ spec:
         - name: headlamp
           image: ghcr.io/headlamp-k8s/headlamp:latest
           args:
-            - "-in-cluster"
-            - "-plugins-dir=/headlamp/plugins"
-            - "-kubeconfig=/headlamp/kubeconfig/config"
+            - '-in-cluster'
+            - '-plugins-dir=/headlamp/plugins'
+            - '-kubeconfig=/headlamp/kubeconfig/config'
           volumeMounts:
             - name: kubeconfig
               mountPath: /headlamp/kubeconfig
@@ -354,6 +403,7 @@ pluginsManager:
 Alternatively, you can maintain a separate `plugin.yml` file:
 
 1. Create a `plugin.yml` file:
+
 ```yaml
 plugins:
   - name: my-plugin
@@ -369,6 +419,7 @@ installOptions:
 ```
 
 2. Install/upgrade Headlamp using the plugin configuration:
+
 ```bash
 helm upgrade --install my-headlamp headlamp/headlamp --namespace kube-system -f values.yaml --set pluginsManager.configContent="$(cat plugin.yml)"
 ```
@@ -392,7 +443,7 @@ Headlamp's plugin manager can automatically watch for changes in the plugin conf
 
 ```yaml
 config:
-  watchPlugins: true  # Set to true to enable automatic plugin updates in main headlamp container
+  watchPlugins: true # Set to true to enable automatic plugin updates in main headlamp container
 ```
 
 When enabled, any plugins' changes (either through Helm upgrades or direct ConfigMap updates) wil update in the main headlamp container by enabling --watch-plugins-changes flag on headlamp server.

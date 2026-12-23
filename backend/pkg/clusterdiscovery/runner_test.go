@@ -25,6 +25,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	ciaclient "sigs.k8s.io/cluster-inventory-api/client/clientset/versioned"
 	ciafake "sigs.k8s.io/cluster-inventory-api/client/clientset/versioned/fake"
@@ -75,7 +76,10 @@ func TestCancelledRootCallbacksCannotRecreateConnections(t *testing.T) {
 	state := runner.roots[inClusterRootID]
 	runner.mu.Unlock()
 	runner.stopRoot(inClusterRootID, true)
-	runner.handleChange(state, state.watches[0], clusterAPIResource, cluster, false)
+
+	owner := types.NamespacedName{Namespace: cluster.GetNamespace(), Name: cluster.GetName()}
+	runner.syncCachedOwner(state, state.watches[0], owner)
+	require.NoError(t, runner.verifyOwner(state, state.watches[0], owner))
 	connections, err := runner.store.GetContexts()
 	require.NoError(t, err)
 	require.Empty(t, connections)
