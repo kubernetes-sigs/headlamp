@@ -17,14 +17,19 @@ limitations under the License.
 package clusterdiscovery
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -32,9 +37,11 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
+	"k8s.io/client-go/util/flowcontrol"
 )
 
 var (
@@ -51,7 +58,9 @@ const (
 // kubeconfig Secrets.
 type clusterAPISource struct {
 	// clientForConfig creates the client for a discovery root. Tests replace it.
-	clientForConfig func(*rest.Config) (dynamic.Interface, error)
+	clientForConfig        func(*rest.Config) (dynamic.Interface, error)
+	metadataForConfig      func(*rest.Config) (metadata.Interface, error)
+	defaultMetadataLimiter flowcontrol.RateLimiter
 }
 
 // clusterAPISecretConnection is the projection stored by the Secret informer.
@@ -75,6 +84,9 @@ func (s *clusterAPISecretConnection) DeepCopyObject() runtime.Object {
 // NewClusterAPISource discovers v1beta2 workload clusters without importing their credentials.
 func NewClusterAPISource() Source {
 	return &clusterAPISource{
+		metadataForConfig: metadata.NewForConfig,
+		defaultMetadataLimiter: flowcontrol.NewTokenBucketRateLimiter(
+			ownerVerificationWorkers*rest.DefaultQPS, ownerVerificationWorkers*rest.DefaultBurst),
 		clientForConfig: func(config *rest.Config) (dynamic.Interface, error) {
 			return dynamic.NewForConfig(config)
 		},
@@ -104,6 +116,18 @@ func (s *clusterAPISource) Watches(config *rest.Config, namespace, selector stri
 		return nil, err
 	}
 
+	// Share the default budget across watches so adding namespaces does not
+	// multiply the metadata request rate. Honor explicit client-go limits.
+	metadataConfig := rest.CopyConfig(config)
+	if metadataConfig.RateLimiter == nil && metadataConfig.QPS == 0 && metadataConfig.Burst == 0 {
+		metadataConfig.RateLimiter = s.defaultMetadataLimiter
+	}
+
+	reader, err := s.metadataForConfig(metadataConfig)
+	if err != nil {
+		return nil, err
+	}
+
 	clusters := dynamicinformer.NewFilteredDynamicSharedInformerFactory(
 		client,
 		0,
@@ -126,8 +150,13 @@ func (s *clusterAPISource) Watches(config *rest.Config, namespace, selector stri
 		return nil, err
 	}
 
+	checks := &clusterAPIKubeconfigChecks{reader: reader, owners: make(map[types.NamespacedName]*clusterAPIKubeconfigPair)}
+
 	return []ResourceWatch{
-		{Resource: clusterAPIResource, Factory: clusters, Informer: clusters.ForResource(clusterAPIResource).Informer()},
+		{
+			Resource: clusterAPIResource, Factory: clusters, Informer: clusters.ForResource(clusterAPIResource).Informer(),
+			pendingVerification: checks.pendingVerification,
+		},
 		{Resource: secretResource, Factory: secrets, Informer: secretInformer},
 	}, nil
 }
@@ -155,13 +184,19 @@ func (*clusterAPISource) Build(
 	owner types.NamespacedName,
 	snapshot Snapshot,
 ) ([]GeneratedKubeconfig, error) {
-	if _, exists := snapshot.Get(clusterAPIResource, owner); !exists {
+	obj, exists := snapshot.Get(clusterAPIResource, owner)
+	if !exists {
 		return nil, nil
+	}
+
+	cluster, ok := obj.(metav1.Object)
+	if !ok {
+		return nil, errors.New("unexpected Cluster API Cluster")
 	}
 
 	secretName := owner.Name + clusterKubeconfigSuffix
 
-	obj, exists := snapshot.Get(secretResource, types.NamespacedName{Namespace: owner.Namespace, Name: secretName})
+	obj, exists = snapshot.Get(secretResource, types.NamespacedName{Namespace: owner.Namespace, Name: secretName})
 	if !exists {
 		return nil, nil
 	}
@@ -169,6 +204,10 @@ func (*clusterAPISource) Build(
 	connection, ok := obj.(*clusterAPISecretConnection)
 	if !ok || connection.Name != secretName || connection.Namespace != owner.Namespace {
 		return nil, errors.New("unexpected Cluster API Secret connection")
+	}
+
+	if !connection.matchesClusterOwner(cluster) {
+		return nil, nil
 	}
 
 	if connection.validationErr != nil {
@@ -194,6 +233,95 @@ func (*clusterAPISource) Build(
 			Presentation: &kubeconfig.ConnectionPresentation{Fields: map[string]string{"secret": secretName}},
 		},
 	}, nil
+}
+
+// A Cluster owner reference identifies an incarnation, even if the Secret was
+// written using an older Cluster API version. Control-plane providers can also
+// own kubeconfigs themselves, without setting a direct Cluster reference.
+func (s *clusterAPISecretConnection) matchesClusterOwner(cluster metav1.Object) bool {
+	for _, ref := range s.OwnerReferences {
+		if ref.Name != cluster.GetName() || ref.UID == "" || ref.UID != cluster.GetUID() {
+			return false
+		}
+	}
+
+	return true
+}
+
+// The cache worker and metadata workers select pairs under the runner's publication
+// lock. An in-flight GET can only mark its own pair, even after it is replaced.
+type clusterAPIKubeconfigChecks struct {
+	reader metadata.Interface
+	owners map[types.NamespacedName]*clusterAPIKubeconfigPair
+}
+
+type clusterAPIKubeconfigPair struct {
+	clusterUID types.UID
+	secret     *clusterAPISecretConnection
+	confirmed  atomic.Bool
+}
+
+func (c *clusterAPIKubeconfigChecks) pendingVerification(owner types.NamespacedName, snapshot Snapshot) metadataCheck {
+	cluster := cachedOwner(snapshot, clusterAPIResource, owner)
+	key := types.NamespacedName{Namespace: owner.Namespace, Name: owner.Name + clusterKubeconfigSuffix}
+	obj, _ := snapshot.Get(secretResource, key)
+
+	secret, ok := obj.(*clusterAPISecretConnection)
+	if cluster == nil || !ok || secret.validationErr != nil || len(secret.OwnerReferences) > 0 {
+		delete(c.owners, owner)
+		return nil
+	}
+
+	pair := c.owners[owner]
+	if pair == nil || pair.clusterUID != cluster.GetUID() || pair.secret != secret {
+		pair = &clusterAPIKubeconfigPair{clusterUID: cluster.GetUID(), secret: secret}
+		c.owners[owner] = pair
+	}
+
+	if pair.confirmed.Load() {
+		return nil
+	}
+
+	return func(ctx context.Context) (bool, error) { return c.confirm(ctx, cluster, pair) }
+}
+
+// The cached Secret preceded both live reads. Matching its current version
+// after reading the Cluster proves that this pair coexisted.
+func (c *clusterAPIKubeconfigChecks) confirm(
+	ctx context.Context, cluster metav1.Object, pair *clusterAPIKubeconfigPair,
+) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	current, err := c.currentMetadata(ctx, clusterAPIResource, cluster)
+	if err != nil || current == nil || current.UID == "" || current.UID != pair.clusterUID {
+		return false, err
+	}
+
+	secret := pair.secret
+
+	current, err = c.currentMetadata(ctx, secretResource, secret)
+	if err != nil || current == nil || current.UID == "" || current.UID != secret.UID ||
+		current.ResourceVersion == "" || current.ResourceVersion != secret.ResourceVersion {
+		return false, err
+	}
+
+	pair.confirmed.Store(true)
+
+	return true, nil
+}
+
+func (c *clusterAPIKubeconfigChecks) currentMetadata(
+	ctx context.Context, resource schema.GroupVersionResource, cached metav1.Object,
+) (*metav1.PartialObjectMetadata, error) {
+	objects := c.reader.Resource(resource).Namespace(cached.GetNamespace())
+
+	current, err := objects.Get(ctx, cached.GetName(), metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+
+	return current, err
 }
 
 // clusterAPIMetadata returns the public metadata that identifies a Cluster and its
@@ -257,6 +385,10 @@ func projectClusterAPISecret(obj interface{}) (interface{}, error) {
 			},
 		}
 		if strings.HasSuffix(connection.Name, clusterKubeconfigSuffix) {
+			connection.OwnerReferences = slices.DeleteFunc(secret.GetOwnerReferences(), func(ref metav1.OwnerReference) bool {
+				group, _, _ := strings.Cut(ref.APIVersion, "/")
+				return group != clusterAPIResource.Group || ref.Kind != "Cluster"
+			})
 			connection.cluster, connection.defaultNamespace, connection.validationErr = clusterAPIConnection(secret)
 		}
 

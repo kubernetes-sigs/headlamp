@@ -1,17 +1,26 @@
 name: PR for updating Chocolatey
 
-# This action will run after a tag starting with "v" is published
+# This action runs after a stable Headlamp GitHub release is published.
 on:
-  push:
-    tags:
-      - 'v*'
+  release:
+    types:
+      - published
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Expected latest app tag (optional)'
+        required: false
 
 permissions:
   contents: read
 
 jobs:
   choco-update:
+    if: >-
+      github.repository == 'kubernetes-sigs/headlamp' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (!github.event.release.prerelease &&
+      startsWith(github.event.release.tag_name, 'v')))
     permissions:
       contents: write # for Git to git push
       pull-requests: write # for creating PRs
@@ -21,100 +30,34 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ secrets.KINVOLK_REPOS_TOKEN }}
-          # we need the full history for the git tag command, so fetch all the branches
-          fetch-depth: 0
           ref: main
+      - uses: ./.github/actions/setup-releaser
       - name: Configure Git
         run: |
-          user=${{github.actor}}
-          if [ -z $user ]; then
-            user=vyncent-t
-          fi
-          git config --global user.name "$user"
-          git config --global user.email "$user@users.noreply.github.com"
-      # Set up Node.js environment, pay attention to the version
-      # Some features might not be available in older versions
-      - name: Create node.js environment
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '22'
-      # Install the app dependencies for the choco script
-      - name: Install app dependencies
+          git config user.name "$GITHUB_ACTOR"
+          git config user.email "$GITHUB_ACTOR@users.noreply.github.com"
+      - name: Get headlamp latest tag
+        id: stable
+        env:
+          TRIGGERED_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cd $GITHUB_WORKSPACE/app
-          npm ci
-      # We set the latest tag as an environment variable before we use it in the next steps
-      # note that we have to echo the variable to the environment file to make it available in the next steps
-      - name: Set latest tag
-        run: |
-          echo "Setting latest tag"
-          latestTag=$(git tag --list --sort=version:refname 'v*' | tail -1)
-          # Remove the 'v' from the tag
-          latestTag=${latestTag#v}
-          echo "LATEST_HEADLAMP_TAG=$latestTag" >> $GITHUB_ENV
-          echo $latestTag
+          node tools/releaser/dist/workflows/distribution.js select-stable
+
       - name: Download checksum / Set hash and checksum
+        if: steps.stable.outputs.tag != ''
+        env:
+          TAG: ${{ steps.stable.outputs.tag }}
         run: |
-          echo "Downloading checksum"
-          cd $GITHUB_WORKSPACE/app/windows/chocolatey
-          curl -L -O "https://github.com/kubernetes-sigs/headlamp/releases/download/v$LATEST_HEADLAMP_TAG/checksums.txt"
-          echo "Checksum downloaded"
-          if [ -f checksums.txt ]; then
-            echo "Checksum file exists"
-          else
-            echo "Checksum file does not exist"
-            exit 1
-          fi
-          echo "Setting hash and checksum"
-          expected_win_file_name="Headlamp-${LATEST_HEADLAMP_TAG}-win-x64.exe"
-          mapfile -t matches < <(grep -F "  $expected_win_file_name" ./checksums.txt || true)
-          if [ "${#matches[@]}" -ne 1 ]; then
-            echo "Error: Expected exactly one checksum entry for $expected_win_file_name, found ${#matches[@]}"
-            exit 1
-          fi
-          read -r hash win_file_name <<<"${matches[0]}"
-          echo "Hash: $hash"
-          echo "Win file name: $win_file_name"
-          echo "WIN_FILE_NAME=$win_file_name" >> $GITHUB_ENV
-          echo "WIN_FILE_HASH=$hash" >> $GITHUB_ENV
-          echo "Checksum file still exists"
-          echo "Removing checksums.txt"
-          rm $GITHUB_WORKSPACE/app/windows/chocolatey/checksums.txt
-          echo "Checksum file removed"
-      # Run the choco script
+          node tools/releaser/dist/workflows/distribution.js choco-checksum
+
       - name: Create nuget package
-        run: |
-          echo "Running choco script"
-          echo "Repository: ${{ github.repository }}"
-          echo "Workspace: ${GITHUB_WORKSPACE}"
-          echo $GITHUB_WORKSPACE
-          pwd
-          echo "LATEST_HEADLAMP_TAG=$LATEST_HEADLAMP_TAG"
-          echo "WIN_FILE_HASH=$WIN_FILE_HASH"
-          echo "creating nuget pkgs"
-          cd $GITHUB_WORKSPACE/app/windows/chocolatey
-          ./choco-bump.sh $LATEST_HEADLAMP_TAG $WIN_FILE_HASH
-          echo "Script finished"
-      # REFACTOR FOR CUSTOM NUGET REPO LATER IF NEEDED
+        if: steps.stable.outputs.tag != ''
+        working-directory: app/windows/chocolatey
+        run: ./choco-bump.sh "$LATEST_HEADLAMP_TAG" "$WIN_FILE_HASH"
       - name: Create PR branch and push
-        run: |
-          user=${{github.actor}}
-          if [ -z $user ]; then
-            user=vyncent-t
-          fi
-          echo "Creating PR branch"
-          echo "Repository: ${{ github.repository }}"
-          echo "Workspace: ${GITHUB_WORKSPACE}"
-          pwd
-          echo echo "https://github.com/kubernetes-sigs/headlamp/pull/new/hl-ci-choco-update-$LATEST_HEADLAMP_TAG"
-          git checkout -b "hl-ci-choco-update-$LATEST_HEADLAMP_TAG"
-          git add .
-          git commit -s -m "chocolatey: Bump Headlamp version to $LATEST_HEADLAMP_TAG"
-          git push origin "hl-ci-choco-update-$LATEST_HEADLAMP_TAG"
-          gh pr create \
-            --title "chocolatey: Bump Headlamp version to $LATEST_HEADLAMP_TAG" \
-            --base main \
-            --assignee $user \
-            --body "This PR updates the chocolatey package to the latest version of Headlamp" \
+        if: steps.stable.outputs.tag != ''
         env:
           GITHUB_TOKEN: ${{ secrets.KINVOLK_REPOS_TOKEN }}
+        run: |
+          node tools/releaser/dist/workflows/distribution.js choco-pr

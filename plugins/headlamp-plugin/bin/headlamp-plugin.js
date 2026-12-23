@@ -30,6 +30,7 @@ const validate = require('validate-npm-package-name');
 const yargs = require('yargs/yargs');
 const headlampPluginPkg = require('../package.json');
 const { getNativeTypeScriptCommand, getUpgradeOverrides } = require('./typescript');
+const { readTestConfiguration } = require('./test-config');
 const { PluginManager, MultiPluginManager } = require('@headlamp-k8s/pluginctl');
 const { table } = require('table');
 const tar = require('tar');
@@ -65,126 +66,6 @@ function viaCmd(file, args) {
     : [file, args];
 }
 
-const AGENT_HARNESS_FOLDER = path.resolve(__dirname, '..', 'template-agents');
-
-/**
- * Folders the agent harness skills are copied into, since coding agents read
- * project skills from different places: .claude/skills for Claude Code,
- * .agents/skills for Codex (GitHub Copilot reads both). Only the name and
- * description frontmatter is portable, so the .agents/skills copy drops the
- * Claude-specific keys (allowed-tools, argument-hint).
- */
-const AGENT_SKILLS_DIRS = [
-  { skillsDir: path.join('.claude', 'skills'), portableOnly: false },
-  { skillsDir: path.join('.agents', 'skills'), portableOnly: true },
-];
-
-/**
- * Keeps only the portable name and description keys in a SKILL.md frontmatter.
- *
- * @param {string} skillMd - SKILL.md contents.
- * @returns {string} SKILL.md with a portable frontmatter.
- */
-function portableSkillFrontmatter(skillMd) {
-  return skillMd.replace(/^---\n([\s\S]*?)\n---\n/, (_, frontmatter) => {
-    const kept = frontmatter.split('\n').filter(line => /^(name|description):/.test(line));
-    return `---\n${kept.join('\n')}\n---\n`;
-  });
-}
-
-/**
- * A plugin has the agent harness if its AGENTS.md is the harness one, or if any
- * harness skill is installed. Users may delete skills they no longer need, so
- * this does not depend on one particular skill.
- *
- * @param {string} folder - plugin folder.
- * @returns {boolean} true if the agent harness is installed.
- */
-function hasAgentHarness(folder) {
-  const agentsMdPath = path.join(folder, 'AGENTS.md');
-  const harnessHeading = fs
-    .readFileSync(path.join(AGENT_HARNESS_FOLDER, 'AGENTS.md'), 'utf8')
-    .split('\n')[0];
-  if (
-    fs.existsSync(agentsMdPath) &&
-    fs.readFileSync(agentsMdPath, 'utf8').startsWith(harnessHeading)
-  ) {
-    return true;
-  }
-  const skills = fs.readdirSync(path.join(AGENT_HARNESS_FOLDER, 'skills'));
-  return AGENT_SKILLS_DIRS.some(({ skillsDir }) =>
-    skills.some(skill => fs.existsSync(path.join(folder, skillsDir, skill, 'SKILL.md')))
-  );
-}
-
-/**
- * Adds the opt-in coding agent harness to a plugin folder.
- *
- * Writes the shared AGENTS.md, copies the shared skills into each agent's
- * skills folder (AGENT_SKILLS_DIRS), and copies the per-agent config from
- * "template-agents/config" (CLAUDE.md, .mcp.json and .codex/config.toml). The
- * plugin is committed and shared, so it is set up for every supported agent
- * rather than one.
- *
- * AGENTS.md is replaced with the harness version. Existing skills and agent
- * config are left untouched, so it is safe to run against an
- * already-scaffolded plugin.
- *
- * @param {string} dstFolder - plugin folder to add the harness to.
- */
-function addAgentHarness(dstFolder) {
-  console.log('Adding coding agent skills (AGENTS.md, skills and agent config)');
-
-  // The harness AGENTS.md replaces the default one. Like the default one, it is
-  // kept in sync with the template by upgrade (see hasAgentHarness).
-  fs.copySync(path.join(AGENT_HARNESS_FOLDER, 'AGENTS.md'), path.join(dstFolder, 'AGENTS.md'));
-
-  const skillsFolder = path.join(AGENT_HARNESS_FOLDER, 'skills');
-  for (const { skillsDir, portableOnly } of AGENT_SKILLS_DIRS) {
-    for (const skill of fs.readdirSync(skillsFolder)) {
-      const dstSkillFolder = path.join(dstFolder, skillsDir, skill);
-      if (fs.existsSync(dstSkillFolder)) {
-        continue;
-      }
-      fs.copySync(path.join(skillsFolder, skill), dstSkillFolder);
-      if (portableOnly) {
-        const skillMdPath = path.join(dstSkillFolder, 'SKILL.md');
-        fs.writeFileSync(
-          skillMdPath,
-          portableSkillFrontmatter(fs.readFileSync(skillMdPath, 'utf8'))
-        );
-      }
-    }
-  }
-  // Existing agent config is kept, so say which files were kept and what they need.
-  // Files identical to the template (e.g. from an earlier run) need nothing.
-  const configFolder = path.join(AGENT_HARNESS_FOLDER, 'config');
-  const keptFiles = fs
-    .readdirSync(configFolder, { recursive: true })
-    .filter(file => fs.statSync(path.join(configFolder, file)).isFile())
-    .filter(file => fs.existsSync(path.join(dstFolder, file)))
-    .filter(
-      file =>
-        fs.readFileSync(path.join(dstFolder, file), 'utf8') !==
-        fs.readFileSync(path.join(configFolder, file), 'utf8')
-    );
-  fs.copySync(configFolder, dstFolder, { overwrite: false, errorOnExist: false });
-  for (const file of keptFiles) {
-    if (file === 'CLAUDE.md') {
-      if (!fs.readFileSync(path.join(dstFolder, file), 'utf8').includes('@AGENTS.md')) {
-        console.log(
-          'Kept existing CLAUDE.md: add a line "@AGENTS.md" so Claude Code reads AGENTS.md.'
-        );
-      }
-    } else {
-      console.log(
-        `Kept existing ${file}: make sure it has the kubernetes, helm and chrome-devtools MCP ` +
-          `servers the skills use (see ${path.join(configFolder, file)}).`
-      );
-    }
-  }
-}
-
 /**
  * Creates a new plugin folder.
  *
@@ -194,11 +75,9 @@ function addAgentHarness(dstFolder) {
  * @param {string} name - name of package and output folder.
  * @param {boolean} link - if we link @kinvolk/headlamp-plugin for testing
  * @param {boolean} noInstall - if we skip installing with "npm ci"
- * @param {boolean} withAgentSkills - if we also scaffold the coding agent harness
- *   (AGENTS.md, skills and agent config) from the "template-agents" folder.
  * @returns {0 | 1 | 2 | 3} Exit code, where 0 is success, 1, 2, and 3 are failures.
  */
-function create(name, link, noInstall, withAgentSkills) {
+function create(name, link, noInstall) {
   const dstFolder = name;
   const templateFolder = path.resolve(__dirname, '..', 'template');
   const indexPath = path.join(dstFolder, 'src', 'index.tsx');
@@ -243,13 +122,6 @@ function create(name, link, noInstall, withAgentSkills) {
   replaceFileVariables(packageLockPath);
   replaceFileVariables(indexPath);
   replaceFileVariables(readmePath);
-
-  // Opt-in coding agent harness. Copied from a separate "template-agents"
-  // folder so the default scaffold stays untouched unless --with-agent-skills
-  // is passed.
-  if (withAgentSkills) {
-    addAgentHarness(dstFolder);
-  }
 
   // This can be used to make testing locally easier.
   if (link) {
@@ -797,7 +669,7 @@ async function start() {
  * @param scriptName {string} - name of the script to run.
  * @param cmdLine {string} - command line to run.
  * @param env {object} - environment variables to run the command with.
- * @param {(projectDirectory: string) => { file: string, args: string[] } | undefined} [resolveCommand]
+ * @param {(projectDirectory: string) => { file: string, args: string[], env?: Record<string, string> } | undefined} [resolveCommand]
  * @returns {0 | 1} - Exit code, where 0 is success, 1 is failure.
  */
 function runScriptOnPackages(packageFolder, scriptName, cmdLine, env, resolveCommand) {
@@ -819,7 +691,7 @@ function runScriptOnPackages(packageFolder, scriptName, cmdLine, env, resolveCom
       return runOnPackageReturn.notThere;
     }
 
-    process.chdir(folder);
+    process.chdir(fs.realpathSync.native(folder));
 
     if (!fs.existsSync('node_modules')) {
       console.log(`No node_modules in "${folder}" found. Running npm install...`);
@@ -889,7 +761,7 @@ function runScriptOnPackages(packageFolder, scriptName, cmdLine, env, resolveCom
       child_process.execFileSync(...execution, {
         stdio: 'inherit',
         encoding: 'utf8',
-        env: { ...process.env, ...(env || {}) },
+        env: { ...process.env, ...(env || {}), ...(command?.env || {}) },
       });
     } catch (e) {
       console.error(`Problem running ${scriptName} inside of "${folder}"\r\n`, e.message);
@@ -1215,12 +1087,9 @@ function getNpmOutdated() {
  * @param packageFolder {string} - folder where the package, or folder of packages is.
  * @parm skipPackageUpdates {boolean} - do not upgrade packages if true.
  * @param headlampPluginVersion {string} - tag or version of headlamp-plugin to upgrade to.
- * @param withAgentSkills {boolean} - if true, add the coding agent harness to the
- *   package(s) being upgraded. AGENTS.md is replaced with the harness version;
- *   existing skills and agent config are left untouched.
  * @returns {0 | 1} Exit code, where 0 is success, 1 is failure.
  */
-function upgrade(packageFolder, skipPackageUpdates, headlampPluginVersion, withAgentSkills) {
+function upgrade(packageFolder, skipPackageUpdates, headlampPluginVersion) {
   /**
    * Files from the template might not be there.
    *
@@ -1240,14 +1109,8 @@ function upgrade(packageFolder, skipPackageUpdates, headlampPluginVersion, withA
     ];
     const templateFolder = path.resolve(__dirname, '..', 'template');
 
-    // Plugins with the agent harness use its AGENTS.md instead of the default one.
-    const agentsMdTemplateFolder = hasAgentHarness('.') ? AGENT_HARNESS_FOLDER : templateFolder;
-
     missingFiles.forEach(pathToCheck => {
-      const from = path.join(
-        pathToCheck === 'AGENTS.md' ? agentsMdTemplateFolder : templateFolder,
-        pathToCheck
-      );
+      const from = path.join(templateFolder, pathToCheck);
       const to = path.join('.', pathToCheck);
 
       // only copy it if it doesn't exist
@@ -1475,12 +1338,6 @@ function upgrade(packageFolder, skipPackageUpdates, headlampPluginVersion, withA
     process.chdir(folder);
     console.log(`Upgrading "${folder}"...`);
 
-    // Opt-in: add the coding agent harness. Run before addMissingTemplateFiles
-    // so a missing AGENTS.md gets the harness version, not the default one.
-    if (withAgentSkills) {
-      addAgentHarness('.');
-    }
-
     addMissingTemplateFiles();
     addMissingConfiguration();
     removeFiles();
@@ -1635,11 +1492,39 @@ function storybook_build(packageFolder) {
  * Run tests.
  *
  * @param packageFolder {string} - folder where the package is.
+ * @param {{ run?: boolean, watch?: boolean, exclude?: string[] }} options - headlamp-plugin SDK test options.
  * @returns {0 | 1} Exit code, where 0 is success, 1 is failure.
  */
-function test(packageFolder) {
-  const script = `vitest -c node_modules/@kinvolk/headlamp-plugin/config/vite.config.mjs`;
-  return runScriptOnPackages(packageFolder, 'test', script, { UNDER_TEST: 'true' });
+function test(packageFolder, options) {
+  return runScriptOnPackages(packageFolder, 'test', 'vitest', { UNDER_TEST: 'true' }, () => {
+    const configuration = readTestConfiguration(process.cwd());
+    const watch = options.run ? false : options.watch ?? configuration.watch;
+    const exclude = [...new Set([...configuration.exclude, ...(options.exclude || [])])];
+    const packagePath = require.resolve('vitest/package.json');
+    const packageJson = require(packagePath);
+    const bin = typeof packageJson.bin === 'string' ? packageJson.bin : packageJson.bin?.vitest;
+    if (typeof bin !== 'string') {
+      throw new Error('Vitest has no CLI entry point. Reinstall @kinvolk/headlamp-plugin.');
+    }
+    const entry = path.resolve(path.dirname(packagePath), bin);
+    if (!fs.existsSync(entry)) {
+      throw new Error(`Vitest CLI is missing at "${entry}". Reinstall @kinvolk/headlamp-plugin.`);
+    }
+    const mode = watch === undefined ? [] : watch ? ['--watch'] : ['--run'];
+    return {
+      file: process.execPath,
+      args: [
+        entry,
+        '--config',
+        path.resolve(__dirname, '..', 'config', 'test.config.mjs'),
+        ...mode,
+      ],
+      env: {
+        PWD: process.cwd(),
+        HEADLAMP_TEST_CONFIGURATION: JSON.stringify({ ...configuration, exclude, watch }),
+      },
+    };
+  });
 }
 
 /**
@@ -2033,17 +1918,11 @@ yargs(process.argv.slice(2))
         .option('noinstall', {
           describe: 'Skip installing dependencies with npm ci',
           type: 'boolean',
-        })
-        .option('with-agent-skills', {
-          describe:
-            'Also scaffold the coding agent harness: AGENTS.md, skills and MCP config ' +
-            'for Claude Code, Codex and GitHub Copilot.',
-          type: 'boolean',
         });
     },
     argv => {
       // @ts-ignore
-      process.exitCode = create(argv.name, argv.link, argv.noinstall, argv['with-agent-skills']);
+      process.exitCode = create(argv.name, argv.link, argv.noinstall);
     }
   )
   .command(
@@ -2261,38 +2140,60 @@ yargs(process.argv.slice(2))
           describe:
             'Use a specific headlamp-plugin-version when upgrading packages. Defaults to "latest".',
           type: 'string',
-        })
-        .option('with-agent-skills', {
-          describe:
-            'Add the coding agent harness (AGENTS.md, skills and MCP config for Claude Code, ' +
-            'Codex and GitHub Copilot) to the upgraded plugin(s). AGENTS.md is replaced with the ' +
-            'harness version; existing skills and agent config are left untouched.',
-          type: 'boolean',
         });
     },
     argv => {
       // @ts-ignore
-      process.exitCode = upgrade(
-        argv.package,
-        argv.skipPackageUpdates,
-        argv.headlampPluginVersion,
-        argv['with-agent-skills']
-      );
+      process.exitCode = upgrade(argv.package, argv.skipPackageUpdates, argv.headlampPluginVersion);
     }
   )
   .command(
     'test [package]',
     'Test. <package> defaults to current working directory.' + ' Can also be a folder of packages.',
     yargs => {
-      yargs.positional('package', {
-        describe: 'Package to test',
-        type: 'string',
-        default: '.',
-      });
+      return yargs
+        .parserConfiguration({ 'populate--': true })
+        .positional('package', {
+          describe: 'Package to test',
+          type: 'string',
+          default: '.',
+        })
+        .option('run', {
+          describe: 'Run tests once instead of watching.',
+          type: 'boolean',
+        })
+        .option('watch', {
+          describe: 'Watch and rerun tests when files change.',
+          type: 'boolean',
+        })
+        .conflicts('run', 'watch')
+        .option('exclude', {
+          describe: 'Add an excluded test-file glob. Repeat to exclude more patterns.',
+          type: 'string',
+          array: true,
+          nargs: 1,
+        })
+        .check(argv => {
+          if (argv['--']?.length) {
+            throw new Error(
+              'Use headlamp-plugin SDK test options or headlamp.test; runner arguments are not supported.'
+            );
+          }
+          return true;
+        })
+        .example(
+          '$0 test --run --exclude "e2e/**"',
+          'Run tests once with headlamp-plugin SDK options'
+        )
+        .example('$0 test', 'Use the package.json headlamp.test configuration');
     },
     argv => {
       // @ts-ignore
-      process.exitCode = test(argv.package);
+      process.exitCode = test(argv.package, {
+        run: argv.run,
+        watch: argv.watch,
+        exclude: argv.exclude,
+      });
     }
   )
   .command(
@@ -2381,7 +2282,12 @@ yargs(process.argv.slice(2))
         if (URL) {
           // Single plugin installation
           try {
-            await PluginManager.install(URL, folderName, headlampVersion, progressCallback);
+            await PluginManager.install(URL, folderName, headlampVersion, data => {
+              if (data.type === 'error') {
+                process.exitCode = 1;
+              }
+              progressCallback(data);
+            });
           } catch (e) {
             console.error(e.message);
             process.exit(1); // Exit with error status
@@ -2395,6 +2301,7 @@ yargs(process.argv.slice(2))
               error: error.message,
               stack: error.stack,
             });
+            if (!watch) process.exitCode = 1;
           }
 
           if (watch) {
@@ -2434,7 +2341,7 @@ yargs(process.argv.slice(2))
     }
   )
   .command(
-    'update <pluginName>',
+    'update <pluginName> [folderName] [headlampVersion]',
     'Update a plugin to the latest version',
     yargs => {
       yargs
@@ -2458,9 +2365,17 @@ yargs(process.argv.slice(2))
     },
     async argv => {
       const { pluginName, folderName, headlampVersion, quiet } = argv;
+      const NO_UPDATES_MESSAGE = 'No updates available';
       const progressCallback = quiet
         ? null
         : data => {
+            if (data.type === 'error') {
+              if (data.message === NO_UPDATES_MESSAGE) {
+                console.log(data.message);
+                return;
+              }
+              process.exitCode = 1;
+            }
             if (data.type === 'error' || data.type === 'success') {
               console.error(data.type, ':', data.message);
             }
@@ -2468,6 +2383,9 @@ yargs(process.argv.slice(2))
       try {
         await PluginManager.update(pluginName, folderName, headlampVersion, progressCallback);
       } catch (e) {
+        if (e instanceof Error && e.message === NO_UPDATES_MESSAGE) {
+          return;
+        }
         console.error(e.message);
         process.exit(1); // Exit with error status
       }
@@ -2497,6 +2415,9 @@ yargs(process.argv.slice(2))
       const progressCallback = quiet
         ? null
         : data => {
+            if (data.type === 'error') {
+              process.exitCode = 1;
+            }
             if (data.type === 'error' || data.type === 'success') {
               console.error(data.type, ':', data.message);
             }
@@ -2527,6 +2448,11 @@ yargs(process.argv.slice(2))
     async argv => {
       const { folderName, json } = argv;
       const progressCallback = data => {
+        if (data.type === 'error') {
+          process.exitCode = 1;
+          console.error(`${data.type}: ${data.message}`);
+          return;
+        }
         if (json) {
           console.log(JSON.stringify(data.data));
         } else {

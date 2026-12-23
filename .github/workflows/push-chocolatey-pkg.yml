@@ -16,6 +16,7 @@ permissions:
 
 jobs:
   push-chocolatey:
+    if: github.repository == 'kubernetes-sigs/headlamp'
     runs-on: windows-latest
     steps:
       - name: Checkout Headlamp

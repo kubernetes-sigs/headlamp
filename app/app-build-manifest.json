@@ -4,13 +4,13 @@
   "plugins": [
     {
       "name": "app-catalog",
-      "archive": "https://github.com/headlamp-k8s/plugins/releases/download/app-catalog-0.9.1/app-catalog-0.9.1.tar.gz",
-      "sha256": "e6f7869ec17d182ea6d654cd6152f89b13fb731c89640323facd794a00c640c8"
+      "archive": "https://github.com/headlamp-k8s/plugins/releases/download/app-catalog-0.10.0/app-catalog-0.10.0.tar.gz",
+      "sha256": "27c1a8368d03b16b0a32c3541e8b3ed26989a9d96c44fc03abf9361f25ad9ef3"
     },
     {
       "name": "plugin-catalog",
-      "archive": "https://github.com/headlamp-k8s/plugins/releases/download/plugin-catalog-0.4.5/headlamp-k8s-plugin-catalog-0.4.5.tar.gz",
-      "sha256": "4139b00b8aebe51e6a3dd77c722aeb645f63b63eff5c34e798d91d012d122749"
+      "archive": "https://github.com/headlamp-k8s/plugins/releases/download/plugin-catalog-0.5.0/headlamp-k8s-plugin-catalog-0.5.0.tar.gz",
+      "sha256": "0b9888d6d83fa0db2f2cb1fc6d998c1b67bfdde37ef1b46ca82bb372f21119e7"
     },
     {
       "name": "prometheus",
@@ -255,18 +255,6 @@
         }
       ],
       "commandSets": ["ai-assistant"]
-    },
-    {
-      "environment": "development",
-      "pluginLocation": "development",
-      "plugins": [{ "bundleName": "azure-aks", "packageName": "azure-aks" }],
-      "commands": [
-        {
-          "tool": "scriptjs",
-          "args": ["azure-aks/azure-api.js"],
-          "allowTrailingArgs": true
-        }
-      ]
     }
   ],
   "legalDocuments": [

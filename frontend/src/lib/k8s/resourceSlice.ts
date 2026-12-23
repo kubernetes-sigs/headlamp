@@ -29,12 +29,44 @@ export interface DeviceAttribute {
   string?: string;
   /** A semantic version, for example a driver or firmware version. */
   version?: string;
+  /** A list of integer values. */
+  ints?: number[];
+  /** A list of boolean values. */
+  bools?: boolean[];
+  /** A list of string values. */
+  strings?: string[];
+  /** A list of semantic versions. */
+  versions?: string[];
 }
 
 /** How much of one resource a device has. */
 export interface DeviceCapacity {
   /** A Kubernetes quantity, such as `80Gi` or `100`. */
   value: string;
+}
+
+/** How a device allocation counts toward a node-allocatable resource such as `cpu`. */
+export interface NodeAllocatableMapping {
+  /** A device capacity name whose consumed amount is the base quantity. */
+  capacityKey?: string;
+  /** Multiplies the consumed `capacityKey` amount. Only valid with `capacityKey`. */
+  capacityMultiplier?: string;
+  /** Multiplies the allocated device count. Only valid without `capacityKey`. */
+  deviceMultiplier?: string;
+}
+
+/** Fixed node-allocatable overhead for Pods referencing a claim that uses the device. */
+export interface NodeAllocatableOverhead {
+  /** Overhead applied once per Pod referencing the claim. */
+  perPod?: string;
+  /** Overhead applied per container reference to the claim. */
+  perContainer?: string;
+}
+
+/** A node-allocatable resource that a device maps to or adds overhead for. */
+export interface NodeAllocatableResource {
+  mapping?: NodeAllocatableMapping;
+  overhead?: NodeAllocatableOverhead;
 }
 
 /**
@@ -71,6 +103,16 @@ export interface ResourceSliceDevice {
   allNodes?: boolean;
   /** The taints the driver put on the device. */
   taints?: DeviceTaint[];
+  /** Whether allocations using this device are bound to the selected node. */
+  bindsToNode?: boolean;
+  /** Conditions the driver must report before the scheduler binds the Pod. */
+  bindingConditions?: string[];
+  /** Conditions that abort binding when they become true. */
+  bindingFailureConditions?: string[];
+  /** Whether independent allocations can share this device. */
+  allowMultipleAllocations?: boolean;
+  /** Node-allocatable resources the device maps to or adds overhead for, keyed by resource name. */
+  nodeAllocatableResources?: Record<string, NodeAllocatableResource>;
   /**
    * The shared counters the device draws from when it is allocated, for devices that are
    * partitions of the same hardware. The counter sets are published by a slice in the same pool.
@@ -133,6 +175,8 @@ export interface ResourceSliceSpec {
   allNodes?: boolean;
   /** Set when each device says which nodes can use it. */
   perDeviceNodeSelection?: boolean;
+  /** Kubelet node operations the driver requests to skip, when the feature is enabled. */
+  skipNodeOperations?: string[];
   /** The devices in the slice. */
   devices?: ResourceSliceDevice[];
   /**

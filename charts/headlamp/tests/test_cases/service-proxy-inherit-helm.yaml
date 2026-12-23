@@ -1,0 +1,3 @@
+config:
+  enableHelm: true
+  enableServiceProxy: null

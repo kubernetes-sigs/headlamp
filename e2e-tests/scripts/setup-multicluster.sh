@@ -147,22 +147,28 @@ write_playwright_env() {
   local spoke_token="$2"
   local env_file
   local hub_token
+  local alternate_hub_token
   local -a env_values
 
   hub_token="$(
     kubectl --context="${HUB_CONTEXT}" -n kube-system \
       create token headlamp-admin --duration=24h
   )"
+  alternate_hub_token="$(
+    kubectl --context="${HUB_CONTEXT}" -n kube-system \
+      create token headlamp-alt-user --duration=24h
+  )"
   env_values=(
     "HEADLAMP_TEST_URL=${service_url}"
     "HEADLAMP_TEST_TOKEN=${hub_token}"
+    "HEADLAMP_TEST_ALT_TOKEN=${alternate_hub_token}"
     "HEADLAMP_TEST2_TOKEN=${spoke_token}"
     "HEADLAMP_TEST_BACKEND_TOKEN=headlamp"
     "HEADLAMP_CLUSTER_INVENTORY_E2E=true"
   )
 
   if [[ -n "${GITHUB_ENV:-}" ]]; then
-    printf '::add-mask::%s\n' "${hub_token}" "${spoke_token}"
+    printf '::add-mask::%s\n' "${hub_token}" "${alternate_hub_token}" "${spoke_token}"
     printf '%s\n' "${env_values[@]}" >>"${GITHUB_ENV}"
     log "Playwright environment added to GITHUB_ENV"
     return
@@ -276,6 +282,10 @@ for context in "${HUB_CONTEXT}" "${SPOKE_CONTEXT}"; do
     --serviceaccount=kube-system:headlamp-admin \
     --clusterrole=cluster-admin
 done
+apply_generated "${HUB_CONTEXT}" -n kube-system create serviceaccount headlamp-alt-user
+apply_generated "${HUB_CONTEXT}" create clusterrolebinding headlamp-alt-user \
+  --serviceaccount=kube-system:headlamp-alt-user \
+  --clusterrole=view
 
 log "Create a workload on ${SPOKE_CLUSTER}"
 apply_generated "${SPOKE_CONTEXT}" create namespace inventory-demo

@@ -20,6 +20,7 @@
 
 import { Base64 } from 'js-base64';
 import { getHeadlampAPIHeaders } from '../helpers/getHeadlampAPIHeaders';
+import { isClusterPreOpenHookRunning } from '../plugin/clusterPreOpen';
 import store from '../redux/stores/store';
 import { backendFetch } from './k8s/api/v2/fetch';
 import { canLogoutFromProvider } from './k8s/clusterAuthType';
@@ -104,7 +105,10 @@ async function setCookieToken(cluster: string, token: string | null) {
     if (!response.ok) {
       throw new Error(`Failed to set cookie token`);
     }
-    return true;
+    return {
+      changed: response.headers?.get('X-Headlamp-Identity-Unchanged') !== '1',
+      result: true,
+    };
   } catch (error) {
     console.error('Error setting cookie token:', error);
     throw error;
@@ -122,19 +126,37 @@ async function setCookieToken(cluster: string, token: string | null) {
 export function setToken(cluster: string, token: string | null) {
   const setTokenMethodToUse = store.getState().ui.functionsToOverride.setToken;
   if (setTokenMethodToUse) {
+    const previousToken = getToken(cluster);
     return Promise.resolve(setTokenMethodToUse(cluster, token)).then(result => {
-      resetAccessibleNamespaces(cluster);
+      if (!token) {
+        queryClient.cancelQueries({ queryKey: ['auth', cluster] });
+        queryClient.removeQueries({ queryKey: ['auth', cluster] });
+      }
+      if (previousToken !== token) {
+        const preserveActivePreOpen = isClusterPreOpenHookRunning(cluster);
+        if (preserveActivePreOpen) resetAccessibleNamespaces(cluster, { preserveActivePreOpen });
+        else resetAccessibleNamespaces(cluster);
+      }
       return result;
     });
   }
 
-  return setCookieToken(cluster, token).then(result => {
+  return setCookieToken(cluster, token).then(({ changed, result }) => {
+    if (!token) {
+      // Removing an active token must not start a probe while logout is navigating away.
+      queryClient.cancelQueries({ queryKey: ['auth', cluster] });
+      queryClient.removeQueries({ queryKey: ['auth', cluster] });
+    }
     // Accessible namespaces depend on the user's identity, so drop them on any token change.
-    resetAccessibleNamespaces(cluster);
-    if (token) {
-      queryClient.invalidateQueries({ queryKey: ['clusterMe', cluster], exact: true });
-    } else {
-      queryClient.removeQueries({ queryKey: ['clusterMe', cluster], exact: true });
+    if (changed) {
+      const preserveActivePreOpen = isClusterPreOpenHookRunning(cluster);
+      if (preserveActivePreOpen) resetAccessibleNamespaces(cluster, { preserveActivePreOpen });
+      else resetAccessibleNamespaces(cluster);
+      if (token) {
+        queryClient.invalidateQueries({ queryKey: ['clusterMe', cluster], exact: true });
+      } else {
+        queryClient.removeQueries({ queryKey: ['clusterMe', cluster], exact: true });
+      }
     }
     return result;
   });

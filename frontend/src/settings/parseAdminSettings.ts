@@ -15,6 +15,7 @@
  */
 
 import type { AdminSettingsState, DisplayMode, SettingsSource } from './adminSettingsSlice';
+import { escapeSettingsPathSegment } from './settingsPath';
 
 const DEFAULT_SOURCE_TYPE = 'configmap';
 const DEFAULT_NAMESPACE = 'headlamp-tools';
@@ -39,8 +40,8 @@ interface ParseResult {
  * wrappers and resolving clusterDefinedSettings into sources.
  */
 export function parseAdminSettings(raw: RawSettings): ParseResult {
-  const display: Record<string, DisplayMode> = {};
-  const clusterDefined: Record<string, string[]> = {};
+  const display: Record<string, DisplayMode> = Object.create(null);
+  const clusterDefined: Record<string, string[]> = Object.create(null);
 
   const defaults = raw.defaults ? structuredClone(raw.defaults) : {};
   unwrapTree(defaults, '', display, clusterDefined);
@@ -60,7 +61,7 @@ export function parseAdminSettings(raw: RawSettings): ParseResult {
  * Checks if a value is a wrapped settings object (has $value key).
  */
 function isWrapped(val: unknown): val is Record<string, any> & { $value: any } {
-  return typeof val === 'object' && val !== null && '$value' in val;
+  return typeof val === 'object' && val !== null && Object.hasOwn(val, '$value');
 }
 
 /**
@@ -74,7 +75,8 @@ function unwrapTree(
   clusterDefined: Record<string, string[]>
 ) {
   for (const key of Object.keys(obj)) {
-    const path = prefix ? `${prefix}.${key}` : key;
+    const escapedKey = escapeSettingsPathSegment(key);
+    const path = prefix ? `${prefix}.${escapedKey}` : escapedKey;
     const val = obj[key];
 
     if (typeof val !== 'object' || val === null || Array.isArray(val)) {
@@ -134,7 +136,7 @@ function resolveClusterSources(clusterDefinedSettings: any): Record<string, Sett
       return {};
     }
 
-    const sources: Record<string, SettingsSource[]> = {};
+    const sources: Record<string, SettingsSource[]> = Object.create(null);
     for (const name of clusterDefinedSettings) {
       if (typeof name === 'string') {
         sources[name] = [
@@ -147,7 +149,7 @@ function resolveClusterSources(clusterDefinedSettings: any): Record<string, Sett
 
   // Long form: { "*": [...], "prod": [...] }
   if (typeof clusterDefinedSettings === 'object') {
-    const sources: Record<string, SettingsSource[]> = {};
+    const sources: Record<string, SettingsSource[]> = Object.create(null);
     for (const [cluster, rawSources] of Object.entries(clusterDefinedSettings)) {
       if (!Array.isArray(rawSources)) {
         continue;
@@ -188,5 +190,7 @@ export function applyAdminSettings(
     clusterDefined: parsed.clusterDefined,
     sources: parsed.sources,
     clusterSettings: existing?.clusterSettings ?? {},
+    clusterSettingsReady: {},
+    clusterSettingsRevision: (existing?.clusterSettingsRevision ?? 0) + 1,
   };
 }

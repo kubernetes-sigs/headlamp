@@ -390,8 +390,10 @@ func TestAccessibleNamespacesTokenPrecedence(t *testing.T) {
 
 // TestAccessibleNamespacesLargeClusterNeedsConfiguredBudget covers clusters
 // beyond the default budget: 300 namespaces without access need 1,500 reviews.
-// At the default 100 QPS that does not fit a 2s limit (504), while a raised
-// -namespace-discovery-qps does.
+// The default 100 QPS does not fit a 2s limit (504), while a raised
+// -namespace-discovery-qps fits a longer limit. The extra headroom keeps the
+// successful case reliable under QEMU for non-native architectures without
+// making the expected-timeout case unnecessarily slow.
 func TestAccessibleNamespacesLargeClusterNeedsConfiguredBudget(t *testing.T) {
 	names := make([]string, 0, 301)
 	names = append(names, "team-a")
@@ -401,12 +403,23 @@ func TestAccessibleNamespacesLargeClusterNeedsConfiguredBudget(t *testing.T) {
 	}
 
 	tests := []struct {
-		name string
-		qps  float64
-		want int
+		name    string
+		qps     float64
+		timeout time.Duration
+		want    int
 	}{
-		{name: "default qps exceeds the time limit", qps: 0, want: http.StatusGatewayTimeout},
-		{name: "raised qps fits the time limit", qps: 5000, want: http.StatusOK},
+		{
+			name:    "default qps exceeds the time limit",
+			qps:     0,
+			timeout: 2 * time.Second,
+			want:    http.StatusGatewayTimeout,
+		},
+		{
+			name:    "raised qps fits the time limit",
+			qps:     5000,
+			timeout: 10 * time.Second,
+			want:    http.StatusOK,
+		},
 	}
 
 	for _, tt := range tests {
@@ -417,7 +430,7 @@ func TestAccessibleNamespacesLargeClusterNeedsConfiguredBudget(t *testing.T) {
 			router := setupAccessibleNamespacesTestWithConfig(t, true, kubeconfig.InCluster, server.URL,
 				func(c *HeadlampConfig) {
 					c.NamespaceDiscoveryQPS = tt.qps
-					c.NamespaceDiscoveryTimeout = 2 * time.Second
+					c.NamespaceDiscoveryTimeout = tt.timeout
 				}, names...)
 
 			rr := getAccessibleNamespaces(router, accessibleNamespacesUserToken)

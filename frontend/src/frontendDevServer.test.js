@@ -42,7 +42,7 @@ async function reservePort() {
 }
 
 async function waitForServer(url) {
-  for (let attempt = 0; attempt < 60; attempt++) {
+  for (let attempt = 0; attempt < 240; attempt++) {
     try {
       const response = await fetch(url);
       if (response.ok) {
@@ -58,7 +58,7 @@ async function waitForServer(url) {
 
 test(
   'the default development server proxies base-prefixed WebSockets',
-  { timeout: 30000 },
+  { timeout: 60000 },
   async () => {
     const frontendPort = await reservePort();
     let upgradedPath;

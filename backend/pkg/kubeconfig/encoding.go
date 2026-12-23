@@ -129,6 +129,15 @@ func decodeUTF16(payload []byte, order binary.ByteOrder) ([]byte, error) {
 	return []byte(string(utf16.Decode(words))), nil
 }
 
+func loadKubeConfigData(data []byte) (*api.Config, error) {
+	decoded, err := DecodeKubeConfigData(data)
+	if err != nil {
+		return nil, err
+	}
+
+	return clientcmd.Load(decoded)
+}
+
 // LoadFromFile loads a kubeconfig file from disk, decoding UTF-16 or BOM-prefixed
 // files to UTF-8 before parsing with clientcmd.Load.
 func LoadFromFile(path string) (*api.Config, error) {
@@ -137,12 +146,7 @@ func LoadFromFile(path string) (*api.Config, error) {
 		return nil, err
 	}
 
-	decoded, err := DecodeKubeConfigData(data)
-	if err != nil {
-		return nil, err
-	}
-
-	config, err := clientcmd.Load(decoded)
+	config, err := loadKubeConfigData(data)
 	if err != nil {
 		return nil, err
 	}

@@ -15,15 +15,27 @@
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import { SAVED_ADVANCED_SEARCHES_KEY } from './savedAdvancedSearches';
-import { SavedSearches } from './SavedSearches';
+import { SavedSearches, updateNamespaceQuery } from './SavedSearches';
 
 describe('SavedSearches', () => {
   afterEach(() => {
     localStorage.clear();
   });
+
+  it.each(['east+west', 'team+prod', 'team%2Bprod'])(
+    'preserves the cluster pathname %s while updating the query',
+    cluster => {
+      const history = { push: vi.fn() };
+      const pathname = `/c/${cluster}/advanced`;
+
+      updateNamespaceQuery(history, { pathname, search: '' }, ['default']);
+
+      expect(history.push).toHaveBeenCalledWith('?namespace=default');
+    }
+  );
 
   it('opens the saved searches popover when clicked', () => {
     render(

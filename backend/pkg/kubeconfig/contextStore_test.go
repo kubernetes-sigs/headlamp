@@ -17,6 +17,8 @@ limitations under the License.
 package kubeconfig_test
 
 import (
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -109,6 +111,157 @@ func TestContextStoreConditionalUpdate(t *testing.T) {
 	require.ErrorIs(t, err, cache.ErrNotFound)
 }
 
+func TestContextStoreAddContextsIfAbsent(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	trusted := &kubeconfig.Context{
+		Name:   "protected",
+		Source: kubeconfig.InCluster,
+	}
+	require.NoError(t, store.AddContext(trusted))
+
+	err := store.AddContextsIfAbsent([]*kubeconfig.Context{
+		{Name: "new", Source: kubeconfig.DynamicCluster},
+		{Name: "protected", Source: kubeconfig.DynamicCluster},
+	})
+	require.ErrorIs(t, err, kubeconfig.ErrContextExists)
+
+	_, err = store.GetContext("new")
+	require.ErrorIs(t, err, cache.ErrNotFound)
+
+	current, err := store.GetContext("protected")
+	require.NoError(t, err)
+	require.Same(t, trusted, current)
+}
+
+func TestContextStoreConcurrentCollision(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	first := &kubeconfig.Context{Name: "shared", ClusterID: "first"}
+	second := &kubeconfig.Context{Name: "shared", ClusterID: "second"}
+
+	start := make(chan struct{})
+	results := make(chan error, 2)
+
+	var wg sync.WaitGroup
+	for _, candidate := range []*kubeconfig.Context{first, second} {
+		wg.Add(1)
+
+		go func() {
+			defer wg.Done()
+
+			<-start
+
+			results <- store.AddContextsIfAbsent([]*kubeconfig.Context{candidate})
+		}()
+	}
+
+	close(start)
+	wg.Wait()
+	close(results)
+
+	successes := 0
+	collisions := 0
+
+	for err := range results {
+		switch {
+		case err == nil:
+			successes++
+		case errors.Is(err, kubeconfig.ErrContextExists):
+			collisions++
+		default:
+			t.Fatalf("unexpected insertion error: %v", err)
+		}
+	}
+
+	require.Equal(t, 1, successes)
+	require.Equal(t, 1, collisions)
+
+	stored, err := store.GetContext("shared")
+	require.NoError(t, err)
+	require.Contains(t, []string{"first", "second"}, stored.ClusterID)
+}
+
+func TestContextStoreMoveRejectsProtectedDestination(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	source := &kubeconfig.Context{Name: "source", Source: kubeconfig.DynamicCluster}
+	protected := &kubeconfig.Context{Name: "protected", Source: kubeconfig.InCluster}
+
+	require.NoError(t, store.AddContext(source))
+	require.NoError(t, store.AddContext(protected))
+
+	updated := source.Copy()
+	updated.Name = "protected"
+	err := store.MoveContextIfCurrent("source", source, updated)
+	require.ErrorIs(t, err, kubeconfig.ErrContextExists)
+
+	storedSource, err := store.GetContext("source")
+	require.NoError(t, err)
+	require.Same(t, source, storedSource)
+
+	storedProtected, err := store.GetContext("protected")
+	require.NoError(t, err)
+	require.Same(t, protected, storedProtected)
+}
+
+func TestContextStoreSerializesUpdateWithMove(t *testing.T) {
+	for range 100 {
+		store := kubeconfig.NewContextStore()
+		original := &kubeconfig.Context{Name: "source", Source: kubeconfig.DynamicCluster}
+		require.NoError(t, store.AddContext(original))
+
+		updated := original.Copy()
+		updated.ClusterID = "updated"
+		moved := original.Copy()
+		moved.Name = "moved"
+		start := make(chan struct{})
+		results := make(chan error, 2)
+
+		go func() {
+			<-start
+
+			results <- store.UpdateContextIfCurrent(original, updated)
+		}()
+		go func() {
+			<-start
+
+			results <- store.MoveContextIfCurrent("source", original, moved)
+		}()
+
+		close(start)
+
+		successes := 0
+
+		for range 2 {
+			if <-results == nil {
+				successes++
+			}
+		}
+
+		require.Equal(t, 1, successes,
+			"a conditional update and move must not both mutate the same source")
+	}
+}
+
+func TestContextStoreSameNameMovePreservesCustomCacheName(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	original := &kubeconfig.Context{
+		Name: "custom",
+		KubeContext: &api.Context{Extensions: map[string]runtime.Object{
+			"headlamp_info": &runtime.Unknown{
+				Raw: []byte(`{"customName":"custom"}`),
+			},
+		}},
+	}
+	require.NoError(t, store.AddContext(original))
+
+	updated := original.Copy()
+	updated.Name = "original"
+	require.NoError(t, store.MoveContextIfCurrent("custom", original, updated))
+
+	stored, err := store.GetContext("custom")
+	require.NoError(t, err)
+	require.Equal(t, "custom", stored.Name)
+}
+
 func TestContextStoreListeners(t *testing.T) {
 	store := kubeconfig.NewContextStore()
 
@@ -132,27 +285,105 @@ func TestContextStoreListeners(t *testing.T) {
 	require.Equal(t, 2, count)
 
 	// Test notification on AddContextWithKeyAndTTL
-	err = store.AddContextWithKeyAndTTL(&kubeconfig.Context{Name: "test-listener-2"}, "test-listener-2", 10*time.Second)
-	require.NoError(t, err)
+	const ttlContext = "test-listener-2"
+	require.NoError(t, store.AddContextWithKeyAndTTL(&kubeconfig.Context{Name: ttlContext}, ttlContext, 10*time.Second))
+	t.Cleanup(func() { require.NoError(t, store.RemoveContext(ttlContext)) })
 	require.Equal(t, 3, count)
+}
 
-	// Add a listener that panics
+func TestContextStoreListenerPanicRecovery(t *testing.T) {
+	// Use a fresh store so TTL eviction cannot call the panicking listener later.
+	store := kubeconfig.NewContextStore()
+
 	store.AddListener(func() {
 		panic("simulated listener panic")
 	})
 
-	// Add another listener after the panicking one to verify it still gets called
 	var afterPanicCalled bool
 
 	store.AddListener(func() {
 		afterPanicCalled = true
 	})
 
-	// Trigger listener notifications, it should not crash the test and the subsequent listener should still be called
-	err = store.AddContext(&kubeconfig.Context{Name: "test-listener-panic-recovery"})
-	require.NoError(t, err)
-	require.Equal(t, 4, count)
+	require.NoError(t, store.AddContext(&kubeconfig.Context{Name: "test-listener-panic-recovery"}))
 	require.True(t, afterPanicCalled)
+}
+
+func TestDiscoveryRootsChangedIgnoresInternalAndDiscoveredConnections(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	changes := store.DiscoveryRootsChanged()
+
+	internal := &kubeconfig.Context{Name: "private", Internal: true}
+	discovered := &kubeconfig.Context{Name: "spoke", Discovery: &kubeconfig.DiscoveryOrigin{}}
+	require.NoError(t, store.AddContextWithKeyAndTTL(internal, internal.Name, time.Minute))
+	require.NoError(t, store.AddContext(discovered))
+	require.NoError(t, store.UpdateContextIfCurrent(internal, internal.Copy()))
+	require.NoError(t, store.RemoveContext(internal.Name))
+
+	select {
+	case <-changes:
+		t.Fatal("internal and discovered connections woke root discovery")
+	default:
+	}
+
+	root := &kubeconfig.Context{Name: discovered.Name}
+	replaced, err := store.ReplaceContext(root.Name, discovered, root)
+	require.NoError(t, err)
+	require.True(t, replaced)
+	requireRootChange(t, changes)
+
+	changes = store.DiscoveryRootsChanged()
+	require.NoError(t, store.AddContext(discovered))
+	requireRootChange(t, changes)
+
+	changes = store.DiscoveryRootsChanged()
+	require.NoError(t, store.RemoveContext(discovered.Name))
+
+	select {
+	case <-changes:
+		t.Fatal("removing a discovered connection woke root discovery")
+	default:
+	}
+}
+
+func TestDiscoveryRootsChangedOnBatchAddAndMove(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	root := &kubeconfig.Context{Name: "seed"}
+	changes := store.DiscoveryRootsChanged()
+	require.NoError(t, store.AddContextsIfAbsent([]*kubeconfig.Context{root}))
+	requireRootChange(t, changes)
+
+	renamed := &kubeconfig.Context{Name: "renamed"}
+	changes = store.DiscoveryRootsChanged()
+	require.NoError(t, store.MoveContextIfCurrent(root.Name, root, renamed))
+	requireRootChange(t, changes)
+
+	changes = store.DiscoveryRootsChanged()
+	require.NoError(t, store.RemoveContext(renamed.Name))
+	requireRootChange(t, changes)
+}
+
+func TestRemovingExpiredRootStillWakesDiscovery(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	root := &kubeconfig.Context{Name: "seed"}
+	require.NoError(t, store.AddContext(root))
+
+	changes := store.DiscoveryRootsChanged()
+	require.NoError(t, store.UpdateTTL(root.Name, -time.Second))
+	_, err := store.GetContext(root.Name)
+	require.ErrorIs(t, err, cache.ErrNotFound)
+	require.NoError(t, store.RemoveContext(root.Name))
+	requireRootChange(t, changes)
+}
+
+func requireRootChange(t *testing.T, changes <-chan struct{}) {
+	t.Helper()
+
+	select {
+	case <-changes:
+	default:
+		t.Fatal("store root change was not signalled")
+	}
 }
 
 func TestContextStoreGetContextKeys(t *testing.T) {
@@ -228,4 +459,39 @@ func TestAddContextWithHeadlampInfo(t *testing.T) {
 	_, err = store.GetContext("original-name")
 	require.Error(t, err)
 	require.Equal(t, cache.ErrNotFound, err)
+}
+
+func TestContextStoreAddContextsIfAbsentRejectsDuplicateBatchNames(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+
+	err := store.AddContextsIfAbsent([]*kubeconfig.Context{
+		{Name: "twin", Source: kubeconfig.DynamicCluster},
+		{Name: "twin", Source: kubeconfig.DynamicCluster},
+	})
+	require.ErrorIs(t, err, kubeconfig.ErrContextExists)
+
+	_, err = store.GetContext("twin")
+	require.ErrorIs(t, err, cache.ErrNotFound, "a rejected batch must add nothing")
+}
+
+func TestContextStoreMoveRejectsStaleOrMissingSource(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	current := &kubeconfig.Context{Name: "source", Source: kubeconfig.KubeConfig}
+	require.NoError(t, store.AddContext(current))
+
+	stale := &kubeconfig.Context{Name: "source", Source: kubeconfig.KubeConfig}
+	err := store.MoveContextIfCurrent("source", stale, &kubeconfig.Context{Name: "renamed"})
+	require.ErrorContains(t, err, "changed during move")
+
+	err = store.MoveContextIfCurrent("missing", current, &kubeconfig.Context{Name: "renamed-missing"})
+	require.ErrorIs(t, err, cache.ErrNotFound)
+
+	for _, name := range []string{"renamed", "renamed-missing"} {
+		_, err := store.GetContext(name)
+		require.ErrorIs(t, err, cache.ErrNotFound, name)
+	}
+
+	kept, err := store.GetContext("source")
+	require.NoError(t, err)
+	require.Same(t, current, kept)
 }
