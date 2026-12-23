@@ -2323,14 +2323,8 @@ export function validateArchiveURL(archiveURL: string): boolean {
   // For testing purposes, we allow localhost URLs.
   const localRegex = /^https?:\/\/localhost(:\d+)?\/.*$/;
 
-  // @todo There is a test plugin at https://github.com/yolossn/headlamp-plugins/
-  // need to move that somewhere else, or test differently.
-
   const urlGood =
-    githubRegex.test(archiveURL) ||
-    bitbucketRegex.test(archiveURL) ||
-    gitlabRegex.test(archiveURL) ||
-    archiveURL.startsWith('https://github.com/yolossn/headlamp-plugins/');
+    githubRegex.test(archiveURL) || bitbucketRegex.test(archiveURL) || gitlabRegex.test(archiveURL);
 
   if (localhostDownloadsEnabledForTesting) {
     return urlGood || localRegex.test(archiveURL);
