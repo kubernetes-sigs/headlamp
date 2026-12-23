@@ -59,6 +59,45 @@ describe('desktop preload API', () => {
     expect(desktopApi.platform).toBe(process.platform);
   });
 
+  it('exposes MCP APIs by default', async () => {
+    const original = process.env.HEADLAMP_MCP_ENABLE;
+    delete process.env.HEADLAMP_MCP_ENABLE;
+    electronMocks.exposeInMainWorld.mockClear();
+    try {
+      vi.resetModules();
+      await import('./preload');
+      const api = electronMocks.exposeInMainWorld.mock.calls[0][1];
+      expect(api).toHaveProperty('mcp');
+    } finally {
+      if (original === undefined) {
+        delete process.env.HEADLAMP_MCP_ENABLE;
+      } else {
+        process.env.HEADLAMP_MCP_ENABLE = original;
+      }
+      vi.resetModules();
+    }
+  });
+
+  it('does not expose MCP APIs when HEADLAMP_MCP_ENABLE is false', async () => {
+    const original = process.env.HEADLAMP_MCP_ENABLE;
+    process.env.HEADLAMP_MCP_ENABLE = 'false';
+    electronMocks.exposeInMainWorld.mockClear();
+    try {
+      vi.resetModules();
+      await import('./preload');
+      const api = electronMocks.exposeInMainWorld.mock.calls[0][1];
+      expect(api).not.toHaveProperty('mcp');
+      expect(api).toHaveProperty('platform');
+    } finally {
+      if (original === undefined) {
+        delete process.env.HEADLAMP_MCP_ENABLE;
+      } else {
+        process.env.HEADLAMP_MCP_ENABLE = original;
+      }
+      vi.resetModules();
+    }
+  });
+
   it('registers an AKS cluster through a dedicated IPC request', async () => {
     electronMocks.invoke.mockResolvedValue({ success: true, message: 'registered' });
 
