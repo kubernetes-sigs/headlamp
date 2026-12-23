@@ -146,8 +146,17 @@ function ScaleDialog(props: ScaleDialogProps) {
 
   const currentNumReplicas = getNumReplicas();
 
+  // The dialog stays mounted while it's closed, so start from the current count each time it opens.
+  const handleEnter = () => setNumReplicas(currentNumReplicas);
+
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
+    <Dialog
+      open={open}
+      onClose={onClose}
+      TransitionProps={{ onEnter: handleEnter }}
+      fullWidth
+      maxWidth="sm"
+    >
       <DialogTitle>{t('Scale Replicas')}</DialogTitle>
       <DialogContent
         sx={{
