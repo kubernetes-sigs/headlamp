@@ -91,7 +91,7 @@ describe('apiScaleFactory', () => {
 
   describe('put', () => {
     it('calls put with built scale URL, body, and explicit cluster', async () => {
-      const body = { metadata, spec: { replicas: 5 } };
+      const body = { kind: 'Scale', metadata, spec: { replicas: 5 } };
       mockPut.mockResolvedValue(body);
 
       const result = await scaleApi.put(body, 'prod-cluster');
@@ -106,7 +106,7 @@ describe('apiScaleFactory', () => {
     });
 
     it('falls back to getCluster() when clusterName is omitted', async () => {
-      const body = { metadata, spec: { replicas: 1 } };
+      const body = { kind: 'Scale', metadata, spec: { replicas: 1 } };
       mockPut.mockResolvedValue(body);
 
       await scaleApi.put(body);
