@@ -240,8 +240,7 @@ function ProjectListContent() {
     ];
 
     return columns;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [t]);
 
   if (projects.length === 0) {
     if (!hasSnapshot && !!errors?.length) {
