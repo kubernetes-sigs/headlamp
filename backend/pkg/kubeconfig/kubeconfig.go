@@ -1405,6 +1405,10 @@ func sandboxProxyResponses(proxy *httputil.ReverseProxy) {
 		resp.Header.Set("X-Content-Type-Options", "nosniff")
 		resp.Header.Del("Set-Cookie")
 		resp.Header.Del("Clear-Site-Data")
+		resp.Header.Del("NEL")
+		resp.Header.Del("Report-To")
+		resp.Header.Del("Strict-Transport-Security")
+		resp.Header.Del("Alt-Svc")
 
 		return nil
 	}
