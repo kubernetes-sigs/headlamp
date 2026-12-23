@@ -3867,7 +3867,12 @@ func (c *HeadlampConfig) writeKubeConfigAndPublish(
 		return "", fmt.Errorf("decoding kubeconfig: %w", err)
 	}
 
-	config, err := clientcmd.Load(kubeConfigByte)
+	decoded, err := kubeconfig.DecodeKubeConfigData(kubeConfigByte)
+	if err != nil {
+		return "", fmt.Errorf("decoding kubeconfig: %w", err)
+	}
+
+	config, err := clientcmd.Load(decoded)
 	if err != nil {
 		return "", fmt.Errorf("loading kubeconfig: %w", err)
 	}
