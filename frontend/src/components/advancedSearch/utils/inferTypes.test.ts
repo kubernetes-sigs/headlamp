@@ -55,6 +55,21 @@ declare var status: "Available" | "Running";`;
     expect(generateGlobalVarDeclarations(objects)).toBe(expected);
   });
 
+  it('should list every string while they are below the literal limit', () => {
+    const objects = Array.from({ length: 199 }, (_, i) => ({ name: `pod-${i}` }));
+    const result = generateGlobalVarDeclarations(objects);
+    expect(result.match(/"pod-\d+"/g)).toHaveLength(199);
+  });
+
+  it.each([200, 201, 202, 250, 403])(
+    'should use the string type for %i distinct strings, in any order',
+    count => {
+      const objects = Array.from({ length: count }, (_, i) => ({ name: `pod-${i}` }));
+      expect(generateGlobalVarDeclarations(objects)).toBe('declare var name: string;');
+      expect(generateGlobalVarDeclarations(objects.reverse())).toBe('declare var name: string;');
+    }
+  );
+
   it('should handle optional properties', () => {
     const objects = [{ name: 'Alice', age: 30 }, { name: 'Bob' }];
 
