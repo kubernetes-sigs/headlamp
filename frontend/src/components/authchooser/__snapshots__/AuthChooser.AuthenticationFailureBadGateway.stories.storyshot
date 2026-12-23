@@ -111,6 +111,43 @@
                     Failed to connect. Please make sure the Kubernetes cluster is running and accessible. Error: Bad Gateway
                   </p>
                 </div>
+                <div
+                  class="MuiBox-root css-1qm1lh"
+                >
+                  <ul
+                    class="MuiBox-root css-h9fq0f"
+                  >
+                    <li>
+                      Check that the cluster is started and reachable:
+                       
+                      <code>
+                        kubectl cluster-info
+                      </code>
+                    </li>
+                    <li>
+                      Check that the right context and server address are used:
+                       
+                      <code>
+                        kubectl config view --minify
+                      </code>
+                    </li>
+                    <li>
+                      Check your network, VPN or proxy settings.
+                    </li>
+                  </ul>
+                  <div
+                    class="MuiBox-root css-0"
+                  >
+                    <a
+                      class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
+                      href="https://headlamp.dev/docs/latest/faq/"
+                      rel="noopener noreferrer"
+                      target="_blank"
+                    >
+                      View the troubleshooting guide
+                    </a>
+                  </div>
+                </div>
                 <a
                   class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
                   href="/settings/cluster?c=some-cluster"

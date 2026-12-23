@@ -17,6 +17,7 @@
 import { InlineIcon } from '@iconify/react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import MuiLink from '@mui/material/Link';
 import _ from 'lodash';
 import React, { ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -430,6 +431,30 @@ export function PureAuthChooser({
                         errorMessage: error!.message,
                       })}
                 </Empty>
+                {error.message === 'Bad Gateway' ? (
+                  <Box mb={2}>
+                    <Box component="ul" display="inline-block" textAlign="left" mt={0}>
+                      <li>
+                        {t('Check that the cluster is started and reachable:')}{' '}
+                        <code>kubectl cluster-info</code>
+                      </li>
+                      <li>
+                        {t('Check that the right context and server address are used:')}{' '}
+                        <code>kubectl config view --minify</code>
+                      </li>
+                      <li>{t('Check your network, VPN or proxy settings.')}</li>
+                    </Box>
+                    <Box>
+                      <MuiLink
+                        href="https://headlamp.dev/docs/latest/faq/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {t('View the troubleshooting guide')}
+                      </MuiLink>
+                    </Box>
+                  </Box>
+                ) : null}
                 <Link routeName="settingsClusterHomeContext" search={{ c: clusterName }}>
                   {t('translation|Cluster settings')}
                 </Link>
