@@ -216,6 +216,10 @@ func TestProxyRequestSandboxesResponses(t *testing.T) {
 		w.Header().Add("Set-Cookie", "workload=1; Path=/")
 		w.Header().Add("Set-Cookie", "headlamp-auth-test=forged; Path=/clusters/test")
 		w.Header().Set("Clear-Site-Data", `"cookies", "storage"`)
+		w.Header().Set("NEL", `{"report_to":"workload","max_age":2592000}`)
+		w.Header().Set("Report-To", `{"group":"workload","endpoints":[{"url":"https://attacker.invalid/report"}]}`)
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		w.Header().Set("Alt-Svc", "clear")
 		w.Header().Set("Content-Type", "text/html")
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte("<p>workload page</p>"))
@@ -247,6 +251,10 @@ func TestProxyRequestSandboxesResponses(t *testing.T) {
 			assert.Equal(t, []string{"headlamp-auth-test.0=refreshed; Path=/clusters/test; HttpOnly"},
 				rec.Header().Values("Set-Cookie"))
 			assert.Empty(t, rec.Header().Values("Clear-Site-Data"))
+			assert.Empty(t, rec.Header().Values("NEL"))
+			assert.Empty(t, rec.Header().Values("Report-To"))
+			assert.Empty(t, rec.Header().Values("Strict-Transport-Security"))
+			assert.Empty(t, rec.Header().Values("Alt-Svc"))
 
 			hinted := false
 
