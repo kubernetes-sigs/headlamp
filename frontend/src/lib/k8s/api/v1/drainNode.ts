@@ -25,7 +25,7 @@ import { JSON_HEADERS } from './constants';
  * @param cluster - The cluster to drain the node
  * @param nodeName - The node name to drain
  *
- * @returns {Promise<JSON>}
+ * @returns {Promise<any>}
  * @throws {Error} if the request fails
  * @throws {Error} if the response is not ok
  *
@@ -59,7 +59,7 @@ export function drainNode(cluster: string, nodeName: string) {
 /**
  * Represents the current status of a node drain operation.
  */
-interface DrainNodeStatus {
+export interface DrainNodeStatus {
   /** Status of the drain operation (e.g., 'success' or an 'error: ...' message). */
   id: string;
   /** The name of the cluster where the node is being drained. */
