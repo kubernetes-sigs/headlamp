@@ -175,7 +175,7 @@ export function ProjectResourcesTab({
             const ready = conditions.find((c: any) => c.type === 'Ready')?.status === 'True';
 
             if (phase === 'Failed' || phase === 'CrashLoopBackOff') return 'Failed';
-            if (phase === 'Pending' || !ready) return 'Pending';
+            if (phase === 'Pending' || (!ready && phase !== 'Succeeded')) return 'Pending';
           }
           return STATUS_HEALTH_TEXT[getStatus(resource)];
         },
@@ -220,7 +220,7 @@ export function ProjectResourcesTab({
 
             if (phase === 'Failed' || phase === 'CrashLoopBackOff') {
               healthText = 'Failed';
-            } else if (phase === 'Pending' || !ready) {
+            } else if (phase === 'Pending' || (!ready && phase !== 'Succeeded')) {
               healthText = 'Pending';
             }
           }

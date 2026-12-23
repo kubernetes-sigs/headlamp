@@ -329,6 +329,27 @@ describe('ProjectResourcesTab', () => {
     expect(screen.getByText('Degraded')).toBeInTheDocument();
   });
 
+  it('labels a completed pod as healthy instead of pending', () => {
+    render(
+      <ProjectResourcesTab
+        projectResources={[
+          resource('Pod', 'pod-completed', {
+            category: 'Workloads',
+            status: {
+              phase: 'Succeeded',
+              conditions: [{ type: 'Ready', status: 'False', reason: 'PodCompleted' }],
+            },
+          }),
+        ]}
+        selectedCategoryName="Workloads"
+        setSelectedCategoryName={() => {}}
+      />
+    );
+
+    expect(screen.getByText('Healthy')).toBeInTheDocument();
+    expect(screen.queryByText('Pending')).not.toBeInTheDocument();
+  });
+
   it('omits action controls and renders safely when metadata or name is missing', () => {
     mockActivityLaunch.mockClear();
 
