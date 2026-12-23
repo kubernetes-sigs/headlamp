@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -156,6 +157,17 @@ type DiscoveryOrigin struct {
 // field because Context is copied by value in many places, which would copy a lock (go vet copylocks).
 var proxyMu sync.RWMutex
 
+// invalidInlineData records which inline credential fields of a failed load
+// definition could not be base64-decoded, so a reload comparison can ignore
+// exactly those fields while still matching the rest of the configuration.
+type invalidInlineData uint8
+
+const (
+	invalidCAData invalidInlineData = 1 << iota
+	invalidClientCertificateData
+	invalidClientKeyData
+)
+
 // Context contains all information related to a kubernetes context.
 type Context struct {
 	Discovery         *DiscoveryOrigin           `json:"-"`
@@ -197,6 +209,9 @@ type Context struct {
 	// ForwardRequestCredentials is set only when an authenticated owner's
 	// dynamic destination matches a stable trusted connection identity.
 	ForwardRequestCredentials bool `json:"-"`
+	// invalidInlineData records unreadable inline credential fields on a failed
+	// load definition, so a reload comparison can ignore exactly those.
+	invalidInlineData invalidInlineData
 }
 
 // ConnectionKey identifies the settings that a store key routes requests through.
@@ -312,6 +327,7 @@ func (c *Context) Copy() *Context {
 		OwnerID:                   c.OwnerID,
 		ConnectionID:              c.ConnectionID,
 		ForwardRequestCredentials: c.ForwardRequestCredentials,
+		invalidInlineData:         c.invalidInlineData,
 	}
 }
 
@@ -1780,6 +1796,12 @@ func processContext(
 	singleConfig, err := createAndValidateConfig(contextName, contextMap, cluster, user, kubeconfig)
 	if err != nil {
 		errs = append(errs, err)
+
+		var base64Err Base64Error
+		if errors.As(err, &base64Err) {
+			context = recoverInlineDataDefinition(context, contextMap, cluster, user, kubeconfig)
+		}
+
 		context.Error = err.Error()
 
 		return context, errors.Join(errs...)
@@ -1796,15 +1818,84 @@ func processContext(
 	}
 
 	// Convert the config to a context
-	context, err = convertToContext(contextName, singleConfig, source, skipProxySetup)
+	converted, err := convertToContext(contextName, singleConfig, source, skipProxySetup)
 	if err != nil {
 		errs = append(errs, err)
-		context = failedContextDefinition(contextName, singleConfig, source, kubeConfigPath)
-	} else if kubeConfigPath != "" {
-		context.KubeConfigPath = kubeConfigPath
 	}
 
-	return context, errors.Join(errs...)
+	// Any error reported above makes this a failed context, and reconciliation
+	// matches it against the store by the fields identifying its source.
+	// convertToContext does not set them, and it can succeed even after a
+	// cluster or user lookup failed, so the definition is rebuilt here rather
+	// than returning what it produced.
+	if len(errs) > 0 {
+		return failedContextDefinition(contextName, singleConfig, source, kubeConfigPath), errors.Join(errs...)
+	}
+
+	return converted, nil
+}
+
+// recoverInlineDataDefinition decodes the other fields for reload comparisons.
+// The caller still returns the original decoding error and never loads this definition.
+func recoverInlineDataDefinition(
+	definition Context,
+	contextMap, cluster, user map[interface{}]interface{},
+	kubeconfig map[string]interface{},
+) Context {
+	cluster, invalidCluster := omitInvalidInlineData(cluster, "cluster", map[string]invalidInlineData{
+		"certificate-authority-data": invalidCAData,
+	})
+	user, invalidUser := omitInvalidInlineData(user, "user", map[string]invalidInlineData{
+		"client-certificate-data": invalidClientCertificateData,
+		"client-key-data":         invalidClientKeyData,
+	})
+
+	config, err := createAndValidateConfig(definition.KubeConfigContextName, contextMap, cluster, user, kubeconfig)
+	if err != nil || config == nil {
+		return definition
+	}
+
+	if err := resolveKubeconfigPaths(config, definition.KubeConfigPath); err != nil {
+		return definition
+	}
+
+	recovered := failedContextDefinition(
+		definition.KubeConfigContextName, config, definition.Source, definition.KubeConfigPath,
+	)
+	recovered.invalidInlineData = invalidCluster | invalidUser
+
+	return recovered
+}
+
+func omitInvalidInlineData(
+	stanza map[interface{}]interface{}, section string, fields map[string]invalidInlineData,
+) (map[interface{}]interface{}, invalidInlineData) {
+	data, _ := stanza[section].(map[interface{}]interface{})
+	readable := maps.Clone(data)
+
+	var invalid invalidInlineData
+
+	for field, flag := range fields {
+		value, ok := data[field].(string)
+		if !ok {
+			continue
+		}
+
+		if _, err := base64.StdEncoding.DecodeString(value); err != nil {
+			invalid |= flag
+
+			delete(readable, field)
+		}
+	}
+
+	if invalid == 0 {
+		return stanza, 0
+	}
+
+	sanitized := maps.Clone(stanza)
+	sanitized[section] = readable
+
+	return sanitized, invalid
 }
 
 func rawContextDefinition(contextName string, raw map[interface{}]interface{}, source int, path string) Context {
@@ -1812,6 +1903,7 @@ func rawContextDefinition(contextName string, raw map[interface{}]interface{}, s
 		Name:                  MakeDNSFriendly(contextName),
 		KubeConfigPath:        path,
 		KubeConfigContextName: contextName,
+		ClusterID:             contextClusterID(path, contextName),
 		Source:                source,
 	}
 
@@ -1876,15 +1968,27 @@ func yamlValueToJSON(value interface{}) interface{} {
 
 // failedContextDefinition preserves the raw definition, especially extensions
 // that determine its store name, so reconciliation counts failed contexts.
+func contextClusterID(kubeConfigPath, contextName string) string {
+	return fmt.Sprintf("%s+%s", kubeConfigPath, MakeDNSFriendly(contextName))
+}
+
 func failedContextDefinition(contextName string, config *api.Config, source int, path string) Context {
 	context := Context{
 		Name:                  MakeDNSFriendly(contextName),
 		KubeConfigPath:        path,
 		KubeConfigContextName: contextName,
+		ClusterID:             contextClusterID(path, contextName),
 		Source:                source,
 	}
 	if raw := config.Contexts[contextName]; raw != nil {
 		context.KubeContext = raw.DeepCopy()
+		if cluster := config.Clusters[raw.Cluster]; cluster != nil {
+			context.Cluster = cluster.DeepCopy()
+		}
+
+		if authInfo := config.AuthInfos[raw.AuthInfo]; authInfo != nil {
+			context.AuthInfo = authInfo.DeepCopy()
+		}
 	}
 
 	return context
