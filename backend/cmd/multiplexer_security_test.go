@@ -174,7 +174,7 @@ func TestMultiplexerFencesOwnerRevokedBetweenResolverAndRegistration(t *testing.
 		UserID:    "routing",
 		Path:      "/api/v1/pods",
 		Type:      "REQUEST",
-	}, owner, client, nil)
+	}, owner, client, nil, nil)
 	require.ErrorIs(t, err, errMultiplexerIdentityChanged)
 }
 
@@ -358,7 +358,7 @@ func TestMultiplexerRejectsLateRegistrationAfterGenerationRevocation(t *testing.
 		UserID:    "routing",
 		Path:      "/api/v1/pods",
 		Type:      "REQUEST",
-	}, "connection-"+strings.Repeat("a", 64), client, nil)
+	}, "connection-"+strings.Repeat("a", 64), client, nil, nil)
 	require.ErrorIs(t, err, errMultiplexerIdentityChanged)
 }
 
@@ -453,7 +453,7 @@ func TestMultiplexerInvalidatesStatelessHandshakeAcrossConcurrentAccountChange(t
 		UserID:    "routing",
 		Path:      "/api/v1/pods",
 		Type:      "REQUEST",
-	}, connection.OwnerID, client, &token)
+	}, connection.OwnerID, client, &token, nil)
 	require.ErrorIs(t, err, errMultiplexerIdentityChanged)
 }
 
