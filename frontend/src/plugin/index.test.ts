@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import i18next from 'i18next';
 import { eventAction, HeadlampEventType } from '../redux/headlampEventSlice';
 import store from '../redux/stores/store';
 import {
@@ -31,6 +32,7 @@ import {
   loadMonacoEditorForPlugins,
   permissionSecretsFromApp,
 } from './index';
+import * as pluginI18n from './pluginI18n';
 import { PluginInfo } from './pluginsSlice';
 import Registry from './registry';
 
@@ -1162,5 +1164,181 @@ describe('desktop plugin permission exchange', () => {
     vi.stubGlobal('desktopApi', undefined);
 
     await expect(permissionSecretsFromApp()).resolves.toEqual({});
+  });
+});
+
+describe('plugin i18n startup initialization', () => {
+  let originalLanguage: string;
+  let originalResolved: string | undefined;
+  let originalLanguages: readonly string[];
+
+  beforeEach(() => {
+    originalLanguage = i18next.language;
+    originalResolved = i18next.resolvedLanguage;
+    originalLanguages = i18next.languages;
+    i18next.language = 'en';
+    i18next.resolvedLanguage = 'en';
+    i18next.languages = ['en'];
+    window.plugins = {};
+    vi.stubGlobal('desktopApi', undefined);
+  });
+
+  afterEach(() => {
+    i18next.language = originalLanguage;
+    i18next.resolvedLanguage = originalResolved;
+    i18next.languages = originalLanguages;
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function stubPluginFixtures(
+    plugins: Array<{ name: string; path: string; type: string; packageName: string }>
+  ) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = new URL(
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+          'http://localhost'
+        );
+        if (url.pathname === '/plugins') {
+          return new Response(
+            JSON.stringify(
+              plugins.map(({ name, path, type }) => ({ name, path, type, source: type }))
+            )
+          );
+        }
+        const plugin = plugins.find(item => url.pathname.includes(`/${item.path}/`));
+        if (!plugin) {
+          throw new Error(`Unexpected plugin fixture URL: ${url}`);
+        }
+        if (url.pathname.endsWith('/main.js')) {
+          return new Response('');
+        }
+        if (url.pathname.endsWith('/package.json')) {
+          return Response.json({
+            name: plugin.packageName,
+            version: '1.0.0',
+            devDependencies: { '@kinvolk/headlamp-plugin': '1.0.0' },
+            headlamp: { i18n: ['en', 'de'] },
+          });
+        }
+        return Response.json({}, { status: 404 });
+      })
+    );
+  }
+
+  it('initializes distinct plugins concurrently', async () => {
+    const resolvers: Record<string, () => void> = {};
+    const started: string[] = [];
+    const initSpy = vi
+      .spyOn(pluginI18n, 'initializePluginI18n')
+      .mockImplementation((pluginName: string) => {
+        started.push(pluginName);
+        return new Promise<void>(resolve => {
+          resolvers[pluginName] = resolve;
+        });
+      });
+
+    stubPluginFixtures([
+      { name: 'alpha', path: 'static-plugins/alpha', type: 'shipped', packageName: 'alpha' },
+      { name: 'beta', path: 'static-plugins/beta', type: 'shipped', packageName: 'beta' },
+    ]);
+
+    const loading = fetchAndExecutePlugins([], vi.fn(), vi.fn());
+
+    await vi.waitFor(() => {
+      expect(started).toContain('alpha');
+      expect(started).toContain('beta');
+    });
+    expect(initSpy).toHaveBeenCalledTimes(2);
+
+    resolvers.beta();
+    resolvers.alpha();
+    await loading;
+  });
+
+  it('keeps same-name plugin entries sequential in original order', async () => {
+    const resolvers: Record<string, () => void> = {};
+    const started: string[] = [];
+    vi.spyOn(pluginI18n, 'initializePluginI18n').mockImplementation(
+      (_pluginName: string, _packageInfo: pluginI18n.PluginPackageInfo, pluginPath: string) => {
+        started.push(pluginPath);
+        return new Promise<void>(resolve => {
+          resolvers[pluginPath] = resolve;
+        });
+      }
+    );
+
+    stubPluginFixtures([
+      {
+        name: 'dup-first',
+        path: 'static-plugins/dup-first',
+        type: 'shipped',
+        packageName: 'dup-plugin',
+      },
+      {
+        name: 'dup-second',
+        path: 'user-plugins/dup-second',
+        type: 'user',
+        packageName: 'dup-plugin',
+      },
+    ]);
+
+    const loading = fetchAndExecutePlugins([], vi.fn(), vi.fn());
+
+    await vi.waitFor(() => expect(started).toEqual(['static-plugins/dup-first']));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(started).toEqual(['static-plugins/dup-first']);
+
+    resolvers['static-plugins/dup-first']();
+    await vi.waitFor(() =>
+      expect(started).toEqual(['static-plugins/dup-first', 'user-plugins/dup-second'])
+    );
+
+    resolvers['user-plugins/dup-second']();
+    await loading;
+  });
+
+  it('does not start later same-name entries after the startup deadline expires', async () => {
+    vi.useFakeTimers();
+    const resolvers: Record<string, () => void> = {};
+    const started: string[] = [];
+    vi.spyOn(pluginI18n, 'initializePluginI18n').mockImplementation(
+      (_pluginName: string, _packageInfo: pluginI18n.PluginPackageInfo, pluginPath: string) => {
+        started.push(pluginPath);
+        return new Promise<void>(resolve => {
+          resolvers[pluginPath] = resolve;
+        });
+      }
+    );
+
+    stubPluginFixtures([
+      {
+        name: 'dup-first',
+        path: 'static-plugins/dup-first',
+        type: 'shipped',
+        packageName: 'dup-plugin',
+      },
+      {
+        name: 'dup-second',
+        path: 'user-plugins/dup-second',
+        type: 'user',
+        packageName: 'dup-plugin',
+      },
+    ]);
+
+    const loading = fetchAndExecutePlugins([], vi.fn(), vi.fn());
+    const expectation = expect(loading).rejects.toThrow('Plugin startup timed out');
+
+    await vi.waitFor(() => expect(started).toEqual(['static-plugins/dup-first']));
+    await vi.advanceTimersByTimeAsync(30000);
+    await expectation;
+
+    resolvers['static-plugins/dup-first']();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(started).toEqual(['static-plugins/dup-first']);
   });
 });

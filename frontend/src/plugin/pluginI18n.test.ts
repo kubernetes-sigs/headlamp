@@ -1074,4 +1074,106 @@ describe('pluginI18n', () => {
       expect(t('Hello')).toBe('Hello');
     });
   });
+
+  describe('concurrent locale loading', () => {
+    let originalLanguage: string;
+    let originalResolved: string | undefined;
+    let originalLanguages: readonly string[];
+
+    beforeEach(() => {
+      originalLanguage = i18next.language;
+      originalResolved = i18next.resolvedLanguage;
+      originalLanguages = i18next.languages;
+    });
+
+    afterEach(() => {
+      i18next.language = originalLanguage;
+      i18next.resolvedLanguage = originalResolved;
+      i18next.languages = originalLanguages;
+      mainI18n.language = 'en';
+      mainI18n.resolvedLanguage = 'en';
+    });
+
+    it('starts active and fallback locale fetches concurrently on startup', async () => {
+      const resolvers: Record<string, () => void> = {};
+      fetchSpy.mockImplementation(
+        (url: string) =>
+          new Promise(resolve => {
+            const locale = /\/locales\/([^/]+)\//.exec(String(url))?.[1] ?? '';
+            resolvers[locale] = () =>
+              resolve({ ok: true, status: 200, json: async () => ({ Hello: locale }) });
+          })
+      );
+
+      i18next.language = 'de';
+      i18next.resolvedLanguage = 'de';
+      i18next.languages = ['de', 'en'];
+
+      const init = initializePluginI18n(
+        'parallel-startup-plugin',
+        { name: 'parallel-startup-plugin', headlamp: { i18n: ['en', 'de'] } },
+        '/plugins/parallel-startup-plugin'
+      );
+
+      await waitFor(() => expect(localeUrls(fetchSpy)).toHaveLength(2));
+
+      // Startup still resolves once the active locale finishes without waiting for fallbacks.
+      resolvers.de();
+      await init;
+
+      resolvers.en();
+      const t = await getPluginTranslation('parallel-startup-plugin');
+      expect(t('Hello')).toBe('de');
+    });
+
+    it('starts the full locale chain concurrently when fallbacks are required', async () => {
+      const resolvers: Record<string, () => void> = {};
+      fetchSpy.mockImplementation(
+        (url: string) =>
+          new Promise(resolve => {
+            const locale = /\/locales\/([^/]+)\//.exec(String(url))?.[1] ?? '';
+            const translations: Record<string, Record<string, string>> = {
+              'pt-PT': { Primary: 'Olá' },
+              pt: { Legacy: 'Ola legado' },
+              en: { EnglishOnly: 'English' },
+            };
+            resolvers[locale] = () =>
+              resolve({
+                ok: true,
+                status: 200,
+                json: async () => translations[locale] ?? {},
+              });
+          })
+      );
+
+      i18next.language = 'pt';
+      i18next.resolvedLanguage = 'pt-PT';
+      i18next.languages = ['pt-PT', 'pt', 'en'];
+
+      const init = initializePluginI18n(
+        'parallel-chain-plugin',
+        { name: 'parallel-chain-plugin', headlamp: { i18n: ['en', 'pt', 'pt-PT'] } },
+        '/plugins/parallel-chain-plugin'
+      );
+      const translation = getPluginTranslation('parallel-chain-plugin');
+
+      await waitFor(() => expect(localeUrls(fetchSpy)).toHaveLength(3));
+
+      let settled = false;
+      translation.then(() => {
+        settled = true;
+      });
+      resolvers['pt-PT']();
+      resolvers.pt();
+      await init;
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(settled).toBe(false);
+
+      resolvers.en();
+      const t = await translation;
+      expect(t('Primary')).toBe('Olá');
+      expect(t('Legacy')).toBe('Ola legado');
+      expect(t('EnglishOnly')).toBe('English');
+    });
+  });
 });
