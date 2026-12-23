@@ -1386,5 +1386,8 @@
   "Disable {{plugin}} and retry": "Disable {{plugin}} and retry",
   "Back to clusters": "Back to clusters",
   "Connecting to \"{{cluster}}\"": "Connecting to \"{{cluster}}\"",
-  "Preparing cluster…": "Preparing cluster…"
+  "Preparing cluster…": "Preparing cluster…",
+  "Select only {{namespace}}": "Select only {{namespace}}",
+  "Toggle {{namespace}} in selection": "Toggle {{namespace}} in selection",
+  "Press Enter to select only the highlighted namespace, or Space to toggle it in the selection.": "Press Enter to select only the highlighted namespace, or Space to toggle it in the selection."
 }
