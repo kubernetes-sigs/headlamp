@@ -972,6 +972,10 @@ export async function fetchAndExecutePlugins(
 /**
  * Initialize i18n for all plugins that have i18n configuration.
  *
+ * Every initialization is bounded by the startup deadline. Once an entry times
+ * out, no further entries sharing its package name are started, so a late
+ * initialization cannot overwrite the shared plugin i18n state.
+ *
  * @param packageInfos Metadata for the plugins being loaded.
  * @param pluginPaths Resource directories corresponding to `packageInfos`.
  * @param deadline Time by which plugin initialization must finish.
@@ -988,15 +992,29 @@ async function initializePluginsI18n(
     changePluginLanguage(language);
   });
 
-  for (let i = 0; i < packageInfos.length; i++) {
-    const packageInfo = packageInfos[i];
-    const pluginPath = pluginPaths[i];
+  // Plugin i18n state is keyed by package name, and several installed versions
+  // can share one name. Keep those sequential in their original order so the
+  // result is deterministic, while distinct plugins initialize concurrently.
+  const indicesByName = new Map<string, number[]>();
+  packageInfos.forEach((packageInfo, i) => {
+    const indices = indicesByName.get(packageInfo.name) ?? [];
+    indices.push(i);
+    indicesByName.set(packageInfo.name, indices);
+  });
 
-    await beforePluginStartupDeadline(
-      initializePluginI18n(packageInfo.name, packageInfo, pluginPath),
-      deadline
-    );
-  }
+  await Promise.all(
+    [...indicesByName.values()].map(async indices => {
+      for (const i of indices) {
+        if (remainingStartupTime(deadline) === 0) {
+          throw new Error('Plugin startup timed out');
+        }
+        await beforePluginStartupDeadline(
+          initializePluginI18n(packageInfos[i].name, packageInfos[i], pluginPaths[i]),
+          deadline
+        );
+      }
+    })
+  );
 }
 
 /**
