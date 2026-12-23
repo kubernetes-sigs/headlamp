@@ -41,6 +41,7 @@ export function NodeShellAction(props: NodeShellTerminalProps) {
   if (item === null) {
     return <></>;
   }
+  // The node's cluster, which the terminal also uses, rather than the current page's.
   const cluster = item.cluster || getCluster();
   if (!cluster) {
     return <></>;

@@ -142,7 +142,8 @@ describe('PodDebugTerminal', () => {
   });
 
   it('returns null stream when no cluster is selected or pod debug is disabled', async () => {
-    const pod = makePod();
+    // The pod's own cluster comes first, so only a pod without one falls back to the page's.
+    const pod = makePod({ cluster: '' });
     render(
       <TestContext>
         <PodDebugTerminal item={pod} />
@@ -181,12 +182,98 @@ describe('PodDebugTerminal', () => {
     );
 
     const onData = vi.fn();
-    const onConnect = vi.fn();
-    const res = await terminalHookArgsRef.current.connectStream(onData, onConnect);
+    const res = await terminalHookArgsRef.current.connectStream(onData);
     expect(pod.addEphemeralContainer).not.toHaveBeenCalled();
-    expect(pod.attach).toHaveBeenCalledWith('headlamp-debug', onData, { connectCb: onConnect });
+    expect(pod.attach).toHaveBeenCalledWith('headlamp-debug', onData, { multiplexed: true });
     expect(mockWriteln).toHaveBeenCalledWith('Attaching to existing debug container...');
     expect(res.stream).toBe(pod.attach.mock.results[0].value);
+  });
+
+  it('reattaches to the same debug container on reconnect', async () => {
+    const pod = makePod({
+      jsonData: {
+        spec: {
+          ephemeralContainers: [{ name: 'headlamp-debug', targetContainerName: 'app' }],
+        },
+      },
+      status: {
+        ephemeralContainerStatuses: [{ name: 'headlamp-debug', state: { running: {} } }],
+      },
+    });
+
+    render(
+      <TestContext>
+        <PodDebugTerminal item={pod} targetContainer="app" />
+      </TestContext>
+    );
+
+    await terminalHookArgsRef.current.connectStream(vi.fn());
+
+    // Another debug container for the same target has started since, listed first.
+    pod.jsonData.spec.ephemeralContainers.unshift({
+      name: 'headlamp-debug-other',
+      targetContainerName: 'app',
+    });
+    pod.status.ephemeralContainerStatuses.push({
+      name: 'headlamp-debug-other',
+      state: { running: {} },
+    });
+
+    const onData = vi.fn();
+    await terminalHookArgsRef.current.connectStream(onData);
+    expect(pod.attach).toHaveBeenLastCalledWith('headlamp-debug', onData, { multiplexed: true });
+    expect(pod.addEphemeralContainer).not.toHaveBeenCalled();
+  });
+
+  it('does not add a debug container again that a refreshed pod already has', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    // Adding the container succeeds, but its response is lost.
+    const first = makePod({
+      addEphemeralContainer: vi
+        .fn()
+        .mockRejectedValue(Object.assign(new Error('Unreachable'), { status: 502 })),
+    });
+
+    const { rerender } = render(
+      <TestContext>
+        <PodDebugTerminal item={first} />
+      </TestContext>
+    );
+
+    expect(await terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn())).toEqual({
+      stream: null,
+      retry: true,
+    });
+    const containerName = first.addEphemeralContainer.mock.calls[0][0];
+
+    // The refreshed pod already has the container, still starting.
+    const refreshed = makePod({
+      jsonData: { spec: { ephemeralContainers: [{ name: containerName }] } },
+      status: {
+        ephemeralContainerStatuses: [{ name: containerName, state: { waiting: {} } }],
+      },
+    });
+    vi.spyOn(Pod, 'apiGet').mockImplementation((cb: any) => async () => {
+      cb({
+        status: { ephemeralContainerStatuses: [{ name: containerName, state: { running: {} } }] },
+      });
+      return () => {};
+    });
+    rerender(
+      <TestContext>
+        <PodDebugTerminal item={refreshed} />
+      </TestContext>
+    );
+
+    const onData = vi.fn();
+    const connectPromise = terminalHookArgsRef.current.connectStream(onData, vi.fn());
+    await vi.advanceTimersByTimeAsync(1000);
+    const res = await connectPromise;
+
+    expect(refreshed.addEphemeralContainer).not.toHaveBeenCalled();
+    expect(refreshed.attach).toHaveBeenCalledWith(containerName, onData, expect.anything());
+    expect(res.stream).toBe(refreshed.attach.mock.results[0].value);
   });
 
   it('creates an ephemeral container, polls until running, and attaches', async () => {
@@ -223,8 +310,7 @@ describe('PodDebugTerminal', () => {
     );
 
     const onData = vi.fn();
-    const onConnect = vi.fn();
-    const connectPromise = terminalHookArgsRef.current.connectStream(onData, onConnect);
+    const connectPromise = terminalHookArgsRef.current.connectStream(onData);
     await vi.advanceTimersByTimeAsync(1000);
     const res = await connectPromise;
 
@@ -235,9 +321,7 @@ describe('PodDebugTerminal', () => {
       'app'
     );
     const createdContainerName = pod.addEphemeralContainer.mock.calls[0][0];
-    expect(pod.attach).toHaveBeenCalledWith(createdContainerName, onData, {
-      connectCb: onConnect,
-    });
+    expect(pod.attach).toHaveBeenCalledWith(createdContainerName, onData, { multiplexed: true });
     expect(res.stream).toBe(pod.attach.mock.results[0].value);
   });
 

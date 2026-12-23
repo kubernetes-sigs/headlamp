@@ -32,7 +32,7 @@ import {
 import { clusterFetch } from './fetch';
 import { getBaseWsUrl } from './webSocket';
 
-const MULTIPLEXER_PROTOCOL = 'headlamp.multiplexer.k8s.io';
+export const MULTIPLEXER_PROTOCOL = 'headlamp.multiplexer.k8s.io';
 const MULTIPLEXER_WATCH_PROTOCOL = 'headlamp.multiplexer.v2.k8s.io';
 const WATCH_REQUEST_TIMEOUT = 60_000;
 const WATCH_ACK_TIMEOUT_CLOSE_CODE = 4000;
@@ -68,7 +68,16 @@ function matchesSubscriptionRoute(
   return true;
 }
 
-async function multiplexerSubscriptionUserID(
+/**
+ * Returns the routing ID a multiplexer subscription to cluster is sent with: none for a
+ * discovery server context, the cluster's connection capability for a browser kubeconfig,
+ * the backend connection marker on a shared cookie connection, or else the user's ID.
+ *
+ * @param cluster - The cluster subscribed to.
+ * @param sharedConnection - Whether the socket carries the stateless owner cookie.
+ * @returns The routing ID, and the kubeconfig it was derived from, if any.
+ */
+export async function multiplexerSubscriptionUserID(
   cluster: string,
   sharedConnection: boolean
 ): Promise<{ userId: string; kubeconfig: string | null }> {
@@ -95,7 +104,7 @@ async function multiplexerSubscriptionUserID(
  * @param cluster - The cluster whose multiplexer auth to bootstrap.
  * @returns Whether the socket must carry the stateless owner cookie.
  */
-function bootstrapMultiplexerAuth(cluster: string): Promise<boolean> {
+export function bootstrapMultiplexerAuth(cluster: string): Promise<boolean> {
   const existing = multiplexerAuthBootstraps.get(cluster);
   if (existing) return existing;
   const credentialVersion = multiplexerCredentialVersion(cluster);

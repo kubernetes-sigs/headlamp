@@ -18,7 +18,7 @@ import { act, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { storeClusterSettings } from '../../helpers/clusterSettings';
-import { apply } from '../../lib/k8s/api/v1/apply';
+import { post } from '../../lib/k8s/api/v1/clusterRequests';
 import { stream } from '../../lib/k8s/api/v1/streamingApi';
 import Node from '../../lib/k8s/node';
 import { useTerminalStream } from '../../lib/k8s/useTerminalStream';
@@ -36,7 +36,10 @@ import { NodeShellTerminal } from './NodeShellTerminal';
 
 const { enqueueSnackbar } = vi.hoisted(() => ({ enqueueSnackbar: vi.fn() }));
 
-vi.mock('../../lib/k8s/api/v1/apply', () => ({ apply: vi.fn() }));
+vi.mock('../../lib/k8s/api/v1/clusterRequests', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../lib/k8s/api/v1/clusterRequests')>()),
+  post: vi.fn(),
+}));
 vi.mock('../../lib/k8s/api/v1/streamingApi', () => ({ stream: vi.fn() }));
 vi.mock('../../lib/k8s/useTerminalStream', () => ({
   useTerminalStream: vi.fn(() => ({
@@ -210,14 +213,16 @@ describe('node shell policy consumers', () => {
     const options = vi.mocked(useTerminalStream).mock.lastCall![0];
     await act(() => options.connectStream(vi.fn(), vi.fn()));
 
-    expect(apply).toHaveBeenCalledWith(
+    expect(post).toHaveBeenCalledWith(
+      expect.any(String),
       expect.objectContaining({
         metadata: expect.objectContaining({ namespace: 'managed-shells' }),
         spec: expect.objectContaining({
           containers: [expect.objectContaining({ image: 'managed-image' })],
         }),
       }),
-      cluster
+      true,
+      { cluster }
     );
     expect(stream).toHaveBeenCalledWith(
       expect.stringContaining('/namespaces/managed-shells/pods/'),
@@ -256,7 +261,7 @@ describe('node shell policy consumers', () => {
     const launch = options.connectStream(vi.fn(), vi.fn());
 
     expect(screen.queryByRole('button', { name: 'Debug Node' })).not.toBeInTheDocument();
-    expect(apply).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
 
     act(() => {
       store.dispatch(
@@ -277,13 +282,15 @@ describe('node shell policy consumers', () => {
     await act(() => launch);
 
     expect(screen.getByRole('button', { name: 'Debug Node' })).toBeInTheDocument();
-    expect(apply).toHaveBeenCalledWith(
+    expect(post).toHaveBeenCalledWith(
+      expect.any(String),
       expect.objectContaining({
         spec: expect.objectContaining({
           containers: [expect.objectContaining({ image: 'cluster-policy-image' })],
         }),
       }),
-      cluster
+      true,
+      { cluster }
     );
   });
 
@@ -320,7 +327,7 @@ describe('node shell policy consumers', () => {
     expect(screen.getByRole('button', { name: 'Debug Node' })).toBeInTheDocument();
     await act(() => options.connectStream(vi.fn(), vi.fn()));
 
-    expect(apply).toHaveBeenCalledWith(expect.any(Object), cluster);
+    expect(post).toHaveBeenCalledWith(expect.any(String), expect.any(Object), true, { cluster });
   });
 
   it('does not create another pod when policy disables an already-open terminal', async () => {
@@ -347,7 +354,7 @@ describe('node shell policy consumers', () => {
     );
     await act(() => options.connectStream(vi.fn(), vi.fn()));
 
-    expect(apply).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
     expect(stream).not.toHaveBeenCalled();
     expect(enqueueSnackbar).toHaveBeenCalledWith(
       'Failed to open node shell: Node shells are disabled in settings',
