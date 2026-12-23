@@ -49,16 +49,30 @@ var _ headlampconfig.WebSocketMultiplexer = (*stubMultiplexer)(nil)
 type stubContextStore struct{}
 
 func (stubContextStore) AddContext(*kubeconfig.Context) error { return nil }
+
+// AddContextsIfAbsent does nothing.
+func (stubContextStore) AddContextsIfAbsent([]*kubeconfig.Context) error {
+	return nil
+}
+
 func (stubContextStore) UpdateContextIfCurrent(*kubeconfig.Context, *kubeconfig.Context) error {
 	return nil
 }
+
+// MoveContextIfCurrent does nothing.
+func (stubContextStore) MoveContextIfCurrent(string, *kubeconfig.Context, *kubeconfig.Context) error {
+	return nil
+}
+
 func (stubContextStore) GetContexts() ([]*kubeconfig.Context, error)    { return nil, nil }
 func (stubContextStore) GetContext(string) (*kubeconfig.Context, error) { return nil, nil }
 func (stubContextStore) RemoveContext(string) error                     { return nil }
 func (stubContextStore) AddContextWithKeyAndTTL(*kubeconfig.Context, string, time.Duration) error {
 	return nil
 }
+
 func (stubContextStore) UpdateTTL(string, time.Duration) error        { return nil }
+func (stubContextStore) DiscoveryRootsChanged() <-chan struct{}       { return nil }
 func (stubContextStore) AddListener(kubeconfig.ContextChangeListener) {}
 func (stubContextStore) GetContextKeys() ([]string, error)            { return nil, nil }
 func (stubContextStore) ReplaceContext(string, *kubeconfig.Context, *kubeconfig.Context) (bool, error) {
@@ -75,6 +89,7 @@ func TestHeadlampCFGZeroValues(t *testing.T) {
 	assert.False(t, cfg.DevMode)
 	assert.False(t, cfg.Insecure)
 	assert.False(t, cfg.EnableHelm)
+	assert.Nil(t, cfg.EnableServiceProxy)
 	assert.False(t, cfg.EnableDynamicClusters)
 	assert.False(t, cfg.UnsafeUseServiceAccountToken)
 	assert.Equal(t, uint(0), cfg.Port)

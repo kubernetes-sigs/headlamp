@@ -103,6 +103,34 @@ test('stateless cluster loads without errors after storing kubeconfig', async ({
   );
 });
 
+test('stateless cluster requests establish a browser owner session', async ({ page }) => {
+  const base64EncodedKubeconfig = await getBase64EncodedKubeconfig();
+  const ownerSession = page.waitForResponse(
+    response =>
+      response.url().includes('/clusters/test/dynamic-owner-session') && response.status() === 204
+  );
+  // The kubeconfig's own credentials may be rejected upstream; what matters is
+  // that the retried request passes the owner check.
+  const ownedRequest = page.waitForResponse(
+    response =>
+      response.url().includes('/clusters/dummy/') &&
+      response.headers()['x-headlamp-dynamic-owner'] !== 'required'
+  );
+
+  await saveKubeconfigToIndexDB(page, base64EncodedKubeconfig);
+  await page.reload({ waitUntil: 'load' });
+  await headlampPage.navigateTopage('/c/dummy');
+
+  // A shared deployment rejects the first stateless request; the frontend
+  // then exchanges the trusted-cluster login for an owner session and retries.
+  expect((await ownerSession).status()).toBe(204);
+  await ownedRequest;
+
+  const cookies = await page.context().cookies();
+  const session = cookies.find(cookie => cookie.name === 'headlamp-dynamic-owner');
+  expect(session?.httpOnly).toBe(true);
+});
+
 test('stateless cluster can start a port forward', async ({ page }) => {
   const clusterName = 'dummy';
   const userID = 'port-forward-e2e-user';
@@ -115,6 +143,20 @@ test('stateless cluster can start a port forward', async ({ page }) => {
 
   const result = await page.evaluate(
     async ({ cluster, kubeconfig, id, user }) => {
+      // Shared deployments scope stateless clusters to an owner session
+      // derived from the login of a server-configured cluster.
+      const ownerEndpoint = '/clusters/test/dynamic-owner-session';
+      let ownerResponse = await fetch(ownerEndpoint, { method: 'POST' });
+      if (
+        ownerResponse.status === 409 &&
+        ownerResponse.headers.get('X-Headlamp-Dynamic-Owner-Retry') === 'required'
+      ) {
+        ownerResponse = await fetch(ownerEndpoint, { method: 'POST' });
+      }
+      if (!ownerResponse.ok) {
+        return { status: ownerResponse.status, body: await ownerResponse.text() };
+      }
+
       const headers = {
         'Content-Type': 'application/json',
         KUBECONFIG: kubeconfig,
@@ -221,6 +263,34 @@ test('deleting a backend-managed cluster reloads the home page', async ({ page }
   const clusterName = `delete-reload-${testInfo.workerIndex}-${Date.now()}`;
   let clusterDeleted = false;
 
+  await page.addInitScript(() => {
+    const defineProperty = Object.defineProperty;
+    Object.defineProperty = ((
+      target: object,
+      property: PropertyKey,
+      attributes: PropertyDescriptor
+    ) => {
+      const result = defineProperty(target, property, attributes);
+      if (target === window && property === 'pluginLib') {
+        Object.defineProperty = defineProperty;
+        (window as any).pluginLib.registerClusterProviderMenuItem(
+          ({ handleMenuClose }: { handleMenuClose: () => void }) =>
+            (window as any).pluginLib.React.createElement(
+              (window as any).pluginLib.MuiMaterial.MenuItem,
+              {
+                onClick: () => {
+                  (window as any).__pluginClusterAction = true;
+                  handleMenuClose();
+                },
+              },
+              'Plugin cluster action'
+            )
+        );
+      }
+      return result;
+    }) as typeof Object.defineProperty;
+  });
+
   await page.route('**/config', async route => {
     const response = await route.fetch();
     const config = await response.json();
@@ -260,10 +330,15 @@ test('deleting a backend-managed cluster reloads the home page', async ({ page }
   });
 
   await clusterRow.getByRole('button', { name: 'Actions' }).click();
-  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Remove Cluster' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Delete', exact: true })).toHaveCount(0);
+  await page.getByRole('menuitem', { name: 'Plugin cluster action' }).click();
+  expect(await page.evaluate(() => (window as any).__pluginClusterAction)).toBe(true);
+  await clusterRow.getByRole('button', { name: 'Actions' }).click();
+  await page.getByRole('menuitem', { name: 'Remove Cluster' }).click();
   await Promise.all([
     page.waitForNavigation({ waitUntil: 'load' }),
-    page.getByRole('button', { name: 'Delete' }).click(),
+    page.getByRole('button', { name: 'Remove', exact: true }).click(),
   ]);
 
   expect(await page.evaluate(() => (window as any).__clusterDeletionPageMarker)).toBeUndefined();

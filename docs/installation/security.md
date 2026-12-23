@@ -18,9 +18,16 @@ Headlamp has two primary deployment models with different trust boundaries:
 
 - **In-cluster (`-in-cluster`):** Runs as a web service inside Kubernetes. Users
   authenticate per request with their own credentials (bearer token, OIDC, or
-  an authenticating proxy). Keep `-enable-dynamic-clusters`,
-  `-allow-kubeconfig-changes`, and `-enable-helm` disabled unless explicitly
-  needed, and do not expose an unauthenticated instance to untrusted networks.
+  an authenticating proxy). With `-enable-dynamic-clusters`, users can add
+  clusters only as _stateless_ clusters: the browser keeps the kubeconfig and
+  sends it with each request, as described below. The routes that add, delete,
+  rename, or tag clusters (`POST /cluster`, `DELETE /cluster/<name>`,
+  `PUT /cluster/<name>`, and `PUT /cluster/<name>/tags`) return 403 in this
+  mode, because they change the cluster list for every user and Headlamp has no
+  per-user permission check for them; `-allow-kubeconfig-changes` does not
+  re-enable them. Helm is not available for stateless clusters in this mode.
+  Keep `-enable-helm` disabled unless explicitly needed, and do not expose an
+  unauthenticated instance to untrusted networks.
 - **Desktop / local (`headlamp-server`):** Runs locally for a single user. The
   desktop app generates a random `HEADLAMP_BACKEND_TOKEN` on launch and passes
   it to the backend (`X-HEADLAMP_BACKEND-TOKEN` header or WebSocket subprotocol).
@@ -43,17 +50,108 @@ Headlamp has two primary deployment models with different trust boundaries:
   Kubernetes-accepted user token via `-proxy-auth-token-header` (default
   `X-Forwarded-Id-Token`), rather than relying on the pod's shared
   ServiceAccount.
+- **Dynamic cluster separation:** In shared mode, `/config` lists the clusters
+  the operator configured, plus only the calling user's own stateless
+  clusters. Each stateless connection belongs to the user who created it, and
+  other users cannot see or reuse it. Headlamp identifies that user by asking
+  an operator-configured cluster to validate their login with a
+  `SelfSubjectReview`; anonymous and invalid logins are rejected. The
+  `X-HEADLAMP-USER-ID` header the browser sends is never trusted as an
+  identity. The login is sent to a stateless cluster only when that cluster is
+  the same API server as the operator-configured cluster that validated it,
+  and the connection then uses that cluster's TLS settings rather than the
+  kubeconfig's. Every other stateless cluster receives only the credentials
+  written in its own kubeconfig.
+  In shared mode, browser-delivered kubeconfigs must contain inline tokens,
+  certificates, and CA data; file paths and executable credential plugins are
+  rejected because they otherwise name secrets or programs on the Headlamp
+  host. Shared deployments also reject kubeconfig OIDC providers until their
+  discovery and token transports can share the dynamic destination policy.
+  Operator-loaded trusted kubeconfigs and desktop kubeconfigs, including those
+  loaded through the desktop UI, retain file-backed and plugin-based
+  credential support.
+- **Persistence paths:** Keep operator- and administrator-selected kubeconfig
+  files separate from the directory configured with `-kubeconfig-dir` (Headlamp
+  persists desktop imports in `<kubeconfig-dir>/config`). This applies to
+  shared in-cluster deployments as well as desktop mode. A configured kubeconfig
+  path is rejected if it is, resolves to, or is a hard link of the managed file,
+  including when the file is missing and is created later. Upgrades that used
+  `<kubeconfig-dir>/config` as an operator-trusted file must move it to a
+  separate path and update `-kubeconfig`. Administrator kubeconfig files can
+  themselves be hard-linked or single-file bind mounted for read-only loading,
+  but Headlamp cannot edit them: atomic replacement would detach a hard link
+  or cannot replace a single-file mount. Every kubeconfig that Headlamp must
+  edit, not only the managed file, requires a writable parent directory and a
+  regular, single-linked file; writable file contents alone are not sufficient.
+  A symlink at the
+  managed `<kubeconfig-dir>/config` path is hidden from loading and rejected
+  for mutations, even if its target is readable; replace it with a regular file
+  to restore managed loading and editing. Headlamp mutations reject hard-linked
+  managed files and commit validated kubeconfigs by atomic replacement while
+  preserving file metadata (including ownership and access permissions). Because
+  atomic replacement stages files beside the destination and uses platform
+  atomic-exchange and no-replace rename primitives (Linux `renameat2`
+  `RENAME_EXCHANGE`/`RENAME_NOREPLACE`, macOS `renamex_np` `RENAME_SWAP`/`RENAME_EXCL`,
+  and Windows `ReplaceFileW`/`MoveFileExW`), each editable kubeconfig parent,
+  including `-kubeconfig-dir`, must be writable and on a supported local
+  filesystem rather than a single-file bind mount or filesystem lacking atomic
+  exchange support. The directory must also be writable to create the Headlamp
+  file lock and client-go-compatible locks for edits and imports. Headlamp locks
+  both the configured name and its resolved target when they differ, so concurrent
+  writers using either spelling cannot overwrite an acknowledged edit. A lock
+  named `<kubeconfig>.lock` (for example, `<kubeconfig-dir>/config.lock`) can
+  remain empty: client-go writers and older Headlamp versions can leave it behind
+  even after a successful write. Headlamp waits up to 30 seconds for it and never
+  deletes an existing lock based on its age or contents. After upgrading, if an
+  edit or import still reports a lock conflict, first stop or confirm that no
+  Headlamp, kubectl, or other kubeconfig writer is active; then manually remove
+  the reported lock once and retry. Do not remove a lock while any writer could
+  still be using it. Managed fallback loading holds the managed read lock through
+  publication, and watcher shutdown waits for in-progress reloads. The policy retains a bounded set of managed file
+  identities across rotations; if that limit is reached, unrecognized administrator
+  origins fail closed rather than risking a historical alias. Restart Headlamp to
+  reset that history after investigating repeated rotations.
+- **Shared stateless ownership:** Stateless kubeconfig requests in shared mode
+  always require a Headlamp login that the trusted cluster validates; a
+  kubeconfig alone is never accepted as proof of ownership, so deployments
+  without per-user logins (such as `-unsafe-use-service-account-token`) cannot
+  use stateless clusters. Browsers exchange the login of a server-configured
+  cluster for a 10-minute, HMAC-signed `headlamp-dynamic-owner` session cookie
+  through `POST /clusters/<cluster>/dynamic-owner-session`. The cookie never
+  contains a login token, is cleared on logout or login change, and binds
+  stateless WebSocket capabilities to their owner. Every successful login,
+  logout, or login replacement closes and fences active stateless WebSockets;
+  the real multiplexer route retains the owner-generation snapshot captured
+  when routing began so registration rechecks revocation or expiry during the
+  upgrade. If an owner generation was evicted from the bounded cache, a
+  still-signed old session is used only to revoke its previous sockets after
+  an account change, never to authorize new state. The new account must
+  establish a new owner session before it can use shared state. Requests that send an
+  explicit `Authorization` or proxy header are validated directly, with
+  results cached for up to 30 seconds. Each owner can hold 64 stateless
+  connections and the server 4096. The signing key is generated per process,
+  so replicas without session affinity each establish their own session.
+  Destination denials and owner authentication failures are logged and
+  counted in the `headlamp.dynamic_cluster.destination_denials` and
+  `headlamp.dynamic_cluster.owner_auth_failures` metrics.
 - **Avoid shared service-account fallback:** Do not enable
   `-unsafe-use-service-account-token` in multi-user or untrusted environments;
   it disables per-user authentication and uses the pod's service account token
   for all users.
 - **Least-privilege service account:** When running in-cluster, grant the
   Headlamp pod's own ServiceAccount only the permissions required for its
-  configured features (for example, `SelfSubjectReview` / discovery or
-  cluster-inventory access if enabled). Note that the Helm chart binds the
-  pod's ServiceAccount to `cluster-admin` by default
-  (`clusterRoleBinding.clusterRoleName`); replace it with a reviewed
-  least-privilege role before production use.
+  configured features. A fresh install of the Helm chart does not create a
+  `ClusterRoleBinding`; the automatic `null` value preserves a legacy
+  chart-created binding during Helm upgrades until an administrator explicitly
+  sets `create=false`. Namespace discovery needs to list `namespaces`; Cluster
+  Inventory needs to get, list, and watch `ClusterProfile` resources in watched
+  namespaces; Cluster API discovery needs the same operations on `Cluster`
+  resources and their kubeconfig `Secret` objects. Normal per-user requests use
+  the user's credentials instead of the pod ServiceAccount. If a server-side
+  feature needs cluster-wide access, explicitly bind a reviewed role with
+  `clusterRoleBinding.create=true` and `clusterRoleBinding.clusterRoleName`.
+  Avoid retaining `cluster-admin`; enabling the unsafe ServiceAccount-token mode
+  makes users share the ServiceAccount's permissions.
 
 ## Transport security (TLS)
 
@@ -67,11 +165,60 @@ Headlamp has two primary deployment models with different trust boundaries:
 
 ## External proxies, Helm, and iframe embedding
 
+- **Kubernetes service proxy (`-enable-service-proxy`):** The proxy is off by
+  default unless Helm operations are enabled. When upgrading, explicitly set
+  `-enable-service-proxy=true` (chart: `config.enableServiceProxy: true`) if
+  you rely on this proxy without Helm. To keep Helm operations enabled but
+  disable the proxy, set `-enable-service-proxy=false`. Some App Catalog
+  configurations use the proxy to retrieve chart details and values.
 - **External proxy allowlist (`-proxy-urls`):** Keep `-proxy-urls` unset or
   restricted to narrow, explicitly trusted external URL patterns (such as
   `https://artifacthub.io/*` if needed). Because this setting controls
   server-side fetches, never use catch-all patterns or patterns that can reach
-  loopback, link-local/metadata, or cluster-internal services.
+  loopback, link-local/metadata, or cluster-internal services. Patterns are
+  matched by URL component, so a hostname wildcard cannot continue into a
+  path, query, or fragment. A `?` remains a single-character glob in an
+  unambiguous hostname or path position (for example,
+  `https://api?.example.com/*`). Use `[?]` (or `\?`) when the question mark is
+  intended as the literal URL query delimiter, especially next to a hostname
+  or port where glob and query syntax could otherwise be ambiguous. Raw
+  question marks in a port glob remain single-character port wildcards (for
+  example, `http://grafana:30??/*`); use `[?]` after the completed port to
+  match a query (for example, `http://grafana:3000[?]tenant=trusted`). Classes
+  that can match `?`, `#`, or `/` are treated as glob syntax unless they are
+  explicitly disambiguated as URL delimiters. In particular, do not place
+  authorization-significant suffixes behind a path or query class that can
+  match `#`: that interpretation makes the suffix a URL fragment. For
+  example, `tenant=[!a]trusted` also admits a fragment interpretation and
+  should not be used as a query restriction; exclude delimiters explicitly
+  (for example, `[!a#]`) or use literal, non-glob component restrictions.
+- **Shared in-cluster dynamic cluster destination policy:** Stateless dynamic
+  connections supplied through `-enable-dynamic-clusters` in shared in-cluster
+  mode may dial only public unicast addresses on ports 443 and 6443 by
+  default. Loopback, private, link-local, metadata, carrier-grade NAT, and
+  special-use destinations, including their IPv4-embedding IPv6 forms, are
+  rejected at connection time after DNS resolution and again on redirects.
+  NAT64 (including `64:ff9b:1::/48`), IPv4-compatible, translated, 6to4,
+  Teredo, and ISATAP addresses are unwrapped before policy evaluation.
+  An allowance covering the enclosing IPv6 prefix does not permit a private,
+  loopback, link-local, or metadata IPv4 destination embedded in that address.
+  For a legitimate private Kubernetes API, set
+  `-dynamic-cluster-allowed-networks` (or
+  `HEADLAMP_CONFIG_DYNAMIC_CLUSTER_ALLOWED_NETWORKS`) to narrow comma-separated
+  CIDRs or individual IP addresses, and `-dynamic-cluster-allowed-ports` (or
+  `HEADLAMP_CONFIG_DYNAMIC_CLUSTER_ALLOWED_PORTS`) to additional ports or
+  ranges such as `8443,30000-32767` (Helm: `config.dynamicClusterAllowedNetworks`
+  and `config.dynamicClusterAllowedPorts`). Cloud metadata endpoints
+  (`169.254.0.0/16`, `fd00:ec2::/64`, `168.63.129.16`, and `100.100.100.200`)
+  stay blocked even when an allowance covers them. Prefixes shorter than `/8`
+  are rejected so a typo or copied `/0` cannot disable the default network
+  boundary. Prefer the smallest possible prefixes; each resolved IP is checked
+  and the validated IP, not the hostname, is dialed to prevent DNS rebinding.
+  Responses from shared dynamic upstreams are forced to use `Content-Security-Policy:
+sandbox` and `X-Content-Type-Options: nosniff`; browser state-changing
+  `Set-Cookie` and `Clear-Site-Data` headers are stripped. This policy does not
+  constrain desktop dynamic connections, which retain the destination and
+  credential behavior of the locally managed kubeconfig.
 - **Helm repositories and charts:** When `-enable-helm` is enabled, Headlamp
   restricts repository URLs to `http://` and `https://` and install/upgrade
   requests to `<repository>/<chart>` from the caller's registered repositories,
@@ -92,7 +239,7 @@ Headlamp has two primary deployment models with different trust boundaries:
 
 ### Caller verification
 
-In-cluster deployments, OIDC connections, and request-supplied dynamic
+By default, in-cluster deployments, OIDC connections, and request-supplied dynamic
 kubeconfigs require a Kubernetes Bearer token, sent as an
 `Authorization: Bearer` header or through the Headlamp login cookie, on every
 Helm route, including read-only routes and action-status polling. Headlamp
@@ -116,6 +263,16 @@ for dynamic clusters with `400`, whether the kubeconfig comes in the
 `KUBECONFIG` header used for stateless clusters or was supplied by an earlier
 request. The desktop app and other servers that don't run in-cluster still
 accept them.
+
+For clusters imported through **Load from KubeConfig** or added through the
+API, the desktop app can use inline kubeconfig credentials and the shared
+repository store without a `SelfSubjectReview`. This requires a verified
+desktop backend token, an HTTPS endpoint without embedded credentials, and
+no Kubernetes Bearer token on the request. The kubeconfig must contain a
+token, a username and password, or both a client certificate and its key.
+The exception does not apply to WebSockets, file references, exec plugins,
+auth providers, or OIDC. If `HEADLAMP_BACKEND_TOKEN` is unset, the exception
+is disabled.
 
 Desktop mode with persisted kubeconfigs and `--unsafe-use-service-account-token`
 keep the previous behavior: they don't verify the caller and use one shared
@@ -158,9 +315,63 @@ bounded in size and time before Helm parses it; a repository whose index
 exceeds the limit can't be added or updated, so serve oversized catalogs from
 a curated mirror.
 
+When a repository index can't be downloaded or parsed, repository add and
+update requests return `502` with a reference ID, for example
+`failed to download or parse the repository index (reference: 3f9a0c1d2b4e5f67)`.
+Install and upgrade action statuses use the same message when a dependency
+repository index fails. Other unexpected repository errors return `500` with a
+reference ID. The Headlamp server log contains the full error under that
+reference, with user info, query strings, and passwords removed from
+repository URLs.
+
 When the action-status route is polled without a `namespace`, Headlamp returns
 the most recently updated status for that release and action from the
 caller's own scope.
+
+### Failed repository fetches
+
+When a repository index can't be downloaded or parsed, Headlamp responds after
+a short minimum delay, 1 second by default plus up to 250 ms of random jitter,
+so clients that retry in a loop are slowed down. This applies to repository
+add and update requests, and to dependency repository indexes refreshed during
+an install or upgrade, where the delay holds back the reported action status.
+Successful requests and validation errors aren't delayed.
+
+Each repository store also has a budget for failed index fetches. A user has
+their own store for each connection; in desktop mode and with
+`-unsafe-use-service-account-token`, all users share one store, and so one
+budget. Only index download or parse failures use the budget, whether they
+come from adding or updating a repository or from an install or upgrade.
+Once it's used up, Headlamp doesn't contact the repository until the budget
+refills: add and update requests return `429 Too Many Requests` with
+`Retry-After: 60`, and installs and upgrades fail with the same message. With
+the defaults, a store can fail 5 times in a row, then about once every 6
+seconds. Charts whose dependencies are all `file://` or OCI references don't
+download a repository index, so they don't use the budget.
+
+Requests that are still running hold part of the remaining budget, even ones
+that will succeed, so concurrent requests can't fail more often than the budget
+allows. A request that would exceed it returns `429` with `Retry-After: 5` and
+a message saying requests are in progress. With the default burst of 5, a sixth
+concurrent repository add, update or dependency refresh on the same store gets
+this response even if nothing has failed. Where users share one store, this
+limit is shared too, so raise the burst if many users change repositories at
+the same time.
+
+Budgets are kept in memory by each Headlamp replica, for up to 10,000 stores.
+When that many are tracked, a store is dropped only once it has no requests
+running and its full budget back; until then, requests from stores that
+aren't tracked return `429` with `Retry-After: 5`.
+
+| Flag                             | Environment variable                            | Default | Meaning                                                   |
+| -------------------------------- | ----------------------------------------------- | ------- | --------------------------------------------------------- |
+| `-helm-repository-failure-rate`  | `HEADLAMP_CONFIG_HELM_REPOSITORY_FAILURE_RATE`  | `10/m`  | Refill rate, as `N/s`, `N/m` or `N/h`                     |
+| `-helm-repository-failure-burst` | `HEADLAMP_CONFIG_HELM_REPOSITORY_FAILURE_BURST` | `5`     | Failures allowed in a row; at least 1                     |
+| `-helm-repository-failure-delay` | `HEADLAMP_CONFIG_HELM_REPOSITORY_FAILURE_DELAY` | `1s`    | Minimum response time for failures; `0` disables, max 10s |
+
+The values are checked only when Helm is enabled, and invalid values then stop
+Headlamp at startup. With the Helm chart, pass the flags through
+`config.extraArgs`.
 
 ### Upgrading
 
@@ -173,20 +384,21 @@ template variables above before rolling out.
 
 ### Limits
 
-| Limit                                    | Value                                                                                       |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Repository stores                        | 256 per root; a soft target for operator-trusted connections, a hard limit for dynamic ones |
-| Repositories per dynamic store           | 16                                                                                          |
-| Index size                               | 32 MiB; 8 MiB in dynamic stores                                                             |
-| Index cache per dynamic store            | 32 MiB                                                                                      |
-| `repositories.yaml` per dynamic store    | 256 KiB                                                                                     |
-| Repository add or update request body    | 64 KiB                                                                                      |
-| Index download timeout                   | 120 s; 30 s in dynamic stores                                                               |
-| Chart preparation for install or upgrade | 120 s, including dependencies                                                               |
-| Concurrent chart preparations            | 2 per user and connection, 8 in total; callers wait up to 30 s for a slot                   |
-| Concurrent repository snapshots          | 8; callers wait up to 30 s for a slot                                                       |
-| Template file size                       | 32 MiB                                                                                      |
-| Action status retention                  | 20 minutes                                                                                  |
+| Limit                                              | Value                                                                                       |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Repository stores                                  | 256 per root; a soft target for operator-trusted connections, a hard limit for dynamic ones |
+| Repositories per dynamic store                     | 16                                                                                          |
+| Index size                                         | 32 MiB; 8 MiB in dynamic stores                                                             |
+| Index cache per dynamic store                      | 32 MiB                                                                                      |
+| `repositories.yaml` per dynamic store              | 256 KiB                                                                                     |
+| Repository add or update request body              | 64 KiB                                                                                      |
+| Index download timeout                             | 120 s; 30 s in dynamic stores                                                               |
+| Chart preparation for install or upgrade           | 120 s, including dependencies                                                               |
+| Concurrent chart preparations                      | 2 per user and connection, 8 in total; callers wait up to 30 s for a slot                   |
+| Concurrent repository snapshots                    | 8; callers wait up to 30 s for a slot                                                       |
+| Template file size                                 | 32 MiB                                                                                      |
+| Action status retention                            | 20 minutes                                                                                  |
+| Background install, upgrade, rollback or uninstall | 10 minutes for each Helm hook or wait step; not started once Headlamp is shutting down      |
 
 ## Plugins and release verification
 

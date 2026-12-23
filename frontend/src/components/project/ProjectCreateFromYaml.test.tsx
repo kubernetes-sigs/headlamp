@@ -14,18 +14,22 @@
  * limitations under the License.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 import { KubeObjectInterface } from '../../lib/k8s/KubeObject';
+import { setConfig, setStatelessClustersUnavailable } from '../../redux/configSlice';
+import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
 import { CreateNew, splitKubernetesResources } from './ProjectCreateFromYaml';
 import { PROJECT_ID_LABEL } from './projectUtils';
 
-const { apply, push, namespaces, capturedTableColumns } = vi.hoisted(() => ({
+const { apply, push, namespaces, pendingClusters, capturedTableColumns } = vi.hoisted(() => ({
   apply: vi.fn(),
   push: vi.fn(),
   namespaces: vi.fn(),
+  pendingClusters: vi.fn((): string[] => []),
   capturedTableColumns: [] as Array<{
     id: string;
     accessorFn?: (item: KubeObjectInterface) => unknown;
@@ -46,6 +50,10 @@ vi.mock('../../lib/k8s/namespace', async importOriginal => {
   };
 });
 vi.mock('../../lib/k8s/api/v1/apply', () => ({ apply }));
+vi.mock('../App/AllowedNamespacesSelectorGate', async importOriginal => ({
+  ...(await importOriginal<typeof import('../App/AllowedNamespacesSelectorGate')>()),
+  useDiscoveryPendingClusters: pendingClusters,
+}));
 vi.mock('react-router', async importOriginal => ({
   ...(await importOriginal<typeof import('react-router')>()),
   useHistory: () => ({ push }),
@@ -102,7 +110,9 @@ metadata:
 function renderForm() {
   return render(
     <TestContext>
-      <CreateNew />
+      <QueryClientProvider client={new QueryClient()}>
+        <CreateNew />
+      </QueryClientProvider>
     </TestContext>
   );
 }
@@ -127,7 +137,8 @@ async function loadUrl(content = yaml) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  namespaces.mockReturnValue({ items: [] });
+  namespaces.mockReturnValue({ items: [], hasCompleteSnapshot: true });
+  pendingClusters.mockReturnValue([]);
   apply.mockResolvedValue({});
 });
 
@@ -153,12 +164,85 @@ it('blocks duplicate normalized project names from existing namespaces', () => {
       { metadata: { labels: {} } },
       { metadata: { labels: { [PROJECT_ID_LABEL]: 'New Project' } } },
     ],
+    hasCompleteSnapshot: true,
   });
   renderForm();
   fillProject();
   fireEvent.submit(screen.getByRole('button', { name: 'Create' }).closest('form')!);
 
   expect(screen.getByText('A project with this name already exists')).toBeInTheDocument();
+  expect(apply).not.toHaveBeenCalled();
+});
+
+it.each([
+  [
+    'a namespace could not be read',
+    { items: [], hasCompleteSnapshot: true, isPartial: true },
+    true,
+  ],
+  [
+    'a cluster failed',
+    { items: [], hasCompleteSnapshot: true, isError: true, errors: [new Error('nope')] },
+    true,
+  ],
+  ['a cluster is still loading', { items: [], hasCompleteSnapshot: false }, false],
+])('does not create a project while %s', async (_case, list, showsReason) => {
+  // A namespace missing from the lookup may already carry the project ID.
+  namespaces.mockReturnValue(list);
+  renderForm();
+  fillProject();
+  await loadUrl();
+
+  const createBtn = screen.getByRole('button', { name: 'Create' });
+  expect(createBtn).toBeDisabled();
+  expect(
+    screen.queryByText(
+      "Not every namespace could be read, so the project name can't be checked for duplicates"
+    ) !== null
+  ).toBe(showsReason);
+  fireEvent.submit(createBtn.closest('form')!);
+  expect(apply).not.toHaveBeenCalled();
+});
+
+it('does not create a project while browser-stored clusters could not be loaded', async () => {
+  // A namespace in those clusters may already carry the project ID.
+  store.dispatch(setConfig({ clusters: null, isDynamicClusterEnabled: true }));
+  store.dispatch(setStatelessClustersUnavailable(true));
+  onTestFinished(() => {
+    store.dispatch(setConfig({ clusters: null, isDynamicClusterEnabled: false }));
+    store.dispatch(setStatelessClustersUnavailable(false));
+  });
+  renderForm();
+  fillProject();
+  await loadUrl();
+
+  expect(
+    screen.getByText(
+      "Not every namespace could be read, so the project name can't be checked for duplicates"
+    )
+  ).toBeInTheDocument();
+  const createBtn = screen.getByRole('button', { name: 'Create' });
+  expect(createBtn).toBeDisabled();
+  fireEvent.submit(createBtn.closest('form')!);
+  expect(apply).not.toHaveBeenCalled();
+});
+
+it('does not query or create while a cluster waits for namespace discovery', async () => {
+  // Its requests would not be limited to the discovered namespaces yet.
+  pendingClusters.mockReturnValue(['cluster-a']);
+  renderForm();
+  fillProject();
+  await loadUrl();
+
+  expect(namespaces).toHaveBeenLastCalledWith({ clusters: [], labelSelector: PROJECT_ID_LABEL });
+  const createBtn = screen.getByRole('button', { name: 'Create' });
+  expect(createBtn).toBeDisabled();
+  expect(
+    screen.queryByText(
+      "Not every namespace could be read, so the project name can't be checked for duplicates"
+    )
+  ).not.toBeInTheDocument();
+  fireEvent.submit(createBtn.closest('form')!);
   expect(apply).not.toHaveBeenCalled();
 });
 

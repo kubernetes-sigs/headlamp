@@ -22,10 +22,9 @@ import ListSubheader from '@mui/material/ListSubheader';
 import type { SxProps, Theme } from '@mui/material/styles';
 import { alpha } from '@mui/material/styles';
 import React, { memo } from 'react';
-import { generatePath } from 'react-router';
 import { formatClusterPathParam, getClusterPrefixedPath } from '../../lib/cluster';
 import { useSelectedClusters } from '../../lib/k8s';
-import { createRouteURL } from '../../lib/router/createRouteURL';
+import { createRouteURL, generateClusterPath } from '../../lib/router/createRouteURL';
 import { getRoute } from '../../lib/router/getRoute';
 import ListItemLink from './ListItemLink';
 import { SidebarEntry } from './sidebarSlice';
@@ -177,9 +176,10 @@ const SidebarItemBase = memo((props: SidebarItemProps & { clusters?: string[] })
 
   let fullURL = url;
   if (fullURL && useClusterURL && clusters.length && !fullURL.startsWith('http')) {
-    fullURL = generatePath(getClusterPrefixedPath(url), {
-      cluster: clusters.length ? formatClusterPathParam(clusters) : '',
-    });
+    fullURL = generateClusterPath(
+      getClusterPrefixedPath(url),
+      clusters.length ? formatClusterPathParam(clusters) : ''
+    );
   }
 
   if (!fullURL) {

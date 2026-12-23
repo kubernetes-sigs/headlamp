@@ -1,3 +1,4 @@
+{{- $clusterRoleBindingState := include "headlamp.clusterRoleBinding.state" . | fromJson -}}
 1. Get the application URL by running these commands:
 {{- if .Values.ingress.enabled }}
 {{- range $host := .Values.ingress.hosts }}
@@ -20,7 +21,7 @@
   echo "Visit http://127.0.0.1:8080 to use your application"
   kubectl --namespace {{ include "headlamp.namespace" . }} port-forward $POD_NAME 8080:$CONTAINER_PORT
 {{- end }}
-{{- if .Values.clusterRoleBinding.create }}
+{{- if $clusterRoleBindingState.enabled }}
   {{- if and ( ge .Capabilities.KubeVersion.Major "1" ) ( ge .Capabilities.KubeVersion.Minor "24" ) }}
 2. Get the token using
   kubectl create token {{ include "headlamp.serviceAccountName" . }} --namespace {{ include "headlamp.namespace" . }}
@@ -29,6 +30,15 @@
   export SECRET=$(kubectl get secrets --namespace {{ include "headlamp.namespace" . }} -o custom-columns=":metadata.name" | grep "{{ include "headlamp.fullname" . }}-token")
   kubectl get secret $SECRET --namespace {{ include "headlamp.namespace" . }} --template=\{\{.data.token\}\} | base64 --decode
   {{- end }}
+{{- end }}
+{{- if and $clusterRoleBindingState.automaticUpgrade $clusterRoleBindingState.enabled }}
+
+WARNING:
+  This upgrade kept the existing ClusterRoleBinding {{ $clusterRoleBindingState.name }}, which grants
+  ServiceAccount {{ $clusterRoleBindingState.serviceAccountNamespace }}/{{ $clusterRoleBindingState.serviceAccountName }} the ClusterRole {{ $clusterRoleBindingState.existing.roleRef.name }}.
+  New installations no longer create this binding. Review whether Headlamp still needs it, and migrate
+  to a scoped role or set clusterRoleBinding.create=false as described in the chart README section
+  "ServiceAccount permissions and migration".
 {{- end }}
 {{- if .Values.image.tag }}
 

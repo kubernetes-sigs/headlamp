@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/clusterdiscovery"
@@ -32,6 +33,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/time/rate"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -49,6 +51,7 @@ func TestBuildHeadlampCFG(t *testing.T) {
 			PluginsDir:             "/plugins",
 			UserPluginsDir:         "/user-plugins",
 			AllowKubeconfigChanges: true,
+			EnableServiceProxy:     new(false),
 			WatchPluginsChanges:    false,
 			BaseURL:                "/headlamp",
 			ProxyURLs:              "http://proxy1,http://proxy2",
@@ -66,6 +69,7 @@ func TestBuildHeadlampCFG(t *testing.T) {
 		assert.Equal(t, "/plugins", headlampCFG.PluginDir)
 		assert.Equal(t, "/user-plugins", headlampCFG.UserPluginDir)
 		assert.True(t, headlampCFG.AllowKubeconfigChanges)
+		assert.Equal(t, conf.EnableServiceProxy, headlampCFG.EnableServiceProxy)
 		assert.False(t, headlampCFG.WatchPluginsChanges)
 		assert.Equal(t, "/headlamp", headlampCFG.BaseURL)
 		assert.Equal(t, []string{"http://proxy1", "http://proxy2"}, headlampCFG.ProxyURLs)
@@ -132,6 +136,12 @@ func TestLoadAdminSettings(t *testing.T) {
 
 		require.ErrorContains(t, err, "not valid JSON")
 	})
+
+	t.Run("non-object json is an error", func(t *testing.T) {
+		_, err := loadAdminSettings(writeSettings(t, `["not", "a", "settings", "object"]`))
+
+		require.ErrorContains(t, err, "must contain a JSON object")
+	})
 }
 
 func TestBuildHeadlampCFGDiscoverySources(t *testing.T) {
@@ -192,6 +202,44 @@ func TestCreateHeadlampConfig_AppliesCacheMaxClientsetsToProductionCache(t *test
 	}
 
 	assert.Equal(t, 2, headlampConfig.ClientsetCache.Len())
+}
+
+func TestCreateHeadlampConfig_AppliesHelmRepositoryFailureLimits(t *testing.T) {
+	type appliedLimits struct {
+		limit rate.Limit
+		burst int
+		delay time.Duration
+	}
+
+	var applied []appliedLimits
+
+	previous := applyHelmRepositoryFailureLimits
+	applyHelmRepositoryFailureLimits = func(limit rate.Limit, burst int, delay time.Duration) {
+		applied = append(applied, appliedLimits{limit: limit, burst: burst, delay: delay})
+	}
+
+	t.Cleanup(func() { applyHelmRepositoryFailureLimits = previous })
+
+	k8cache.ResetForTesting()
+	t.Cleanup(k8cache.ResetForTesting)
+
+	limitArgs := []string{
+		"go run ./cmd", "--helm-repository-failure-rate=3/h",
+		"--helm-repository-failure-burst=2", "--helm-repository-failure-delay=0",
+	}
+
+	conf, err := config.Parse(limitArgs)
+	require.NoError(t, err)
+	require.NotNil(t, createHeadlampConfig(conf))
+	assert.Empty(t, applied, "limits must not be applied while Helm is disabled")
+
+	conf, err = config.Parse(append(limitArgs, "--enable-helm"))
+	require.NoError(t, err)
+	require.NotNil(t, createHeadlampConfig(conf))
+	require.Len(t, applied, 1)
+	assert.InDelta(t, 3.0/3600, float64(applied[0].limit), 1e-12)
+	assert.Equal(t, 2, applied[0].burst)
+	assert.Zero(t, applied[0].delay)
 }
 
 func TestCreateHeadlampConfig_CacheMaxClientsetsPrecedence(t *testing.T) {

@@ -225,6 +225,7 @@ func main() {
     path.join(directory, "backend/inspect-debug.go"),
     `package main
 import (
+  "debug/buildinfo"
   "debug/dwarf"
   "debug/elf"
   "debug/macho"
@@ -237,8 +238,20 @@ func hasDebug(data *dwarf.Data, err error) bool {
   entry, err := data.Reader().Next()
   return err == nil && entry != nil
 }
+func cgoEnabled(name string) string {
+  info, err := buildinfo.ReadFile(name)
+  if err != nil { panic(err) }
+  for _, setting := range info.Settings {
+    if setting.Key == "CGO_ENABLED" { return setting.Value }
+  }
+  panic("CGO_ENABLED missing from build settings: " + name)
+}
 func main() {
   name := os.Args[1]
+  if name == "--cgo" {
+    name = os.Args[2]
+    fmt.Print(cgoEnabled(name) + "|")
+  }
   if binary, err := elf.Open(name); err == nil {
     defer binary.Close()
     fmt.Print(hasDebug(binary.DWARF()))
@@ -608,10 +621,39 @@ func main() {
   }
 });
 
-test("embedded builds keep caller tags, and every cross-platform target retains debug data", t => {
+test("aggregate embedded builds guard Darwin before cleaning dist or building Windows", t => {
+  const project = fixture(t);
+  const dist = path.join(project.directory, "backend/dist");
+  fs.mkdirSync(path.join(dist, "windows"), { recursive: true });
+  const sentinels = [
+    path.join(dist, "sentinel"),
+    path.join(dist, "windows/headlamp_app__windows_amd64.exe"),
+  ];
+  for (const sentinel of sentinels) fs.writeFileSync(sentinel, "existing build");
+
+  for (const target of ["backend-embed-all", "backend-embed-all-compressed"]) {
+    const guard = project.make([target, "BACKEND_BUILD_HOST=linux amd64"], {
+      ALLOW_DARWIN_CGO_CROSS_COMPILE: undefined,
+    }, 2);
+    assert.match(guard.stdout, /require macOS or ALLOW_DARWIN_CGO_CROSS_COMPILE=1/);
+    assert.doesNotMatch(guard.stdout, /Preparing static files|Building all Windows architectures/);
+    for (const sentinel of sentinels) {
+      assert.equal(fs.readFileSync(sentinel, "utf8"), "existing build");
+    }
+  }
+});
+
+test("embedded builds keep caller tags, and every cross-platform target retains debug data and sets cgo", t => {
   const project = fixture(t);
   project.source("embedded frontend");
   project.make(["frontend-build", "backend-embed-prepare", "backend-embed-clean"]);
+  if (process.platform !== "darwin") {
+    const guard = project.make("backend-embed-darwin-check", {
+      ALLOW_DARWIN_CGO_CROSS_COMPILE: undefined,
+    }, 2);
+    assert.match(guard.stdout, /require macOS or ALLOW_DARWIN_CGO_CROSS_COMPILE=1/);
+  }
+
   for (const tags of [
     "-tags=caller",
     "-tags='caller'",
@@ -636,12 +678,16 @@ test("embedded builds keep caller tags, and every cross-platform target retains 
     ["linux", "amd64"],
     ["linux", "386"],
   ]) {
-    project.make(`backend-embed-${platform}-${architecture}`, { GOFLAGS: "-ldflags=" });
+    project.make(`backend-embed-${platform}-${architecture}`, {
+      GOFLAGS: "-ldflags=",
+      ...(platform === "darwin" ? { ALLOW_DARWIN_CGO_CROSS_COMPILE: "1" } : {}),
+    });
     const executable = `dist/headlamp_app__${platform}_${architecture}${
       platform === "windows" ? ".exe" : ""
     }`;
-    project.run(`cd backend && go run inspect-debug.go ${executable} > ../debug-info`);
-    assert.equal(project.read("debug-info"), "true", `${platform}/${architecture}`);
+    project.run(`cd backend && go run inspect-debug.go --cgo ${executable} > ../debug-info`);
+    assert.equal(project.read("debug-info"), `${platform === "darwin" ? "1" : "0"}|true`,
+      `${platform}/${architecture}`);
   }
 });
 

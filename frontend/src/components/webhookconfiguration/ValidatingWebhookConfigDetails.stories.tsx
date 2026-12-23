@@ -81,3 +81,38 @@ WithURL.parameters = {
     },
   },
 };
+
+const withExcludedVirtualResources = {
+  ...createVWC(true),
+  webhooks: [
+    // An unaffected webhook first, so the snapshot shows the warning beside the affected one.
+    createVWC(true).webhooks[0],
+    {
+      ...createVWC(true).webhooks[0],
+      name: 'token-review-webhook.example.com',
+      rules: [
+        {
+          apiGroups: ['authentication.k8s.io'],
+          apiVersions: ['v1', 'v1beta1'],
+          operations: ['CREATE'],
+          resources: ['tokenreviews', 'selfsubjectreviews'],
+          scope: 'Cluster',
+        },
+      ],
+    },
+  ],
+};
+
+export const WithExcludedVirtualResources = Template.bind({});
+WithExcludedVirtualResources.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(
+          `${API_BASE}/apis/admissionregistration.k8s.io/v1/validatingwebhookconfigurations/my-vwc`,
+          () => HttpResponse.json(withExcludedVirtualResources)
+        ),
+      ],
+    },
+  },
+};

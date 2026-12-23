@@ -16,6 +16,7 @@
 
 import { AxeBuilder } from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { HeadlampPage } from './headlampPage';
 
 // The shared config dismisses the Welcome dialog; start from a fresh profile instead.
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -36,6 +37,38 @@ test('shows the Welcome dialog on first use and remembers "Don\'t show again"', 
   expect(await page.evaluate(() => localStorage.getItem('headlamp.welcome.dismissed'))).toBe(
     'true'
   );
+});
+
+test('does not show the Welcome dialog again once it is closed on a signed-in cluster', async ({
+  page,
+}) => {
+  // Opening the cluster directly, like a bookmark or the single-cluster redirect, doesn't
+  // record a recent cluster.
+  const token = process.env.HEADLAMP_TEST_TOKEN;
+  if (token) {
+    await new HeadlampPage(page).setAuthCookie('test', token);
+  }
+  await page.goto('/c/test');
+
+  const welcome = page.getByRole('dialog', { name: 'Welcome to Headlamp' });
+  // The page only renders once plugins have loaded, which is also when the dialog mounts.
+  const overview = page.getByRole('heading', { name: 'Overview' });
+  await expect(welcome).toBeVisible();
+  // Escape rather than the close button, which a plugin's popover can cover.
+  await page.keyboard.press('Escape');
+  await expect(welcome).toBeHidden();
+  await expect(overview).toBeVisible();
+
+  await page.reload();
+
+  await expect(overview).toBeVisible();
+  await expect(welcome).toBeHidden();
+  expect(
+    await page.evaluate(() => ({
+      dismissed: localStorage.getItem('headlamp.welcome.dismissed'),
+      recentClusters: localStorage.getItem('recent_clusters'),
+    }))
+  ).toEqual({ dismissed: null, recentClusters: null });
 });
 
 for (const { viewport, colorScheme } of [

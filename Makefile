@@ -176,6 +176,7 @@ backend-embed:
 # New multi-platform build targets
 .PHONY: backend-embed-all
 backend-embed-all:
+	$(MAKE) backend-embed-darwin-check
 	REACT_APP_HEADLAMP_SIDEBAR_DEFAULT_OPEN=false $(MAKE) frontend-build
 	$(MAKE) backend-embed-prepare
 	$(MAKE) backend-embed-clean
@@ -242,21 +243,37 @@ backend-embed-windows-386:
 	@echo "✓ Built: $(EMBED_BINARY_NAME)_$(VERSION)_windows_386.exe"
 
 # macOS(darwin) builds
+.PHONY: backend-embed-darwin-check
+ifneq ($(ALLOW_DARWIN_CGO_CROSS_COMPILE),1)
+ifneq ($(BACKEND_POSIX_SHELL),headlamp-posix-shell)
+backend-embed-darwin-check:
+	@echo "Darwin embedded builds require macOS or ALLOW_DARWIN_CGO_CROSS_COMPILE=1 with a Darwin SDK" && exit /b 1
+else
+backend-embed-darwin-check:
+	@if [ "$(word 1,$(BACKEND_BUILD_HOST))" != "darwin" ]; then \
+		echo "Darwin embedded builds require macOS or ALLOW_DARWIN_CGO_CROSS_COMPILE=1 with a Darwin SDK"; \
+		exit 1; \
+	fi
+endif
+else
+backend-embed-darwin-check:
+endif
+
 .PHONY: backend-embed-darwin
-backend-embed-darwin:
+backend-embed-darwin: backend-embed-darwin-check
 	@echo "Building all Darwin architectures with version $(VERSION)..."
 	$(MAKE) backend-embed-darwin-amd64 VERSION=$(VERSION)
 	$(MAKE) backend-embed-darwin-arm64 VERSION=$(VERSION)
 	@echo "✓ Completed all Darwin builds for version $(VERSION)"
 
-backend-embed-darwin-amd64:
+backend-embed-darwin-amd64: backend-embed-darwin-check
 	@echo "Building for darwin/amd64 with version $(VERSION)..."
-	$(call build-backend,$(EMBED_BUILD_FLAGS) -o dist/$(EMBED_BINARY_NAME)_$(VERSION)_darwin_amd64 ./cmd,CGO_ENABLED=0 GOOS=darwin GOARCH=amd64)
+	$(call build-backend,$(EMBED_BUILD_FLAGS) -o dist/$(EMBED_BINARY_NAME)_$(VERSION)_darwin_amd64 ./cmd,CGO_ENABLED=1 GOOS=darwin GOARCH=amd64)
 	@echo "✓ Built: $(EMBED_BINARY_NAME)_$(VERSION)_darwin_amd64"
 
-backend-embed-darwin-arm64:
+backend-embed-darwin-arm64: backend-embed-darwin-check
 	@echo "Building for darwin/arm64 with version $(VERSION)..."
-	$(call build-backend,$(EMBED_BUILD_FLAGS) -o dist/$(EMBED_BINARY_NAME)_$(VERSION)_darwin_arm64 ./cmd,CGO_ENABLED=0 GOOS=darwin GOARCH=arm64)
+	$(call build-backend,$(EMBED_BUILD_FLAGS) -o dist/$(EMBED_BINARY_NAME)_$(VERSION)_darwin_arm64 ./cmd,CGO_ENABLED=1 GOOS=darwin GOARCH=arm64)
 	@echo "✓ Built: $(EMBED_BINARY_NAME)_$(VERSION)_darwin_arm64"
 
 # Linux builds
@@ -421,8 +438,10 @@ plugins-test:
 	cd plugins/headlamp-plugin && ./test-headlamp-plugin.js
 	cd plugins/headlamp-plugin && ./test-plugins-examples.sh
 	cd plugins/pluginctl && npm ci
-	cd plugins/pluginctl/src && node ./plugin-management.e2e.js
-	cd plugins/pluginctl && npx jest --runInBand src/multi-plugin-management.test.js src/plugin-management.test.js
+	cd plugins/pluginctl && npm run build:tests && node ./dist/src/plugin-management.e2e.js
+	cd plugins/pluginctl && npm run test:unit
+	cd plugins/pluginctl && npm run test:desktop-characterization
+	cd plugins/pluginctl && npm run test:cli
 	cd plugins/pluginctl && npm run test
 
 # IMAGE_BASE can be used to specify a base final image.
@@ -467,8 +486,8 @@ build-plugins-container:
 	Dockerfile.plugins \
 	.
 
+LATEST_TAG ?= $(shell git tag --list --sort=version:refname 'v*' | grep -v -- '-' | tail -1 | sed 's/^.//')
 docker-ext:
-	$(eval LATEST_TAG=$(shell git tag --list --sort=version:refname 'v*' | tail -1 | sed 's/^.//'))
 	$(DOCKER_CMD) $(DOCKER_BUILDX_CMD) build \
 	--platform=linux/amd64,linux/arm64 \
 	--push \
@@ -518,6 +537,8 @@ helm-chart-push: helm-chart-package
 
 .PHONY: helm-template-test
 helm-template-test:
+	node --test charts/headlamp/scripts/sync-plugin-settings-schemas.test.mjs
+	node charts/headlamp/scripts/sync-plugin-settings-schemas.mjs --check
 	charts/headlamp/tests/test.sh
 
 .PHONY: helm-update-template-version

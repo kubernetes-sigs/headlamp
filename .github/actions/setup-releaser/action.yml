@@ -1,0 +1,12 @@
+name: Build release workflow helpers
+description: Compile the releaser and its typed workflow steps with locked dependencies.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: '22'
+        package-manager-cache: false
+    - shell: bash
+      working-directory: tools/releaser
+      run: npm ci --ignore-scripts && npm run build

@@ -18,7 +18,7 @@ import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 
 const require = createRequire(import.meta.url);
-const { mapElectronArchToGoArch } = require('../scripts/build-backend');
+const { backendBuildEnvironment, mapElectronArchToGoArch } = require('../scripts/build-backend');
 
 describe('Electron architecture mapping', () => {
   it.each([
@@ -28,5 +28,23 @@ describe('Electron architecture mapping', () => {
     ['arm64', 'arm64'],
   ])('maps %s to Go architecture %s', (electronArch, goArch) => {
     expect(mapElectronArchToGoArch(electronArch)).toBe(goArch);
+  });
+});
+
+describe('Electron backend build environment', () => {
+  it.each(['x64', 'arm64'])('enables CGO for macOS %s', arch => {
+    expect(backendBuildEnvironment({ arch, platform: { name: 'mac' } })).toMatchObject({
+      CGO_ENABLED: '1',
+      GOARCH: mapElectronArchToGoArch(arch),
+      GOOS: 'darwin',
+    });
+  });
+
+  it('preserves the default CGO mode for non-macOS builds', () => {
+    const inherited = process.env.CGO_ENABLED;
+
+    expect(backendBuildEnvironment({ arch: 'x64', platform: { name: 'linux' } }).CGO_ENABLED).toBe(
+      inherited
+    );
   });
 });

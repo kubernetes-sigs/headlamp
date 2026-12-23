@@ -32,12 +32,16 @@
     ]
   },
   "devDependencies": {
-    "@kinvolk/headlamp-plugin": "^0.15.0-alpha.1"
+    "@kinvolk/headlamp-plugin": "^0.15.0-alpha.2"
   },
   "overrides": {
+    "crypto-browserify": "npm:dry-uninstall",
     "typescript": "5.6.2",
     "vitest": "^5.0.4",
     "@vitest/coverage-istanbul": "^5.0.4",
-    "webpack-dev-middleware": "^7.4.6"
+    "webpack-dev-middleware": "^7.4.6",
+    "i18next": "^26.3.4",
+    "css-what": "^8.1.0",
+    "@joshwooding/vite-plugin-react-docgen-typescript": "^0.9.1"
   }
 }

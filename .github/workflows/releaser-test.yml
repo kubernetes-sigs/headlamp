@@ -4,20 +4,66 @@ on:
   pull_request:
     paths:
       - 'tools/releaser/**'
-      - '.github/scripts/test-release-provenance.py'
+      - 'eslint-config/prettier-config/**'
+      - '.github/actions/setup-releaser/**'
+      - 'app/scripts/push-release-assets/**'
+      - 'Makefile'
+      - '.github/workflows/app-artifacts-linux.yml'
+      - '.github/workflows/app-artifacts-mac.yml'
+      - '.github/workflows/app-artifacts-win.yml'
+      - '.github/workflows/container-publish.yml'
+      - '.github/workflows/draft-release.yml'
+      - '.github/workflows/docker-extension-release.yml'
+      - '.github/workflows/pr-to-update-chart.yml'
+      - '.github/workflows/pr-to-update-choco.yml'
+      - '.github/workflows/trigger-flatpak-update.yml'
+      - '.github/workflows/trigger-website-build.yml'
+      - '.github/workflows/scorecard-analysis.yml'
+      - '.github/scripts/sdk-release*.js'
+      - '.github/scripts/package-release*.js'
+      - '.github/scripts/start-package-release*.js'
+      - '.github/workflows/publish-headlamp-plugin.yml'
+      - '.github/workflows/prepare-package-release.yml'
+      - 'plugins/headlamp-plugin/package.json'
+      - 'plugins/pluginctl/package.json'
+      - 'docs/installation/verify-releases.md'
       - '.github/scripts/generate-release-issue-body.js'
       - '.github/workflows/helm-chart-release.yml'
       - '.github/workflows/push-release-assets.yml'
+      - '.github/workflows/publish-release.yml'
       - '.github/workflows/releaser-test.yml'
   push:
     branches:
       - main
     paths:
       - 'tools/releaser/**'
-      - '.github/scripts/test-release-provenance.py'
+      - 'eslint-config/prettier-config/**'
+      - '.github/actions/setup-releaser/**'
+      - 'app/scripts/push-release-assets/**'
+      - 'Makefile'
+      - '.github/workflows/app-artifacts-linux.yml'
+      - '.github/workflows/app-artifacts-mac.yml'
+      - '.github/workflows/app-artifacts-win.yml'
+      - '.github/workflows/container-publish.yml'
+      - '.github/workflows/draft-release.yml'
+      - '.github/workflows/docker-extension-release.yml'
+      - '.github/workflows/pr-to-update-chart.yml'
+      - '.github/workflows/pr-to-update-choco.yml'
+      - '.github/workflows/trigger-flatpak-update.yml'
+      - '.github/workflows/trigger-website-build.yml'
+      - '.github/workflows/scorecard-analysis.yml'
+      - '.github/scripts/sdk-release*.js'
+      - '.github/scripts/package-release*.js'
+      - '.github/scripts/start-package-release*.js'
+      - '.github/workflows/publish-headlamp-plugin.yml'
+      - '.github/workflows/prepare-package-release.yml'
+      - 'plugins/headlamp-plugin/package.json'
+      - 'plugins/pluginctl/package.json'
+      - 'docs/installation/verify-releases.md'
       - '.github/scripts/generate-release-issue-body.js'
       - '.github/workflows/helm-chart-release.yml'
       - '.github/workflows/push-release-assets.yml'
+      - '.github/workflows/publish-release.yml'
       - '.github/workflows/releaser-test.yml'
 
 permissions:
@@ -34,17 +80,41 @@ jobs:
       - name: Check out the repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '22'
+      - uses: ./.github/actions/setup-releaser
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Check releaser formatting
+        run: npm run format-check
 
       - name: Run tests
         run: npm test
 
-      - name: Test release verification gates
+      - name: Test release asset replacement
+        working-directory: app/scripts/push-release-assets
+        run: |
+          npm ci --ignore-scripts
+          node --test push-release-assets.test.js
+
+      - name: Install Helm for signed chart integration tests
+        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        with:
+          version: v3.18.4
+
+      - name: Install Cosign for offline signature and attestation tests
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: 'v3.1.7'
+
+      - name: Test release workflows and enforce integration coverage
+        run: npm run test:integration
+
+      - name: Test SDK publication guards
         working-directory: .
-        run: python3 .github/scripts/test-release-provenance.py
+        run: node --test .github/scripts/sdk-release.test.js
+
+      - name: Test signed package release helpers
+        working-directory: .
+        run: node --test .github/scripts/package-release.test.js
+
+      - name: Test signed package release launcher
+        working-directory: .
+        run: node --test .github/scripts/start-package-release.test.js

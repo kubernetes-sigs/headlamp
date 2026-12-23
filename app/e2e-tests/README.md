@@ -23,8 +23,10 @@ installed and available on `PATH`.
 
 `kubeConfigImport.spec.ts` exercises multi-file import in the real Electron app
 with the real backend and isolated profiles, including anonymous contexts and
-persistence after reload. It uses synthetic kubeconfigs and does not require
-minikube or access to a live cluster:
+persistence after reload. It also opens the bundled App Catalog for an imported
+cluster and verifies that **Apps > Installed** displays a release fetched with
+the imported credentials. It uses a local Kubernetes API fixture and a stubbed
+Artifact Hub search, so it doesn't need minikube or a live cluster:
 
 ```bash
 npm run app:test:e2e -- kubeConfigImport.spec.ts
@@ -56,9 +58,24 @@ npm run app:prepare      # -> frontend/build/index.html and .plugins/
 npm run backend:build    # -> backend/headlamp-server
 ```
 
-`backendToken.spec.ts` loads the bundled Plugin Catalog from
-`.plugins/plugin-catalog`, which `app:prepare` downloads from the app build
-manifest.
+`backendToken.spec.ts` loads the bundled Plugin Catalog and App Catalog on a
+non-default backend port. It requires access to Artifact Hub. The App Catalog
+tests click **Apps** and check that at least two real chart links are visible.
+They also import a certificate-backed kubeconfig and use **Install** and
+**Installed > Release actions > Delete** to install and uninstall a small
+ConfigMap-only chart. Only that chart's Artifact Hub metadata is stubbed.
+The backend downloads the chart from a local Helm repository, and `kubectl`
+checks that the ConfigMap appears and disappears in the test namespace.
+
+To run just these cases after installing the dependencies below:
+
+```bash
+npm run app:test:e2e -- backendToken.spec.ts --grep "App Catalog"
+```
+
+By default the suite creates a disposable Minikube profile. To reuse an
+existing **test** cluster, set `HEADLAMP_APP_E2E_CONTEXT` to its context name.
+The suite creates and deletes namespaces; do not point it at a production cluster.
 
 `app/build/main.js`, the Electron entry point, is built automatically by the
 `pretest-app` script, so there is no separate step for it.
@@ -91,7 +108,7 @@ npm run app:test:e2e:frontend-build
 ```
 
 The Linux CI production-frontend runtime step runs this same command. It builds
-the frontend and backend, then runs both `frontendBuild.spec.ts` and
+the frontend and backend, downloads the bundled plugins, then runs both `frontendBuild.spec.ts` and
 `kubeConfigImport.spec.ts`, including anonymous imports and atomic rejection of
 unresolved named users.
 

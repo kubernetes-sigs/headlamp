@@ -1,0 +1,4 @@
+# Test case: allowed networks must not inject additional container arguments
+# Should fail schema validation
+config:
+  dynamicClusterAllowedNetworks: '10.0.0.0/8" , "-unsafe-use-service-account-token'

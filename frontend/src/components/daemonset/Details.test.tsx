@@ -102,4 +102,20 @@ describe('DaemonSetDetails', () => {
     expect(screen.getByText('NoExecute (forever)')).toBeInTheDocument();
     expect(screen.getByText('NoSchedule')).toBeInTheDocument();
   });
+
+  it('handles missing updateStrategy, selector, and template.spec in extraInfo', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-daemonset' }}>
+        <DaemonSetDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const info = props.extraInfo({ spec: {} });
+
+    expect(info).toHaveLength(3);
+    expect(info[0]).toMatchObject({ name: 'Update Strategy', value: undefined, hide: true });
+    expect(info[1]).toMatchObject({ name: 'Selector' });
+    expect(info[2]).toMatchObject({ name: 'Node Selector' });
+  });
 });

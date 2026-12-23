@@ -26,6 +26,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -40,6 +41,38 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
+
+func TestLoadDynamicContextsDoesNotReplaceTrustedContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	config := api.NewConfig()
+	config.Clusters["trusted"] = &api.Cluster{Server: "https://replacement.example"}
+	config.Contexts["trusted"] = &api.Context{Cluster: "trusted"}
+	config.Clusters["independent"] = &api.Cluster{Server: "https://independent.example"}
+	config.Contexts["independent"] = &api.Context{Cluster: "independent"}
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+	store := kubeconfig.NewContextStore()
+	trusted := &kubeconfig.Context{
+		Name:        "trusted",
+		Source:      kubeconfig.InCluster,
+		Cluster:     &api.Cluster{Server: "https://trusted.example"},
+		KubeContext: &api.Context{},
+	}
+	require.NoError(t, store.AddContext(trusted))
+
+	err := kubeconfig.LoadAndStoreKubeConfigs(
+		store, path, kubeconfig.DynamicCluster, nil)
+	require.ErrorIs(t, err, kubeconfig.ErrContextExists)
+
+	stored, err := store.GetContext("trusted")
+	require.NoError(t, err)
+	require.Same(t, trusted, stored)
+	assert.Equal(t, "https://trusted.example", stored.Cluster.Server)
+
+	independent, err := store.GetContext("independent")
+	require.NoError(t, err)
+	assert.Equal(t, kubeconfig.DynamicCluster, independent.Source)
+}
 
 func TestLoadOIDCConfigFromFileAndMemory(t *testing.T) {
 	config := api.NewConfig()
@@ -1323,6 +1356,19 @@ func TestContextAuthType(t *testing.T) {
 
 // writeRelativePKIFixture creates a kubeconfig with relative certificate paths
 // under dir/pki/, matching the layout reported in issue #2413.
+func fixtureKubeconfigParent(t *testing.T, path string) string {
+	t.Helper()
+
+	if runtime.GOOS == "darwin" {
+		resolved, err := filepath.EvalSymlinks(path)
+		require.NoError(t, err)
+
+		return resolved
+	}
+
+	return path
+}
+
 func writeRelativePKIFixture(t *testing.T, dir, contextName string) string {
 	t.Helper()
 
@@ -1459,10 +1505,11 @@ func TestLoadContextsFromFileResolvesRelativePKIPaths(t *testing.T) {
 	dir := t.TempDir()
 	kubeconfigPath := writeRelativePKIFixture(t, dir, "kubernetes80")
 
-	absCA := filepath.Join(dir, "pki", "ca.pem")
-	absCert := filepath.Join(dir, "pki", "admin.pem")
-	absKey := filepath.Join(dir, "pki", "admin.key")
-	absToken := filepath.Join(dir, "pki", "token")
+	resolvedDir := fixtureKubeconfigParent(t, dir)
+	absCA := filepath.Join(resolvedDir, "pki", "ca.pem")
+	absCert := filepath.Join(resolvedDir, "pki", "admin.pem")
+	absKey := filepath.Join(resolvedDir, "pki", "admin.key")
+	absToken := filepath.Join(resolvedDir, "pki", "token")
 
 	contexts, contextErrors, err := kubeconfig.LoadContextsFromFile(kubeconfigPath, kubeconfig.KubeConfig)
 	require.NoError(t, err)
@@ -1539,6 +1586,8 @@ func TestLoadContextsFromMultipleFilesResolvesRelativeToEachFile(t *testing.T) {
 	dirB := t.TempDir()
 	pathA := writeRelativePKIFixture(t, dirA, "cluster-a")
 	pathB := writeRelativePKIFixture(t, dirB, "cluster-b")
+	resolvedA := fixtureKubeconfigParent(t, dirA)
+	resolvedB := fixtureKubeconfigParent(t, dirB)
 
 	combined := pathA + string(os.PathListSeparator) + pathB
 	contexts, contextErrors, err := kubeconfig.LoadContextsFromMultipleFiles(combined, kubeconfig.KubeConfig)
@@ -1554,15 +1603,15 @@ func TestLoadContextsFromMultipleFilesResolvesRelativeToEachFile(t *testing.T) {
 	require.Contains(t, byName, "cluster-a")
 	require.Contains(t, byName, "cluster-b")
 
-	assert.Equal(t, filepath.Join(dirA, "pki", "ca.pem"), byName["cluster-a"].Cluster.CertificateAuthority)
-	assert.Equal(t, filepath.Join(dirA, "pki", "admin.pem"), byName["cluster-a"].AuthInfo.ClientCertificate)
-	assert.Equal(t, filepath.Join(dirA, "pki", "admin.key"), byName["cluster-a"].AuthInfo.ClientKey)
-	assert.Equal(t, filepath.Join(dirA, "pki", "token"), byName["cluster-a"].AuthInfo.TokenFile)
+	assert.Equal(t, filepath.Join(resolvedA, "pki", "ca.pem"), byName["cluster-a"].Cluster.CertificateAuthority)
+	assert.Equal(t, filepath.Join(resolvedA, "pki", "admin.pem"), byName["cluster-a"].AuthInfo.ClientCertificate)
+	assert.Equal(t, filepath.Join(resolvedA, "pki", "admin.key"), byName["cluster-a"].AuthInfo.ClientKey)
+	assert.Equal(t, filepath.Join(resolvedA, "pki", "token"), byName["cluster-a"].AuthInfo.TokenFile)
 
-	assert.Equal(t, filepath.Join(dirB, "pki", "ca.pem"), byName["cluster-b"].Cluster.CertificateAuthority)
-	assert.Equal(t, filepath.Join(dirB, "pki", "admin.pem"), byName["cluster-b"].AuthInfo.ClientCertificate)
-	assert.Equal(t, filepath.Join(dirB, "pki", "admin.key"), byName["cluster-b"].AuthInfo.ClientKey)
-	assert.Equal(t, filepath.Join(dirB, "pki", "token"), byName["cluster-b"].AuthInfo.TokenFile)
+	assert.Equal(t, filepath.Join(resolvedB, "pki", "ca.pem"), byName["cluster-b"].Cluster.CertificateAuthority)
+	assert.Equal(t, filepath.Join(resolvedB, "pki", "admin.pem"), byName["cluster-b"].AuthInfo.ClientCertificate)
+	assert.Equal(t, filepath.Join(resolvedB, "pki", "admin.key"), byName["cluster-b"].AuthInfo.ClientKey)
+	assert.Equal(t, filepath.Join(resolvedB, "pki", "token"), byName["cluster-b"].AuthInfo.TokenFile)
 }
 
 func TestLoadContextsFromBase64StringLeavesRelativePKIPathsUnresolved(t *testing.T) {
@@ -1645,9 +1694,10 @@ users:
 	require.Len(t, contexts, 1)
 
 	ctx := contexts[0]
-	assert.Equal(t, filepath.Join(root, "pki", "ca.pem"), filepath.Clean(ctx.Cluster.CertificateAuthority))
-	assert.Equal(t, filepath.Join(root, "pki", "admin.pem"), filepath.Clean(ctx.AuthInfo.ClientCertificate))
-	assert.Equal(t, filepath.Join(root, "pki", "admin.key"), filepath.Clean(ctx.AuthInfo.ClientKey))
+	resolvedRoot := fixtureKubeconfigParent(t, root)
+	assert.Equal(t, filepath.Join(resolvedRoot, "pki", "ca.pem"), filepath.Clean(ctx.Cluster.CertificateAuthority))
+	assert.Equal(t, filepath.Join(resolvedRoot, "pki", "admin.pem"), filepath.Clean(ctx.AuthInfo.ClientCertificate))
+	assert.Equal(t, filepath.Join(resolvedRoot, "pki", "admin.key"), filepath.Clean(ctx.AuthInfo.ClientKey))
 }
 
 func TestSkipKubeContextInCommaSeparatedString(t *testing.T) {
