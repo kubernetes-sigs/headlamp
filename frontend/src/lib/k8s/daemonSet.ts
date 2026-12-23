@@ -206,6 +206,14 @@ class DaemonSet extends KubeObject<KubeDaemonSet> {
       }
 
       const patchOperations = [
+        // Precondition: fail the patch if the workload was deleted and
+        // recreated under the same name, so an old pod template never lands
+        // on the replacement workload.
+        {
+          op: 'test' as const,
+          path: '/metadata/uid',
+          value: this.metadata.uid,
+        },
         {
           op: 'replace' as const,
           path: '/spec/template',

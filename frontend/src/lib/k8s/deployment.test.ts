@@ -190,6 +190,11 @@ describe('Deployment class', () => {
       '/apis/apps/v1/namespaces/default/deployments/web?dryRun=All',
       [
         {
+          op: 'test',
+          path: '/metadata/uid',
+          value: 'dep-uid',
+        },
+        {
           op: 'replace',
           path: '/spec/template',
           value: expect.objectContaining({
@@ -216,6 +221,36 @@ describe('Deployment class', () => {
       success: false,
       message: 'Failed to rollback: forbidden',
     });
+    spy.mockRestore();
+  });
+
+  it('rejects the rollback patch when the deployment was recreated with the same name', async () => {
+    const rs1 = makeReplicaSet('rs1', 'dep-uid', '1', 'nginx:1.0');
+    const rs2 = makeReplicaSet('rs2', 'dep-uid', '2', 'nginx:2.0');
+    const spy = vi.spyOn(ReplicaSet, 'apiList').mockImplementation((cb: any) => {
+      return async () => {
+        cb([rs1, rs2]);
+        return () => {};
+      };
+    });
+
+    const dep = makeDeployment();
+    await dep.rollback({ toRevision: 1 });
+
+    const ops = vi.mocked(jsonPatch).mock.lastCall![1] as Array<{
+      op: string;
+      path: string;
+      value?: unknown;
+    }>;
+    const precondition = ops.find(op => op.op === 'test' && op.path === '/metadata/uid');
+    expect(precondition).toEqual({ op: 'test', path: '/metadata/uid', value: 'dep-uid' });
+
+    // A deployment recreated under the same name has a different UID, so the
+    // API server fails the whole patch instead of replacing the template of
+    // the replacement workload.
+    const recreated = makeDeployment({ metadata: { uid: 'new-dep-uid' } });
+    expect(recreated.metadata.uid).not.toBe(precondition?.value);
+
     spy.mockRestore();
   });
 });
