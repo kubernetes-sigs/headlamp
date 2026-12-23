@@ -18,6 +18,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildSyntheticCRDsFromDiscovery } from '../../../lib/k8s/crdDiscovery';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
 import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';
@@ -255,5 +256,33 @@ describe('MetadataDisplay', () => {
         writable: true,
       });
     }
+  });
+
+  it('renders "-" for Creation when synthetic CRD has an empty creationTimestamp', () => {
+    const [syntheticCrd] = buildSyntheticCRDsFromDiscovery(
+      [
+        {
+          apiVersion: 'stable.example.com/v1',
+          groupName: 'stable.example.com',
+          pluralName: 'crontabs',
+          singularName: 'crontab',
+          kind: 'CronTab',
+          version: 'v1',
+          isNamespaced: true,
+        },
+      ],
+      ['test-cluster'],
+      (data, cluster) =>
+        ({
+          ...data,
+          jsonData: data,
+          cluster,
+        } as unknown as KubeObject)
+    );
+
+    renderWithTheme(<MetadataDisplay resource={syntheticCrd} />);
+
+    expect(screen.getByText('-')).toBeInTheDocument();
+    expect(screen.queryByText(/Invalid Date/i)).not.toBeInTheDocument();
   });
 });
