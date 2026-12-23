@@ -233,6 +233,47 @@ describe('configSlice', () => {
     expect(state.backstageOrigin).toBe('');
   });
 
+  it('should preserve theme config fields when omitted from setConfig and clear them with empty strings', () => {
+    let state = configReducer(
+      initialState,
+      setConfig({
+        clusters: {},
+        defaultLightTheme: 'Monochrome Light',
+        defaultDarkTheme: 'Lights Out',
+        forceTheme: 'light',
+      })
+    );
+    expect(state.defaultLightTheme).toBe('Monochrome Light');
+    expect(state.defaultDarkTheme).toBe('Lights Out');
+    expect(state.forceTheme).toBe('light');
+
+    state = configReducer(
+      state,
+      setConfig({ clusters: { 'cluster-1': { name: 'cluster-1' } as Cluster } })
+    );
+    expect(state.defaultLightTheme).toBe('Monochrome Light');
+    expect(state.defaultDarkTheme).toBe('Lights Out');
+    expect(state.forceTheme).toBe('light');
+
+    state = configReducer(state, setConfig({ clusters: {}, forceTheme: 'dark' }));
+    expect(state.defaultLightTheme).toBe('Monochrome Light');
+    expect(state.defaultDarkTheme).toBe('Lights Out');
+    expect(state.forceTheme).toBe('dark');
+
+    state = configReducer(
+      state,
+      setConfig({
+        clusters: {},
+        defaultLightTheme: '',
+        defaultDarkTheme: '',
+        forceTheme: '',
+      })
+    );
+    expect(state.defaultLightTheme).toBe('');
+    expect(state.defaultDarkTheme).toBe('');
+    expect(state.forceTheme).toBe('');
+  });
+
   it('should handle setStatelessConfig', () => {
     const statelessClusters: ConfigState['statelessClusters'] = {
       'stateless-1': { name: 'stateless-1' } as Cluster,

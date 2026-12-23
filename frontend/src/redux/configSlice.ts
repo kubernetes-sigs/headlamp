@@ -328,9 +328,15 @@ const configSlice = createSlice({
       if (action.payload.defaultNodeShellNamespace !== undefined) {
         state.defaultNodeShellNamespace = action.payload.defaultNodeShellNamespace;
       }
-      state.defaultLightTheme = action.payload.defaultLightTheme;
-      state.defaultDarkTheme = action.payload.defaultDarkTheme;
-      state.forceTheme = action.payload.forceTheme;
+      if (action.payload.defaultLightTheme !== undefined) {
+        state.defaultLightTheme = action.payload.defaultLightTheme;
+      }
+      if (action.payload.defaultDarkTheme !== undefined) {
+        state.defaultDarkTheme = action.payload.defaultDarkTheme;
+      }
+      if (action.payload.forceTheme !== undefined) {
+        state.forceTheme = action.payload.forceTheme;
+      }
     },
     /**
      * Save the config. To both the store, and localStorage.
