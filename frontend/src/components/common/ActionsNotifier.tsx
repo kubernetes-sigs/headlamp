@@ -32,6 +32,7 @@ function PureActionsNotifier({ dispatch, clusterActions }: PureActionsNotifierPr
   const { enqueueSnackbar, closeSnackbar } = useSnackbar();
   const history = useHistory();
   const snackbarRefs = useRef<{ [id: string]: string | undefined }>({});
+  const handledActions = useRef<PureActionsNotifierProps['clusterActions']>({});
 
   function handleAction(clusterAction: ClusterAction) {
     if (_.isEmpty(clusterAction)) {
@@ -101,9 +102,14 @@ function PureActionsNotifier({ dispatch, clusterActions }: PureActionsNotifierPr
 
   React.useEffect(
     () => {
-      for (const clusterAction of Object.values(clusterActions)) {
-        handleAction(clusterAction);
+      for (const [id, clusterAction] of Object.entries(clusterActions)) {
+        // Only handle the actions that changed, so that an update to one action doesn't
+        // navigate or close the snackbar of another one again.
+        if (clusterAction !== handledActions.current[id]) {
+          handleAction(clusterAction);
+        }
       }
+      handledActions.current = clusterActions;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [clusterActions]
