@@ -105,7 +105,7 @@ func TestGetActionStatus_NilErr(t *testing.T) {
 	// This call should not panic.
 	h.GetActionStatus(nil, rr, req)
 
-	assert.Equal(t, http.StatusAccepted, rr.Code)
+	assert.Equal(t, http.StatusOK, rr.Code)
 
 	// The response should indicate "unknown error"
 	assert.Contains(t, rr.Body.String(), "action failed with error: unknown error")
@@ -120,7 +120,7 @@ func TestGetActionStatus_NilErr(t *testing.T) {
 
 	legacyRR := httptest.NewRecorder()
 	h.GetActionStatus(nil, legacyRR, legacyReq)
-	assert.Equal(t, http.StatusAccepted, legacyRR.Code)
+	assert.Equal(t, http.StatusOK, legacyRR.Code)
 }
 
 func TestGetActionStatusErrors(t *testing.T) {
@@ -164,7 +164,7 @@ func TestGetActionStatusErrors(t *testing.T) {
 		{
 			name:       "missing cached status",
 			query:      "action=install&name=missing-release&namespace=default",
-			wantStatus: http.StatusInternalServerError,
+			wantStatus: http.StatusNotFound,
 			wantError:  "key not found",
 		},
 	}
@@ -179,6 +179,80 @@ func TestGetActionStatusErrors(t *testing.T) {
 
 			assert.Equal(t, tt.wantStatus, rr.Code)
 			assert.Contains(t, rr.Body.String(), tt.wantError)
+		})
+	}
+}
+
+func TestGetActionStatus_Processing(t *testing.T) {
+	h := &Handler{Cache: cache.New[interface{}]()}
+
+	t.Cleanup(func() { _ = h.Cache.Close() })
+
+	require.NoError(t, h.setReleaseStatusForNamespace(
+		"install", "default", "in-flight", processing, nil,
+	))
+
+	for _, query := range []string{
+		"action=install&name=in-flight&namespace=default",
+		"action=install&name=in-flight",
+	} {
+		req := httptest.NewRequestWithContext(context.Background(),
+			http.MethodGet, "/helm/action/status?"+query, nil)
+		rr := httptest.NewRecorder()
+
+		h.GetActionStatus(nil, rr, req)
+
+		require.Equal(t, http.StatusAccepted, rr.Code)
+
+		var body map[string]string
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+		assert.Equal(t, map[string]string{"status": processing}, body)
+	}
+}
+
+func TestGetActionStatus_CacheLookupCodes(t *testing.T) {
+	tests := []struct {
+		name, ns, release, query, wantError string
+		value                               interface{}
+		ttl                                 time.Duration
+		wantStatus                          int
+	}{
+		{
+			name: "wrong namespace returns 404", ns: "ns-a", release: "shared",
+			query: "action=install&name=shared&namespace=ns-b", wantError: cache.ErrNotFound.Error(),
+			value: stat{Status: success}, ttl: statusCacheTimeout, wantStatus: http.StatusNotFound,
+		},
+		{
+			name: "expired status returns 404", ns: "default", release: "expired-rel",
+			query: "action=install&name=expired-rel&namespace=default", wantError: cache.ErrNotFound.Error(),
+			value: stat{Status: processing}, ttl: -time.Second, wantStatus: http.StatusNotFound,
+		},
+		{
+			name: "corrupt cache value returns 500", ns: "default", release: "corrupt-rel",
+			query: "action=install&name=corrupt-rel&namespace=default",
+			value: "not-a-status-object", ttl: statusCacheTimeout, wantStatus: http.StatusInternalServerError,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := &Handler{Cache: cache.New[interface{}]()}
+
+			t.Cleanup(func() { _ = h.Cache.Close() })
+
+			key := h.releaseStatusKey("install", tt.ns, tt.release)
+			require.NoError(t, h.Cache.SetWithTTL(context.Background(), key, tt.value, tt.ttl))
+
+			req := httptest.NewRequestWithContext(context.Background(),
+				http.MethodGet, "/helm/action/status?"+tt.query, nil)
+			rr := httptest.NewRecorder()
+
+			h.GetActionStatus(nil, rr, req)
+			assert.Equal(t, tt.wantStatus, rr.Code)
+
+			if tt.wantError != "" {
+				assert.Contains(t, rr.Body.String(), tt.wantError)
+			}
 		})
 	}
 }
@@ -1584,7 +1658,7 @@ func TestReleaseHandlers_ConfigAndStatusErrors(t *testing.T) {
 		rr := httptest.NewRecorder()
 		h.GetActionStatus(nil, rr, httptest.NewRequestWithContext(context.Background(), http.MethodGet,
 			"/helm/releases/status?action=install&name=ok-rel&namespace=default", nil))
-		require.Equal(t, http.StatusAccepted, rr.Code)
+		require.Equal(t, http.StatusOK, rr.Code)
 		assert.Contains(t, rr.Body.String(), "action completed successfully")
 
 		require.NoError(t, h.setReleaseStatusForNamespace(
@@ -1594,7 +1668,7 @@ func TestReleaseHandlers_ConfigAndStatusErrors(t *testing.T) {
 		rr = httptest.NewRecorder()
 		h.GetActionStatus(nil, rr, httptest.NewRequestWithContext(context.Background(), http.MethodGet,
 			"/helm/releases/status?action=install&name=fail-rel&namespace=default", nil))
-		require.Equal(t, http.StatusAccepted, rr.Code)
+		require.Equal(t, http.StatusOK, rr.Code)
 		assert.Contains(t, rr.Body.String(), "action failed with error: boom")
 	})
 }

@@ -1006,7 +1006,7 @@ func TestDispatchHelmRoutes(t *testing.T) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 
-		return rec.Code == http.StatusAccepted && strings.Contains(rec.Body.String(), `"status":"success"`)
+		return rec.Code == http.StatusOK && strings.Contains(rec.Body.String(), `"status":"success"`)
 	}, 2*time.Second, 20*time.Millisecond)
 }
 

@@ -35,6 +35,7 @@ import (
 	"github.com/go-playground/validator/v10"
 	"github.com/gorilla/schema"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 
 	"github.com/rs/zerolog"
@@ -1594,11 +1595,39 @@ func (h *Handler) actionStatusNamespaceForRequest(
 	return h.actionStatusNamespace(request.Action, request.Name)
 }
 
+// actionStatusResponse builds the HTTP status code and JSON body for one cached
+// action status: 202 while processing, and 200 for terminal states.
+func actionStatusResponse(s *stat) (int, map[string]string) {
+	response := map[string]string{
+		"status": s.Status,
+	}
+
+	if s.Status == processing {
+		return http.StatusAccepted, response
+	}
+
+	if s.Status == success {
+		response["message"] = "action completed successfully"
+	}
+
+	if s.Status == failed {
+		errMsg := "unknown error"
+		if s.Err != nil {
+			errMsg = *s.Err
+		}
+
+		response["message"] = "action failed with error: " + errMsg
+	}
+
+	return http.StatusOK, response
+}
+
 // GetActionStatus reports the status of one release action, reading only status
-// owned by this handler's verified user/authority scope. A request without a
-// namespace reports the most recently updated matching namespace in that scope
-// and answers 400 when none is live or the alias has overflowed; status is never
-// resolved from another owner.
+// owned by this handler's verified user/authority scope. It returns 202 while
+// processing, 200 for completed states, and 404 when no cached status exists.
+// A request without a namespace reports the most recently updated matching
+// namespace in that scope and answers 400 when none is live or the alias has
+// overflowed; status is never resolved from another owner.
 func (h *Handler) GetActionStatus(clientConfig clientcmd.ClientConfig, w http.ResponseWriter, r *http.Request) {
 	var request ActionStatusRequest
 
@@ -1626,31 +1655,21 @@ func (h *Handler) GetActionStatus(clientConfig clientcmd.ClientConfig, w http.Re
 
 	stat, err := h.getReleaseStatusForNamespace(request.Action, namespace, request.Name)
 	if err != nil {
+		statusCode := http.StatusInternalServerError
+		if errors.Is(err, cache.ErrNotFound) {
+			statusCode = http.StatusNotFound
+		}
+
 		logger.Log(logger.LevelError, nil, err, "getting status")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, err.Error(), statusCode)
 
 		return
 	}
 
-	response := map[string]string{
-		"status": stat.Status,
-	}
-
-	if stat.Status == success {
-		response["message"] = "action completed successfully"
-	}
-
-	if stat.Status == failed {
-		errMsg := "unknown error"
-		if stat.Err != nil {
-			errMsg = *stat.Err
-		}
-
-		response["message"] = "action failed with error: " + errMsg
-	}
+	statusCode, response := actionStatusResponse(stat)
 
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusAccepted)
+	w.WriteHeader(statusCode)
 
 	err = json.NewEncoder(w).Encode(response)
 	if err != nil {
