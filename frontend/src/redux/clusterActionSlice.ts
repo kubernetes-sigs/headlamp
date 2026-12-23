@@ -362,16 +362,29 @@ export const executeClusterAction = createAsyncThunk(
       dispatchStart();
       try {
         await new Promise((resolve, reject) => {
-          const timeoutId = setTimeout(resolve, CLUSTER_ACTION_GRACE_PERIOD);
-          controller.signal.addEventListener('abort', () => {
+          const timeoutId = setTimeout(() => {
+            controller.signal.removeEventListener('abort', onAbort);
+            resolve(undefined);
+          }, CLUSTER_ACTION_GRACE_PERIOD);
+          const onAbort = () => {
             clearTimeout(timeoutId);
             reject('Action cancelled');
-          });
+          };
+          controller.signal.addEventListener('abort', onAbort, { once: true });
         });
 
         if (controller.signal.aborted) {
           return rejectWithValue('Action cancelled');
         }
+        controllers.delete(actionKey);
+        dispatch(
+          updateClusterAction({
+            id: actionKey,
+            buttons: undefined,
+            url: undefined,
+            snackbarProps: startOptions,
+          })
+        );
         if (callbackArgs === undefined) {
           await Promise.resolve(callback());
         } else {
