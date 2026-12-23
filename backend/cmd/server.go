@@ -83,6 +83,8 @@ func main() {
 		}()
 	}
 
+	k8cache.SetLimits(conf.CacheMaxEntryMB<<20, conf.CacheMaxTotalMB<<20)
+
 	headlampConfig := createHeadlampConfig(conf)
 	StartHeadlampServer(headlampConfig)
 }
@@ -99,6 +101,8 @@ func buildHeadlampCFG(conf *config.Config, kubeConfigStore kubeconfig.ContextSto
 		ListenAddr:                    conf.ListenAddr,
 		CacheEnabled:                  conf.CacheEnabled,
 		CacheMaxClientsets:            conf.CacheMaxClientsets,
+		CacheMaxEntryMB:               conf.CacheMaxEntryMB,
+		CacheMaxTotalMB:               conf.CacheMaxTotalMB,
 		Port:                          conf.Port,
 		DevMode:                       conf.DevMode,
 		StaticDir:                     conf.StaticDir,
