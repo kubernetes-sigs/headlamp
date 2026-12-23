@@ -728,7 +728,9 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
     }
 
     let disposed = false;
+    const controller = new AbortController();
     const cleanups: (() => void)[] = [];
+    const resumeWatchByQueryHash = new Map<string, (version: string) => void>();
 
     // Create subscriptions for each connection
     const activeKeys = new Set(
@@ -742,6 +744,21 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
     });
     connections.forEach(({ url, cluster, namespace, resourceVersion }) => {
       const parsedUrl = new URL(url, BASE_WS_URL);
+      const query = parsedUrl.search.slice(1);
+      const endpoint = endpointFor(cluster)!;
+      const { queryKey } = kubeObjectListQuery(
+        kubeObjectClass,
+        endpoint,
+        namespace,
+        cluster,
+        stableQueryParams ?? {}
+      );
+      const { queryHash } = client.defaultQueryOptions({ queryKey });
+      resumeWatchByQueryHash.set(queryHash, version => {
+        if (version === resourceVersion) {
+          WebSocketManager.resumeWatchAfterSnapshot(cluster, parsedUrl.pathname, query);
+        }
+      });
       const key = JSON.stringify([cluster, url]);
       const onError = (error: Error) => {
         if (!disposed)
@@ -764,19 +781,32 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
       WebSocketManager.subscribe(
         cluster,
         parsedUrl.pathname,
-        parsedUrl.search.slice(1),
+        query,
         update => handleUpdate(update, cluster, namespace, resourceVersion),
         onError,
-        { retryWatch: true, onReady }
+        { retryWatch: true, onReady, signal: controller.signal }
       ).then(cleanup => {
         if (disposed) cleanup();
         else cleanups.push(cleanup);
       }, onError);
     });
 
+    // A successful network LIST can return the same cursor. In that case React
+    // keeps the subscription, but a reconnected transport may still need to open it.
+    const unsubscribeSnapshots = client.getQueryCache().subscribe(event => {
+      if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual)
+        return;
+      const data = event.action.data as ListResponse<K> | null | undefined;
+      if (data?.watchResourceVersion) {
+        resumeWatchByQueryHash.get(event.query.queryHash)?.(data.watchResourceVersion);
+      }
+    });
+
     // Cleanup subscriptions when effect re-runs or unmounts
     return () => {
       disposed = true;
+      controller.abort();
+      unsubscribeSnapshots();
       cleanups.forEach(cleanup => cleanup());
       // Other observers still need the shared opening cursor. Once the last
       // observer detaches, a cached remount can begin at the last applied event.

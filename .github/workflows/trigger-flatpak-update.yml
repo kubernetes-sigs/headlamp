@@ -2,20 +2,42 @@ name: Trigger Flatpak Headlamp version update
 
 # See https://github.com/flathub/io.kinvolk.Headlamp
 on:
-  push:
-    tags:
-    - 'v*'
+  release:
+    types:
+      - published
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Expected latest app tag (optional)'
+        required: false
 
 permissions:
   contents: read
 
 jobs:
   trigger_flatpak_update:
+    if: >-
+      github.repository == 'kubernetes-sigs/headlamp' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (!github.event.release.prerelease &&
+      startsWith(github.event.release.tag_name, 'v')))
     name: Trigger Flatpak Headlamp version update
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - uses: ./.github/actions/setup-releaser
+      - name: Get headlamp latest tag
+        id: stable
+        env:
+          TRIGGERED_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node tools/releaser/dist/workflows/distribution.js select-stable
+
       - name: Trigger via gh
+        if: steps.stable.outputs.tag != ''
         env:
           GITHUB_TOKEN: ${{ secrets.FLATPAK_HEADLAMP_REPO_TOKEN }}
         run: |

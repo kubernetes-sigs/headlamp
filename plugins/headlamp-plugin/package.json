@@ -1,6 +1,6 @@
 {
   "name": "@kinvolk/headlamp-plugin",
-  "version": "0.15.0-alpha.0",
+  "version": "0.15.0-alpha.2",
   "description": "The needed infrastructure for building Headlamp plugins.",
   "repository": {
     "type": "git",
@@ -22,6 +22,7 @@
     "test:upgrade": "node --test test-upgrade.js",
     "test:tooling": "node --test test/*.test.cjs",
     "test:coverage": "node scripts/test-coverage.cjs",
+    "test:vitest": "node --test test-vitest.js",
     "update-dependencies": "node dependencies-sync.js update && npm install && node scripts/copy-package-lock.js",
     "check-dependencies": "node dependencies-sync.js check",
     "copy-package-lock": "node scripts/copy-package-lock.js"
@@ -32,7 +33,7 @@
     "@emotion/react": "^11.11.1",
     "@emotion/styled": "^11.11.0",
     "@headlamp-k8s/eslint-config": "^0.6.0",
-    "@headlamp-k8s/pluginctl": "^0.1.1",
+    "@headlamp-k8s/pluginctl": "^0.2.0",
     "@iconify/icons-mdi": "^1.2.9",
     "@iconify/react": "^3.2.1",
     "@monaco-editor/react": "^4.3.1",
@@ -72,6 +73,8 @@
     "@xterm/addon-search": "^0.15.0",
     "@xterm/xterm": "^5.5.0",
     "@xyflow/react": "^12.2.0",
+    "ajv": "^8.18.0",
+    "ajv-formats": "^3.0.1",
     "cronstrue": "^2.50.0",
     "elkjs": "^0.9.3",
     "env-paths": "^2.2.1",
@@ -143,19 +146,23 @@
     "istanbul-reports": "^3.2.0"
   },
   "overrides": {
+    "@babel/core@^7.0.0": "7.29.17",
+    "@babel/helpers@^7.0.0": "7.29.17",
     "axe-core": "npm:dry-uninstall",
     "nth-check": "2.0.1",
     "domain-browser": "npm:dry-uninstall",
+    "crypto-browserify": "npm:dry-uninstall",
     "typescript": "5.6.2",
     "rollup": "^4.59.0",
     "webpack-dev-middleware": "^7.4.6",
-    "i18next": "$i18next"
+    "i18next": "$i18next",
+    "css-what": "^8.1.0",
+    "@joshwooding/vite-plugin-react-docgen-typescript": "^0.9.1"
   },
   "files": [
     "bin",
     "config",
     "template",
-    "template-agents",
     "lib",
     "types",
     ".storybook",

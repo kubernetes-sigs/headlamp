@@ -27,6 +27,7 @@ import { createServer as createHttpsServer } from 'node:https';
 import net from 'node:net';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { configuredBackendExecutable } from './backendExecutable';
 
 const execFileAsync = promisify(execFile);
 const e2eRoot = resolve(__dirname, '..');
@@ -115,7 +116,7 @@ test.describe('Helm repository authentication and isolation', () => {
       ].join('\n')
     );
 
-    const configuredBinary = process.env.HEADLAMP_HELM_E2E_BACKEND;
+    const configuredBinary = configuredBackendExecutable();
     if (configuredBinary) {
       backendURL = await startBackend(configuredBinary, kubeconfigPath);
       return;

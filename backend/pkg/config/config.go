@@ -37,6 +37,7 @@ import (
 	"github.com/knadh/koanf/providers/env"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/clusterdiscovery"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/spa"
 	"golang.org/x/time/rate"
 	"k8s.io/apimachinery/pkg/labels"
@@ -61,6 +62,8 @@ const (
 	DefaultMeUserInfoURL  = ""
 )
 
+// Config holds the backend settings parsed from flags, environment variables
+// and configuration files.
 type Config struct {
 	Version              bool   `koanf:"version"`
 	AppName              string `koanf:"app-name"`
@@ -72,29 +75,32 @@ type Config struct {
 	// NoBrowser disables automatically opening the default browser when running
 	// a locally embedded Headlamp binary (non in-cluster with spa.UseEmbeddedFiles == true).
 	// It has no effect in in-cluster mode or when running without embedded frontend.
-	NoBrowser                  bool   `koanf:"no-browser"`
-	CacheEnabled               bool   `koanf:"cache-enabled"`
-	CacheMaxClientsets         int    `koanf:"cache-max-clientsets"`
-	CacheMaxClientsetsExplicit bool   `koanf:"-"`
-	EnableHelm                 bool   `koanf:"enable-helm"`
-	EnableDynamicClusters      bool   `koanf:"enable-dynamic-clusters"`
-	AllowKubeconfigChanges     bool   `koanf:"allow-kubeconfig-changes"`
-	ListenAddr                 string `koanf:"listen-addr"`
-	WatchPluginsChanges        bool   `koanf:"watch-plugins-changes"`
-	Port                       uint   `koanf:"port"`
-	KubeConfigPath             string `koanf:"kubeconfig"`
-	KubeConfigDir              string `koanf:"kubeconfig-dir"`
-	SkippedKubeContexts        string `koanf:"skipped-kube-contexts"`
-	StaticDir                  string `koanf:"html-static-dir"`
-	PluginsDir                 string `koanf:"plugins-dir"`
-	UserPluginsDir             string `koanf:"user-plugins-dir"`
-	BaseURL                    string `koanf:"base-url"`
-	SessionTTL                 int    `koanf:"session-ttl"`
-	PodDebugImage              string `koanf:"pod-debug-image"`
-	NodeShellImage             string `koanf:"node-shell-image"`
-	NodeShellNamespace         string `koanf:"node-shell-namespace"`
-	ProxyURLs                  string `koanf:"proxy-urls"`
-	BackstageOrigin            string `koanf:"backstage-origin"`
+	NoBrowser                     bool   `koanf:"no-browser"`
+	CacheEnabled                  bool   `koanf:"cache-enabled"`
+	CacheMaxClientsets            int    `koanf:"cache-max-clientsets"`
+	CacheMaxClientsetsExplicit    bool   `koanf:"-"`
+	EnableHelm                    bool   `koanf:"enable-helm"`
+	EnableServiceProxy            *bool  `koanf:"enable-service-proxy"`
+	EnableDynamicClusters         bool   `koanf:"enable-dynamic-clusters"`
+	DynamicClusterAllowedNetworks string `koanf:"dynamic-cluster-allowed-networks"` // Non-public CIDRs/IPs to allow.
+	DynamicClusterAllowedPorts    string `koanf:"dynamic-cluster-allowed-ports"`    // Ports allowed beyond 443/6443.
+	AllowKubeconfigChanges        bool   `koanf:"allow-kubeconfig-changes"`
+	ListenAddr                    string `koanf:"listen-addr"`
+	WatchPluginsChanges           bool   `koanf:"watch-plugins-changes"`
+	Port                          uint   `koanf:"port"`
+	KubeConfigPath                string `koanf:"kubeconfig"`
+	KubeConfigDir                 string `koanf:"kubeconfig-dir"`
+	SkippedKubeContexts           string `koanf:"skipped-kube-contexts"`
+	StaticDir                     string `koanf:"html-static-dir"`
+	PluginsDir                    string `koanf:"plugins-dir"`
+	UserPluginsDir                string `koanf:"user-plugins-dir"`
+	BaseURL                       string `koanf:"base-url"`
+	SessionTTL                    int    `koanf:"session-ttl"`
+	PodDebugImage                 string `koanf:"pod-debug-image"`
+	NodeShellImage                string `koanf:"node-shell-image"`
+	NodeShellNamespace            string `koanf:"node-shell-namespace"`
+	ProxyURLs                     string `koanf:"proxy-urls"`
+	BackstageOrigin               string `koanf:"backstage-origin"`
 
 	ClusterInventoryProviderFile string `koanf:"cluster-inventory-provider-file"`
 
@@ -235,6 +241,10 @@ func (c *Config) validateAPIProxy() error {
 	return nil
 }
 
+// Validate checks option values and their combinations, including the dynamic
+// cluster network and port allowances, and returns the first problem found.
+//
+//nolint:funlen // Validation intentionally reports each incompatible option in declaration order.
 func (c *Config) Validate() error {
 	if err := c.validateOptionValues(); err != nil {
 		return err
@@ -292,6 +302,14 @@ func (c *Config) Validate() error {
 
 	if err := c.validateDiscoverySources(); err != nil {
 		return err
+	}
+
+	if _, err := networkpolicy.ParseAllowedNetworks(c.DynamicClusterAllowedNetworks); err != nil {
+		return fmt.Errorf("dynamic-cluster-allowed-networks: %w", err)
+	}
+
+	if _, err := networkpolicy.ParseAllowedPorts(c.DynamicClusterAllowedPorts); err != nil {
+		return fmt.Errorf("dynamic-cluster-allowed-ports: %w", err)
 	}
 
 	return nil
@@ -510,6 +528,9 @@ func loadDefaultsFromFlags(k *koanf.Koanf, f *flag.FlagSet) error {
 		return fmt.Errorf("error loading default config from flags: %w", err)
 	}
 
+	// Only an explicit override should replace the effective Helm setting.
+	k.Delete("enable-service-proxy")
+
 	return nil
 }
 
@@ -546,8 +567,14 @@ func isCacheMaxClientsetsExplicit(explicitFlags map[string]bool) bool {
 
 // loadConfigFromEnv loads config values from environment variables into koanf.
 func loadConfigFromEnv(k *koanf.Koanf) error {
-	err := k.Load(env.Provider("HEADLAMP_CONFIG_", ".", func(s string) string {
-		return strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(s, "HEADLAMP_CONFIG_")), "_", "-")
+	err := k.Load(env.ProviderWithValue("HEADLAMP_CONFIG_", ".", func(key, value string) (string, interface{}) {
+		key = strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(key, "HEADLAMP_CONFIG_")), "_", "-")
+		if key == "enable-service-proxy" && value == "" {
+			// Preserve Helm inheritance instead of decoding an empty override as false.
+			return "", nil
+		}
+
+		return key, value
 	}), nil)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "loading config from env")
@@ -743,11 +770,25 @@ func MakeHeadlampKubeConfigsDir() (string, error) {
 	return MakeKubeConfigsDir("")
 }
 
-// MakeKubeConfigsDir returns the configured directory for persisted kubeconfigs.
-// When kubeConfigDir is empty, it uses Headlamp's platform-specific default.
+// MakeKubeConfigsDir resolves and creates the configured persistence directory.
+// An empty kubeConfigDir selects Headlamp's platform-specific default; it
+// returns the created directory or the resolution/creation error.
 func MakeKubeConfigsDir(kubeConfigDir string) (string, error) {
+	dir, err := KubeConfigsDir(kubeConfigDir)
+	if err != nil {
+		return "", err
+	}
+
+	return makeConfiguredKubeConfigsDir(dir)
+}
+
+// KubeConfigsDir returns kubeConfigDir when explicit, without creating it.
+// Otherwise it selects the platform default or falls back to the executable
+// directory if the default cannot be resolved or created. It creates the default
+// when needed so policy, loading, and writing select the same directory.
+func KubeConfigsDir(kubeConfigDir string) (string, error) {
 	if kubeConfigDir != "" {
-		return makeConfiguredKubeConfigsDir(kubeConfigDir)
+		return kubeConfigDir, nil
 	}
 
 	userConfigDir, err := os.UserConfigDir()
@@ -759,25 +800,23 @@ func MakeKubeConfigsDir(kubeConfigDir string) (string, error) {
 			kubeConfigDir = filepath.Join(userConfigDir, "Headlamp", "Config", "kubeconfigs")
 		}
 
-		// Create the directory if it doesn't exist.
-		fileMode := 0o755
-
-		err = os.MkdirAll(kubeConfigDir, fs.FileMode(fileMode))
-		if err == nil {
+		if _, createErr := makeConfiguredKubeConfigsDir(kubeConfigDir); createErr == nil {
 			return kubeConfigDir, nil
+		} else {
+			err = createErr
 		}
 	}
 
-	// if any error occurred, fallback to the current directory.
-	ex, err := os.Executable()
-	if err == nil {
-		return filepath.Dir(ex), nil
+	ex, executableErr := os.Executable()
+	if executableErr != nil {
+		return "", fmt.Errorf("failed to get default kubeconfig persistence directory: %w", errors.Join(err, executableErr))
 	}
 
-	return "", fmt.Errorf("failed to get default kubeconfig persistence directory: %w", err)
+	return filepath.Dir(ex), nil
 }
 
-// makeConfiguredKubeConfigsDir creates and returns the configured kubeconfig directory.
+// makeConfiguredKubeConfigsDir creates kubeConfigDir and all missing parents,
+// returning the same path or a wrapped creation error.
 func makeConfiguredKubeConfigsDir(kubeConfigDir string) (string, error) {
 	if err := os.MkdirAll(kubeConfigDir, fs.FileMode(0o755)); err != nil {
 		return "", fmt.Errorf("creating kubeconfig persistence directory: %w", err)
@@ -840,6 +879,8 @@ func addCacheFlags(f *flag.FlagSet) {
 		"Maximum number of Kubernetes clientsets to keep in the authorization cache")
 }
 
+// addGeneralFlags registers the general server flags on f, using appName as
+// the default application name.
 func addGeneralFlags(f *flag.FlagSet, appName string) {
 	f.Bool("version", false, "Print version information and exit")
 	f.String(
@@ -857,6 +898,11 @@ func addGeneralFlags(f *flag.FlagSet, appName string) {
 	f.Bool("insecure-ssl", false, "Accept/Ignore all server SSL certificates")
 	f.String("log-level", "info", "Set backend log verbosity. Options: debug, info (default), warn, error")
 	f.Bool("enable-dynamic-clusters", false, "Enable dynamic clusters, which stores stateless clusters in the frontend.")
+	f.String("dynamic-cluster-allowed-networks", "",
+		"Comma-separated CIDRs or IPs that dynamic cluster upstreams may resolve to in addition to public IPs")
+	f.String("dynamic-cluster-allowed-ports", "",
+		"Comma-separated ports or ranges (e.g. 8443,30000-32767) dynamic cluster upstreams may use "+
+			"in addition to 443 and 6443")
 	f.Bool("allow-kubeconfig-changes", false,
 		"Allow Headlamp to make changes to the known kubeconfigs when needed. "+
 			"E.g. to remove a cluster via the UI. May not be recommendable when Headlamp is deployed as a service.")
@@ -881,6 +927,7 @@ func addGeneralFlags(f *flag.FlagSet, appName string) {
 	f.String("backstage-origin", "",
 		"Comma-separated list of trusted Backstage origins for postMessage integration")
 	f.Bool("enable-helm", false, "Enable Helm operations")
+	f.Bool("enable-service-proxy", false, "Enable the Kubernetes service proxy (defaults to the enable-helm setting)")
 	addClusterDiscoveryFlags(f)
 	f.String("default-light-theme", "", "Default theme to use when user prefers light mode")
 	f.String("default-dark-theme", "", "Default theme to use when user prefers dark mode")

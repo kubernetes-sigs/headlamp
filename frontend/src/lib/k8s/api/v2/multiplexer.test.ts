@@ -14,22 +14,40 @@
  * limitations under the License.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { createElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, Mock, vi } from 'vitest';
 import WS from 'vitest-websocket-mock';
+import { encodeBase64 } from '../../../../helpers/base64';
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
+import { setConfig, setStatelessConfig } from '../../../../redux/configSlice';
+import store from '../../../../redux/stores/store';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { getCluster } from '../../../cluster';
-import { notifyTokenRefreshed } from '../../../queryClient';
-import { MULTIPLEXER_ENDPOINT, resetMultiplexerAuthForTesting } from './multiplexer';
-import { useWebSocket } from './multiplexer';
-import { WebSocketManager } from './multiplexer';
+import {
+  completeClusterConnectionPreparation,
+  rememberClusterConnectionCapability,
+  resetPreparedClusterConnections,
+} from '../../../preparedClusterConnection';
+import { notifyTokenRefreshed, resetAccessibleNamespacesLocally } from '../../../queryClient';
+import { observeDiscoveryRouteChanges } from '../../discoveryOrigin';
+import Pod from '../../pod';
+import {
+  createWebSocketManagerForTesting,
+  MULTIPLEXER_ENDPOINT,
+  resetMultiplexerAuthForTesting,
+  useWebSocket,
+  WebSocketManager,
+} from './multiplexer';
 import { BASE_WS_URL } from './webSocket';
 
 // Mock dependencies
 vi.mock('../../../cluster', () => ({
   getCluster: vi.fn(),
+  getSelectedClusters: () => [],
 }));
 
 vi.mock('./fetch', () => ({
@@ -58,7 +76,15 @@ vi.mock('./makeUrl', () => ({
 }));
 
 const clusterName = 'test-cluster';
-const userId = 'test-user';
+const userId = 'headlamp.backend.connection.k8s.io';
+const localUserId = 'browser-local-user';
+const fleetResource = {
+  apiVersion: 'example.io/v1',
+  plural: 'fleets',
+  namespace: 'default',
+  name: 'fleet',
+  uid: '123',
+};
 const mockClusterFetch = vi.fn();
 
 async function receiveAckedWatch(server: WS) {
@@ -83,6 +109,7 @@ describe('WebSocket Multiplexer', () => {
   beforeEach(() => {
     vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     vi.clearAllMocks();
+    resetPreparedClusterConnections();
     mockClusterFetch.mockResolvedValue({
       headers: new Headers({ 'X-Headlamp-Multiplexer-Auth': 'cookie' }),
     });
@@ -90,8 +117,8 @@ describe('WebSocket Multiplexer', () => {
     onMessage = vi.fn();
     onError = vi.fn();
     (getCluster as ReturnType<typeof vi.fn>).mockReturnValue(clusterName);
-    (getUserIdFromLocalStorage as ReturnType<typeof vi.fn>).mockReturnValue(userId);
-    (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue({});
+    (getUserIdFromLocalStorage as ReturnType<typeof vi.fn>).mockReturnValue(localUserId);
+    (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue(null);
 
     // Mock console.error for all tests
     originalConsoleError = console.error;
@@ -141,6 +168,178 @@ describe('WebSocket Multiplexer', () => {
   });
 
   describe('WebSocketManager', () => {
+    it.each(['bootstrap', 'lookup'])(
+      'rechecks discovery after a delayed multiplexer %s',
+      async phase => {
+        const previous = store.getState().config;
+        const hub = { name: clusterName, auth_type: '' };
+        const member = {
+          name: 'member',
+          auth_type: '',
+          meta_data: {
+            discoveryOrigin: { cluster: clusterName, entryKey: 'member', resource: fleetResource },
+          },
+        };
+        store.dispatch(
+          setConfig({ clusters: { [clusterName]: hub }, isDynamicClusterEnabled: true })
+        );
+        store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+        let finish!: () => void;
+        const gate = new Promise<void>(resolve => {
+          finish = resolve;
+        });
+        if (phase === 'bootstrap') {
+          mockClusterFetch.mockImplementationOnce(async () => {
+            await gate;
+            return { headers: new Headers({ 'X-Headlamp-Multiplexer-Auth': 'cookie' }) };
+          });
+        } else {
+          vi.mocked(findKubeconfigByClusterName).mockImplementationOnce(async () => {
+            await gate;
+            return 'browser-kubeconfig';
+          });
+        }
+        try {
+          const watch = WebSocketManager.subscribe(
+            clusterName,
+            '/pods',
+            'watch=1',
+            onMessage,
+            onError,
+            { retryWatch: true }
+          );
+          if (phase === 'lookup')
+            await waitFor(() => expect(findKubeconfigByClusterName).toHaveBeenCalled());
+          else expect(mockClusterFetch).toHaveBeenCalled();
+          store.dispatch(setConfig({ clusters: { [clusterName]: hub, member } }));
+          finish();
+          const stop = await watch;
+          expect(await receiveAckedWatch(mockServer)).toMatchObject({
+            userId: '',
+            serverContext: true,
+          });
+          stop();
+        } finally {
+          store.dispatch(
+            setConfig({
+              clusters: previous.clusters,
+              isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+            })
+          );
+          store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
+        }
+      }
+    );
+
+    it.each(['unchanged', 'credentials', 'endpoint'] as const)(
+      'only relists when reconnecting a changed endpoint (%s)',
+      async change => {
+        const kubeconfig = (server: string, token: string) =>
+          encodeBase64(`apiVersion: v1
+kind: Config
+clusters:
+- name: cluster
+  cluster:
+    server: https://${server}
+contexts:
+- name: context
+  context:
+    cluster: cluster
+    user: user
+current-context: context
+users:
+- name: user
+  user:
+    token: ${token}
+`);
+        const old = kubeconfig('old.example', 'old-token');
+        const next =
+          change === 'endpoint'
+            ? kubeconfig('new.example', 'old-token')
+            : change === 'credentials'
+            ? kubeconfig('old.example', 'new-token')
+            : old;
+        vi.mocked(findKubeconfigByClusterName).mockResolvedValue(old);
+        const firstCapability = `connection-${'a'.repeat(64)}`;
+        const nextCapability = `connection-${'b'.repeat(64)}`;
+        rememberClusterConnectionCapability(clusterName, old, firstCapability);
+        if (next !== old) rememberClusterConnectionCapability(clusterName, next, nextCapability);
+        const query = 'watch=1&resourceVersion=77';
+        const stop = await WebSocketManager.subscribe(
+          clusterName,
+          '/pods',
+          query,
+          onMessage,
+          onError,
+          { retryWatch: true }
+        );
+        const initial = await receiveAckedWatch(mockServer);
+        expect(initial).toMatchObject({ userId: firstCapability, query });
+        completeClusterConnectionPreparation(clusterName, { stored: true, kubeconfig: next });
+        vi.mocked(findKubeconfigByClusterName).mockResolvedValue(next);
+        if (change === 'unchanged')
+          rememberClusterConnectionCapability(clusterName, old, nextCapability);
+        closeSocket(WebSocketManager.socketMultiplexer!);
+        if (change === 'endpoint') {
+          await waitFor(() =>
+            expect(onMessage).toHaveBeenCalledExactlyOnceWith({
+              type: 'ERROR',
+              object: expect.objectContaining({ code: 410 }),
+            })
+          );
+          expect(mockServer.messages).toHaveLength(1);
+          const key = WebSocketManager.createKey(clusterName, '/pods', query);
+          expect(WebSocketManager.activeSubscriptions.get(key)?.needsSnapshot).toBe(true);
+          WebSocketManager.resumeWatchAfterSnapshot(clusterName, '/pods', query);
+          const resumed = await receiveAckedWatch(mockServer);
+          expect(resumed).toMatchObject({ query, userId: nextCapability });
+        } else {
+          const resumed = await receiveAckedWatch(mockServer);
+          expect(resumed).toMatchObject({ query, userId: nextCapability });
+          expect(onMessage).not.toHaveBeenCalled();
+        }
+        stop();
+      }
+    );
+
+    it.each([false, true])(
+      'does not leave an isolated recovery socket open without a listener (retained=%s)',
+      async retained => {
+        const manager = createWebSocketManagerForTesting(true);
+        const stop = await manager.subscribe(clusterName, '/pods', 'watch=1', onMessage, onError, {
+          retryWatch: true,
+        });
+        await receiveAckedWatch(mockServer);
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+          release = resolve;
+        });
+        mockClusterFetch.mockImplementationOnce(async () => {
+          await gate;
+          return { headers: new Headers({ 'X-Headlamp-Multiplexer-Auth': 'cookie' }) };
+        });
+        closeSocket(manager.socketMultiplexer!);
+        await waitFor(() => expect(mockClusterFetch).toHaveBeenCalledTimes(2));
+        expect(manager.connecting).toBe(true);
+        if (!retained) {
+          stop();
+          await new Promise(resolve => setTimeout(resolve, 150));
+          expect(manager.activeSubscriptions.size).toBe(0);
+        }
+        release();
+        await new Promise(resolve => setTimeout(resolve, 50));
+        if (retained) {
+          expect(await receiveAckedWatch(mockServer)).toMatchObject({ type: 'REQUEST' });
+          expect(manager.socketMultiplexer?.readyState).toBe(WebSocket.OPEN);
+          stop();
+        } else {
+          expect(manager.socketMultiplexer).toBeNull();
+          expect(manager.connecting).toBe(false);
+          expect(mockServer.messages).toHaveLength(1);
+        }
+      }
+    );
+
     it('bootstraps a pre-upgrade cookie before opening the socket', async () => {
       await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', onMessage, onError);
 
@@ -150,6 +349,627 @@ describe('WebSocket Multiplexer', () => {
       );
       await WebSocketManager.subscribe(clusterName, '/services', 'watch=1', onMessage, onError);
       expect(mockClusterFetch).toHaveBeenCalledOnce();
+    });
+
+    it('relists on the discovered server after a same-name browser connection is removed', async () => {
+      const previous = store.getState().config;
+      const browserCluster = { name: clusterName, auth_type: '' };
+      const member = {
+        ...browserCluster,
+        meta_data: {
+          discoveryOrigin: {
+            cluster: 'hub',
+            resource: fleetResource,
+            entryKey: 'member',
+          },
+        },
+      };
+      store.dispatch(
+        setConfig({
+          clusters: { [clusterName]: member },
+          isDynamicClusterEnabled: true,
+        })
+      );
+      store.dispatch(
+        setStatelessConfig({
+          statelessClusters: { [clusterName]: browserCluster },
+        })
+      );
+      vi.mocked(findKubeconfigByClusterName).mockResolvedValue('browser-kubeconfig');
+      const stop = observeDiscoveryRouteChanges(resetAccessibleNamespacesLocally);
+      const watch = () =>
+        WebSocketManager.subscribe(
+          clusterName,
+          '/pods',
+          'watch=1&resourceVersion=7',
+          onMessage,
+          onError,
+          { retryWatch: true }
+        );
+      try {
+        const unsubscribeBrowser = await watch();
+        expect(await receiveAckedWatch(mockServer)).toMatchObject({ userId: localUserId });
+        const browserSocket = WebSocketManager.socketMultiplexer;
+
+        vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
+        store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+        await waitFor(() =>
+          expect(onMessage).toHaveBeenCalledWith(
+            expect.objectContaining({
+              type: 'ERROR',
+              object: expect.objectContaining({ code: 410 }),
+            })
+          )
+        );
+        expect(WebSocketManager.socketMultiplexer).not.toBe(browserSocket);
+        unsubscribeBrowser();
+
+        // The new snapshot can have the same numeric resourceVersion as the old cluster.
+        const unsubscribeServer = await watch();
+        const serverRoute = {
+          serverContext: true,
+          userId: '',
+          type: 'REQUEST',
+        };
+        expect(await receiveAckedWatch(mockServer)).toMatchObject(serverRoute);
+        notifyTokenRefreshed(clusterName);
+        expect(await receiveAckedWatch(mockServer)).toMatchObject(serverRoute);
+        unsubscribeServer();
+        expect(JSON.parse((await mockServer.nextMessage) as string)).toMatchObject({
+          ...serverRoute,
+          type: 'CLOSE',
+        });
+      } finally {
+        stop();
+        store.dispatch(
+          setConfig({
+            clusters: previous.clusters,
+            isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+          })
+        );
+        store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
+      }
+    });
+
+    it('closes a shared watch using its original route after the first member is discovered', async () => {
+      const previous = store.getState().config;
+      const hub = { name: clusterName, auth_type: '' };
+      const member = {
+        name: 'member',
+        auth_type: '',
+        meta_data: {
+          discoveryOrigin: {
+            cluster: hub.name,
+            entryKey: 'member',
+            resource: fleetResource,
+          },
+        },
+      };
+      store.dispatch(
+        setConfig({
+          clusters: { [hub.name]: hub },
+          isDynamicClusterEnabled: false,
+        })
+      );
+      const watch = (listener: typeof onMessage) =>
+        WebSocketManager.subscribe(hub.name, '/pods', 'watch=1', listener, onError, {
+          retryWatch: true,
+        });
+      try {
+        const stopFirst = await watch(onMessage);
+        const initial = await receiveAckedWatch(mockServer);
+        mockServer.send(
+          JSON.stringify({
+            ...initial,
+            type: 'STATUS',
+            data: '{"state":"connected"}',
+          })
+        );
+        store.dispatch(setConfig({ clusters: { [hub.name]: hub, member } }));
+        const second = vi.fn();
+        const stopSecond = await watch(second);
+        expect(JSON.parse((await mockServer.nextMessage) as string)).toMatchObject({
+          type: 'CLOSE',
+          userId: initial.userId,
+        });
+        const replacement = await receiveAckedWatch(mockServer);
+        expect(replacement).toMatchObject({ type: 'REQUEST', serverContext: true, userId: '' });
+        const update = {
+          type: 'ADDED',
+          object: { metadata: { resourceVersion: '8' } },
+        };
+        mockServer.send(JSON.stringify({ ...initial, type: 'DATA', data: JSON.stringify(update) }));
+        mockServer.send(
+          JSON.stringify({ ...replacement, type: 'DATA', data: JSON.stringify(update) })
+        );
+        expect(onMessage).toHaveBeenCalledExactlyOnceWith(update);
+        expect(second).toHaveBeenCalledExactlyOnceWith(update);
+        stopFirst();
+        stopSecond();
+        expect(JSON.parse((await mockServer.nextMessage) as string)).toMatchObject({
+          type: 'CLOSE',
+          userId: '',
+          serverContext: true,
+        });
+
+        const stopNext = await watch(onMessage);
+        expect(await receiveAckedWatch(mockServer)).toMatchObject({
+          type: 'REQUEST',
+          serverContext: true,
+        });
+        stopNext();
+      } finally {
+        store.dispatch(
+          setConfig({
+            clusters: previous.clusters,
+            isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+          })
+        );
+        store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
+      }
+    });
+
+    it('closes the previous discovery route when its last member is removed', async () => {
+      const previous = store.getState().config;
+      const hub = { name: clusterName, auth_type: '' };
+      const member = {
+        name: 'member',
+        auth_type: '',
+        meta_data: {
+          discoveryOrigin: { cluster: clusterName, entryKey: 'member', resource: fleetResource },
+        },
+      };
+      store.dispatch(
+        setConfig({ clusters: { [clusterName]: hub, member }, isDynamicClusterEnabled: true })
+      );
+      store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+      vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
+      const watch = (listener: typeof onMessage) =>
+        WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', listener, onError, {
+          retryWatch: true,
+        });
+      try {
+        const stop = await watch(onMessage);
+        const initial = await receiveAckedWatch(mockServer);
+        expect(initial).toMatchObject({ userId: '', serverContext: true });
+        store.dispatch(setConfig({ clusters: { [clusterName]: hub } }));
+        const replacementListener = vi.fn();
+        const stopReplacement = await watch(replacementListener);
+        const close = JSON.parse((await mockServer.nextMessage) as string);
+        const replacement = await receiveAckedWatch(mockServer);
+        expect(close).toEqual({
+          clusterId: clusterName,
+          path: '/pods',
+          query: 'watch=1',
+          userId: '',
+          serverContext: true,
+          type: 'CLOSE',
+        });
+        expect(replacement).toMatchObject({ userId, type: 'REQUEST' });
+        expect(replacement.serverContext).toBeUndefined();
+        mockServer.send(
+          JSON.stringify({ ...initial, type: 'DATA', data: JSON.stringify({ source: 'old' }) })
+        );
+        mockServer.send(
+          JSON.stringify({ ...replacement, type: 'DATA', data: JSON.stringify({ source: 'new' }) })
+        );
+        await waitFor(() =>
+          expect(replacementListener).toHaveBeenCalledExactlyOnceWith({ source: 'new' })
+        );
+        stop();
+        stopReplacement();
+      } finally {
+        store.dispatch(
+          setConfig({
+            clusters: previous.clusters,
+            isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+          })
+        );
+        store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
+      }
+    });
+
+    it('cancels a real Pod.useList subscription while the multiplexer is still bootstrapping', async () => {
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      mockClusterFetch.mockImplementation(async (path: string) => {
+        if (path === 'multiplexer-auth') {
+          await gate;
+          return new Response();
+        }
+        return Response.json({
+          apiVersion: 'v1',
+          kind: 'PodList',
+          metadata: { resourceVersion: '7' },
+          items: [],
+        });
+      });
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const hook = renderHook(() => Pod.useList({ cluster: clusterName, namespace: 'default' }), {
+        wrapper: ({ children }) =>
+          createElement(MemoryRouter, {}, createElement(QueryClientProvider, { client }, children)),
+      });
+      try {
+        await waitFor(() =>
+          expect(mockClusterFetch).toHaveBeenCalledWith('multiplexer-auth', expect.anything())
+        );
+        hook.unmount();
+        release();
+        await new Promise(resolve => setTimeout(resolve, 50));
+        expect(mockServer.messages).toHaveLength(0);
+        expect(WebSocketManager.activeSubscriptions.size).toBe(0);
+      } finally {
+        release();
+        hook.unmount();
+        client.clear();
+      }
+    });
+
+    it('keeps Pod.useList watching the management cluster when a reconnect relists the same version', async () => {
+      const previous = store.getState().config;
+      const hub = { name: clusterName, auth_type: '' };
+      store.dispatch(
+        setConfig({
+          clusters: { [hub.name]: hub },
+          isDynamicClusterEnabled: true,
+        })
+      );
+      store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+      vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
+      const list = vi.fn(() =>
+        Response.json({
+          apiVersion: 'v1',
+          kind: 'PodList',
+          metadata: { resourceVersion: '7' },
+          items: [],
+        })
+      );
+      mockClusterFetch.mockImplementation(async (path: string) =>
+        path === 'multiplexer-auth' ? new Response() : list()
+      );
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const hook = renderHook(() => Pod.useList({ cluster: hub.name, namespace: 'default' }), {
+        wrapper: ({ children }) =>
+          createElement(MemoryRouter, {}, createElement(QueryClientProvider, { client }, children)),
+      });
+      try {
+        const initial = await receiveAckedWatch(mockServer);
+        expect(initial.query).toContain('resourceVersion=7');
+        const member = {
+          name: 'member',
+          auth_type: '',
+          meta_data: {
+            discoveryOrigin: {
+              cluster: hub.name,
+              resource: fleetResource,
+              entryKey: 'member',
+            },
+          },
+        };
+        act(() => {
+          store.dispatch(setConfig({ clusters: { [hub.name]: hub, member } }));
+          closeSocket(WebSocketManager.socketMultiplexer!);
+        });
+        const resumed = await receiveAckedWatch(mockServer);
+        expect(list).toHaveBeenCalledTimes(2);
+        expect(resumed).toMatchObject({
+          path: initial.path,
+          query: initial.query,
+          serverContext: true,
+        });
+        const pod = {
+          apiVersion: 'v1',
+          kind: 'Pod',
+          metadata: {
+            name: 'new-pod',
+            uid: 'pod-1',
+            namespace: 'default',
+            resourceVersion: '8',
+          },
+        };
+        act(() =>
+          mockServer.send(
+            JSON.stringify({
+              ...resumed,
+              type: 'DATA',
+              data: JSON.stringify({ type: 'ADDED', object: pod }),
+            })
+          )
+        );
+        await waitFor(() =>
+          expect(hook.result.current.items?.map(item => item.getName())).toEqual(['new-pod'])
+        );
+      } finally {
+        hook.unmount();
+        client.clear();
+        store.dispatch(
+          setConfig({
+            clusters: previous.clusters,
+            isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+          })
+        );
+        store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
+      }
+    });
+
+    it('retains the management route while relisting a reverse discovery change and accepts later pods', async () => {
+      const previous = store.getState().config;
+      const hub = { name: clusterName, auth_type: '' };
+      const member = {
+        name: 'member',
+        auth_type: '',
+        meta_data: {
+          discoveryOrigin: { cluster: hub.name, entryKey: 'member', resource: fleetResource },
+        },
+      };
+      store.dispatch(
+        setConfig({ clusters: { [hub.name]: hub, member }, isDynamicClusterEnabled: true })
+      );
+      store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+      vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const list = vi
+        .fn()
+        .mockImplementationOnce(async () =>
+          Response.json({
+            apiVersion: 'v1',
+            kind: 'PodList',
+            metadata: { resourceVersion: '7' },
+            items: [],
+          })
+        )
+        .mockImplementation(async () => {
+          await gate;
+          return Response.json({
+            apiVersion: 'v1',
+            kind: 'PodList',
+            metadata: { resourceVersion: '7' },
+            items: [],
+          });
+        });
+      mockClusterFetch.mockImplementation(async (path: string) =>
+        path === 'multiplexer-auth' ? new Response() : list()
+      );
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const hook = renderHook(() => Pod.useList({ cluster: hub.name, namespace: 'default' }), {
+        wrapper: ({ children }) =>
+          createElement(MemoryRouter, {}, createElement(QueryClientProvider, { client }, children)),
+      });
+      try {
+        const initial = await receiveAckedWatch(mockServer);
+        expect(initial).toMatchObject({ userId: '', serverContext: true });
+        act(() => {
+          store.dispatch(setConfig({ clusters: { [hub.name]: hub } }));
+          closeSocket(WebSocketManager.socketMultiplexer!);
+        });
+        await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+        const key = WebSocketManager.createKey(hub.name, initial.path, initial.query);
+        expect(WebSocketManager.activeSubscriptions.get(key)).toMatchObject({
+          userId: localUserId,
+          needsSnapshot: true,
+        });
+        expect(WebSocketManager.activeSubscriptions.get(key)?.serverContext).toBeUndefined();
+        expect(mockServer.messages).toHaveLength(1);
+        release();
+        const resumed = await receiveAckedWatch(mockServer);
+        expect(resumed).toMatchObject({ userId: localUserId, query: initial.query });
+        expect(resumed.serverContext).toBeUndefined();
+        const pod = {
+          apiVersion: 'v1',
+          kind: 'Pod',
+          metadata: { name: 'new-pod', uid: 'pod-1', namespace: 'default', resourceVersion: '8' },
+        };
+        act(() =>
+          mockServer.send(
+            JSON.stringify({
+              ...resumed,
+              type: 'DATA',
+              data: JSON.stringify({ type: 'ADDED', object: pod }),
+            })
+          )
+        );
+        await waitFor(() =>
+          expect(hook.result.current.items?.map(item => item.getName())).toEqual(['new-pod'])
+        );
+      } finally {
+        release();
+        hook.unmount();
+        client.clear();
+        store.dispatch(
+          setConfig({
+            clusters: previous.clusters,
+            isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+          })
+        );
+        store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
+      }
+    });
+
+    it.each(['identical', 'credentials', 'endpoint'] as const)(
+      'detects a live desktop endpoint change during unsubscribe debounce (%s)',
+      async change => {
+        const kubeconfig = (server: string, token: string) =>
+          encodeBase64(`apiVersion: v1
+kind: Config
+clusters:
+- name: cluster
+  cluster:
+    server: https://${server}
+contexts:
+- name: context
+  context:
+    cluster: cluster
+    user: user
+current-context: context
+users:
+- name: user
+  user:
+    token: ${token}
+`);
+        const old = kubeconfig('old.example', 'old-token');
+        const next =
+          change === 'endpoint'
+            ? kubeconfig('new.example', 'old-token')
+            : change === 'credentials'
+            ? kubeconfig('old.example', 'new-token')
+            : old;
+        vi.mocked(findKubeconfigByClusterName).mockResolvedValue(old);
+        vi.mocked(getUserIdFromLocalStorage).mockReturnValue('desktop-user');
+        const query = 'watch=1&resourceVersion=7';
+        const stop = await WebSocketManager.subscribe(
+          clusterName,
+          '/pods',
+          query,
+          onMessage,
+          onError,
+          { retryWatch: true }
+        );
+        const initial = await receiveAckedWatch(mockServer);
+        expect(initial.userId).toBe('desktop-user');
+        stop();
+        vi.mocked(findKubeconfigByClusterName).mockResolvedValue(next);
+        completeClusterConnectionPreparation(clusterName, { stored: true, kubeconfig: next });
+        WebSocketManager.credentialsChanged(clusterName);
+        const listener = vi.fn();
+        const stopNext = await WebSocketManager.subscribe(
+          clusterName,
+          '/pods',
+          query,
+          listener,
+          onError,
+          { retryWatch: true }
+        );
+        if (change === 'endpoint') {
+          await waitFor(() =>
+            expect(listener).toHaveBeenCalledExactlyOnceWith({
+              type: 'ERROR',
+              object: expect.objectContaining({ code: 410 }),
+            })
+          );
+          const key = WebSocketManager.createKey(clusterName, '/pods', query);
+          expect(WebSocketManager.activeSubscriptions.get(key)?.needsSnapshot).toBe(true);
+          WebSocketManager.resumeWatchAfterSnapshot(clusterName, '/pods', query);
+        }
+        const resumed = await receiveAckedWatch(mockServer);
+        expect(resumed).toMatchObject({ userId: 'desktop-user', query });
+        if (change !== 'endpoint') expect(listener).not.toHaveBeenCalled();
+        stopNext();
+      }
+    );
+
+    it('keeps a concurrent subscriber behind the needsSnapshot fence after a reconnect route flip', async () => {
+      const previous = store.getState().config;
+      const hub = { name: clusterName, auth_type: '' };
+      store.dispatch(
+        setConfig({
+          clusters: { [hub.name]: hub },
+          isDynamicClusterEnabled: true,
+        })
+      );
+      store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+      vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
+
+      let releaseRelist!: () => void;
+      const relistGate = new Promise<void>(resolve => {
+        releaseRelist = resolve;
+      });
+      const snapshotResponse = () =>
+        Response.json({
+          apiVersion: 'v1',
+          kind: 'PodList',
+          metadata: { resourceVersion: '7' },
+          items: [],
+        });
+      const list = vi
+        .fn()
+        .mockImplementationOnce(async () => snapshotResponse())
+        .mockImplementation(async () => {
+          await relistGate;
+          return snapshotResponse();
+        });
+      mockClusterFetch.mockImplementation(async (path: string) =>
+        path === 'multiplexer-auth' ? new Response() : list()
+      );
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const wrapper = ({ children }: { children: React.ReactNode }) =>
+        createElement(MemoryRouter, {}, createElement(QueryClientProvider, { client }, children));
+      const first = renderHook(() => Pod.useList({ cluster: hub.name, namespace: 'default' }), {
+        wrapper,
+      });
+      let second: ReturnType<typeof renderHook> | undefined;
+      try {
+        const initial = await receiveAckedWatch(mockServer);
+        expect(initial.query).toContain('resourceVersion=7');
+        expect(initial.serverContext).toBeUndefined();
+
+        const member = {
+          name: 'member',
+          auth_type: '',
+          meta_data: {
+            discoveryOrigin: {
+              cluster: hub.name,
+              resource: fleetResource,
+              entryKey: 'member',
+            },
+          },
+        };
+        act(() => {
+          store.dispatch(setConfig({ clusters: { [hub.name]: hub, member } }));
+          closeSocket(WebSocketManager.socketMultiplexer!);
+        });
+
+        await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+
+        // Mount a second subscriber for the exact same query while the 410 snapshot LIST is
+        // still in flight; it must not bypass needsSnapshot and open a stale-cursor watch.
+        second = renderHook(() => Pod.useList({ cluster: hub.name, namespace: 'default' }), {
+          wrapper,
+        });
+        await new Promise(resolve => setTimeout(resolve, 25));
+        expect(mockServer.messages).toHaveLength(1);
+
+        releaseRelist();
+        const resumed = await receiveAckedWatch(mockServer);
+        expect(resumed).toMatchObject({
+          path: initial.path,
+          query: initial.query,
+          serverContext: true,
+          userId: '',
+        });
+      } finally {
+        second?.unmount();
+        first.unmount();
+        client.clear();
+        store.dispatch(
+          setConfig({
+            clusters: previous.clusters,
+            isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+          })
+        );
+        store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
+      }
+    });
+
+    it('uses the desktop user route when a kubeconfig has no connection capability', async () => {
+      (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue(
+        'desktop-kubeconfig'
+      );
+      (getUserIdFromLocalStorage as ReturnType<typeof vi.fn>).mockReturnValue('desktop-user');
+
+      await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', onMessage, onError);
+
+      expect(await receiveAckedWatch(mockServer)).toMatchObject({
+        userId: 'desktop-user',
+      });
     });
 
     it('restarts bootstrap if credentials change while it is in flight', async () => {
@@ -185,6 +1005,218 @@ describe('WebSocket Multiplexer', () => {
       });
 
       expect(WebSocketManager.socketMultiplexer).not.toBe(initial);
+    });
+
+    it('reconnects when bootstrap invalidates the owner-cookie handshake', async () => {
+      await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', onMessage, onError, {
+        retryWatch: true,
+      });
+      await receiveAckedWatch(mockServer);
+      const initial = WebSocketManager.socketMultiplexer;
+
+      mockClusterFetch.mockResolvedValueOnce({
+        headers: new Headers({
+          'X-Headlamp-Multiplexer-Auth': 'backend',
+          'X-Headlamp-Multiplexer-Reconnect': 'true',
+        }),
+      });
+
+      window.dispatchEvent(
+        new CustomEvent('headlamp-credentials-changed', {
+          detail: { cluster: clusterName },
+        })
+      );
+      await receiveAckedWatch(mockServer);
+
+      expect(WebSocketManager.socketMultiplexer).not.toBe(initial);
+    });
+
+    it('keeps a multiplexed watch bound to its accepted capability after a cookie replacement', async () => {
+      const capability = `connection-${'a'.repeat(64)}`;
+      const acceptedKubeconfig = 'accepted-kubeconfig';
+      (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue(
+        acceptedKubeconfig
+      );
+      rememberClusterConnectionCapability(clusterName, acceptedKubeconfig, capability);
+
+      await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', onMessage, onError, {
+        retryWatch: true,
+      });
+      const initial = await receiveAckedWatch(mockServer);
+      expect(initial.userId).toBe(capability);
+      const nextCapability = `connection-${'c'.repeat(64)}`;
+      mockClusterFetch.mockImplementationOnce(async () => {
+        rememberClusterConnectionCapability(clusterName, acceptedKubeconfig, nextCapability);
+        return {
+          headers: new Headers({ 'X-Headlamp-Multiplexer-Auth': 'cookie' }),
+        };
+      });
+
+      window.dispatchEvent(
+        new CustomEvent('headlamp-credentials-changed', {
+          detail: { cluster: clusterName },
+        })
+      );
+      const reconnected = await receiveAckedWatch(mockServer);
+
+      expect(reconnected.userId).toBe(nextCapability);
+      expect(WebSocketManager.socketMultiplexer).not.toBeNull();
+    });
+
+    it('bootstraps a capability before watching a newly accepted replacement', async () => {
+      const capability = `connection-${'b'.repeat(64)}`;
+      const replacementKubeconfig = 'replacement-kubeconfig';
+      (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue(
+        replacementKubeconfig
+      );
+      mockClusterFetch
+        .mockResolvedValueOnce({
+          headers: new Headers({ 'X-Headlamp-Multiplexer-Auth': 'cookie' }),
+        })
+        .mockImplementationOnce(async () => {
+          rememberClusterConnectionCapability(clusterName, replacementKubeconfig, capability);
+          return {
+            headers: new Headers({ 'X-Headlamp-Multiplexer-Auth': 'cookie' }),
+          };
+        });
+
+      await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', onMessage, onError);
+      const request = await receiveAckedWatch(mockServer);
+
+      expect(mockClusterFetch).toHaveBeenCalledTimes(2);
+      expect(request.userId).toBe(capability);
+    });
+
+    it('closes the old upstream route before replacing a connected capability', async () => {
+      const firstCapability = `connection-${'a'.repeat(64)}`;
+      const nextCapability = `connection-${'b'.repeat(64)}`;
+      const acceptedKubeconfig = 'accepted-kubeconfig';
+      (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue(
+        acceptedKubeconfig
+      );
+      rememberClusterConnectionCapability(clusterName, acceptedKubeconfig, firstCapability);
+      const nextListener = vi.fn();
+      await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', onMessage, onError);
+      await receiveAckedWatch(mockServer);
+      rememberClusterConnectionCapability(clusterName, acceptedKubeconfig, nextCapability);
+
+      await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', nextListener, onError);
+      const close = JSON.parse((await mockServer.nextMessage) as string);
+      const request = await receiveAckedWatch(mockServer);
+
+      expect(close).toMatchObject({
+        type: 'CLOSE',
+        userId: firstCapability,
+      });
+      expect(request).toMatchObject({
+        type: 'REQUEST',
+        userId: nextCapability,
+      });
+    });
+
+    it('replaces an in-flight request before the old capability is acknowledged', async () => {
+      const firstCapability = `connection-${'d'.repeat(64)}`;
+      const nextCapability = `connection-${'e'.repeat(64)}`;
+      const acceptedKubeconfig = 'accepted-kubeconfig';
+      (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue(
+        acceptedKubeconfig
+      );
+      rememberClusterConnectionCapability(clusterName, acceptedKubeconfig, firstCapability);
+      const stopFirst = await WebSocketManager.subscribe(
+        clusterName,
+        '/pods',
+        'watch=1',
+        onMessage,
+        onError,
+        {
+          retryWatch: true,
+        }
+      );
+      const initial = JSON.parse((await mockServer.nextMessage) as string);
+      stopFirst();
+      rememberClusterConnectionCapability(clusterName, acceptedKubeconfig, nextCapability);
+      const nextListener = vi.fn();
+      const ready = vi.fn();
+      const stop = await WebSocketManager.subscribe(
+        clusterName,
+        '/pods',
+        'watch=1',
+        nextListener,
+        onError,
+        {
+          retryWatch: true,
+          onReady: ready,
+        }
+      );
+      const close = JSON.parse((await mockServer.nextMessage) as string);
+      mockServer.send(JSON.stringify({ ...initial, type: 'ACK' }));
+      const replacement = JSON.parse((await mockServer.nextMessage) as string);
+      const frame = (request: typeof initial, type: string, data: unknown) =>
+        JSON.stringify({
+          clusterId: request.clusterId,
+          path: request.path,
+          query: request.query,
+          userId: request.userId,
+          type,
+          data: JSON.stringify(data),
+        });
+      mockServer.send(frame(initial, 'STATUS', { state: 'connected' }));
+      mockServer.send(
+        frame(initial, 'DATA', { type: 'ADDED', object: { metadata: { resourceVersion: 'old' } } })
+      );
+      mockServer.send(
+        frame(replacement, 'DATA', {
+          type: 'ADDED',
+          object: { metadata: { resourceVersion: 'new' } },
+        })
+      );
+      await waitFor(() =>
+        expect(nextListener).toHaveBeenCalledExactlyOnceWith({
+          type: 'ADDED',
+          object: { metadata: { resourceVersion: 'new' } },
+        })
+      );
+      expect(ready).not.toHaveBeenCalled();
+      expect(onMessage).not.toHaveBeenCalled();
+      mockServer.send(JSON.stringify({ ...replacement, type: 'ACK' }));
+      mockServer.send(frame(replacement, 'STATUS', { state: 'connected' }));
+      await waitFor(() => expect(ready).toHaveBeenCalledOnce());
+      expect(initial.userId).toBe(firstCapability);
+      expect(close).toMatchObject({ type: 'CLOSE', userId: firstCapability });
+      expect(replacement.userId).toBe(nextCapability);
+      expect(replacement.requestId).not.toBe(initial.requestId);
+      stop();
+    });
+
+    it('shares reconnect generations with every active manager', async () => {
+      const first = createWebSocketManagerForTesting(true);
+      const second = createWebSocketManagerForTesting(true);
+      await Promise.all([
+        first.subscribe(clusterName, '/first', 'watch=1', onMessage, onError),
+        second.subscribe(clusterName, '/second', 'watch=1', onMessage, onError),
+      ]);
+      const initial = [first.socketMultiplexer, second.socketMultiplexer];
+
+      const inactive = createWebSocketManagerForTesting(true);
+      inactive.credentialsChanged(clusterName);
+      expect(first.socketMultiplexer).toBe(initial[0]);
+      expect(second.socketMultiplexer).toBe(initial[1]);
+
+      mockClusterFetch.mockResolvedValueOnce({
+        headers: new Headers({
+          'X-Headlamp-Multiplexer-Auth': 'backend',
+          'X-Headlamp-Multiplexer-Reconnect': 'true',
+        }),
+      });
+
+      await Promise.all([
+        first.subscribe(clusterName, '/third', 'watch=1', onMessage, onError),
+        second.subscribe(clusterName, '/fourth', 'watch=1', onMessage, onError),
+      ]);
+      await waitFor(() => {
+        expect(first.socketMultiplexer).not.toBe(initial[0]);
+        expect(second.socketMultiplexer).not.toBe(initial[1]);
+      });
     });
 
     it.each([
@@ -256,7 +1288,9 @@ describe('WebSocket Multiplexer', () => {
 
       expect(close).not.toHaveBeenCalled();
       expect(WebSocketManager.overloadRecoveries).toBe(0);
-      expect(WebSocketManager.pendingCredentialReconnect).toEqual({ cluster: clusterName });
+      expect(WebSocketManager.pendingCredentialReconnect).toEqual({
+        cluster: clusterName,
+      });
     });
 
     it('does not consume the failure budget for credential rotations', async () => {
@@ -287,7 +1321,10 @@ describe('WebSocket Multiplexer', () => {
       const staleClose = old.onclose!;
       const staleError = old.onerror!;
       const staleMessage = old.onmessage!;
-      Object.defineProperty(old, 'readyState', { configurable: true, value: WebSocket.CLOSING });
+      Object.defineProperty(old, 'readyState', {
+        configurable: true,
+        value: WebSocket.CLOSING,
+      });
       const recoverWatches = vi.spyOn(WebSocketManager, 'recoverWatches');
       const attempt = WebSocketManager.connect();
       const sharedPromise = WebSocketManager.connectionPromise;
@@ -298,7 +1335,9 @@ describe('WebSocket Multiplexer', () => {
       expect(replacement).not.toBe(old);
       const request = JSON.parse((await mockServer.nextMessage) as string);
       expect(request.path).toBe('/first');
-      staleMessage.call(old, { data: JSON.stringify({ ...request, type: 'ACK' }) } as MessageEvent);
+      staleMessage.call(old, {
+        data: JSON.stringify({ ...request, type: 'ACK' }),
+      } as MessageEvent);
       expect(WebSocketManager.inFlightWatchRequest?.requestId).toBe(request.requestId);
       mockServer.send(JSON.stringify({ ...request, type: 'ACK' }));
       staleClose.call(old, { code: 1006 } as CloseEvent);
@@ -344,7 +1383,11 @@ describe('WebSocket Multiplexer', () => {
       });
       const initial = await receiveAckedWatch(mockServer);
       mockServer.send(
-        JSON.stringify({ ...initial, type: 'STATUS', data: JSON.stringify({ state: 'connected' }) })
+        JSON.stringify({
+          ...initial,
+          type: 'STATUS',
+          data: JSON.stringify({ state: 'connected' }),
+        })
       );
       mockServer.send(JSON.stringify({ ...initial, type: 'COMPLETE' }));
       mockServer.send(
@@ -437,7 +1480,12 @@ describe('WebSocket Multiplexer', () => {
         retryWatch: true,
       });
       const reopened = await receiveAckedWatch(mockServer);
-      expect(reopened).toMatchObject({ clusterId: clusterName, path, query, type: 'REQUEST' });
+      expect(reopened).toMatchObject({
+        clusterId: clusterName,
+        path,
+        query,
+        type: 'REQUEST',
+      });
       expect(reopened.requestId).not.toBe(initial.requestId);
     });
 
@@ -522,7 +1570,12 @@ describe('WebSocket Multiplexer', () => {
       expect(WebSocketManager.inFlightWatchRequest?.requestId).toBe(initial.requestId);
       mockServer.send(JSON.stringify({ ...initial, type: 'ACK' }));
       const reopened = JSON.parse((await mockServer.nextMessage) as string);
-      expect(reopened).toMatchObject({ clusterId: clusterName, path, query, type: 'REQUEST' });
+      expect(reopened).toMatchObject({
+        clusterId: clusterName,
+        path,
+        query,
+        type: 'REQUEST',
+      });
       expect(reopened.requestId).not.toBe(initial.requestId);
       mockServer.send(JSON.stringify({ ...reopened, type: 'ACK' }));
     });
@@ -559,17 +1612,28 @@ describe('WebSocket Multiplexer', () => {
         closeSocket(WebSocketManager.socketMultiplexer!, code);
         expect(finiteError).toHaveBeenCalledTimes(2);
         expect(finiteError).toHaveBeenLastCalledWith(
-          expect.objectContaining({ message: expect.stringContaining('new request') })
+          expect.objectContaining({
+            message: expect.stringContaining('new request'),
+          })
         );
         expect(onError).toHaveBeenCalledExactlyOnceWith(
-          expect.objectContaining({ message: expect.stringContaining('disconnected') })
+          expect.objectContaining({
+            message: expect.stringContaining('disconnected'),
+          })
         );
         const recovered = await receiveAckedWatch(mockServer);
         expect(recovered.path).toBe('/safe-watch');
         expect(mockServer.messages).toHaveLength(4);
-        const update = { type: 'MODIFIED', object: { metadata: { resourceVersion: '2' } } };
+        const update = {
+          type: 'MODIFIED',
+          object: { metadata: { resourceVersion: '2' } },
+        };
         mockServer.send(
-          JSON.stringify({ ...recovered, type: 'DATA', data: JSON.stringify(update) })
+          JSON.stringify({
+            ...recovered,
+            type: 'DATA',
+            data: JSON.stringify(update),
+          })
         );
         await waitFor(() => expect(onMessage).toHaveBeenCalledExactlyOnceWith(update));
       }
@@ -598,7 +1662,10 @@ describe('WebSocket Multiplexer', () => {
               clusterId: clusterName,
               path,
               type,
-              data: JSON.stringify({ state: 'connected', error: 'legacy handshake error' }),
+              data: JSON.stringify({
+                state: 'connected',
+                error: 'legacy handshake error',
+              }),
             })
           );
         }
@@ -617,7 +1684,11 @@ describe('WebSocket Multiplexer', () => {
         retryWatch: true,
       });
       mockServer.send(
-        JSON.stringify({ ...initial, type: 'STATUS', data: JSON.stringify({ state: 'connected' }) })
+        JSON.stringify({
+          ...initial,
+          type: 'STATUS',
+          data: JSON.stringify({ state: 'connected' }),
+        })
       );
       expect(WebSocketManager.inFlightWatchRequest?.requestId).toBe(initial.requestId);
       expect(WebSocketManager.pendingWatchRequests.size).toBe(1);
@@ -704,7 +1775,9 @@ describe('WebSocket Multiplexer', () => {
                 type: 'DATA',
                 data: JSON.stringify({
                   type: 'MODIFIED',
-                  object: { metadata: { resourceVersion: String(attempt * 2) } },
+                  object: {
+                    metadata: { resourceVersion: String(attempt * 2) },
+                  },
                 }),
               }),
             })
@@ -717,7 +1790,9 @@ describe('WebSocket Multiplexer', () => {
         expect(WebSocketManager.inFlightWatchRequest).toBeNull();
         expect(snapshots.mock.calls.filter(([update]) => update.type === 'ERROR')).toHaveLength(3);
         expect(onError).toHaveBeenCalledWith(
-          expect.objectContaining({ message: expect.stringContaining('timed out') })
+          expect.objectContaining({
+            message: expect.stringContaining('timed out'),
+          })
         );
       } finally {
         vi.useRealTimers();
@@ -747,7 +1822,10 @@ describe('WebSocket Multiplexer', () => {
         JSON.stringify({
           ...request,
           type: 'STATUS',
-          data: JSON.stringify({ state: 'error', error: 'replacement connection failed' }),
+          data: JSON.stringify({
+            state: 'error',
+            error: 'replacement connection failed',
+          }),
         })
       );
       await waitFor(() =>
@@ -805,7 +1883,10 @@ describe('WebSocket Multiplexer', () => {
         )
       );
       callbacks.forEach((callback, index) => {
-        expect(callback).toHaveBeenCalledExactlyOnceWith({ type: 'ADDED', index });
+        expect(callback).toHaveBeenCalledExactlyOnceWith({
+          type: 'ADDED',
+          index,
+        });
       });
       expect(WebSocketManager.connectedRoutes.size).toBe(2);
     });
@@ -864,7 +1945,10 @@ describe('WebSocket Multiplexer', () => {
         expect(WebSocketManager.socketMultiplexer).toBe(originalSocket);
         expect(WebSocketManager.pendingWatchRetries.size).toBe(0);
         mockServer.send(JSON.stringify(connected));
-        const update = { type: 'ADDED', object: { metadata: { name: 'new-query-pod' } } };
+        const update = {
+          type: 'ADDED',
+          object: { metadata: { name: 'new-query-pod' } },
+        };
         mockServer.send(
           JSON.stringify({
             clusterId: clusterName,
@@ -882,7 +1966,11 @@ describe('WebSocket Multiplexer', () => {
 
     it.each([
       { path: '/api/v1/pods', query: 'watch=1', options: {} },
-      { path: '/api/v1/pods/p/exec', query: 'command=probe', options: { retryWatch: true } },
+      {
+        path: '/api/v1/pods/p/exec',
+        query: 'command=probe',
+        options: { retryWatch: true },
+      },
     ])('does not retry generic/exec requests ($path)', async ({ path, query, options }) => {
       await WebSocketManager.subscribe(clusterName, path, query, onMessage, onError, options);
       await receiveAckedWatch(mockServer);
@@ -1633,6 +2721,50 @@ describe('WebSocket Multiplexer', () => {
   });
 
   describe('useWebSocket hook', () => {
+    it('does not let a canceled bootstrap replace the newer live watch', async () => {
+      const a = 'kubeconfig-a';
+      const b = 'kubeconfig-b';
+      const capabilityA = `connection-${'a'.repeat(64)}`;
+      const capabilityB = `connection-${'b'.repeat(64)}`;
+      let current = a;
+      vi.mocked(findKubeconfigByClusterName).mockImplementation(async () => current);
+      rememberClusterConnectionCapability(clusterName, a, capabilityA);
+      rememberClusterConnectionCapability(clusterName, b, capabilityB);
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const response = { headers: new Headers({ 'X-Headlamp-Multiplexer-Auth': 'cookie' }) };
+      mockClusterFetch.mockResolvedValueOnce(response).mockImplementationOnce(async () => {
+        await gate;
+        return response;
+      });
+      const url = () => '/api/v1/pods?watch=1';
+      const oldMessage = vi.fn();
+      const newMessage = vi.fn();
+      const old = renderHook(() =>
+        useWebSocket({ cluster: clusterName, url, retryWatch: true, onMessage: oldMessage })
+      );
+      await waitFor(() => expect(mockClusterFetch).toHaveBeenCalledTimes(2));
+      old.unmount();
+      current = b;
+      WebSocketManager.credentialsChanged(clusterName);
+      const fresh = renderHook(() =>
+        useWebSocket({ cluster: clusterName, url, retryWatch: true, onMessage: newMessage })
+      );
+      const request = await receiveAckedWatch(mockServer);
+      expect(request).toMatchObject({ userId: capabilityB, type: 'REQUEST' });
+      release();
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(mockServer.messages).toHaveLength(1);
+      mockServer.send(
+        JSON.stringify({ ...request, type: 'DATA', data: JSON.stringify({ source: 'B' }) })
+      );
+      await waitFor(() => expect(newMessage).toHaveBeenCalledExactlyOnceWith({ source: 'B' }));
+      expect(oldMessage).not.toHaveBeenCalled();
+      fresh.unmount();
+    });
+
     it('reconnects scoped object watches after an all-cluster identity reset', async () => {
       const OriginalWebSocket = globalThis.WebSocket;
       const sockets: WebSocket[] = [];
@@ -1661,6 +2793,37 @@ describe('WebSocket Multiplexer', () => {
       act(() =>
         window.dispatchEvent(new CustomEvent('headlamp-credentials-changed', { detail: {} }))
       );
+      await receiveAckedWatch(mockServer);
+      expect(sockets).toHaveLength(2);
+      hook.unmount();
+    });
+
+    it('reconnects the multiplexer when a dynamic owner session is established', async () => {
+      const OriginalWebSocket = globalThis.WebSocket;
+      const sockets: WebSocket[] = [];
+      vi.stubGlobal(
+        'WebSocket',
+        class extends OriginalWebSocket {
+          constructor(url: string | URL, protocols?: string | string[]) {
+            super(url, protocols);
+            sockets.push(this);
+          }
+        }
+      );
+      const hook = renderHook(() =>
+        useWebSocket({
+          cluster: clusterName,
+          url: () => '/api/v1/pods/owner?watch=1',
+          recoveryOwner: {},
+          retryWatch: true,
+          onMessage,
+          onError,
+        })
+      );
+      await receiveAckedWatch(mockServer);
+      expect(sockets).toHaveLength(1);
+
+      act(() => window.dispatchEvent(new Event('headlamp-dynamic-owner-changed')));
       await receiveAckedWatch(mockServer);
       expect(sockets).toHaveLength(2);
       hook.unmount();
@@ -1714,7 +2877,11 @@ describe('WebSocket Multiplexer', () => {
       const deliver = (socket: WebSocket, type: string, data: unknown) =>
         act(() =>
           socket.onmessage?.call(socket, {
-            data: JSON.stringify({ ...fresh, type, data: JSON.stringify(data) }),
+            data: JSON.stringify({
+              ...fresh,
+              type,
+              data: JSON.stringify(data),
+            }),
           } as MessageEvent)
         );
       deliver(sockets[1], 'STATUS', { state: 'connected' });
@@ -1747,7 +2914,9 @@ describe('WebSocket Multiplexer', () => {
       expect(siblingMessage).toHaveBeenCalledWith({ version: 'queued-old' });
       first.unmount();
       deliver(sockets[1], 'DATA', { version: 'recreated' });
-      expect(joinedMessage).toHaveBeenCalledExactlyOnceWith({ version: 'recreated' });
+      expect(joinedMessage).toHaveBeenCalledExactlyOnceWith({
+        version: 'recreated',
+      });
       expect(otherMessage).not.toHaveBeenCalled();
       expect(sockets[0].readyState).toBe(WebSocket.OPEN);
       expect(sockets[1].readyState).toBe(WebSocket.OPEN);
@@ -1944,7 +3113,7 @@ describe('WebSocket Multiplexer', () => {
           '',
           expect.any(Function),
           expect.any(Function),
-          { retryWatch: false }
+          { retryWatch: false, onReady: undefined, signal: expect.any(AbortSignal) }
         );
       });
 
@@ -2004,7 +3173,10 @@ describe('WebSocket Multiplexer', () => {
       const constructor = vi.fn(function () {
         return socket;
       });
-      Object.assign(constructor, { OPEN: WebSocket.OPEN, CONNECTING: WebSocket.CONNECTING });
+      Object.assign(constructor, {
+        OPEN: WebSocket.OPEN,
+        CONNECTING: WebSocket.CONNECTING,
+      });
       vi.stubGlobal('WebSocket', constructor);
       const first = WebSocketManager.connect();
       const concurrent = WebSocketManager.connect();

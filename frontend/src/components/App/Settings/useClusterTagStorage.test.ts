@@ -18,6 +18,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadClusterSettings, storeClusterSettings } from '../../../helpers/clusterSettings';
 import type { Cluster } from '../../../lib/k8s/cluster';
+import * as prepared from '../../../lib/preparedClusterConnection';
 import { useClusterTagStorage } from './useClusterTagStorage';
 
 const mocks = vi.hoisted(() => ({
@@ -135,6 +136,23 @@ describe('useClusterTagStorage', () => {
       })
     );
     expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it('updates the accepted target snapshot before reporting a tag save', async () => {
+    const replace = vi
+      .spyOn(prepared, 'replaceAcceptedStoredKubeconfig')
+      .mockImplementation(() => {});
+    mocks.stateless.mockResolvedValue('updated-base64');
+    mocks.parse.mockResolvedValue({ clusters: [cluster('dynamic_cluster')] });
+    const { result } = renderHook(() => useClusterTagStorage('test', cluster('dynamic_cluster')));
+    try {
+      await act(async () => {
+        expect(await result.current.save({ env: 'prod' })).toBe(true);
+      });
+      expect(replace).toHaveBeenCalledWith(0, 'test', 'updated-base64');
+    } finally {
+      replace.mockRestore();
+    }
   });
 
   it('passes the captured endpoint and authentication with a browser cluster ID', async () => {

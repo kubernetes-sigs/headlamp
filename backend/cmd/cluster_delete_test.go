@@ -19,18 +19,15 @@ package main
 import (
 	"context"
 	"encoding/base64"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
-	"sync"
 	"testing"
-	"time"
 
-	"github.com/gofrs/flock"
 	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
@@ -131,6 +128,105 @@ func deleteClusterTestRequest(c *HeadlampConfig, name string, query url.Values) 
 	return w
 }
 
+// renameClusterTestRequest sends a rename of cluster name to "renamed" through
+// c and returns the response.
+func renameClusterTestRequest(t *testing.T, c *HeadlampConfig, name string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	req, err := makeJSONReq(http.MethodPut, "/cluster/"+name, RenameClusterRequest{
+		NewClusterName: "renamed",
+		Source:         kubeConfigSource,
+	})
+	require.NoError(t, err)
+
+	req = mux.SetURLVars(req, map[string]string{"name": name})
+
+	w := httptest.NewRecorder()
+	c.renameCluster(w, req)
+
+	return w
+}
+
+func TestRenameClusterKubeconfigChangesPolicy(t *testing.T) {
+	c, configPath, _, name := newClusterDeletionTestConfig(t, "selected", "", false)
+	before := readClusterDeletionConfig(t, configPath)
+
+	c.AllowKubeconfigChanges = false
+	denied := renameClusterTestRequest(t, c, name)
+	require.Equal(t, http.StatusForbidden, denied.Code, denied.Body.String())
+	assert.Equal(t, before, readClusterDeletionConfig(t, configPath))
+
+	_, err := c.KubeConfigStore.GetContext(name)
+	require.NoError(t, err, "denied rename must preserve the registered context")
+
+	c.AllowKubeconfigChanges = true
+	allowed := renameClusterTestRequest(t, c, name)
+	require.Equal(t, http.StatusCreated, allowed.Code, allowed.Body.String())
+
+	_, err = c.KubeConfigStore.GetContext("renamed")
+	require.NoError(t, err, "allowed rename must publish the new name")
+}
+
+func TestRenameClusterUsesRegisteredKubeconfigOrigin(t *testing.T) {
+	c, configPath, outsidePath, name := newClusterDeletionTestConfig(t, "selected", "", false)
+	c.KubeConfigPath = outsidePath
+	outsideBefore := readClusterDeletionConfig(t, outsidePath)
+
+	registered := renameClusterTestRequest(t, c, name)
+	require.Equal(t, http.StatusCreated, registered.Code, registered.Body.String())
+	assert.Equal(t, outsideBefore, readClusterDeletionConfig(t, outsidePath))
+
+	config, err := clientcmd.LoadFromFile(configPath)
+	require.NoError(t, err)
+	require.Contains(t, config.Contexts, "selected")
+	info, err := MarshalCustomObject(config.Contexts["selected"].Extensions["headlamp_info"], "selected")
+	require.NoError(t, err)
+	assert.Equal(t, "renamed", info.CustomName)
+
+	unregistered := renameClusterTestRequest(t, c, "victim")
+	require.Equal(t, http.StatusNotFound, unregistered.Code, unregistered.Body.String())
+	assert.Equal(t, outsideBefore, readClusterDeletionConfig(t, outsidePath),
+		"request Source must not select a file for an unregistered context")
+}
+
+func TestRenameClusterRejectsStalePublication(t *testing.T) {
+	c, configPath, _, name := newClusterDeletionTestConfig(t, "selected", "", false)
+	stored, err := c.KubeConfigStore.GetContext(name)
+	require.NoError(t, err)
+
+	rename := func(newName string, expected *kubeconfig.Context) error {
+		return kubeconfig.ModifyConfigFile(configPath, func(config *api.Config) error {
+			return updateHeadlampInfo(
+				config.Contexts["selected"],
+				map[string]interface{}{"customName": newName},
+			)
+		}, func(config *api.Config) error {
+			return errors.Join(c.updateCustomContextToCache(
+				config, name, "selected", expected,
+			)...)
+		})
+	}
+
+	require.NoError(t, rename("first", stored))
+
+	_, err = c.KubeConfigStore.GetContext("first")
+	require.NoError(t, err)
+
+	err = rename("stale", stored)
+	require.Error(t, err)
+
+	config, err := clientcmd.LoadFromFile(configPath)
+	require.NoError(t, err)
+	info, err := MarshalCustomObject(config.Contexts["selected"].Extensions["headlamp_info"], "selected")
+	require.NoError(t, err)
+	assert.Equal(t, "first", info.CustomName, "failed publication must roll back the file")
+
+	_, err = c.KubeConfigStore.GetContext("stale")
+	require.Error(t, err)
+	_, err = c.KubeConfigStore.GetContext(name)
+	require.Error(t, err)
+}
+
 func TestDeleteClusterUsesPersistentOrigin(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -148,18 +244,20 @@ func TestDeleteClusterUsesPersistentOrigin(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c, configPath, outsidePath, name := newClusterDeletionTestConfig(t, tt.contextName, tt.customName, tt.symlink)
 			outsideBefore := readClusterDeletionConfig(t, outsidePath)
+			stored, err := c.KubeConfigStore.GetContext(name)
+			require.NoError(t, err)
 
 			w := deleteClusterTestRequest(c, name, url.Values{
 				"removeKubeConfig": {"true"},
-				"configPath":       {outsidePath},
-				"originalName":     {"victim"},
-				"clusterID":        {"untrusted"},
+				"configPath":       {stored.KubeConfigPath},
+				"originalName":     {stored.KubeConfigContextName},
+				"clusterID":        {stored.ClusterID},
 			})
 
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			assert.Equal(t, "application/json", w.Result().Header.Get("Content-Type"))
 
-			_, err := c.KubeConfigStore.GetContext(name)
+			_, err = c.KubeConfigStore.GetContext(name)
 			require.Error(t, err)
 
 			config, err := clientcmd.LoadFromFile(configPath)
@@ -262,9 +360,9 @@ func TestDeleteClusterRejectsUnauthorizedFileMutation(t *testing.T) {
 
 			w := deleteClusterTestRequest(c, route, url.Values{
 				"removeKubeConfig": {"true"},
-				"configPath":       {outsidePath},
-				"originalName":     {"victim"},
-				"clusterID":        {"untrusted"},
+				"configPath":       {stored.KubeConfigPath},
+				"originalName":     {stored.KubeConfigContextName},
+				"clusterID":        {stored.ClusterID},
 			})
 
 			assert.Equal(t, tt.status, w.Code, w.Body.String())
@@ -363,9 +461,9 @@ func TestDeleteClusterAfterRuntimeChanges(t *testing.T) {
 
 			w := deleteClusterTestRequest(c, name, url.Values{
 				"removeKubeConfig": {"true"},
-				"configPath":       {outsidePath},
-				"originalName":     {"victim"},
-				"clusterID":        {"untrusted"},
+				"configPath":       {stored.KubeConfigPath},
+				"originalName":     {stored.KubeConfigContextName},
+				"clusterID":        {stored.ClusterID},
 			})
 
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -382,87 +480,152 @@ func TestDeleteClusterAfterRuntimeChanges(t *testing.T) {
 	}
 }
 
-//nolint:funlen // Verify concurrent runtime handlers block on the same symlink-origin lock.
-func TestDeleteClusterSerializesWithImportThroughSymlink(t *testing.T) {
+func TestDeleteClusterRejectsMismatchedTargetFields(t *testing.T) {
+	for _, field := range []string{"clusterID", "configPath", "originalName"} {
+		t.Run(field, func(t *testing.T) {
+			c, configPath, outsidePath, name := newClusterDeletionTestConfig(t, "selected", "display", false)
+			stored, err := c.KubeConfigStore.GetContext(name)
+			require.NoError(t, err)
+			before := readClusterDeletionConfig(t, configPath)
+			outside := readClusterDeletionConfig(t, outsidePath)
+
+			query := url.Values{
+				"removeKubeConfig": {"true"},
+				"clusterID":        {stored.ClusterID},
+				"configPath":       {stored.KubeConfigPath},
+				"originalName":     {stored.KubeConfigContextName},
+			}
+			if field == "configPath" {
+				query.Set(field, outsidePath)
+			} else {
+				query.Set(field, "victim")
+			}
+
+			response := deleteClusterTestRequest(c, name, query)
+			require.Equal(t, http.StatusNotFound, response.Code, response.Body.String())
+
+			current, err := c.KubeConfigStore.GetContext(name)
+			require.NoError(t, err)
+			require.Same(t, stored, current)
+			require.Equal(t, before, readClusterDeletionConfig(t, configPath))
+			require.Equal(t, outside, readClusterDeletionConfig(t, outsidePath))
+		})
+	}
+}
+
+func TestDeleteClusterRejectsManagedPersistenceAlias(t *testing.T) {
 	c, configPath, _, name := newClusterDeletionTestConfig(t, "selected", "", true)
 	c.KubeConfigDir = filepath.Dir(configPath)
 
-	imported := api.NewConfig()
-	imported.Clusters["cluster"] = &api.Cluster{Server: "https://cluster.example.com"}
-	imported.AuthInfos["user"] = &api.AuthInfo{Token: "test-token"}
-	imported.Contexts["imported"] = &api.Context{Cluster: "cluster", AuthInfo: "user"}
-	data, err := clientcmd.Write(*imported)
-	require.NoError(t, err)
-
-	encoded := base64.StdEncoding.EncodeToString(data)
-	req, err := makeJSONReq(http.MethodPost, "/cluster", ClusterReq{KubeConfig: &encoded})
-	require.NoError(t, err)
-	req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "test-backend-token")
-
-	lock := flock.New(configPath + ".lock")
-	require.NoError(t, lock.Lock())
-
-	var wg sync.WaitGroup
-
-	results := make(chan error, 2)
-	started := make(chan struct{}, 2)
-
-	t.Cleanup(func() {
-		assert.NoError(t, lock.Unlock())
-		wg.Wait()
-	})
-	wg.Add(2)
-
-	go func() {
-		defer wg.Done()
-
-		started <- struct{}{}
-
-		w := httptest.NewRecorder()
-		c.addCluster(w, req)
-
-		if w.Code != http.StatusCreated {
-			results <- fmt.Errorf("import returned %d: %s", w.Code, w.Body.String())
-			return
-		}
-
-		results <- nil
-	}()
-
-	go func() {
-		defer wg.Done()
-
-		started <- struct{}{}
-
-		w := deleteClusterTestRequest(c, name, url.Values{"removeKubeConfig": {"true"}})
-
-		if w.Code != http.StatusOK {
-			results <- fmt.Errorf("delete returned %d: %s", w.Code, w.Body.String())
-			return
-		}
-
-		results <- nil
-	}()
-
-	<-started
-	<-started
-	assert.Never(t, func() bool { return len(results) > 0 }, 500*time.Millisecond, 10*time.Millisecond,
-		"neither mutation may bypass the persistence-origin lock")
-	require.NoError(t, lock.Unlock())
-	wg.Wait()
-	close(results)
-
-	for err := range results {
-		require.NoError(t, err)
-	}
+	deletion := deleteClusterTestRequest(c, name, url.Values{"removeKubeConfig": {"true"}})
+	require.Equal(t, http.StatusInternalServerError, deletion.Code, deletion.Body.String())
+	require.Contains(t, deletion.Body.String(), "kubeconfig overlaps managed persistence")
 
 	persisted, err := clientcmd.LoadFromFile(configPath)
 	require.NoError(t, err)
-	assert.NotContains(t, persisted.Contexts, "selected")
+	assert.Contains(t, persisted.Contexts, "selected")
 	assert.Contains(t, persisted.Contexts, "kept")
-	assert.Contains(t, persisted.Contexts, "imported")
 
 	info, err := os.Lstat(configPath)
 	require.NoError(t, err)
 	assert.NotZero(t, info.Mode()&os.ModeSymlink)
+}
+
+type interleavedDeleteStore struct {
+	kubeconfig.ContextStore
+	beforeDelete func()
+}
+
+func (s *interleavedDeleteStore) ReplaceContext(name string, old, replacement *kubeconfig.Context) (bool, error) {
+	if s.beforeDelete != nil && replacement == nil {
+		before := s.beforeDelete
+		s.beforeDelete = nil
+
+		before()
+	}
+
+	return s.ContextStore.ReplaceContext(name, old, replacement)
+}
+
+func TestDeleteClusterInterleavedReplacementPreservesStoreAndFile(t *testing.T) {
+	c, configPath, _, name := newClusterDeletionTestConfig(t, "selected", "", false)
+	stored, err := c.KubeConfigStore.GetContext(name)
+	require.NoError(t, err)
+	original := readClusterDeletionConfig(t, configPath)
+
+	replacement := stored.Copy()
+	replacement.Cluster.Server = "https://replacement.example.com"
+	store := &interleavedDeleteStore{ContextStore: c.KubeConfigStore}
+	store.beforeDelete = func() {
+		committed, err := clientcmd.LoadFromFile(configPath)
+		require.NoError(t, err)
+		require.NotContains(t, committed.Contexts, "selected", "publication must run after file replacement")
+
+		replaced, err := store.ContextStore.ReplaceContext(name, stored, replacement)
+		require.NoError(t, err)
+		require.True(t, replaced)
+	}
+	c.KubeConfigStore = store
+
+	response := deleteClusterTestRequest(c, name, url.Values{"removeKubeConfig": {"true"}})
+	require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+	require.Equal(t, original, readClusterDeletionConfig(t, configPath))
+
+	current, err := store.GetContext(name)
+	require.NoError(t, err)
+	require.Same(t, replacement, current)
+}
+
+func TestRemovePersistentContextReconcilesCommittedDeletion(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	context := &kubeconfig.Context{
+		Name:   "persisted",
+		Source: kubeconfig.DynamicCluster,
+	}
+	require.NoError(t, store.AddContext(context))
+
+	cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store},
+	}}
+	durabilityErr := errors.Join(
+		kubeconfig.ErrKubeconfigCommitted,
+		errors.New("directory sync failed"),
+	)
+
+	err := cfg.removePersistentContextAndReconcile("persisted", context, func(publish func() error) error {
+		require.NoError(t, publish())
+
+		return durabilityErr
+	})
+	require.ErrorIs(t, err, kubeconfig.ErrKubeconfigCommitted)
+
+	_, getErr := store.GetContext("persisted")
+	require.Error(t, getErr)
+}
+
+func TestRemovePersistentContextRejectsCommittedReplacementWithoutPublication(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	context := &kubeconfig.Context{
+		Name:   "persisted",
+		Source: kubeconfig.DynamicCluster,
+	}
+	require.NoError(t, store.AddContext(context))
+
+	cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store},
+	}}
+	rejected := errors.New("replacement recovery rejected")
+
+	err := cfg.removePersistentContextAndReconcile(
+		"persisted", context,
+		func(func() error) error {
+			return errors.Join(kubeconfig.ErrKubeconfigCommitted, rejected)
+		},
+	)
+	require.ErrorIs(t, err, kubeconfig.ErrKubeconfigCommitted)
+	require.ErrorIs(t, err, kubeconfig.ErrKubeconfigPublicationFailed)
+	require.ErrorIs(t, err, rejected)
+
+	_, getErr := store.GetContext("persisted")
+	require.NoError(t, getErr)
 }

@@ -2,6 +2,21 @@
   "name": "change-logo",
   "version": "0.0.1",
   "description": "Changing the logo in Headlamp can be done like this.",
+  "headlamp": {
+    "settingsSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "title": "Logo URL",
+          "description": "Enter the URL of your logo."
+        }
+      }
+    }
+  },
   "scripts": {
     "start": "headlamp-plugin start",
     "build": "headlamp-plugin build",
@@ -29,12 +44,16 @@
     ]
   },
   "devDependencies": {
-    "@kinvolk/headlamp-plugin": "^0.15.0-alpha.1"
+    "@kinvolk/headlamp-plugin": "^0.15.0-alpha.2"
   },
   "overrides": {
+    "crypto-browserify": "npm:dry-uninstall",
     "typescript": "5.6.2",
     "vitest": "^5.0.4",
     "@vitest/coverage-istanbul": "^5.0.4",
-    "webpack-dev-middleware": "^7.4.6"
+    "webpack-dev-middleware": "^7.4.6",
+    "i18next": "^26.3.4",
+    "css-what": "^8.1.0",
+    "@joshwooding/vite-plugin-react-docgen-typescript": "^0.9.1"
   }
 }

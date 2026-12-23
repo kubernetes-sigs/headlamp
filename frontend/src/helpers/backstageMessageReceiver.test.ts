@@ -14,9 +14,12 @@
  * limitations under the License.
  */
 
+import { IDBFactory } from 'fake-indexeddb';
 import jsyaml from 'js-yaml';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { KubeconfigObject } from '../lib/k8s/kubeconfig';
 import * as statelessFunctions from '../stateless';
+import { deleteClusterKubeconfig } from '../stateless/deleteClusterKubeconfig';
 import {
   getBackstageToken,
   getTrustedBackstageOrigins,
@@ -24,7 +27,7 @@ import {
   setRuntimeBackstageOrigins,
   setupBackstageMessageReceiver,
 } from './backstageMessageReceiver';
-import { encodeBase64 } from './base64';
+import { decodeBase64, encodeBase64 } from './base64';
 
 vi.mock('./isBackstage', () => ({
   isBackstage: () => true,
@@ -266,5 +269,98 @@ describe('setupBackstageMessageReceiver', () => {
 
     expect(findAndReplaceKubeconfig).not.toHaveBeenCalled();
     expect(window.parent.postMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('Backstage kubeconfig storage', () => {
+  let cleanup: () => void;
+
+  beforeEach(() => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    vi.stubEnv('REACT_APP_BACKSTAGE_ORIGIN', TRUSTED_ORIGIN);
+    vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
+    cleanup = setupBackstageMessageReceiver();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  const document = (names: string[], token: string) =>
+    encodeBase64(
+      jsyaml.dump({
+        apiVersion: 'v1',
+        kind: 'Config',
+        'current-context': names[0],
+        contexts: names.map(name => ({ name, context: { cluster: name, user: name } })),
+        clusters: names.map(name => ({ name, cluster: { server: `https://${name}.example` } })),
+        users: names.map(name => ({ name, user: { token: `${token}-${name}` } })),
+      })
+    );
+  const inventory = async () =>
+    (await statelessFunctions.getStatelessClusterKubeConfigs()).map(
+      kubeconfig => jsyaml.load(decodeBase64(kubeconfig)) as KubeconfigObject
+    );
+  const contexts = (configs: KubeconfigObject[]) =>
+    configs.flatMap(config =>
+      config.contexts.map(context => [context.name, config.users[0].user.token])
+    );
+
+  it('refreshes two contexts from a shared document without leaving the old context after removal', async () => {
+    await statelessFunctions.storeStatelessClusterKubeconfig(document(['a', 'b'], 'old'));
+    dispatchMessage(
+      { type: 'BACKSTAGE_KUBECONFIG', payload: { kubeconfig: document(['a', 'b'], 'updated') } },
+      TRUSTED_ORIGIN
+    );
+
+    await vi.waitFor(async () => {
+      expect(contexts(await inventory())).toEqual(
+        expect.arrayContaining([
+          ['a', 'updated-a'],
+          ['b', 'updated-b'],
+        ])
+      );
+    });
+    expect(await inventory()).toHaveLength(2);
+    await deleteClusterKubeconfig('b');
+    expect(contexts(await inventory())).toEqual([['a', 'updated-a']]);
+    await vi.waitFor(
+      () =>
+        expect(window.parent.postMessage).toHaveBeenCalledWith(
+          { type: 'BACKSTAGE_KUBECONFIG_ACK' },
+          TRUSTED_ORIGIN
+        ),
+      { timeout: 3000 }
+    );
+  });
+
+  it('adds a replacement when the exact context is genuinely missing from a changed document', async () => {
+    const original = document(['a', 'b'], 'old');
+    const replacement = document(['b'], 'updated');
+    await statelessFunctions.storeStatelessClusterKubeconfig(original);
+    await deleteClusterKubeconfig('b');
+    const remaining = await statelessFunctions.getStatelessClusterKubeConfigs();
+    expect(contexts(await inventory())).toEqual([['a', 'old-a']]);
+
+    await expect(
+      deleteClusterKubeconfig(
+        'b',
+        undefined,
+        true,
+        original,
+        { raw: 'b', effective: 'b' },
+        {
+          kubeconfig: replacement,
+          assertActive: () => {},
+        }
+      )
+    ).resolves.toBeNull();
+    await expect(statelessFunctions.getStatelessClusterKubeConfigs()).resolves.toEqual([
+      ...remaining,
+      replacement,
+    ]);
   });
 });

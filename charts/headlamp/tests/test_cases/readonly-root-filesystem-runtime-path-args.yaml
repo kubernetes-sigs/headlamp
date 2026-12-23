@@ -1,0 +1,16 @@
+config:
+  extraArgs:
+    - "$(HELM_FLAG)"
+    - -kubeconfig=/home/headlamp/.config/Headlamp/kubeconfigs/config
+env:
+  - name: HELM_FLAG
+    valueFrom:
+      secretKeyRef:
+        name: runtime-flags
+        key: helm
+volumeMounts:
+  - name: kubeconfig
+    mountPath: /home/headlamp/.config/Headlamp/kubeconfigs
+volumes:
+  - name: kubeconfig
+    emptyDir: {}

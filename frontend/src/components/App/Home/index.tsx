@@ -26,6 +26,8 @@ import {
   hasConfiguredClusterSources,
 } from '../../../helpers/clusterPresentation';
 import { isElectron } from '../../../helpers/isElectron';
+import { setRecentCluster } from '../../../helpers/recentClusters';
+import { formatClusterPathParam, getSelectedClusters } from '../../../lib/cluster';
 import { useClustersConf, useClustersVersion } from '../../../lib/k8s';
 import { Cluster } from '../../../lib/k8s/cluster';
 import { useEventWarningList } from '../../../lib/k8s/event';
@@ -35,28 +37,42 @@ import { PageGrid } from '../../common/Resource';
 import SectionBox from '../../common/SectionBox';
 import { useLocalStorageState } from '../../globalSearch/useLocalStorageState';
 import ProjectList from '../../project/ProjectList';
+import { ClusterNavigationPendingContext } from '../ClusterRouter';
 import ClusterSourceTabs from './ClusterSourceTabs';
 import ClusterTable from './ClusterTable';
-import { ENABLE_RECENT_CLUSTERS } from './config';
+import { CONNECT_ON_CLUSTER_LINK, ENABLE_RECENT_CLUSTERS } from './config';
 import { getCustomClusterNames } from './customClusterNames';
 import RecentClusters from './RecentClusters';
 
 export default function Home() {
   const history = useHistory();
-  const location = useLocation<{ fromAuthChooser?: boolean }>();
+  const location = useLocation<{
+    fromAuthChooser?: boolean;
+    showClusterChooser?: boolean;
+  }>();
+  const navigationPending = React.useContext(ClusterNavigationPendingContext);
+  const committedClusters = React.useMemo(
+    () => getSelectedClusters([], location.pathname),
+    [location.pathname]
+  );
   const clusters = useClustersConf();
   const sources = useTypedSelector(state => state.config.clusterSources);
   // Keep users on the chooser when they leave a cluster's auth screen.
   const fromAuthChooser = location.state?.fromAuthChooser;
 
-  if (!isElectron() && clusters && Object.keys(clusters).length === 1) {
+  if (!navigationPending && !isElectron() && clusters && Object.keys(clusters).length === 1) {
     const cluster = Object.keys(clusters)[0];
+    const clusterPath = formatClusterPathParam([cluster]);
     const isLogout = new URLSearchParams(location.search).get('logout') === 'true';
     if (isLogout) {
-      history.push(createRouteURL('login', { cluster }) + '?logout=true');
+      history.push(createRouteURL('login', { clusterPathParam: clusterPath }) + '?logout=true');
       return null;
-    } else if (!fromAuthChooser && !hasConfiguredClusterSources(sources)) {
-      history.push(createRouteURL('cluster', { cluster }));
+    } else if (
+      !fromAuthChooser &&
+      !location.state?.showClusterChooser &&
+      !hasConfiguredClusterSources(sources)
+    ) {
+      history.push(createRouteURL('cluster', { clusterPathParam: clusterPath }));
       return null;
     }
   }
@@ -64,6 +80,8 @@ export default function Home() {
   return (
     <HomeComponent
       clusters={clusters}
+      navigationPending={navigationPending}
+      committedClusters={committedClusters}
       // Key forces a remount when the cluster list changes so HomeComponent
       // re-evaluates which clusters to connect. On-demand connected clusters
       // are preserved across remounts via sessionStorage in useAutoConnectClusters.
@@ -79,6 +97,8 @@ export default function Home() {
 
 interface HomeComponentProps {
   clusters: { [name: string]: Cluster } | null;
+  navigationPending: boolean;
+  committedClusters: string[];
 }
 
 const maxWarnings = 50;
@@ -135,7 +155,7 @@ function HomeComponent(props: HomeComponentProps) {
     'home-tab-view',
     'clusters'
   );
-  const { clusters } = props;
+  const { clusters, navigationPending, committedClusters } = props;
   const sources = useTypedSelector(state => state.config.clusterSources);
   const [customNameClusters, setCustomNameClusters] = React.useState(
     getCustomClusterNames(clusters)
@@ -150,17 +170,53 @@ function HomeComponent(props: HomeComponentProps) {
   );
   const { connect: handleConnectCluster, connectedClusters } =
     useAutoConnectClusters(allClusterNames);
+  const history = useHistory();
+  const openingClusters = React.useRef<string[]>([]);
+  const [openingTargets, setOpeningTargets] = React.useState<string[]>([]);
+  const handleOpenClusters = React.useCallback((names: string[]) => {
+    openingClusters.current = names;
+    setOpeningTargets(names);
+  }, []);
 
+  React.useLayoutEffect(
+    () =>
+      history.listen(location => {
+        const names = openingClusters.current;
+        if (!names.length) return;
+        openingClusters.current = [];
+        setOpeningTargets([]);
+        const selected = getSelectedClusters([], location.pathname);
+        if (names.length === selected.length && names.every(name => selected.includes(name))) {
+          for (const name of names) {
+            if (selected.length === 1 && CONNECT_ON_CLUSTER_LINK) {
+              handleConnectCluster(name);
+            } else {
+              setRecentCluster(name);
+            }
+          }
+        }
+      }),
+    [history, handleConnectCluster]
+  );
+
+  // Home may remain mounted while a destination is being prepared. Keep existing
+  // connections, but defer implicit new destinations until they are committed.
+  const pollingClusters = React.useMemo(() => {
+    if (!navigationPending) return connectedClusters;
+    return new Set(
+      [...committedClusters, ...openingTargets].filter(name => connectedClusters.has(name))
+    );
+  }, [navigationPending, committedClusters, connectedClusters, openingTargets]);
   const autoConnectClusters = React.useMemo(
-    () => Object.values(clusters || {}).filter(c => connectedClusters.has(c.name)),
-    [clusters, connectedClusters]
+    () => Object.values(clusters || {}).filter(c => pollingClusters.has(c.name)),
+    [clusters, pollingClusters]
   );
 
   const [versions, errors] = useClustersVersion(autoConnectClusters);
 
   const clusterNames = React.useMemo(
-    () => allClusterNames.filter(name => connectedClusters.has(name)),
-    [allClusterNames, connectedClusters]
+    () => allClusterNames.filter(name => pollingClusters.has(name)),
+    [allClusterNames, pollingClusters]
   );
 
   const warningLabels = useWarningSettingsPerCluster(clusterNames);
@@ -182,6 +238,7 @@ function HomeComponent(props: HomeComponentProps) {
             clusters={Object.values(customNameClusters)}
             sourceViews={sources}
             onButtonClick={() => {}}
+            onOpenClusters={handleOpenClusters}
           />
         )}
         <ClusterSourceTabs
@@ -203,8 +260,9 @@ function HomeComponent(props: HomeComponentProps) {
               errors={errors}
               warningLabels={warningLabels}
               clusters={clusters}
-              connectedClusterNames={connectedClusters}
+              connectedClusterNames={pollingClusters}
               onConnectCluster={handleConnectCluster}
+              onOpenCluster={name => handleOpenClusters([name])}
             />
           )}
         </ClusterSourceTabs>
@@ -217,8 +275,9 @@ function HomeComponent(props: HomeComponentProps) {
       versions,
       warningLabels,
       clusters,
-      connectedClusters,
+      pollingClusters,
       handleConnectCluster,
+      handleOpenClusters,
     ]
   );
 

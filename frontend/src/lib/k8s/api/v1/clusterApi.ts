@@ -19,30 +19,89 @@ import { loadClusterSettings } from '../../../../helpers/clusterSettings';
 import { ClusterTags, getClusterConfigIdentity } from '../../../../helpers/clusterTags';
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getHeadlampAPIHeaders } from '../../../../helpers/getHeadlampAPIHeaders';
-import type { ConfigState, setConfig } from '../../../../redux/configSlice';
+import { hasClusterPreOpenHooks } from '../../../../plugin/clusterPreOpen';
+import { type ConfigState, setConfig, setStatelessConfig } from '../../../../redux/configSlice';
 import store from '../../../../redux/stores/store';
 import { storeStatelessClusterKubeconfig } from '../../../../stateless';
-import { deleteClusterKubeconfig } from '../../../../stateless/deleteClusterKubeconfig';
+import {
+  deleteClusterKubeconfig,
+  removeStatelessClusterKubeconfigRow,
+} from '../../../../stateless/deleteClusterKubeconfig';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
-import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import { updateStatelessClusterKubeconfig } from '../../../../stateless/updateStatelessClusterKubeconfig';
 import { getCluster, getSelectedClusters } from '../../../cluster';
+import {
+  appendAcceptedStoredKubeconfig,
+  assertPreparationRunForKubeconfig,
+  captureClusterConnectionKubeconfig,
+  completeClusterConnectionPreparation,
+  hasActivePreparationForKubeconfig,
+  markOrdinaryKubeconfigPending,
+  releaseImportedClusterConnection,
+  settleClusterConnectionKubeconfig,
+  settleOrdinaryKubeconfigRow,
+} from '../../../preparedClusterConnection';
+import { queryClient } from '../../../queryClient';
 import type { Cluster } from '../../cluster';
+import { getClusterConfig } from '../../clusterAuthType';
+import { ApiError } from '../v2/ApiError';
 import type { ClusterRequest } from './clusterRequests';
 import { clusterRequest, post, request } from './clusterRequests';
 import { JSON_HEADERS } from './constants';
 
 /**
- * Test authentication for the given cluster.
- * Will throw an error if the user is not authenticated.
+ * Test authentication using Kubernetes' effective identity for OIDC-labelled clusters.
+ * Exact anonymous identity rejects with 401; HTTP 401/403 retain caller login handling,
+ * including for restricted authenticated users denied SelfSubjectReview.
+ * Only 404 falls back to the legacy SSRR check, which can still succeed anonymously.
+ * Known non-OIDC clusters retain SSRR. Probes never clear credentials.
  */
 export async function testAuth(cluster = '', namespace = 'default', timeout = 5 * 1000) {
-  const spec = { namespace };
-  const clusterName = cluster || getCluster();
+  const clusterName = cluster || getCluster() || '';
+  const clusterConfig = clusterName ? getClusterConfig(clusterName) : undefined;
+  if (!clusterConfig) {
+    throw new ApiError('Cluster configuration unavailable', { status: 503 });
+  }
 
-  return post('/apis/authorization.k8s.io/v1/selfsubjectrulesreviews', { spec }, false, {
-    timeout,
-    cluster: clusterName,
-  });
+  if (clusterConfig.auth_type === 'oidc') {
+    let review;
+    try {
+      review = await post(
+        '/apis/authentication.k8s.io/v1/selfsubjectreviews',
+        { apiVersion: 'authentication.k8s.io/v1', kind: 'SelfSubjectReview' },
+        false,
+        { timeout, cluster: clusterName }
+      );
+    } catch (error) {
+      if ((error as ApiError).status !== 404) {
+        throw error;
+      }
+    }
+
+    if (review !== undefined) {
+      const username = review?.status?.userInfo?.username;
+      if (typeof username !== 'string' || !username.trim()) {
+        throw new ApiError('Invalid SelfSubjectReview identity', {
+          status: 502,
+          cluster: clusterName,
+        });
+      }
+      if (username === 'system:anonymous') {
+        throw new ApiError('not authenticated', { status: 401, cluster: clusterName });
+      }
+      return review;
+    }
+  }
+
+  return post(
+    '/apis/authorization.k8s.io/v1/selfsubjectrulesreviews',
+    { spec: { namespace } },
+    false,
+    {
+      timeout,
+      cluster: clusterName,
+    }
+  );
 }
 
 /**
@@ -142,20 +201,96 @@ export async function setCluster(clusterReq: ClusterRequest) {
   const headers = addBackstageAuthHeaders(JSON_HEADERS);
 
   if (kubeconfig) {
-    await storeStatelessClusterKubeconfig(kubeconfig);
-    return request(
-      '/parseKubeConfig',
-      {
-        method: 'POST',
-        body: JSON.stringify({ kubeconfigs: [kubeconfig] }),
-        headers: {
-          ...headers,
-          ...getHeadlampAPIHeaders(),
+    const runId = clusterReq.preparationRunId;
+    if (runId !== undefined) assertPreparationRunForKubeconfig(kubeconfig, runId);
+    const storeFirst = runId === undefined && !hasActivePreparationForKubeconfig(kubeconfig);
+    const restore = storeFirst ? captureClusterConnectionKubeconfig(kubeconfig) : undefined;
+    let storedId: number | undefined;
+    const storeDocument = () =>
+      runId === undefined
+        ? storeStatelessClusterKubeconfig(kubeconfig, undefined, false, undefined, false)
+        : storeStatelessClusterKubeconfig(kubeconfig, undefined, true, runId);
+    if (storeFirst) {
+      storedId = await storeDocument();
+      if (storedId !== undefined) markOrdinaryKubeconfigPending(storedId, kubeconfig);
+      restore?.mark();
+    }
+    // Explicit user import can replace credentials even when public config is unchanged.
+    if (storeFirst) queryClient.resetQueries({ queryKey: ['auth'] });
+    let parsed;
+    try {
+      parsed = await request(
+        '/parseKubeConfig',
+        {
+          method: 'POST',
+          body: JSON.stringify({ kubeconfigs: [kubeconfig] }),
+          headers: {
+            ...headers,
+            ...getHeadlampAPIHeaders(),
+          },
         },
-      },
-      false,
-      false
-    );
+        false,
+        false
+      );
+    } catch (error) {
+      if (runId !== undefined) assertPreparationRunForKubeconfig(kubeconfig, runId);
+      if (storedId !== undefined) {
+        try {
+          if (await removeStatelessClusterKubeconfigRow(storedId, kubeconfig)) restore?.rollback();
+          settleOrdinaryKubeconfigRow(storedId, kubeconfig);
+        } catch (rollbackError) {
+          throw new AggregateError(
+            [error, rollbackError],
+            'Kubeconfig import failed and could not be rolled back'
+          );
+        }
+      }
+      throw error;
+    }
+    if (runId !== undefined) assertPreparationRunForKubeconfig(kubeconfig, runId);
+    if (storedId !== undefined) settleOrdinaryKubeconfigRow(storedId, kubeconfig);
+    if (!storeFirst) {
+      await storeDocument();
+      queryClient.resetQueries({ queryKey: ['auth'] });
+    }
+    if (Array.isArray(parsed?.clusters)) {
+      const publishable: Cluster[] = [];
+      for (const cluster of parsed.clusters) {
+        if (restore && !restore.isCurrent(cluster.name)) continue;
+        if (
+          runId === undefined &&
+          storedId !== undefined &&
+          (await findKubeconfigByClusterName(cluster.name)) !== kubeconfig
+        )
+          continue;
+        if (restore) settleClusterConnectionKubeconfig(kubeconfig, cluster.name);
+        publishable.push(cluster);
+      }
+      if (publishable.length && runId === undefined && !hasClusterPreOpenHooks()) {
+        const current = store.getState().config;
+        const loaded = current.statelessConfigLoaded ?? current.statelessClusters !== null;
+        if (loaded && current.statelessClusters !== null) {
+          const statelessClusters = { ...current.statelessClusters };
+          for (const cluster of publishable) {
+            statelessClusters[cluster.name] = cluster;
+            appendAcceptedStoredKubeconfig(
+              current.statelessConfigRevision ?? 0,
+              cluster.name,
+              kubeconfig
+            );
+          }
+          store.dispatch(setStatelessConfig({ statelessClusters }));
+        }
+      }
+      for (const cluster of publishable) {
+        if (!hasClusterPreOpenHooks()) {
+          completeClusterConnectionPreparation(cluster.name, { stored: true, kubeconfig });
+        } else if (runId === undefined) {
+          releaseImportedClusterConnection(cluster.name);
+        }
+      }
+    }
+    return parsed;
   }
 
   return request(
@@ -176,11 +311,11 @@ export async function setCluster(clusterReq: ClusterRequest) {
 /**
  * deleteCluster sends call to backend remove a cluster from the config.
  *
- * Note: Currently, the use for the optional clusterID is only for the clusterID for non-dynamic clusters.
- * It is not needed or used for dynamic clusters.
- * @param cluster
- * @param source
- * @param clusterID
+ * @param cluster The displayed cluster name.
+ * @param removeKubeConfig Whether to remove an administrator kubeconfig entry.
+ * @param clusterID The selected connection's stable ID.
+ * @param kubeconfigOrigin The selected connection's kubeconfig path.
+ * @param originalName The selected connection's original kubeconfig context name.
  */
 export async function deleteCluster(
   /** The name of the cluster to delete */
@@ -194,18 +329,22 @@ export async function deleteCluster(
   // /** The original name of the cluster, used for kubeconfig clusters */
   originalName?: string
 ): Promise<{ clusters: ConfigState['clusters'] }> {
-  let deleteURL;
-  const removeFromKubeConfig = `${!!removeKubeConfig}`; // Convert boolean to string for URL parameter
-
-  // If the clusterID exists and the originalName is provided, and removeKubeConfig is true,
-  // the cluster is non dynamic and we need to construct the URL differently to ensure the correct parameters are passed.
-  if (clusterID && originalName && removeKubeConfig) {
-    // for non dynamic clusters, we need to use the original name as a query parameter to find the actual context in the kubeconfig
-    // and remove it from the kubeconfig file.
-    deleteURL = `/cluster/${cluster}?removeKubeConfig=${removeFromKubeConfig}&clusterID=${clusterID}&configPath=${kubeconfigOrigin}&originalName=${originalName}`;
-  } else {
-    // for other clusters we can use the standard delete URL.
-    deleteURL = `/cluster/${cluster}`;
+  let deleteURL = `/cluster/${encodeURIComponent(cluster)}`;
+  const query = [];
+  if (removeKubeConfig) {
+    query.push('removeKubeConfig=true');
+  }
+  if (clusterID) {
+    query.push(`clusterID=${encodeURIComponent(clusterID)}`);
+  }
+  if (kubeconfigOrigin) {
+    query.push(`configPath=${encodeURIComponent(kubeconfigOrigin)}`);
+  }
+  if (originalName) {
+    query.push(`originalName=${encodeURIComponent(originalName)}`);
+  }
+  if (query.length) {
+    deleteURL += `?${query.join('&')}`;
   }
 
   if (cluster) {
@@ -265,10 +404,12 @@ export function getClusterDefaultNamespace(cluster: string, checkSettings?: bool
  *
  * Note: Currently, the use for the optional clusterID is only for the clusterID for non-dynamic clusters.
  * It is not needed or used for dynamic clusters.
- * @param cluster
- * @param newClusterName
- * @param source
- * @param clusterID
+ * @param cluster - The name of the cluster to rename.
+ * @param newClusterName - The new name for the cluster.
+ * @param source - The source of the cluster, either 'kubeconfig' or 'dynamic_cluster'.
+ * @param clusterID - The ID for a cluster, composed of the kubeconfig path and cluster name.
+ * @returns The updated cluster config: parsed locally for a stateless
+ *   cluster, or the backend's config response otherwise.
  */
 export async function renameCluster(
   /** The name of the cluster to rename */
@@ -280,7 +421,6 @@ export async function renameCluster(
   /** The ID for a cluster, composed of the kubeconfig path and cluster name */
   clusterID?: string
 ) {
-  let stateless = false;
   let kubeconfig;
   let renameURL = `/cluster/${cluster}`;
 
@@ -290,7 +430,17 @@ export async function renameCluster(
     renameURL = `/cluster/${cluster}`;
 
     if (kubeconfig !== null) {
-      stateless = true;
+      await updateStatelessClusterKubeconfig(kubeconfig, newClusterName, cluster);
+      let updatedKubeconfig = await findKubeconfigByClusterName(newClusterName, clusterID);
+      if (updatedKubeconfig === null) {
+        updatedKubeconfig = await findKubeconfigByClusterName(cluster, clusterID);
+      }
+
+      if (updatedKubeconfig === null) {
+        throw new Error('Renamed stateless cluster was not found in local storage');
+      }
+
+      return parseKubeConfig({ kubeconfig: updatedKubeconfig });
     }
   }
 
@@ -303,9 +453,8 @@ export async function renameCluster(
       headers: {
         ...headers,
         ...getHeadlampAPIHeaders(),
-        ...(stateless ? { 'X-HEADLAMP-USER-ID': getUserIdFromLocalStorage() } : {}),
       },
-      body: JSON.stringify({ newClusterName, source, stateless }),
+      body: JSON.stringify({ newClusterName, source, stateless: false }),
     },
     false,
     false
