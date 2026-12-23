@@ -207,16 +207,18 @@ async function applyPluginLanguage(
   const declared = pluginSupportedLocales[pluginName];
   if (pluginPath) {
     const localesToLoad = languageChain.filter(locale => findDeclaredLocale(declared, locale));
-    const [targetLocale, ...fallbackLocales] = localesToLoad;
-    if (targetLocale) {
-      await ensurePluginLocaleLoaded(instance, pluginName, pluginPath, declared, targetLocale);
-    }
-    for (const locale of fallbackLocales) {
+    // Start target and fallback fetches together so multi-locale loads pay one
+    // round trip. Non-fallback callers still await only the active locale (and
+    // any legacy raw language distinct from the resolved locale).
+    const loadsToAwait = localesToLoad.flatMap((locale, index) => {
       const load = ensurePluginLocaleLoaded(instance, pluginName, pluginPath, declared, locale);
-      if (loadFallbacks || (locale === i18next.language && locale !== resolvedLanguage)) {
-        await load;
-      }
-    }
+      return index === 0 ||
+        loadFallbacks ||
+        (locale === i18next.language && locale !== resolvedLanguage)
+        ? [load]
+        : [];
+    });
+    await Promise.all(loadsToAwait);
   }
 
   if (
