@@ -16,7 +16,9 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { createInstance } from 'i18next';
+import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 const { mockPendingClusters } = vi.hoisted(() => ({
@@ -348,6 +350,53 @@ describe('useProject', () => {
 describe('ProjectList events', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('updates project table headers when the language changes', async () => {
+    const i18n = createInstance();
+    await i18n.init({
+      lng: 'en',
+      fallbackLng: 'en',
+      resources: {
+        en: { translation: {} },
+        fr: {
+          translation: { Name: 'Nom du projet', 'Create Project': 'Créer un projet' },
+        },
+      },
+      react: { useSuspense: false },
+    });
+    vi.spyOn(Namespace, 'useList').mockReturnValue({
+      items: [ns('app-prod', { project: 'app' })],
+      isLoading: false,
+    } as any);
+    const client = new QueryClient();
+    const view = render(
+      <I18nextProvider i18n={i18n}>
+        <TestContext>
+          <QueryClientProvider client={client}>
+            <ThemeProvider theme={createMuiTheme({ name: 'Light', base: 'light' })}>
+              <ProjectList />
+            </ThemeProvider>
+          </QueryClientProvider>
+        </TestContext>
+      </I18nextProvider>
+    );
+    onTestFinished(async () => {
+      view.unmount();
+      await client.cancelQueries();
+      client.clear();
+    });
+
+    expect(screen.getByText('Name')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Create Project' })).toBeVisible();
+
+    await act(async () => {
+      await i18n.changeLanguage('fr');
+    });
+
+    expect(screen.getByRole('button', { name: 'Créer un projet' })).toBeVisible();
+    expect(screen.getByText('Nom du projet')).toBeVisible();
+    expect(screen.queryByText('Name')).not.toBeInTheDocument();
   });
 
   it('retains cached projects while a recovery LIST error remains visible', () => {
