@@ -325,8 +325,14 @@ to the Kubernetes API. The external proxy is configured separately.
 
 Service proxy responses set `Content-Security-Policy: sandbox` and
 `X-Content-Type-Options: nosniff` to isolate service content from Headlamp's
-origin. JSON and streaming are unchanged; interactive applications need a
-separate origin.
+origin. The cluster proxy (`/clusters/<cluster>/...`) applies the same
+`Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`
+headers to every response it forwards, replaces any upstream
+`Content-Security-Policy` (and removes `Content-Security-Policy-Report-Only`),
+and drops upstream `Set-Cookie` and `Clear-Site-Data` headers. This isolates
+pages returned by service, pod, and node proxy subresources across all cluster
+contexts. JSON, streaming, and WebSocket responses are unchanged; interactive
+applications need a separate origin, such as a port-forward or an Ingress.
 
 ## Persistent cluster deletion
 
@@ -372,7 +378,7 @@ before Helm accesses the cluster. Valid requests retain the existing
 
 ## Helm authentication
 
-For in-cluster, OIDC, and request-supplied dynamic connections, every Helm
+By default, for in-cluster, OIDC, and request-supplied dynamic connections, every Helm
 route requires a Kubernetes Bearer token and verifies it with a
 `SelfSubjectReview` (`authentication.k8s.io/v1`, falling back to `v1beta1`
 only when `v1` isn't served) before doing anything else. Helm then runs with
@@ -384,6 +390,11 @@ in-cluster deployments reject Helm requests for dynamic clusters, whether the
 kubeconfig comes with the request or an earlier one. See
 [Security](../installation/security.md#helm-repositories-and-authentication)
 for the prerequisites and limits.
+
+For an imported or API-added cluster, an HTTP request authenticated by the
+desktop backend token can use inline kubeconfig credentials when no Kubernetes
+Bearer token is supplied. The endpoint must still use HTTPS without embedded
+credentials. Running outside a cluster alone does not enable this exception.
 
 ## Helm chart sources
 

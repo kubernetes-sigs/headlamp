@@ -50,7 +50,6 @@ import (
 	"time"
 
 	oidc "github.com/coreos/go-oidc/v3/oidc"
-	"github.com/gobwas/glob"
 	"github.com/google/uuid"
 	"github.com/gorilla/handlers"
 	"github.com/gorilla/mux"
@@ -91,11 +90,15 @@ const (
 	httpsScheme = "https"
 )
 
+// HeadlampConfig augments persisted and CLI configuration with runtime state
+// shared by the server's handlers.
 type HeadlampConfig struct {
 	*headlampconfig.HeadlampConfig
-	proxyURLMu        sync.Mutex
+	// proxyURLMu guards compilation and publication of immutable matchers.
+	proxyURLMu sync.Mutex
+	// compiledProxyURLs contains complete, independently compiled URL tuples.
+	compiledProxyURLs []proxyURLMatcher
 	statelessCacheMu  sync.Mutex
-	compiledProxyURLs []glob.Glob
 	oidcStateReader   io.Reader
 	helmHandler       *helm.Handler
 	// discoveryHubClusterKey identifies the in-cluster connection before mounted contexts are loaded.
@@ -117,47 +120,6 @@ type HeadlampConfig struct {
 	// staticFilesCopyDir is the temporary copy of the static files made by
 	// copyStaticFiles. It is removed when the server stops.
 	staticFilesCopyDir string
-}
-
-func compileProxyURLPatterns(patterns []string) ([]glob.Glob, error) {
-	compiledProxyURLs := make([]glob.Glob, 0, len(patterns))
-
-	for _, pattern := range patterns {
-		g, err := glob.Compile(pattern)
-		if err != nil {
-			return nil, fmt.Errorf("compiling proxy URL pattern %q: %w", pattern, err)
-		}
-
-		compiledProxyURLs = append(compiledProxyURLs, g)
-	}
-
-	return compiledProxyURLs, nil
-}
-
-func (c *HeadlampConfig) proxyURLAllowed(proxyURL string) (bool, error) {
-	c.proxyURLMu.Lock()
-
-	if c.compiledProxyURLs == nil && len(c.ProxyURLs) > 0 {
-		compiledProxyURLs, err := compileProxyURLPatterns(c.ProxyURLs)
-		if err != nil {
-			c.proxyURLMu.Unlock()
-
-			return false, err
-		}
-
-		c.compiledProxyURLs = compiledProxyURLs
-	}
-
-	compiledProxyURLs := c.compiledProxyURLs
-	c.proxyURLMu.Unlock()
-
-	for _, g := range compiledProxyURLs {
-		if g.Match(proxyURL) {
-			return true, nil
-		}
-	}
-
-	return false, nil
 }
 
 const DrainNodeCacheTTL = 20 // seconds
@@ -2218,24 +2180,33 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 		resolved := resolvedClusterContext{key: key, context: kContext}
 		r = r.WithContext(context.WithValue(r.Context(), resolvedClusterContextKey{}, resolved))
 		c.authenticatePortForwardRequest(w, r, http.HandlerFunc(func(w http.ResponseWriter, authenticated *http.Request) {
-			portforward.RequestHandlerWithContext(kContext, c.Cache,
-				c.shouldUseUnsafeServiceAccountToken(), !c.UseInCluster, key, w, authenticated)
+			selectedKey, selectedContext := key, kContext
+			if current, ok := authenticated.Context().Value(
+				resolvedClusterContextKey{},
+			).(resolvedClusterContext); ok && current.context != nil {
+				selectedKey, selectedContext = current.key, current.context
+			}
+
+			portforward.RequestHandlerWithContext(selectedContext, c.Cache,
+				c.shouldUseUnsafeServiceAccountToken(), !c.UseInCluster, selectedKey, w, authenticated)
 		}))
 
 		return
 	}
 
-	contextKey, err := c.getContextKeyForRequest(r)
-	if err != nil {
-		logger.Log(logger.LevelWarn, nil, err, "resolving portforward context")
-		http.Error(w, "invalid request context", http.StatusBadRequest)
-
-		return
-	}
-
 	c.authenticatePortForwardRequest(w, r, http.HandlerFunc(func(w http.ResponseWriter, authenticated *http.Request) {
-		portforward.RequestHandler(c.KubeConfigStore, c.Cache,
-			c.shouldUseUnsafeServiceAccountToken(), !c.UseInCluster, contextKey, w, authenticated)
+		resolved, ok := authenticated.Context().Value(
+			resolvedClusterContextKey{},
+		).(resolvedClusterContext)
+		if !ok || resolved.context == nil {
+			logger.Log(logger.LevelError, nil, cache.ErrNotFound, "getting portforward context")
+			http.Error(w, "cluster not found", http.StatusNotFound)
+
+			return
+		}
+
+		portforward.RequestHandlerForStoredContext(resolved.context, c.Cache,
+			c.shouldUseUnsafeServiceAccountToken(), !c.UseInCluster, resolved.key, w, authenticated)
 	}))
 }
 
@@ -4885,6 +4856,30 @@ func (c *HeadlampConfig) drainContextKey(r *http.Request, cluster string) (strin
 	return c.getContextKeyForRequest(r)
 }
 
+// resolveDrainContext returns the revalidated cluster context already attached
+// by authentication middleware when available, and otherwise fetches and
+// revalidates it from KubeConfigStore.
+func (c *HeadlampConfig) resolveDrainContext(
+	r *http.Request, contextKey, clusterName string,
+) (*kubeconfig.Context, error) {
+	if resolved, ok := r.Context().Value(
+		resolvedClusterContextKey{},
+	).(resolvedClusterContext); ok && resolved.key == contextKey && resolved.context != nil {
+		return resolved.context, nil
+	}
+
+	kContext, err := c.KubeConfigStore.GetContext(contextKey)
+	if err != nil {
+		return nil, err
+	}
+
+	if c.UseInCluster && kContext.Source == kubeconfig.DynamicCluster && !kContext.Internal {
+		return nil, cache.ErrNotFound
+	}
+
+	return c.revalidateDynamicCredentialBinding(kContext, clusterName), nil
+}
+
 // handleNodeDrain submits a drain using the caller's cluster credentials.
 //
 //nolint:funlen // Handler validates request, resolves client config, and initiates node drain
@@ -4932,7 +4927,7 @@ func (c *HeadlampConfig) handleNodeDrain(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	ctxtProxy, err := c.KubeConfigStore.GetContext(contextKey)
+	ctxtProxy, err := c.resolveDrainContext(r, contextKey, drainPayload.Cluster)
 	if err != nil {
 		c.handleError(w, ctx, span, err, "Cluster not found", http.StatusNotFound)
 
@@ -5614,8 +5609,8 @@ func (c *HeadlampConfig) handleMultiplexerAuth(w http.ResponseWriter, r *http.Re
 			return
 		}
 
-		kContext, err := c.KubeConfigStore.GetContext(contextKey)
-		if err != nil || kContext.RequiresUserAuthentication() {
+		_, kContext, err := c.getContextWithWebSocketFallback(r, contextKey)
+		if err != nil || kContext == nil || kContext.RequiresUserAuthentication() {
 			http.Error(w, "Authentication token is required", http.StatusUnauthorized)
 			return
 		}

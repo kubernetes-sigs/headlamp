@@ -30,6 +30,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyBuildResources,
   applyBuildTargets,
+  applyNativeBuildVersion,
   applyPlatformMetadata,
   applyProductMetadata,
   type BuildManifest,
@@ -800,13 +801,13 @@ describe('product metadata', () => {
     }
   );
 
-  it('applies a selected product manifest to the Electron Builder configuration', async () => {
+  it('applies a prerelease product manifest to the Electron Builder configuration', async () => {
     const manifestFile = temporaryFile(
       JSON.stringify({
         product: {
           name: 'example-desktop',
           productName: 'Example Desktop',
-          version: '1.2.3',
+          version: '1.2.3-rc.1',
           appId: 'io.example.desktop',
         },
       })
@@ -818,11 +819,59 @@ describe('product metadata', () => {
     expect(config.appId).toBe('io.example.desktop');
     expect(config.productName).toBe('Example Desktop');
     expect(config.buildVersion).toBe('1.2.3');
+    expect(config.mac.bundleVersion).toBe('1.2.3');
+    expect(config.mac.bundleShortVersion).toBe('1.2.3');
     expect(config.extraMetadata).toMatchObject({
       name: 'example-desktop',
       productName: 'Example Desktop',
-      version: '1.2.3',
+      version: '1.2.3-rc.1',
     });
+    expect(config.artifactName).toBe('${productName}-${version}-${os}-${arch}.${ext}');
+  });
+
+  it.each(['1.2.3-alpha.1', '1.2.3-beta.1', '1.2.3-rc.1'])(
+    'normalizes native installer versions for %s',
+    version => {
+      const input = {
+        artifactName: 'Headlamp-${version}-${os}-${arch}.${ext}',
+        mac: { artifactName: 'Headlamp-${version}.${ext}' },
+      };
+
+      expect(applyNativeBuildVersion(input, version)).toEqual({
+        ...input,
+        buildVersion: '1.2.3',
+        linux: {
+          desktop: {
+            entry: {
+              'X-AppImage-Version': version,
+            },
+          },
+        },
+        mac: {
+          artifactName: 'Headlamp-${version}.${ext}',
+          bundleShortVersion: '1.2.3',
+          bundleVersion: '1.2.3',
+        },
+      });
+    }
+  );
+
+  it('preserves stable native build configuration', () => {
+    const input = {
+      buildVersion: 'custom-build',
+      mac: { bundleVersion: '123', bundleShortVersion: '1.2.3' },
+    };
+
+    expect(applyNativeBuildVersion(input, '1.2.3')).toBe(input);
+  });
+
+  it('preserves explicit native version overrides for a prerelease', () => {
+    const input = {
+      buildVersion: '123.456',
+      mac: { bundleVersion: '456', bundleShortVersion: '1.2.3' },
+    };
+
+    expect(applyNativeBuildVersion(input, '1.2.3-rc.1')).toMatchObject(input);
   });
 });
 

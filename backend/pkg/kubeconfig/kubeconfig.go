@@ -655,6 +655,22 @@ func (c *Context) validateDynamicCredentials() error {
 	return sources.validate()
 }
 
+// UsesHostCredentials reports whether the context gets credentials from the
+// host: certificate-authority, token or client-certificate files, an exec
+// plugin, an auth provider, or Headlamp OIDC settings. These are the
+// kubeconfig credential sources shared deployments reject. A false result
+// does not imply that any credentials are present.
+func (c *Context) UsesHostCredentials() bool {
+	if c == nil {
+		return false
+	}
+
+	sources := kubeconfigCredentialSources(c.Cluster, c.AuthInfo)
+	sources.serverOIDC = c.OidcConf != nil
+
+	return sources.validate() != nil
+}
+
 // ConfigureSharedDynamic restricts a caller-supplied context at the shared
 // deployment boundary and validates all credential sources before it is cached.
 func (c *Context) ConfigureSharedDynamic(allowances networkpolicy.Allowances) error {
@@ -1227,6 +1243,10 @@ func (c *Context) ProxyRequest(writer http.ResponseWriter, request *http.Request
 		proxyMu.Unlock()
 	}
 
+	// Clear any pre-set X-Content-Type-Options so ReverseProxy's copyHeader does
+	// not duplicate the nosniff value enforced by ModifyResponse and ErrorHandler.
+	writer.Header().Del("X-Content-Type-Options")
+
 	proxy.ServeHTTP(writer, request)
 
 	return nil
@@ -1363,6 +1383,33 @@ func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
 	return nil
 }
 
+// sandboxProxyResponses isolates every response the cluster proxy forwards from
+// Headlamp's authenticated origin, as /serviceproxy already does. Service, pod,
+// and node proxy subresources return documents from workloads, which must not
+// inherit Headlamp's origin or mutate its cookies or site data; fetch and XHR
+// clients are unaffected. Headers are enforced on the upstream response rather
+// than the ResponseWriter so they still hold after ReverseProxy clears
+// ResponseWriter headers following a 1xx response.
+func sandboxProxyResponses(proxy *httputil.ReverseProxy) {
+	modifyResponse := proxy.ModifyResponse
+
+	proxy.ModifyResponse = func(resp *http.Response) error {
+		if modifyResponse != nil {
+			if err := modifyResponse(resp); err != nil {
+				return err
+			}
+		}
+
+		resp.Header.Set("Content-Security-Policy", "sandbox")
+		resp.Header.Del("Content-Security-Policy-Report-Only")
+		resp.Header.Set("X-Content-Type-Options", "nosniff")
+		resp.Header.Del("Set-Cookie")
+		resp.Header.Del("Clear-Site-Data")
+
+		return nil
+	}
+}
+
 // SetupProxy sets up a reverse proxy for the context.
 //
 // When the context has an API proxy configured, the reverse proxy targets the
@@ -1411,26 +1458,32 @@ func (c *Context) buildProxy() (*httputil.ReverseProxy, error) {
 		return nil, err
 	}
 
+	sandboxProxyResponses(proxy)
+
 	if c.SharedDynamicCluster {
-		modifyResponse := proxy.ModifyResponse
-		proxy.ModifyResponse = func(response *http.Response) error {
-			if modifyResponse != nil {
-				if err := modifyResponse(response); err != nil {
-					return err
-				}
-			}
-
-			response.Header.Set("Content-Security-Policy", "sandbox")
-			response.Header.Set("X-Content-Type-Options", "nosniff")
-			response.Header.Del("Set-Cookie")
-			response.Header.Del("Clear-Site-Data")
-
-			return nil
-		}
 		proxy.ErrorHandler = sharedDynamicProxyErrorHandler(c.Name)
+	} else {
+		proxy.ErrorHandler = proxyErrorHandler(c.Name)
 	}
 
 	return proxy, nil
+}
+
+// proxyErrorHandler returns a reverse-proxy error handler that restores the
+// proxy response security headers on 502 errors, including after a 1xx
+// response clears the ResponseWriter headers.
+func proxyErrorHandler(contextName string) func(http.ResponseWriter, *http.Request, error) {
+	return func(w http.ResponseWriter, _ *http.Request, err error) {
+		w.Header().Set("Content-Security-Policy", "sandbox")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+
+		if !errors.Is(err, context.Canceled) {
+			logger.Log(logger.LevelError, map[string]string{logFieldContext: contextName}, err,
+				"proxying cluster request")
+		}
+
+		w.WriteHeader(http.StatusBadGateway)
+	}
 }
 
 // sharedDynamicProxyErrorHandler returns a reverse-proxy error handler for a

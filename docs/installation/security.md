@@ -175,7 +175,23 @@ Headlamp has two primary deployment models with different trust boundaries:
   restricted to narrow, explicitly trusted external URL patterns (such as
   `https://artifacthub.io/*` if needed). Because this setting controls
   server-side fetches, never use catch-all patterns or patterns that can reach
-  loopback, link-local/metadata, or cluster-internal services.
+  loopback, link-local/metadata, or cluster-internal services. Patterns are
+  matched by URL component, so a hostname wildcard cannot continue into a
+  path, query, or fragment. A `?` remains a single-character glob in an
+  unambiguous hostname or path position (for example,
+  `https://api?.example.com/*`). Use `[?]` (or `\?`) when the question mark is
+  intended as the literal URL query delimiter, especially next to a hostname
+  or port where glob and query syntax could otherwise be ambiguous. Raw
+  question marks in a port glob remain single-character port wildcards (for
+  example, `http://grafana:30??/*`); use `[?]` after the completed port to
+  match a query (for example, `http://grafana:3000[?]tenant=trusted`). Classes
+  that can match `?`, `#`, or `/` are treated as glob syntax unless they are
+  explicitly disambiguated as URL delimiters. In particular, do not place
+  authorization-significant suffixes behind a path or query class that can
+  match `#`: that interpretation makes the suffix a URL fragment. For
+  example, `tenant=[!a]trusted` also admits a fragment interpretation and
+  should not be used as a query restriction; exclude delimiters explicitly
+  (for example, `[!a#]`) or use literal, non-glob component restrictions.
 - **Shared in-cluster dynamic cluster destination policy:** Stateless dynamic
   connections supplied through `-enable-dynamic-clusters` in shared in-cluster
   mode may dial only public unicast addresses on ports 443 and 6443 by
@@ -223,7 +239,7 @@ sandbox` and `X-Content-Type-Options: nosniff`; browser state-changing
 
 ### Caller verification
 
-In-cluster deployments, OIDC connections, and request-supplied dynamic
+By default, in-cluster deployments, OIDC connections, and request-supplied dynamic
 kubeconfigs require a Kubernetes Bearer token, sent as an
 `Authorization: Bearer` header or through the Headlamp login cookie, on every
 Helm route, including read-only routes and action-status polling. Headlamp
@@ -247,6 +263,16 @@ for dynamic clusters with `400`, whether the kubeconfig comes in the
 `KUBECONFIG` header used for stateless clusters or was supplied by an earlier
 request. The desktop app and other servers that don't run in-cluster still
 accept them.
+
+For clusters imported through **Load from KubeConfig** or added through the
+API, the desktop app can use inline kubeconfig credentials and the shared
+repository store without a `SelfSubjectReview`. This requires a verified
+desktop backend token, an HTTPS endpoint without embedded credentials, and
+no Kubernetes Bearer token on the request. The kubeconfig must contain a
+token, a username and password, or both a client certificate and its key.
+The exception does not apply to WebSockets, file references, exec plugins,
+auth providers, or OIDC. If `HEADLAMP_BACKEND_TOKEN` is unset, the exception
+is disabled.
 
 Desktop mode with persisted kubeconfigs and `--unsafe-use-service-account-token`
 keep the previous behavior: they don't verify the caller and use one shared

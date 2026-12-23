@@ -65,6 +65,40 @@ func TestSharedDynamicKubeconfigRejectsOIDCAuthentication(t *testing.T) {
 	assertDynamicKubeconfigRejected(t, config, "OIDC authentication")
 }
 
+func TestContextUsesHostCredentials(t *testing.T) {
+	tests := []struct {
+		name    string
+		cluster api.Cluster
+		user    api.AuthInfo
+		oidc    *OidcConfig
+		want    bool
+	}{
+		{name: "inline token", user: api.AuthInfo{Token: "token"}},
+		{
+			name:    "inline certificates",
+			cluster: api.Cluster{CertificateAuthorityData: []byte("ca")},
+			user:    api.AuthInfo{ClientCertificateData: []byte("cert"), ClientKeyData: []byte("key")},
+		},
+		{name: "token file", user: api.AuthInfo{TokenFile: "/token"}, want: true},
+		{name: "client certificate file", user: api.AuthInfo{ClientCertificate: "/cert"}, want: true},
+		{name: "client key file", user: api.AuthInfo{ClientKey: "/key"}, want: true},
+		{name: "certificate authority file", cluster: api.Cluster{CertificateAuthority: "/ca"}, want: true},
+		{name: "exec plugin", user: api.AuthInfo{Exec: &api.ExecConfig{Command: "plugin"}}, want: true},
+		{name: "auth provider", user: api.AuthInfo{AuthProvider: &api.AuthProviderConfig{Name: "oidc"}}, want: true},
+		{name: "Headlamp OIDC", user: api.AuthInfo{Token: "token"}, oidc: &OidcConfig{}, want: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			kContext := &Context{Cluster: &tc.cluster, AuthInfo: &tc.user, OidcConf: tc.oidc}
+			assert.Equal(t, tc.want, kContext.UsesHostCredentials())
+		})
+	}
+
+	var nilContext *Context
+	assert.False(t, nilContext.UsesHostCredentials())
+}
+
 func TestSharedDynamicKubeconfigRejectsFileBackedCredentials(t *testing.T) {
 	root := t.TempDir()
 	absolute := filepath.Join(root, "local-secret")

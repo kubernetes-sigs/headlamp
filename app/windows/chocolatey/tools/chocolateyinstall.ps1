@@ -1,8 +1,8 @@
 ﻿$ErrorActionPreference = 'Stop'; # stop on all errors
 $toolsDir   = "$(Split-Path -parent $MyInvocation.MyCommand.Definition)"
-$headlampVersion = '0.44.0'
+$headlampVersion = '0.47.0'
 $url = "https://github.com/kubernetes-sigs/headlamp/releases/download/v${headlampVersion}/Headlamp-${headlampVersion}-win-x64.exe"
-$checksum = '57038c256dab3936f7a0a2dc83794378f182bbd29dc749a6f02a110e6c93a4e3'
+$checksum = '0237684abe4ee8b8e8ab9acc2c524b2d92cc26cf2ca926ea734c18be377dd45d'
 
 $packageArgs = @{
   packageName   = $env:ChocolateyPackageName
