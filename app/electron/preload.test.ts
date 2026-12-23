@@ -59,8 +59,23 @@ describe('desktop preload API', () => {
     expect(desktopApi.platform).toBe(process.platform);
   });
 
-  it('exposes MCP APIs by default', () => {
-    expect(desktopApi).toHaveProperty('mcp');
+  it('exposes MCP APIs by default', async () => {
+    const original = process.env.HEADLAMP_MCP_ENABLE;
+    delete process.env.HEADLAMP_MCP_ENABLE;
+    electronMocks.exposeInMainWorld.mockClear();
+    try {
+      vi.resetModules();
+      await import('./preload');
+      const api = electronMocks.exposeInMainWorld.mock.calls[0][1];
+      expect(api).toHaveProperty('mcp');
+    } finally {
+      if (original === undefined) {
+        delete process.env.HEADLAMP_MCP_ENABLE;
+      } else {
+        process.env.HEADLAMP_MCP_ENABLE = original;
+      }
+      vi.resetModules();
+    }
   });
 
   it('does not expose MCP APIs when HEADLAMP_MCP_ENABLE is false', async () => {
