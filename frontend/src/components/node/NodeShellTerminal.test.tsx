@@ -26,7 +26,7 @@ import { NodeShellTerminal } from './NodeShellTerminal';
 const {
   mockEnqueueSnackbar,
   mockGetCluster,
-  mockApply,
+  mockPost,
   mockRemove,
   mockStream,
   mockSend,
@@ -39,7 +39,7 @@ const {
 } = vi.hoisted(() => ({
   mockEnqueueSnackbar: vi.fn(),
   mockGetCluster: vi.fn(),
-  mockApply: vi.fn(),
+  mockPost: vi.fn(),
   mockRemove: vi.fn(),
   mockStream: vi.fn(),
   mockSend: vi.fn(),
@@ -67,13 +67,14 @@ vi.mock('../../lib/cluster', async importOriginal => {
   };
 });
 
-vi.mock('../../lib/k8s/api/v1/apply', () => ({
-  apply: (...args: any[]) => mockApply(...args),
-}));
-
-vi.mock('../../lib/k8s/api/v1/clusterRequests', () => ({
-  remove: (...args: any[]) => mockRemove(...args),
-}));
+vi.mock('../../lib/k8s/api/v1/clusterRequests', async importOriginal => {
+  const actual = (await importOriginal()) as Record<string, any>;
+  return {
+    ...actual,
+    post: (...args: any[]) => mockPost(...args),
+    remove: (...args: any[]) => mockRemove(...args),
+  };
+});
 
 vi.mock('../../lib/k8s/api/v1/streamingApi', () => ({
   stream: (...args: any[]) => mockStream(...args),
@@ -117,7 +118,7 @@ describe('NodeShellTerminal', () => {
     terminalHookArgsRef.current = null;
     mockSocketRef.current = null;
     mockGetCluster.mockReturnValue('test-cluster');
-    mockApply.mockResolvedValue({});
+    mockPost.mockResolvedValue({});
     mockRemove.mockResolvedValue({});
     mockStream.mockReturnValue({ getSocket: () => mockSocketRef.current, cancel: mockCancel });
     store.dispatch(setAdminSettings(parseAdminSettings({})));
@@ -147,11 +148,11 @@ describe('NodeShellTerminal', () => {
 
     const launch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
     await Promise.resolve();
-    expect(mockApply).not.toHaveBeenCalled();
+    expect(mockPost).not.toHaveBeenCalled();
 
     store.dispatch(setAdminSettings(parseAdminSettings({})));
     await launch;
-    expect(mockApply).toHaveBeenCalledTimes(1);
+    expect(mockPost).toHaveBeenCalledTimes(1);
   });
 
   it('does not create a debugger pod when closed while admin settings are pending', async () => {
@@ -173,14 +174,14 @@ describe('NodeShellTerminal', () => {
 
     const launch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
     await Promise.resolve();
-    expect(mockApply).not.toHaveBeenCalled();
+    expect(mockPost).not.toHaveBeenCalled();
 
     terminalHookArgsRef.current.onClose();
     store.dispatch(setAdminSettings(parseAdminSettings({})));
     await launch;
 
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(mockApply).not.toHaveBeenCalled();
+    expect(mockPost).not.toHaveBeenCalled();
   });
 
   it('handles missing cluster in connectStream', async () => {
@@ -221,7 +222,7 @@ describe('NodeShellTerminal', () => {
     );
 
     await terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
-    expect(mockApply).not.toHaveBeenCalled();
+    expect(mockPost).not.toHaveBeenCalled();
     expect(mockStream).not.toHaveBeenCalled();
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
       expect.stringContaining('disabled in settings'),
@@ -237,21 +238,22 @@ describe('NodeShellTerminal', () => {
     );
 
     const onData = vi.fn();
-    const onConnect = vi.fn();
-    const res = await terminalHookArgsRef.current.connectStream(onData, onConnect);
+    const res = await terminalHookArgsRef.current.connectStream(onData);
 
     expect(mockWriteln).toHaveBeenCalledWith('Trying to open a shell');
-    expect(mockApply).toHaveBeenCalledWith(
+    expect(mockPost).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/api\/v1\/namespaces\/.*\/pods$/),
       expect.objectContaining({
         kind: 'Pod',
         spec: expect.objectContaining({ nodeName: 'worker-1' }),
       }),
-      'test-cluster'
+      true,
+      { cluster: 'test-cluster' }
     );
     expect(mockStream).toHaveBeenCalledWith(
       expect.stringMatching(/\/api\/v1\/namespaces\/.*\/pods\/node-debugger-worker-1-.*\/attach/),
       onData,
-      expect.objectContaining({ cluster: 'test-cluster', isJson: false, connectCb: onConnect })
+      expect.objectContaining({ cluster: 'test-cluster', isJson: false, multiplexed: true })
     );
     expect(res.stream).toBe(mockStream.mock.results[0].value);
   });
@@ -265,14 +267,14 @@ describe('NodeShellTerminal', () => {
       </TestContext>
     );
 
-    mockApply.mockRejectedValueOnce(new Error('RBAC denied'));
+    mockPost.mockRejectedValueOnce(new Error('RBAC denied'));
     await terminalHookArgsRef.current.connectStream(vi.fn());
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith(expect.stringContaining('RBAC denied'), {
       variant: 'error',
     });
     expect(mockWriteln).toHaveBeenCalledWith(expect.stringContaining('RBAC denied'));
 
-    mockApply.mockRejectedValueOnce('unknown-failure');
+    mockPost.mockRejectedValueOnce('unknown-failure');
     await terminalHookArgsRef.current.connectStream(vi.fn());
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
       expect.stringContaining('Failed to create node shell pod'),
@@ -350,12 +352,12 @@ describe('NodeShellTerminal', () => {
     expect(mockSend).toHaveBeenCalledWith(Channel.StdIn, 'exit\r');
   });
 
-  it('cleans up the created pod and does not stream if closed or reconnected while pod apply is in flight', async () => {
-    let resolveFirstApply: (pod?: any) => void = () => {};
-    mockApply.mockImplementationOnce(
-      pod =>
-        new Promise(resolve => {
-          resolveFirstApply = () => resolve(pod);
+  it('cleans up the created pod and does not stream if closed while pod creation is in flight', async () => {
+    let resolveFirstPost: () => void = () => {};
+    mockPost.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          resolveFirstPost = resolve;
         })
     );
 
@@ -366,11 +368,11 @@ describe('NodeShellTerminal', () => {
     );
 
     const pendingLaunch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
-    await vi.waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
-    const firstPodName = mockApply.mock.calls[0][0].metadata.name;
-    const firstNamespace = mockApply.mock.calls[0][0].metadata.namespace;
+    await vi.waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    const firstPodName = mockPost.mock.calls[0][1].metadata.name;
+    const firstNamespace = mockPost.mock.calls[0][1].metadata.namespace;
     terminalHookArgsRef.current.onClose();
-    resolveFirstApply();
+    resolveFirstPost();
     const abortedResult = await pendingLaunch;
 
     expect(abortedResult).toEqual({ stream: undefined });
@@ -381,40 +383,75 @@ describe('NodeShellTerminal', () => {
       { cluster: 'test-cluster' }
     );
 
-    // Reconnecting while an earlier apply() is still in flight cancels and cleans up the earlier pod.
-    let resolveSecondApply: (pod?: any) => void = () => {};
-    mockApply.mockImplementationOnce(
-      pod =>
-        new Promise(resolve => {
-          resolveSecondApply = () => resolve(pod);
-        })
-    );
-    mockApply.mockResolvedValueOnce({});
-
-    const supersededLaunch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
-    await vi.waitFor(() => expect(mockApply).toHaveBeenCalledTimes(2));
-    const secondPodName = mockApply.mock.calls[1][0].metadata.name;
-    const secondNamespace = mockApply.mock.calls[1][0].metadata.namespace;
-
-    const activeResult = await terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
-    expect(mockApply).toHaveBeenCalledTimes(3);
-    expect(mockStream).toHaveBeenCalledTimes(1);
-    expect(activeResult.stream).toBeDefined();
-
-    resolveSecondApply();
-    expect(await supersededLaunch).toEqual({ stream: undefined });
-    expect(mockRemove).toHaveBeenCalledWith(
-      `/api/v1/namespaces/${secondNamespace}/pods/${secondPodName}`,
-      { cluster: 'test-cluster' }
-    );
+    // A later launch creates a new pod.
+    const result = await terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(mockPost.mock.calls[1][1].metadata.name).not.toBe(firstPodName);
+    expect(result.stream).toBeDefined();
   });
 
-  it('suppresses apply errors from a superseded launch', async () => {
-    let rejectApply: (error: unknown) => void = () => {};
-    mockApply.mockImplementationOnce(
+  it('attaches a reconnect to the pod an earlier attempt is still creating', async () => {
+    let resolveFirstPost: () => void = () => {};
+    mockPost.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          resolveFirstPost = resolve;
+        })
+    );
+
+    render(
+      <TestContext>
+        <NodeShellTerminal item={fakeNode} />
+      </TestContext>
+    );
+
+    const firstLaunch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
+    await vi.waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+
+    const reconnect = await terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(reconnect.stream).toBeDefined();
+
+    resolveFirstPost();
+    expect((await firstLaunch).stream).toBeDefined();
+    expect(mockRemove).not.toHaveBeenCalled();
+  });
+
+  it('creates one pod for launches that overlap while admin settings are pending', async () => {
+    store.dispatch(
+      setAdminSettings({
+        defaults: null,
+        display: {},
+        clusterDefinedSettings: {},
+        clusterDefined: {},
+        sources: {},
+      })
+    );
+    render(
+      <TestContext>
+        <NodeShellTerminal item={fakeNode} />
+      </TestContext>
+    );
+
+    const first = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
+    const second = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
+    store.dispatch(setAdminSettings(parseAdminSettings({})));
+    await Promise.all([first, second]);
+
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    const podName = mockPost.mock.calls[0][1].metadata.name;
+    expect(mockStream).toHaveBeenCalledTimes(2);
+    for (const [url] of mockStream.mock.calls) {
+      expect(url).toContain(`/pods/${podName}/attach`);
+    }
+  });
+
+  it('suppresses pod creation errors from a cancelled launch', async () => {
+    let rejectPost: (error: unknown) => void = () => {};
+    mockPost.mockImplementationOnce(
       () =>
         new Promise((_resolve, reject) => {
-          rejectApply = reject;
+          rejectPost = reject;
         })
     );
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -425,9 +462,9 @@ describe('NodeShellTerminal', () => {
     );
 
     const launch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
-    await vi.waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
     terminalHookArgsRef.current.onClose();
-    rejectApply(new Error('late RBAC failure'));
+    rejectPost(new Error('late RBAC failure'));
 
     await expect(launch).resolves.toEqual({});
     expect(mockStream).not.toHaveBeenCalled();
@@ -436,11 +473,11 @@ describe('NodeShellTerminal', () => {
   });
 
   it('does not fail a cancelled launch when pod cleanup itself fails', async () => {
-    let resolveApply: (pod?: any) => void = () => {};
-    mockApply.mockImplementationOnce(
-      pod =>
-        new Promise(resolve => {
-          resolveApply = () => resolve(pod);
+    let resolveApply: () => void = () => {};
+    mockPost.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          resolveApply = resolve;
         })
     );
     mockRemove.mockRejectedValueOnce(new Error('delete denied'));
@@ -452,7 +489,7 @@ describe('NodeShellTerminal', () => {
     );
 
     const launch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
-    await vi.waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
     terminalHookArgsRef.current.onClose();
     resolveApply();
 

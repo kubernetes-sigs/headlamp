@@ -84,8 +84,13 @@ export function LogViewer(props: LogViewerProps) {
     // Cuts off the last 5 digits of the timestamp to remove the milliseconds
     const time = new Date().toISOString().replace(/:/g, '-').slice(0, -5);
 
+    // Strip the reconnect banners the log stream injects, in any language. They start with a
+    // separating newline and a color, which a pod's log records never do, after the "[pod] "
+    // prefix in the all pods view.
+    const cleanLogs = logs.filter(line => !/^(?:\[[^\]]+\] )?\n\x1b\[3[123]m/.test(line));
+
     const element = document.createElement('a');
-    const file = new Blob(logs, { type: 'text/plain' });
+    const file = new Blob(cleanLogs, { type: 'text/plain' });
     element.href = URL.createObjectURL(file);
     element.download = `${downloadName}_${time}.txt`;
     // Required for FireFox

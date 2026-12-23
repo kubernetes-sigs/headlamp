@@ -219,3 +219,46 @@ describe('LogViewer copy action', () => {
     });
   });
 });
+
+describe('LogViewer download action', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('drops the reconnect banners it added, but keeps a log record with the same text', async () => {
+    const files: BlobPart[][] = [];
+    vi.stubGlobal(
+      'Blob',
+      class {
+        constructor(parts: BlobPart[]) {
+          files.push(parts);
+        }
+      }
+    );
+    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:log'), revokeObjectURL: vi.fn() });
+    // jsdom can't navigate to the download.
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    // A pod can log the same text as a banner, but its records never start with a newline.
+    const record = '\x1b[32m[Reconnected!]\x1b[0m\n';
+    const banners = [
+      '\n\x1b[33m[Connection lost. Reconnecting... (attempt 1/5)]\x1b[0m\n',
+      '\n\x1b[32m[Reconnected!]\x1b[0m\n',
+      // The all pods view prefixes each entry with its pod.
+      '[pod-a] \n\x1b[31m[Connection lost. Reconnection limit reached. Reconnect stopped.]\x1b[0m\n',
+    ];
+    const logs = ['line one\n', ...banners, record, `[pod-a] ${record}`];
+
+    render(
+      <TestContext>
+        <LogViewer open logs={logs} title="test-pod" onClose={() => {}} noDialog />
+      </TestContext>
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: /download/i }));
+
+    expect(files).toEqual([['line one\n', record, `[pod-a] ${record}`]]);
+    expect(click).toHaveBeenCalledOnce();
+    click.mockRestore();
+  });
+});
