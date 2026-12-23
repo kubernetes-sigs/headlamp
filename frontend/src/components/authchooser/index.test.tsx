@@ -648,6 +648,49 @@ describe('AuthChooser component', () => {
     });
   });
 
+  it('shows troubleshooting steps only for a Bad Gateway error', () => {
+    const view = (error: Error) => (
+      <Provider store={store}>
+        <ThemeProvider theme={createMuiTheme({ name: 'light' })}>
+          <MemoryRouter>
+            <PureAuthChooser
+              title="Authentication"
+              testingTitle="Testing"
+              clusterName="test"
+              testingAuth={false}
+              error={error}
+              oauthUrl=""
+              clusterAuthType=""
+              oidcTokenRejected={false}
+              handleTryAgain={() => {}}
+              handleOidcAuth={() => {}}
+              handleTokenAuth={() => {}}
+              handleBackButtonPress={() => {}}
+            />
+          </MemoryRouter>
+        </ThemeProvider>
+      </Provider>
+    );
+
+    const { rerender } = render(view(new Error('Bad Gateway')));
+    expect(screen.getByText('kubectl cluster-info')).toBeInTheDocument();
+    expect(screen.getByText('kubectl config view --minify')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View the troubleshooting guide' })).toHaveAttribute(
+      'href',
+      'https://headlamp.dev/docs/latest/faq/'
+    );
+
+    rerender(view(new Error('Gateway Timeout')));
+    expect(screen.queryByText('kubectl cluster-info')).not.toBeInTheDocument();
+
+    // A 502 with a body has a longer message, so the status has to be enough.
+    rerender(view(Object.assign(new Error('Bad Gateway - Bad Gateway'), { status: 502 })));
+    expect(screen.getByText('kubectl cluster-info')).toBeInTheDocument();
+
+    rerender(view(new Error('Gateway Timeout')));
+    expect(screen.queryByText('kubectl cluster-info')).not.toBeInTheDocument();
+  });
+
   it('handles PureAuthChooser token button and Back button click/keyboard events', () => {
     const handleOidcAuth = vi.fn();
     const handleTokenAuth = vi.fn();
