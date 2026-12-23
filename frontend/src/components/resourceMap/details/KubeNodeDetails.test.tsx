@@ -64,6 +64,7 @@ vi.mock('../../horizontalPodAutoscaler/Details', () => ({
 }));
 vi.mock('../../ingress/ClassDetails', () => ({ default: makeDetails('IngressClass') }));
 vi.mock('../../ingress/Details', () => ({ default: makeDetails('Ingress') }));
+vi.mock('../../ipaddress/Details', () => ({ default: makeDetails('IPAddress') }));
 vi.mock('../../job/Details', () => ({ default: makeDetails('Job') }));
 vi.mock('../../lease/Details', () => ({ LeaseDetails: makeDetails('Lease') }));
 vi.mock('../../limitRange/Details', () => ({ LimitRangeDetails: makeDetails('LimitRange') }));
@@ -104,6 +105,7 @@ vi.mock('../../schedulingWorkload/Details', () => ({
 vi.mock('../../secret/Details', () => ({ default: makeDetails('Secret') }));
 vi.mock('../../service/Details', () => ({ default: makeDetails('Service') }));
 vi.mock('../../serviceaccount/Details', () => ({ default: makeDetails('ServiceAccount') }));
+vi.mock('../../servicecidr/Details', () => ({ default: makeDetails('ServiceCIDR') }));
 vi.mock('../../statefulset/Details', () => ({ default: makeDetails('StatefulSet') }));
 vi.mock('../../storage/ClaimDetails', () => ({ default: makeDetails('PersistentVolumeClaim') }));
 vi.mock('../../storage/ClassDetails', () => ({ default: makeDetails('StorageClass') }));
@@ -137,6 +139,7 @@ const dispatchCases = [
   ['EndpointSlice', 'EndpointSlice'],
   ['HorizontalPodAutoscaler', 'HorizontalPodAutoscaler'],
   ['Ingress', 'Ingress'],
+  ['IPAddress', 'IPAddress'],
   ['Lease', 'Lease'],
   ['LimitRange', 'LimitRange'],
   ['Namespace', 'Namespace'],
@@ -157,6 +160,7 @@ const dispatchCases = [
   ['RuntimeClass', 'RuntimeClass'],
   ['Secret', 'Secret'],
   ['ServiceAccount', 'ServiceAccount'],
+  ['ServiceCIDR', 'ServiceCIDR'],
   ['StatefulSet', 'StatefulSet'],
   ['PersistentVolumeClaim', 'PersistentVolumeClaim'],
   ['StorageClass', 'StorageClass'],
