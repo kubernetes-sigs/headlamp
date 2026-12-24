@@ -20,6 +20,20 @@ export type LogSeverity = 'error' | 'warn' | 'info' | 'debug';
 /** All severity levels in descending order of importance. */
 export const ALL_SEVERITIES: LogSeverity[] = ['error', 'warn', 'info', 'debug'];
 
+const ESC = String.fromCharCode(0x1b);
+const BEL = String.fromCharCode(0x07);
+const ANSI_ESCAPE_REGEX = new RegExp(
+  `${ESC}\\[[0-9;?]*[ -/]*[@-~]|${ESC}\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)`,
+  'g'
+);
+
+/**
+ * Strip ANSI escape sequences (CSI color/style codes and OSC sequences) from a log line.
+ */
+function stripAnsi(line: string): string {
+  return line.replace(ANSI_ESCAPE_REGEX, '');
+}
+
 /**
  * Detect the severity level of a single log line.
  *
@@ -32,7 +46,7 @@ export const ALL_SEVERITIES: LogSeverity[] = ['error', 'warn', 'info', 'debug'];
  * @returns The detected severity, or null if none is found.
  */
 export function detectSeverity(line: string): LogSeverity | null {
-  const lower = line.toLowerCase();
+  const lower = stripAnsi(line).toLowerCase();
 
   // --- JSON fields: "level":"error", "severity":"warn" ---
   const jsonMatch = lower.match(
