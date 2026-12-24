@@ -21,6 +21,21 @@ export type LogSeverity = 'error' | 'warn' | 'info' | 'debug';
 export const ALL_SEVERITIES: LogSeverity[] = ['error', 'warn', 'info', 'debug'];
 
 /**
+ * A klog header at the start of an entry, optionally after the RFC 3339
+ * timestamp Kubernetes adds when timestamps are shown.
+ */
+const KLOG_HEADER =
+  /^(?:\d{4}-\d{2}-\d{2}T\S+\s+)?([IWEF])\d{4} \d{2}:\d{2}:\d{2}\.\d{6}\s+\d+ [^\s\]]+:\d+\]/;
+
+/** klog's single-letter levels mapped to the canonical levels. */
+const KLOG_SEVERITIES: Record<string, LogSeverity> = {
+  I: 'info',
+  W: 'warn',
+  E: 'error',
+  F: 'error',
+};
+
+/**
  * Detect the severity level of a single log line.
  *
  * Supports common structured and unstructured log formats:
@@ -28,10 +43,19 @@ export const ALL_SEVERITIES: LogSeverity[] = ['error', 'warn', 'info', 'debug'];
  * - Key-value pairs: level=error, severity=ERROR
  * - Bracketed tokens: [ERROR], [WARN], [WARNING], [INFO], [DEBUG]
  * - Space-delimited tokens (Go/Python): ERROR , WARNING , INFO , DEBUG
+ * - klog headers (Kubernetes components): I1224 10:15:30.123456 1 main.go:42]
  *
  * @returns The detected severity, or null if none is found.
  */
 export function detectSeverity(line: string): LogSeverity | null {
+  // --- klog header: Lmmdd hh:mm:ss.uuuuuu threadid file:line] ---
+  // The header states the level, so it wins over keywords in the message,
+  // e.g. an info line that says "retrying after error".
+  const klogMatch = line.match(KLOG_HEADER);
+  if (klogMatch) {
+    return KLOG_SEVERITIES[klogMatch[1]];
+  }
+
   const lower = line.toLowerCase();
 
   // --- JSON fields: "level":"error", "severity":"warn" ---
