@@ -680,6 +680,8 @@ const notNamespacedClasses = [
   'ResourceSlice',
   'RuntimeClass',
   'StorageClass',
+  'ValidatingAdmissionPolicy',
+  'ValidatingAdmissionPolicyBinding',
   'VolumeAttributesClass',
 ];
 

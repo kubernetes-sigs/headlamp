@@ -567,6 +567,8 @@
       "StorageClass": [Function],
       "TCPRoute": [Function],
       "UDPRoute": [Function],
+      "ValidatingAdmissionPolicy": [Function],
+      "ValidatingAdmissionPolicyBinding": [Function],
       "VolumeAttributesClass": [Function],
       "Workload": [Function],
     },
