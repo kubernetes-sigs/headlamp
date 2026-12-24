@@ -28,6 +28,8 @@
   "Command": "کمانڈ",
   "Environment": "ماحول",
   "Liveness Probes": "لائیونیس پروبز",
+  "Readiness Probes": "",
+  "Startup Probes": "",
   "Ports": "پورٹس",
   "Volume Mounts": "والیوم ماؤنٹس",
   "Containers": "کنٹینرز",

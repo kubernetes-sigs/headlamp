@@ -28,6 +28,8 @@
   "Command": "Команда",
   "Environment": "Среда",
   "Liveness Probes": "Liveness пробы",
+  "Readiness Probes": "",
+  "Startup Probes": "",
   "Ports": "Порты",
   "Volume Mounts": "Точки монтирования",
   "Containers": "Контейнеры",

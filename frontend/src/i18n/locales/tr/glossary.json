@@ -28,6 +28,8 @@
   "Command": "Komut",
   "Environment": "Ortam",
   "Liveness Probes": "Canlılık Yoklamaları",
+  "Readiness Probes": "",
+  "Startup Probes": "",
   "Ports": "Bağlantı noktaları",
   "Volume Mounts": "Birim Bağlamaları",
   "Containers": "Kapsayıcılar",

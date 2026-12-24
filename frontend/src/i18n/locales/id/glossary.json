@@ -28,6 +28,8 @@
   "Command": "Perintah",
   "Environment": "Lingkungan",
   "Liveness Probes": "Pemeriksaan Keaktifan",
+  "Readiness Probes": "",
+  "Startup Probes": "",
   "Ports": "Port",
   "Volume Mounts": "Pemasangan Volume",
   "Containers": "Kontainer",

@@ -28,6 +28,8 @@
   "Command": "Příkaz",
   "Environment": "Prostředí",
   "Liveness Probes": "Testy aktivity",
+  "Readiness Probes": "",
+  "Startup Probes": "",
   "Ports": "Porty",
   "Volume Mounts": "Připojení svazku",
   "Containers": "Kontejnery",

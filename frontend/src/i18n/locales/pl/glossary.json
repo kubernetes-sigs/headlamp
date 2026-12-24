@@ -28,6 +28,8 @@
   "Command": "Polecenie",
   "Environment": "Środowisko",
   "Liveness Probes": "Sondy żywotności",
+  "Readiness Probes": "",
+  "Startup Probes": "",
   "Ports": "Porty",
   "Volume Mounts": "Instalacje woluminów",
   "Containers": "Kontenery",

@@ -1451,6 +1451,17 @@ export function LivenessProbes(props: { liveness: KubeContainer['livenessProbe']
       </LivenessProbeItem>
 
       <LivenessProbeItem>
+        {liveness?.tcpSocket && `tcp-socket, port: ${liveness.tcpSocket.port}`}
+      </LivenessProbeItem>
+
+      <LivenessProbeItem>
+        {liveness?.grpc &&
+          `grpc, port: ${liveness.grpc.port}${
+            liveness.grpc.service ? `, service: ${liveness.grpc.service}` : ''
+          }`}
+      </LivenessProbeItem>
+
+      <LivenessProbeItem>
         {liveness?.successThreshold && `success = ${liveness?.successThreshold}`}
       </LivenessProbeItem>
 
@@ -1772,6 +1783,16 @@ export function ContainerInfo(props: ContainerInfoProps) {
         name: t('Liveness Probes'),
         value: <LivenessProbes liveness={container.livenessProbe} />,
         hide: _.isEmpty(container.livenessProbe),
+      },
+      {
+        name: t('Readiness Probes'),
+        value: <LivenessProbes liveness={container.readinessProbe} />,
+        hide: _.isEmpty(container.readinessProbe),
+      },
+      {
+        name: t('Startup Probes'),
+        value: <LivenessProbes liveness={container.startupProbe} />,
+        hide: _.isEmpty(container.startupProbe),
       },
       {
         name: t('Ports'),

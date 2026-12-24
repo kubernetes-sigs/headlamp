@@ -28,6 +28,8 @@
   "Command": "الأمر",
   "Environment": "البيئة",
   "Liveness Probes": "فحوصات الجاهزية",
+  "Readiness Probes": "",
+  "Startup Probes": "",
   "Ports": "المنافذ",
   "Volume Mounts": "تركيبات التخزين",
   "Containers": "الحاويات",
