@@ -33,9 +33,10 @@ export interface GraphChanges {
  * Detect changes between previous and current graph
  * This enables incremental updates when only a small percentage of resources change.
  *
- * Detects added, modified, and deleted nodes and edges by comparing IDs and
- * resourceVersion metadata. When the change percentage is small, downstream
- * incremental filtering can skip reprocessing unchanged nodes.
+ * Detects added, modified, and deleted nodes and edges by comparing IDs,
+ * resourceVersion metadata and the status set on the node itself. When the
+ * change percentage is small, downstream incremental filtering can skip
+ * reprocessing unchanged nodes.
  *
  * @param prevNodes - Previous graph nodes
  * @param prevEdges - Previous graph edges
@@ -74,7 +75,7 @@ export function detectGraphChanges(
     }
   });
 
-  // Find modified nodes (same ID but different resourceVersion)
+  // Find modified nodes (same ID but different resourceVersion or explicit status)
   const modifiedNodes = new Set<string>();
   const prevNodeMap = new Map(prevNodes.map(n => [n.id, n]));
   const currentNodeMap = new Map(currentNodes.map(n => [n.id, n]));
@@ -83,6 +84,11 @@ export function detectGraphChanges(
     if (!addedNodes.has(id) && prevNodeIds.has(id)) {
       const prevNode = prevNodeMap.get(id);
       const currentNode = currentNodeMap.get(id);
+
+      // Custom nodes may have no kubeObject, and their status can change on its own
+      if (prevNode?.status !== currentNode?.status) {
+        modifiedNodes.add(id);
+      }
 
       if (prevNode && currentNode && prevNode.kubeObject && currentNode.kubeObject) {
         const prevVersion = prevNode.kubeObject.metadata.resourceVersion;
