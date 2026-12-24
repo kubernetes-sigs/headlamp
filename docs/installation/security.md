@@ -153,6 +153,30 @@ Headlamp has two primary deployment models with different trust boundaries:
   Avoid retaining `cluster-admin`; enabling the unsafe ServiceAccount-token mode
   makes users share the ServiceAccount's permissions.
 
+## Login endpoint rate limiting
+
+The unauthenticated login endpoints `/oidc`, `/oidc-callback` and
+`/auth/set-token` are rate limited per client IP with a token bucket. A client
+that exceeds its budget receives `429 Too Many Requests` with a `Retry-After`
+header. The three endpoints share one budget per client.
+
+- `-auth-rate-limit` (or `HEADLAMP_CONFIG_AUTH_RATE_LIMIT`) sets the sustained
+  requests per minute per client IP. The default is `300`; `0` disables the
+  limit.
+- `-auth-rate-limit-burst` (or `HEADLAMP_CONFIG_AUTH_RATE_LIMIT_BURST`) sets how
+  many requests a client can make at once. The default is `30`.
+- `-trusted-proxy-cidrs` (or `HEADLAMP_CONFIG_TRUSTED_PROXY_CIDRS`) lists the
+  CIDRs or IPs of reverse proxies in front of Headlamp. By default the
+  connection's peer address is used and `X-Forwarded-For` is ignored, so a
+  client cannot spoof its identity. When the peer is a trusted proxy, the
+  `X-Forwarded-For` chain is read from the right, skipping trusted proxies,
+  and the first other address is the client.
+
+When Headlamp runs behind an ingress or load balancer, set
+`-trusted-proxy-cidrs` to that proxy's address range. Otherwise all users
+appear to come from the proxy and share a single budget. IPv6 clients are
+limited per `/64` prefix.
+
 ## Transport security (TLS)
 
 - **Always use HTTPS in-cluster:** Terminate TLS at your Ingress/Gateway or

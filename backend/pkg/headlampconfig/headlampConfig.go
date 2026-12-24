@@ -95,6 +95,9 @@ type HeadlampCFG struct {
 	EnableDynamicClusters         bool
 	DynamicClusterAllowedNetworks string // Non-public CIDRs/IPs to allow.
 	DynamicClusterAllowedPorts    string // Ports allowed beyond 443/6443.
+	AuthRateLimit                 int    // Login endpoint requests per minute per client, 0 disables.
+	AuthRateLimitBurst            int    // Login endpoint burst size per client.
+	TrustedProxyCIDRs             string // Proxies whose X-Forwarded-For is trusted.
 	AllowKubeconfigChanges        bool
 	WatchPluginsChanges           bool
 	Port                          uint
