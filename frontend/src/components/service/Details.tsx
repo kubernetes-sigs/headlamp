@@ -26,7 +26,7 @@ import EndpointSlice from '../../lib/k8s/endpointSlices';
 import Service, { KubeServicePort } from '../../lib/k8s/service';
 import { ClusterGroupErrorMessage } from '../cluster/ClusterGroupErrorMessage';
 import Empty from '../common/EmptyContent';
-import { ValueLabel } from '../common/Label';
+import { StatusLabel, ValueLabel } from '../common/Label';
 import Link from '../common/Link';
 import { DetailsGrid, MetadataDictGrid, TargetedPodsSection } from '../common/Resource';
 import { hasListSnapshot } from '../common/Resource/hasListSnapshot';
@@ -284,9 +284,19 @@ export default function ServiceDetails(props: {
                       {
                         label: t('translation|Addresses'),
                         getter: endpointSlice => (
-                          <Box display="flex" flexDirection="column">
+                          <Box
+                            display="flex"
+                            flexDirection="column"
+                            alignItems="flex-start"
+                            gap={0.5}
+                          >
                             {(endpointSlice.spec.endpoints ?? []).map((ep: any, index: number) => (
-                              <ValueLabel key={index}>{ep.addresses?.join(',')}</ValueLabel>
+                              <StatusLabel
+                                key={index}
+                                status={ep.conditions?.ready !== false ? 'success' : 'error'}
+                              >
+                                {ep.addresses?.join(',')}
+                              </StatusLabel>
                             ))}
                           </Box>
                         ),

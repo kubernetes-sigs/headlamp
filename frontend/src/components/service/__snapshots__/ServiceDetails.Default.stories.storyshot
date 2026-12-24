@@ -608,15 +608,15 @@
                         class="MuiTableCell-root MuiTableCell-body MuiTableCell-sizeSmall css-oh2q4q-MuiTableCell-root"
                       >
                         <div
-                          class="MuiBox-root css-j7qwjs"
+                          class="MuiBox-root css-7jm4mj"
                         >
                           <span
-                            class="MuiTypography-root MuiTypography-body1 css-e06lsu-MuiTypography-root"
+                            class="MuiTypography-root MuiTypography-body1 css-1aajmzw-MuiTypography-root"
                           >
                             127.0.0.1
                           </span>
                           <span
-                            class="MuiTypography-root MuiTypography-body1 css-e06lsu-MuiTypography-root"
+                            class="MuiTypography-root MuiTypography-body1 css-1ge3384-MuiTypography-root"
                           >
                             127.0.0.2
                           </span>
