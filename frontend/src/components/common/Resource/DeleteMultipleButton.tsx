@@ -23,6 +23,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { useLocation } from 'react-router-dom';
+import { getBulkErrorOptions, runBulkAction } from '../../../helpers/bulkAction';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
 import Namespace from '../../../lib/k8s/namespace';
 import Pod from '../../../lib/k8s/pod';
@@ -113,21 +114,25 @@ export default function DeleteMultipleButton(props: DeleteMultipleButtonProps) {
       dispatch(
         clusterAction(
           async () => {
-            await Promise.all(
-              items.map(item => {
-                if (settingsObj.useEvict && item.kind === 'Pod') {
-                  const pod = item as Pod;
-                  return pod.evict();
-                }
-                return item.delete();
-              })
-            );
+            await runBulkAction(items, item => {
+              if (settingsObj.useEvict && item.kind === 'Pod') {
+                const pod = item as Pod;
+                return pod.evict();
+              }
+              return item.delete();
+            });
           },
           {
             startMessage: t('Deleting {{ itemsLength }} items…', { itemsLength }),
             cancelledMessage: t('Cancelled deletion of {{ itemsLength }} items.', { itemsLength }),
             successMessage: t('Deleted {{ itemsLength }} items.', { itemsLength }),
-            errorMessage: t('Error deleting {{ itemsLength }} items.', { itemsLength }),
+            ...getBulkErrorOptions(
+              t,
+              options?.errorMessage ??
+                t('Error deleting {{ itemsLength }} items.', { itemsLength }),
+              (count, failed) =>
+                t('translation|{{ count }} items deleted, {{ failed }} failed', { count, failed })
+            ),
             cancelUrl: location.pathname,
             startUrl: location.pathname,
             errorUrl: location.pathname,

@@ -18,6 +18,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { useLocation } from 'react-router-dom';
+import { getBulkErrorOptions, runBulkAction } from '../../../helpers/bulkAction';
 import { clusterAction } from '../../../redux/clusterActionSlice';
 import {
   EventStatus,
@@ -58,22 +59,20 @@ export default function RestartMultipleButton(props: RestartMultipleButtonProps)
   const dispatchRestartEvent = useEventCallback(HeadlampEventType.RESTART_RESOURCES);
 
   async function restartResources() {
-    return Promise.all(
-      items.map(item => {
-        const patchData = {
-          spec: {
-            template: {
-              metadata: {
-                annotations: {
-                  'kubectl.kubernetes.io/restartedAt': new Date().toISOString(),
-                },
+    return runBulkAction(items, item => {
+      const patchData = {
+        spec: {
+          template: {
+            metadata: {
+              annotations: {
+                'kubectl.kubernetes.io/restartedAt': new Date().toISOString(),
               },
             },
           },
-        };
-        return item.patch(patchData);
-      })
-    );
+        },
+      };
+      return item.patch(patchData);
+    });
   }
 
   const handleRestart = () => {
@@ -84,7 +83,12 @@ export default function RestartMultipleButton(props: RestartMultipleButtonProps)
         startMessage: t('Restarting {{ itemsLength }} items…', { itemsLength }),
         cancelledMessage: t('Cancelled restarting {{ itemsLength }} items.', { itemsLength }),
         successMessage: t('Restarted {{ itemsLength }} items.', { itemsLength }),
-        errorMessage: t('Failed to restart {{ itemsLength }} items.', { itemsLength }),
+        ...getBulkErrorOptions(
+          t,
+          t('Failed to restart {{ itemsLength }} items.', { itemsLength }),
+          (count, failed) =>
+            t('translation|{{ count }} items restarted, {{ failed }} failed', { count, failed })
+        ),
         cancelUrl: location.pathname,
         startUrl: location.pathname,
         errorUrl: location.pathname,

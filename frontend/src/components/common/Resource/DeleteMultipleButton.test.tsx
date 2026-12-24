@@ -84,6 +84,8 @@ vi.mock('../../../lib/k8s/pod', () => ({
   default: class Pod extends MockKubeObject {},
 }));
 
+import { CLUSTER_ACTION_GRACE_PERIOD } from '../../../redux/clusterActionSlice';
+import store from '../../../redux/stores/store';
 import { TestContext } from '../../../test';
 import DeleteMultipleButton from './DeleteMultipleButton';
 
@@ -165,6 +167,30 @@ describe('DeleteMultipleButton', () => {
 
     // Confirm is enabled right away — no type-to-confirm step.
     expect(within(dialog).getByTestId('confirm-button')).toBeEnabled();
+  });
+
+  it('reports a partial failure as a warning', async () => {
+    const items = ['ns-1', 'ns-2', 'ns-3'].map(name => makeNamespace({ name }));
+    items[1].delete = async () => {
+      throw Object.assign(new Error('Not Found - namespaces "ns-2" not found'), { status: 404 });
+    };
+
+    renderButton(items);
+    const dialog = await openDialog();
+    vi.useFakeTimers();
+    fireEvent.click(within(dialog).getByTestId('confirm-button'));
+    await vi.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD);
+    vi.useRealTimers();
+
+    const states = Object.values(store.getState().clusterAction);
+    expect(states).toContainEqual(
+      expect.objectContaining({
+        state: 'error',
+        message:
+          'translation|{{ count }} items deleted, {{ failed }} failed: translation|{{ name }} not found',
+        snackbarProps: { variant: 'warning' },
+      })
+    );
   });
 
   it('stays in sync with the production protected namespace list', async () => {

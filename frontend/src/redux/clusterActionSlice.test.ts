@@ -402,6 +402,27 @@ describe('clusterActionSlice', () => {
       expect(errorMessageFormatter).toHaveBeenCalled();
     });
 
+    it('should make the snackbar options from the error if errorOptions is a function', async () => {
+      const error = new Error('Something went wrong');
+      const errorOptions = vi.fn(() => ({ variant: 'warning' as const }));
+      vi.useFakeTimers();
+      const dispatchedAction = store.dispatch(
+        executeClusterAction({ callback: () => Promise.reject(error), errorOptions })
+      );
+      vi.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
+      await dispatchedAction;
+      expect(errorOptions).toHaveBeenCalledWith(error);
+      expect(store.getActions()).toContainEqual(
+        expect.objectContaining({
+          type: updateClusterAction.type,
+          payload: expect.objectContaining({
+            state: 'error',
+            snackbarProps: { variant: 'warning' },
+          }),
+        })
+      );
+    });
+
     it('should fall back to the default error message if the formatter returns an empty string', async () => {
       const callback = vi.fn(() => {
         throw new Error('Something went wrong');
