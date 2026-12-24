@@ -102,14 +102,15 @@ export function CpuCircularChart(props: ResourceCircularChartProps) {
 export function PodCapacityCircularChart(props: { node: Node | null; pods: Pod[] | null }) {
   const { node, pods } = props;
   const { t } = useTranslation(['translation', 'glossary']);
+  const isLoading = node === null || pods === null;
   const used = pods?.length ?? -1;
-  const rawTotal = node?.status?.allocatable?.pods ?? node?.status?.capacity?.pods;
-  const parsedTotal = Number(rawTotal);
-  const total = Number.isFinite(parsedTotal) ? parsedTotal : -1;
-  const isLoading = pods === null || total < 0;
+  const rawTotal = node?.status?.allocatable?.pods?.trim() || node?.status?.capacity?.pods?.trim();
+  const parsedTotal = rawTotal ? Number(rawTotal) : NaN;
+  const total = Number.isFinite(parsedTotal) && parsedTotal > 0 ? parsedTotal : -1;
+  const hasData = !isLoading && total > 0;
 
   function getLabel() {
-    if (isLoading || total <= 0) {
+    if (!hasData) {
       return '…';
     }
 
@@ -117,29 +118,37 @@ export function PodCapacityCircularChart(props: { node: Node | null; pods: Pod[]
   }
 
   function getLegend() {
-    if (isLoading || total <= 0) {
+    if (!hasData) {
       return '';
     }
 
     return t('translation|{{ used }} / {{ total }} Pods', { used, total });
   }
 
+  function getData() {
+    if (isLoading) {
+      return [];
+    }
+
+    if (!hasData) {
+      return null;
+    }
+
+    return [
+      {
+        name: 'used',
+        value: used,
+      },
+    ];
+  }
+
   return (
     <TileChart
       title={t('translation|Pod Usage')}
-      data={
-        isLoading || total <= 0
-          ? []
-          : [
-              {
-                name: 'used',
-                value: used,
-              },
-            ]
-      }
+      data={getData()}
       label={getLabel()}
       legend={getLegend()}
-      total={isLoading ? -1 : total}
+      total={hasData ? total : -1}
     />
   );
 }
