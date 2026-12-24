@@ -26,17 +26,26 @@ export function getGraphForNamespaceSelection(
   filteredGraph: Graph,
   simplifiedGraph: SimplifiedGraph,
   namespaces: Namespace[],
-  selectedNodeId?: string
+  selectedNodeId?: string,
+  showClusters = false
 ) {
   // A namespace the user cannot get is a placeholder without a uid, so its group keeps the
   // synthetic id. An empty selection matches nothing.
-  const namespaceName = selectedNodeId
+  const selectedNamespace = selectedNodeId
     ? namespaces.find(namespace =>
         namespace.metadata.uid
           ? namespace.metadata.uid === selectedNodeId
-          : getNamespaceGroupId(namespace.metadata.name) === selectedNodeId
-      )?.metadata.name
+          : getNamespaceGroupId(
+              namespace.metadata.name,
+              showClusters ? namespace.cluster : undefined
+            ) === selectedNodeId
+      )
     : undefined;
 
-  return getGraphForSelectedNamespace(filteredGraph, simplifiedGraph, namespaceName);
+  return getGraphForSelectedNamespace(
+    filteredGraph,
+    simplifiedGraph,
+    selectedNamespace?.metadata.name,
+    selectedNamespace?.cluster
+  );
 }

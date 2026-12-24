@@ -40,6 +40,11 @@ export type GraphNode = {
    * Label and subtitle will be set based on the object's name and kind.
    */
   kubeObject?: KubeObject;
+  /**
+   * Name of the cluster to show on this node. Set on the top-level nodes of the Map when
+   * several clusters are selected.
+   */
+  cluster?: string;
   /** A node may contain children Nodes. */
   nodes?: GraphNode[];
   /** A node may containain Edges that connect children Nodes. */

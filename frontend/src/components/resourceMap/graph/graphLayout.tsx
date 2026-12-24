@@ -67,7 +67,7 @@ function hashFramedString(str: string, seed: number): number {
  * Generate a cache key for the graph
  *
  * Uses a running hash over ALL nodes/edges in a single O(n) pass.
- * - Hashes every node ID, collapsed state, and edge (source→target) during traversal
+ * - Hashes every node ID, collapsed state, cluster header, and edge (source→target) during traversal
  * - O(n) time proportional to total string length, O(1) extra memory
  * - No arrays, no sorting, no sampling — processes the full graph
  */
@@ -82,6 +82,7 @@ export function getGraphCacheKey(graph: GraphNode, aspectRatio: number): string 
     nodeCount++;
     nodeHash = hashFramedString(node.id, nodeHash);
     nodeHash = hashFramedString(node.collapsed ? 'collapsed' : 'expanded', nodeHash);
+    nodeHash = hashFramedString(node.cluster ? 'cluster' : '', nodeHash);
 
     if (node.edges && node.edges.length > 0) {
       edgeCount += node.edges.length;
@@ -215,7 +216,8 @@ function convertToElkNode(node: GraphNode, aspectRatio: number): ElkNodeWithData
             'elk.layered.spacing.nodeNodeBetweenLayers': '60',
             'org.eclipse.elk.stress.desiredEdgeLength': isCollapsed ? '20' : '250',
             'org.eclipse.elk.stress.epsilon': '0.1',
-            'elk.padding': '[left=16, top=16, right=16, bottom=16]',
+            // Leave room for the header that shows the cluster name.
+            'elk.padding': `[left=16, top=${node.cluster ? 48 : 16}, right=16, bottom=16]`,
           }
         : {
             // 'elk.aspectRatio': String(aspectRatio),

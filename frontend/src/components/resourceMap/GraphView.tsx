@@ -34,6 +34,7 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useSelectedClusters } from '../../lib/k8s';
 import Namespace from '../../lib/k8s/namespace';
 import K8sNode from '../../lib/k8s/node';
 import { useTypedSelector } from '../../redux/hooks';
@@ -348,6 +349,8 @@ function GraphViewContent({
   const [allNamespaces] = Namespace.useList();
   const [allNodes] = K8sNode.useList();
 
+  const showClusters = useSelectedClusters().length > 1;
+
   const activeNamespaces = groupBy === 'namespace' ? allNamespaces : undefined;
   const activeNodes = groupBy === 'node' ? allNodes : undefined;
   const graphForGrouping = useMemo(
@@ -356,9 +359,10 @@ function GraphViewContent({
         filteredGraph,
         simplifiedGraph,
         activeNamespaces ?? [],
-        selectedNodeId
+        selectedNodeId,
+        showClusters
       ),
-    [filteredGraph, simplifiedGraph, activeNamespaces, selectedNodeId]
+    [filteredGraph, simplifiedGraph, activeNamespaces, selectedNodeId, showClusters]
   );
 
   const { visibleGraph, fullGraph } = useMemo(() => {
@@ -367,6 +371,7 @@ function GraphViewContent({
       groupBy,
       namespaces: activeNamespaces ?? [],
       k8sNodes: activeNodes ?? [],
+      showClusters,
     });
 
     const collapseStart = performance.now();
@@ -393,6 +398,7 @@ function GraphViewContent({
     activeNamespaces,
     expandLargeGraph,
     activeNodes,
+    showClusters,
   ]);
 
   const viewport = useGraphViewport();

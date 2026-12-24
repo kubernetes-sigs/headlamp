@@ -44,6 +44,10 @@ vi.mock('../../../redux/hooks', () => ({
     selector({ drawerMode: { detailsDrawerLocation: mocks.drawerLocation } }),
 }));
 
+vi.mock('../../../helpers/useClusterPresentation', () => ({
+  useClusterPresentation: () => ({ clusters: [], getLabel: (key: string) => ({ name: key }) }),
+}));
+
 vi.mock('../../../lib/k8s/cluster', () => ({}));
 
 vi.mock('../../../lib/k8s/namespace', () => ({
@@ -148,6 +152,16 @@ describe('KubeObjectNodeComponent', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('shows the cluster only when the node has one', () => {
+    mocks.node = { id: 'pod', kubeObject: makeKubeObject() };
+    const { rerender } = render(<KubeObjectNodeComponent {...nodeProps('pod')} />);
+    expect(screen.queryByText('test-cluster')).not.toBeInTheDocument();
+
+    mocks.node = { ...mocks.node, cluster: 'test-cluster' };
+    rerender(<KubeObjectNodeComponent {...nodeProps('pod-2')} />);
+    expect(screen.getByText('test-cluster')).toBeInTheDocument();
   });
 
   it('renders nothing when the graph node is missing', () => {
