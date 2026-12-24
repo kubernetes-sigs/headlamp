@@ -116,6 +116,9 @@
       "serialize-javascript": "7.1.3"
     },
     "i18next": "$i18next",
+    "i18next-cli": {
+      "i18next": "^27.0.1"
+    },
     "css-what": "^8.1.0",
     "storybook": {
       "@vitest/mocker": "4.1.12"
@@ -149,7 +152,7 @@
     "storybook": "storybook dev -p 6006",
     "build-typedoc": "typedoc",
     "build-storybook": "storybook build -o ../docs/development/storybook",
-    "i18n": "i18next 'src/**/*.{ts,tsx}' '!src/**/*.test.{ts,tsx}' -c ./src/i18n/i18next-parser.config.js",
+    "i18n": "i18next-cli extract -c ./src/i18n/i18next.config.js",
     "tsc": "tsgo && tsgo -p scripts/tsconfig.json",
     "make-version": "node ./make-env.js",
     "star": "npm start"
@@ -246,7 +249,7 @@
     "@vitest/coverage-istanbul": "4.1.12",
     "fast-check": "^4.5.3",
     "husky": "^4.3.8",
-    "i18next-parser": "^9.1.0",
+    "i18next-cli": "1.98.0",
     "jsdom": "^24.0.0",
     "lint-staged": "^10.5.4",
     "msw": "2.4.9",

@@ -20,6 +20,7 @@
     "test:typescript:compatibility": "node test-typescript-compatibility.js",
     "test:storybook-mocks": "vitest run -c config/vite.config.mjs storybookBaseMocks.test.ts",
     "test:upgrade": "node --test test-upgrade.js",
+    "test:i18n": "node --test test-i18n.js",
     "test:tooling": "node --test test/*.test.cjs",
     "test:coverage": "node scripts/test-coverage.cjs",
     "test:vitest": "node --test test-vitest.js",
@@ -92,7 +93,7 @@
     "fuse.js": "^7.0.0",
     "i18next": "^26.3.4",
     "i18next-browser-languagedetector": "^8.0.0",
-    "i18next-parser": "^9.1.0",
+    "i18next-cli": "1.98.0",
     "js-base64": "^3.7.2",
     "js-yaml": "^4.3.2",
     "jsdom": "^24.0.0",
@@ -156,6 +157,9 @@
     "rollup": "^4.59.0",
     "webpack-dev-middleware": "^7.4.6",
     "i18next": "$i18next",
+    "i18next-cli": {
+      "i18next": "^27.0.1"
+    },
     "css-what": "^8.1.0",
     "@joshwooding/vite-plugin-react-docgen-typescript": "^0.9.1"
   },

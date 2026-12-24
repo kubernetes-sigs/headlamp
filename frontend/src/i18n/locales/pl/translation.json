@@ -990,7 +990,6 @@
   "No rules data to be shown.": "Brak danych reguł do wyświetlenia.",
   "Section Name": "Nazwa sekcji",
   "Parent Status": "",
-  "Press<1>{formatShortcutKey(searchShortcutKey)}</1>to search": "Naciśnij<1>{formatShortcutKey(searchShortcutKey)}</1>, aby wyszukać",
   "Search resources, pages, clusters by name": "Wyszukaj zasoby, strony, klastry według nazwy",
   "Current Namespace": "Bieżąca przestrzeń nazw",
   "Set namespace: {{namespace}}": "Ustaw przestrzeń nazw: {{namespace}}",
@@ -1410,5 +1409,9 @@
   "Disable {{plugin}} and retry": "",
   "Back to clusters": "",
   "Connecting to \"{{cluster}}\"": "",
-  "Preparing cluster…": ""
+  "Preparing cluster…": "",
+  "Press<1>{{shortcut}}</1>to search": "Naciśnij<1>{{shortcut}}</1>, aby wyszukać",
+  "development": "",
+  "user-installed": "",
+  "shipped": ""
 }
