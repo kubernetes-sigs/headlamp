@@ -194,21 +194,29 @@ func (p *portForwardRequest) Validate() error {
 }
 
 type portForward struct {
-	mu               *sync.Mutex
-	ID               string `json:"id"`
-	closeChan        chan struct{}
-	Pod              string       `json:"pod"`
-	Service          string       `json:"service"`
-	ServiceNamespace string       `json:"serviceNamespace"`
-	Namespace        string       `json:"namespace"`
-	Cluster          string       `json:"cluster"`
-	cacheKey         string       `json:"-"`
-	Port             string       `json:"port"`
-	TargetPort       string       `json:"targetPort"`
-	Status           string       `json:"status"`
-	Error            string       `json:"error"`
-	rConf            *rest.Config `json:"-"` // needed for reconnect on pod restart
+	mu                    *sync.Mutex
+	ID                    string `json:"id"`
+	closeChan             chan struct{}
+	Pod                   string            `json:"pod"`
+	Service               string            `json:"service"`
+	ServiceNamespace      string            `json:"serviceNamespace"`
+	Namespace             string            `json:"namespace"`
+	Cluster               string            `json:"cluster"`
+	cacheKey              string            `json:"-"`
+	contextKey            string            `json:"-"`
+	storedContext         bool              `json:"-"`
+	isStoredContextActive func(string) bool `json:"-"`
+	Port                  string            `json:"port"`
+	TargetPort            string            `json:"targetPort"`
+	Status                string            `json:"status"`
+	Error                 string            `json:"error"`
+	rConf                 *rest.Config      `json:"-"` // needed for reconnect on pod restart
 }
+
+// storedContextSyncMu serializes stored-context active checks + cache inserts
+// in handlePortForwardSuccessIfActive with SyncStoredContexts cleanup so a
+// port-forward starting concurrently with context removal cannot leak.
+var storedContextSyncMu sync.Mutex
 
 // setStatusAndSnapshot updates the Status and Error fields and returns a
 // snapshot of the struct. When mu is initialized (production path), both
@@ -254,9 +262,21 @@ func StartPortForward(kubeConfigStore kubeconfig.ContextStore, cache cache.Cache
 	RequestHandler(kubeConfigStore, cache, unsafeUseServiceAccountToken, false, contextKey, w, r)
 }
 
-//nolint:funlen // Validates and starts a forward using the authenticated owner's cache scope.
+//nolint:unparam // Preserves signature for existing tests.
 func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[interface{}],
 	unsafeUseServiceAccountToken bool, contextKey, cacheKey string,
+	w http.ResponseWriter, r *http.Request,
+) {
+	startPortForwardForOwnerWithProvenance(
+		kContext, cache, unsafeUseServiceAccountToken, contextKey, cacheKey,
+		false, nil, w, r,
+	)
+}
+
+//nolint:funlen // Validates and starts a forward using the authenticated owner's cache scope.
+func startPortForwardForOwnerWithProvenance(kContext *kubeconfig.Context, cache cache.Cache[interface{}],
+	unsafeUseServiceAccountToken bool, contextKey, cacheKey string,
+	storedContext bool, isStoredContextActive func(string) bool,
 	w http.ResponseWriter, r *http.Request,
 ) {
 	var p portForwardRequest
@@ -337,7 +357,18 @@ func startPortForwardForOwner(kContext *kubeconfig.Context, cache cache.Cache[in
 		kContext.AuthInfo = &api.AuthInfo{Token: token}
 	}
 
-	err := startPortForward(kContext, cache, p, token, cacheKey, requestClusterName)
+	if storedContext && isStoredContextActive != nil && !isStoredContextActive(contextKey) {
+		logger.Log(logger.LevelInfo, map[string]string{"cluster": contextKey, "id": p.ID},
+			nil, "aborting portforward start: cluster context was removed")
+		http.Error(w, "cluster not found", http.StatusNotFound)
+
+		return
+	}
+
+	err := startPortForwardWithProvenance(
+		kContext, cache, p, token, cacheKey, requestClusterName,
+		contextKey, storedContext, isStoredContextActive,
+	)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "starting portforward")
 
@@ -510,9 +541,9 @@ func initPortForwarder(rConf *rest.Config, namespace, podName, portMapping, targ
 	dialer := buildPortForwardDialer(rConf, fullURL, upgrader, roundTripper)
 
 	stopChan, readyChan := make(chan struct{}), make(chan struct{}, 1)
-	out, errOut := new(bytes.Buffer), new(bytes.Buffer)
+	errOut := new(bytes.Buffer)
 
-	forwarder, err := portforward.New(dialer, []string{portMapping}, stopChan, readyChan, out, errOut)
+	forwarder, err := portforward.New(dialer, []string{portMapping}, stopChan, readyChan, io.Discard, errOut)
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("failed to create portforwarder: %w", err)
 	}
@@ -801,6 +832,34 @@ func handlePortForwardSuccess(
 	logger.Log(logger.LevelInfo, logParams, nil, "Port forward ready and running.")
 }
 
+func handlePortForwardSuccessIfActive(
+	cache cache.Cache[interface{}],
+	pfDetails *portForward,
+	logParams map[string]string,
+) error {
+	if !pfDetails.storedContext {
+		handlePortForwardSuccess(cache, pfDetails, logParams)
+		return nil
+	}
+
+	storedContextSyncMu.Lock()
+	defer storedContextSyncMu.Unlock()
+
+	if pfDetails.isStoredContextActive != nil && !pfDetails.isStoredContextActive(pfDetails.contextKey) {
+		msg := "portforward stopped: cluster context removed before ready"
+
+		safeCloseChan(pfDetails.closeChan)
+		pfDetails.setStatusAndSnapshot(STOPPED, msg)
+		logger.Log(logger.LevelInfo, logParams, nil, msg)
+
+		return errors.New(msg)
+	}
+
+	handlePortForwardSuccess(cache, pfDetails, logParams)
+
+	return nil
+}
+
 // handlePortForwardReadiness waits for the port forward to be ready, handling potential
 // errors from errOut, timeouts, or premature stop signals.
 // It updates the portForward details in the cache based on the outcome.
@@ -819,7 +878,7 @@ func handlePortForwardReadiness(
 				fmt.Sprintf("portforward failed, stderr: %s", errOut.String()))
 		}
 
-		handlePortForwardSuccess(cache, pfDetails, logParams)
+		return handlePortForwardSuccessIfActive(cache, pfDetails, logParams)
 	case err, ok := <-forwardErrChan:
 		if !ok {
 			return handlePortForwardError(cache, pfDetails, logParams, "portforward stopped before ready")
@@ -858,8 +917,6 @@ func handlePortForwardReadiness(
 
 		return errors.New(msg)
 	}
-
-	return nil
 }
 
 // forwardPortsAsync runs ForwardPorts in a goroutine, reporting errors via
@@ -925,6 +982,15 @@ func runAndMonitorPortForward(
 func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{}],
 	p portForwardRequest, token string, clusterName string, requestClusterName string,
 ) error {
+	return startPortForwardWithProvenance(
+		kContext, cache, p, token, clusterName, requestClusterName, "", false, nil,
+	)
+}
+
+func startPortForwardWithProvenance(kContext *kubeconfig.Context, cache cache.Cache[interface{}],
+	p portForwardRequest, token string, clusterName string, requestClusterName string,
+	contextKey string, storedContext bool, isStoredContextActive func(string) bool,
+) error {
 	clientset, rConf, err := getKubeClientAndConfig(kContext, token)
 	if err != nil {
 		return fmt.Errorf("failed to setup Kubernetes client/config: %w", err)
@@ -953,20 +1019,23 @@ func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{
 	}
 
 	pfDetails := &portForward{
-		mu:               &sync.Mutex{},
-		ID:               p.ID,
-		closeChan:        stopChan,
-		Pod:              p.Pod,
-		Cluster:          requestClusterName,
-		cacheKey:         clusterName,
-		Namespace:        p.Namespace,
-		Service:          p.Service,
-		ServiceNamespace: p.ServiceNamespace,
-		TargetPort:       p.TargetPort,
-		Status:           RUNNING,
-		Port:             p.Port,
-		Error:            "",
-		rConf:            rConf,
+		mu:                    &sync.Mutex{},
+		ID:                    p.ID,
+		closeChan:             stopChan,
+		Pod:                   p.Pod,
+		Cluster:               requestClusterName,
+		cacheKey:              clusterName,
+		contextKey:            contextKey,
+		storedContext:         storedContext,
+		isStoredContextActive: isStoredContextActive,
+		Namespace:             p.Namespace,
+		Service:               p.Service,
+		ServiceNamespace:      p.ServiceNamespace,
+		TargetPort:            p.TargetPort,
+		Status:                RUNNING,
+		Port:                  p.Port,
+		Error:                 "",
+		rConf:                 rConf,
 	}
 
 	return runAndMonitorPortForward(clientset, cache, pfDetails, forwarder, readyChan, errOut)
