@@ -20,7 +20,19 @@ const { createDefaultValuePlugin } = require('./extraction-defaults.cjs');
 
 const pluginDir = process.cwd();
 const directoryPath = path.join(pluginDir, 'locales');
-const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'));
+const packageJsonPath = path.join(pluginDir, 'package.json');
+/** @type {{headlamp?: {i18n?: string[]}}} */
+let manifest = {};
+if (fs.existsSync(packageJsonPath)) {
+  try {
+    manifest = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+  } catch (error) {
+    console.warn(
+      'Failed to read package.json for i18n configuration:',
+      error instanceof Error ? error.message : String(error)
+    );
+  }
+}
 const existingLocales = fs.existsSync(directoryPath)
   ? fs
       .readdirSync(directoryPath, { withFileTypes: true })
@@ -28,7 +40,7 @@ const existingLocales = fs.existsSync(directoryPath)
       .map(entry => entry.name)
   : [];
 const locales =
-  Array.isArray(manifest.headlamp?.i18n) && manifest.headlamp.i18n.length > 0
+  Array.isArray(manifest?.headlamp?.i18n) && manifest.headlamp.i18n.length > 0
     ? manifest.headlamp.i18n
     : existingLocales.length > 0
     ? existingLocales
