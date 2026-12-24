@@ -65,6 +65,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/plugins"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/portforward"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/ratelimit"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/serviceproxy"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/spa"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
@@ -96,6 +97,9 @@ type HeadlampConfig struct {
 	*headlampconfig.HeadlampConfig
 	// proxyURLMu guards compilation and publication of immutable matchers.
 	proxyURLMu sync.Mutex
+	// authRateLimit is the shared per-client limiter for the login endpoints.
+	// It is nil until the handler is created.
+	authRateLimit func(http.Handler) http.Handler
 	// compiledProxyURLs contains complete, independently compiled URL tuples.
 	compiledProxyURLs []proxyURLMatcher
 	statelessCacheMu  sync.Mutex
@@ -1187,6 +1191,9 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 	config.ServerCtx = ctx
 	config.StaticPluginDir = os.Getenv("HEADLAMP_STATIC_PLUGINS_DIR")
 
+	authRateLimit := config.authRateLimitMiddleware(ctx)
+	config.authRateLimit = authRateLimit
+
 	logger.Log(logger.LevelInfo, nil, nil, "Creating Headlamp handler")
 	logger.Log(logger.LevelInfo, nil, nil, "Listen address: "+fmt.Sprintf("%s:%d", config.ListenAddr, config.Port))
 	logger.Log(logger.LevelInfo, nil, nil, "Kubeconfig path: "+kubeConfigPath)
@@ -1620,9 +1627,10 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 	r.Handle("/config", config.authenticatedHandler(
 		http.HandlerFunc(config.getConfig))).Methods("GET")
 
-	// Auth token management
-	r.Handle("/auth/set-token", config.authenticatedHandler(
-		http.HandlerFunc(config.handleSetToken))).Methods("POST")
+	// Auth token management. The limiter is the outermost wrapper so failed
+	// backend token checks are rate limited too.
+	r.Handle("/auth/set-token", authRateLimit(config.authenticatedHandler(
+		http.HandlerFunc(config.handleSetToken)))).Methods("POST")
 
 	// Websocket connections
 	if config.Multiplexer != nil {
@@ -1665,7 +1673,7 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 		}
 	}()
 
-	r.HandleFunc("/oidc", func(w http.ResponseWriter, r *http.Request) {
+	r.Handle("/oidc", authRateLimit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.Background()
 		cluster := r.URL.Query().Get("cluster")
 
@@ -1800,7 +1808,7 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 		if !redirectToOIDCProvider(w, authURL) {
 			http.Error(w, "Invalid OIDC authorization URL", http.StatusBadGateway)
 		}
-	}).Queries("cluster", "{cluster}")
+	}))).Queries("cluster", "{cluster}")
 
 	r.Handle("/drain-node",
 		config.authenticatedHandler(http.HandlerFunc(config.handleNodeDrain))).Methods("POST")
@@ -1808,7 +1816,7 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 		config.authenticatedHandler(http.HandlerFunc(
 			config.handleNodeDrainStatus))).Methods("GET").Queries("cluster", "{cluster}", "nodeName", "{node}")
 
-	r.HandleFunc("/oidc-callback", func(w http.ResponseWriter, r *http.Request) {
+	r.Handle("/oidc-callback", authRateLimit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Shadow createHeadlampHandler's outer-scope err so any log call in
 		// this handler is guaranteed to reference this closure's err and
 		// never the startup kubeconfig-load error. See issue #4839.
@@ -1997,7 +2005,7 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 		}
 
 		http.Redirect(w, r, redirectURL, http.StatusSeeOther)
-	})
+	})))
 
 	// Serve the frontend if needed
 	if spa.UseEmbeddedFiles {
@@ -2503,6 +2511,9 @@ func serverHandler(ctx context.Context, config *HeadlampConfig) (http.Handler, e
 	}
 
 	handler = config.OIDCTokenRefreshMiddleware(handler)
+	// Rate limit the login endpoints before token refresh so a request the
+	// refresh would reject still spends the client's budget.
+	handler = config.limitLoginRequests(handler)
 	handler = captureInvalidHelmAuthorization(config.BaseURL, handler)
 
 	// Only validate the Host header when listening on a loopback address.
@@ -2932,8 +2943,10 @@ func handleClusterAPI(c *HeadlampConfig, router *mux.Router) {
 
 	router.Handle("/encoded-clusters/{encodedClusterName}/clear-token",
 		c.authenticatedHandler(http.HandlerFunc(c.handleClearToken))).Methods("POST")
+	// The limiter is the outermost wrapper so failed backend token checks are
+	// rate limited too.
 	router.Handle("/clusters/{clusterName}/set-token",
-		c.authenticatedHandler(http.HandlerFunc(c.handleSetToken))).Methods("POST")
+		c.withAuthRateLimit(c.authenticatedHandler(http.HandlerFunc(c.handleSetToken)))).Methods("POST")
 	router.Handle("/clusters/{clusterName}/accessible-namespaces",
 		c.authenticatedHandler(http.HandlerFunc(c.handleAccessibleNamespaces))).Methods("GET")
 
@@ -5870,4 +5883,99 @@ func startDiscoverySources(ctx context.Context, config *HeadlampConfig, defaults
 	}
 
 	return nil
+}
+
+// withAuthRateLimit wraps h in the shared login rate limiter. It returns h
+// unchanged when no limiter has been configured.
+func (c *HeadlampConfig) withAuthRateLimit(h http.Handler) http.Handler {
+	if c.authRateLimit == nil {
+		return h
+	}
+
+	return c.authRateLimit(h)
+}
+
+// authRateLimitedKey marks a request that already passed the login limiter, so
+// the same request is never charged twice.
+type authRateLimitedKey struct{}
+
+// authRateLimitMiddleware returns the per-client rate limiter applied to the
+// unauthenticated login endpoints. Limiting is off when AuthRateLimit is not
+// positive. The limiter is shared by all the endpoints so one client's
+// requests count against a single budget. A request is charged once even when
+// it passes through the returned middleware more than once.
+func (c *HeadlampConfig) authRateLimitMiddleware(ctx context.Context) func(http.Handler) http.Handler {
+	if c.AuthRateLimit <= 0 {
+		return ratelimit.Middleware(nil, nil)
+	}
+
+	trusted, err := ratelimit.ParseTrustedProxies(c.TrustedProxyCIDRs)
+	if err != nil {
+		// Config.Validate rejects this at startup. Ignoring the list means
+		// the socket peer address is used, which is the safe choice.
+		logger.Log(logger.LevelError, nil, err, "ignoring invalid trusted proxy CIDRs")
+
+		trusted = nil
+	}
+
+	limiter := ratelimit.NewLimiter(ctx, c.AuthRateLimit, c.AuthRateLimitBurst)
+	limit := ratelimit.Middleware(limiter, trusted)
+
+	return func(next http.Handler) http.Handler {
+		limited := limit(next)
+
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Context().Value(authRateLimitedKey{}) != nil {
+				next.ServeHTTP(w, r)
+
+				return
+			}
+
+			limited.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), authRateLimitedKey{}, true)))
+		})
+	}
+}
+
+// limitLoginRequests applies the login rate limiter to login requests only,
+// ahead of any middleware wrapped around the router.
+func (c *HeadlampConfig) limitLoginRequests(next http.Handler) http.Handler {
+	if c.authRateLimit == nil {
+		return next
+	}
+
+	limited := c.authRateLimit(next)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isLoginRequest(c.BaseURL, r) {
+			limited.ServeHTTP(w, r)
+
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+// isLoginRequest reports whether r targets one of the rate limited login
+// endpoints.
+func isLoginRequest(baseURL string, r *http.Request) bool {
+	p := k8cache.StripBaseURL(r.URL.Path, baseURL)
+
+	switch p {
+	case "/oidc":
+		return r.URL.Query().Get("cluster") != ""
+	case "/oidc-callback":
+		return true
+	case "/auth/set-token":
+		return r.Method == http.MethodPost
+	}
+
+	cluster, ok := strings.CutPrefix(p, "/clusters/")
+	if !ok || r.Method != http.MethodPost {
+		return false
+	}
+
+	name, rest, _ := strings.Cut(cluster, "/")
+
+	return name != "" && rest == "set-token"
 }
