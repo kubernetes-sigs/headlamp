@@ -50,6 +50,7 @@ import ConfirmButton from '../ConfirmButton';
 import { ConfirmDialog, Dialog, DialogProps } from '../Dialog';
 import Loader from '../Loader';
 import Tabs from '../Tabs';
+import { validateAgainstCRDSchema } from './crdSchemaValidation';
 import DocsViewer from './DocsViewer';
 import SimpleEditor from './SimpleEditor';
 import { UploadDialog } from './UploadDialog';
@@ -165,6 +166,7 @@ export default function EditorDialog(props: EditorDialogProps) {
 
   const monacoRef = React.useRef<Monaco | null>(null);
   const editorRef = React.useRef<editor.IStandaloneCodeEditor | null>(null);
+  const schemaCheckId = React.useRef(0);
 
   function handleEditorDidMount(
     editorInstance: editor.IStandaloneCodeEditor,
@@ -172,6 +174,29 @@ export default function EditorDialog(props: EditorDialogProps) {
   ) {
     editorRef.current = editorInstance;
     monacoRef.current = monacoInstance;
+    runSchemaValidation(editorInstance.getValue?.() ?? '');
+  }
+
+  // Check the YAML against the CRD schema from the cluster and show the result as markers.
+  function runSchemaValidation(text: string) {
+    const requestId = ++schemaCheckId.current;
+    const clusterName = cluster || (item as KubeObjectIsh)?.cluster || getCluster() || '';
+    validateAgainstCRDSchema(text, clusterName).then(problems => {
+      const monacoInstance = monacoRef.current;
+      const model = editorRef.current?.getModel?.();
+      // Ignore results that are stale or arrive after the editor went away.
+      if (requestId !== schemaCheckId.current || !monacoInstance || !model) {
+        return;
+      }
+      monacoInstance.editor.setModelMarkers(
+        model,
+        'headlamp-crd-schema',
+        problems.map(problem => ({
+          ...problem,
+          severity: monacoInstance.MarkerSeverity.Warning,
+        }))
+      );
+    });
   }
 
   React.useEffect(() => {
@@ -328,6 +353,10 @@ export default function EditorDialog(props: EditorDialogProps) {
         code: value || '',
         format: originalCodeRef.current.format,
       });
+
+      if (!useSimpleEditor && !err) {
+        runSchemaValidation(value || '');
+      }
 
       const willUpdateCode = code.format !== format;
       const willUpdateError = error !== (err?.message || '');
