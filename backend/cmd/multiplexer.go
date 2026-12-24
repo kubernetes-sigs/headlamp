@@ -34,6 +34,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"k8s.io/client-go/rest"
@@ -108,6 +109,11 @@ type Connection struct {
 	OwnerID string
 	// watchContextKey pins upstream watch reconnects to the initially selected store entry.
 	watchContextKey string
+	// contextKey and isStateless record the store entry selected for this connection so
+	// removed stored contexts can be closed without affecting stateless subscriptions.
+	// Guarded by mu.
+	contextKey  string
+	isStateless bool
 	// Path is the path of the connection.
 	Path string
 	// Query is the query of the connection.
@@ -599,13 +605,24 @@ func (c *Connection) closeTransport() bool {
 
 // establishClusterConnectionContext dials the subscription using the validated
 // owner for context selection and the client routing ID for message delivery.
-//
-//nolint:funlen // Context revalidation and transport setup share one dial boundary.
 func (m *Multiplexer) establishClusterConnectionContext(
 	ctx context.Context,
 	key connectionKey,
 	ownerID, query, dialQuery, watchContextKey string,
 	token *string,
+) (*Connection, error) {
+	return m.establishClusterConnectionForReservation(
+		ctx, key, ownerID, query, dialQuery, watchContextKey, token, nil,
+	)
+}
+
+//nolint:funlen // Context revalidation and transport setup share one dial boundary.
+func (m *Multiplexer) establishClusterConnectionForReservation(
+	ctx context.Context,
+	key connectionKey,
+	ownerID, query, dialQuery, watchContextKey string,
+	token *string,
+	previous *Connection,
 ) (*Connection, error) {
 	clusterContext, err := m.resolveSubscriptionContext(key.clusterID, ownerID, watchContextKey)
 	if err != nil {
@@ -614,6 +631,21 @@ func (m *Multiplexer) establishClusterConnectionContext(
 	}
 
 	selectedContextKey := clusterContext.Name
+	isStateless := clusterContext.Internal || strings.Contains(selectedContextKey, statelessContextKeySep)
+
+	if previous != nil {
+		previous.mu.Lock()
+		previous.contextKey = selectedContextKey
+		previous.isStateless = isStateless
+		previous.mu.Unlock()
+
+		// Re-check after publishing contextKey so a concurrent removal cannot
+		// slip between resolving the context and making the dial visible to cleanup.
+		if _, err := m.kubeConfigStore.GetContext(selectedContextKey); err != nil {
+			return nil, fmt.Errorf("getting context: %w", err)
+		}
+	}
+
 	clusterContext = revalidateMultiplexerDynamicBinding(
 		m.kubeConfigStore, clusterContext, key.clusterID)
 
@@ -637,6 +669,8 @@ func (m *Multiplexer) establishClusterConnectionContext(
 	connection := m.createConnection(key.clusterID, key.userID, key.path, query, key.client, authToken)
 	connection.OwnerID = ownerID
 	connection.RequestToken = token
+	connection.contextKey = selectedContextKey
+	connection.isStateless = isStateless
 
 	if isWatchQuery(query) {
 		connection.watchContextKey = selectedContextKey
@@ -1139,6 +1173,13 @@ func (m *Multiplexer) handleHeartbeatTick(
 		return nil, true
 	}
 
+	if errors.Is(err, cache.ErrNotFound) && storedContextKey(conn) != "" {
+		// The stored context was removed before the watcher debounce ran.
+		m.removeRegisteredConnection(conn)
+
+		return nil, true
+	}
+
 	if err != nil {
 		m.backoffReconnect(conn, consecutiveFailures, ticker, err)
 
@@ -1209,8 +1250,8 @@ func (m *Multiplexer) reconnectContext(
 	token := conn.RequestToken
 	conn.mu.RUnlock()
 
-	newConn, err := m.establishClusterConnectionContext(
-		ctx, key, conn.OwnerID, query, dialQuery, conn.watchContextKey, token,
+	newConn, err := m.establishClusterConnectionForReservation(
+		ctx, key, conn.OwnerID, query, dialQuery, conn.watchContextKey, token, conn,
 	)
 	if err != nil {
 		m.mutex.RLock()
@@ -2114,8 +2155,8 @@ func (m *Multiplexer) dialInitialConnection(
 		close(call.done)
 	}()
 
-	conn, err := m.establishClusterConnectionContext(
-		ctx, connKey, previous.OwnerID, previous.Query, previous.Query, "", previous.Token)
+	conn, err := m.establishClusterConnectionForReservation(
+		ctx, connKey, previous.OwnerID, previous.Query, previous.Query, "", previous.Token, previous)
 	if err != nil {
 		call.err = err
 
@@ -2731,6 +2772,78 @@ func (m *Multiplexer) cleanupConnections() {
 	for _, conn := range notifications {
 		_ = conn.writeStatus()
 	}
+}
+
+// cleanupRemovedContexts closes active and completed subscriptions whose stored
+// context key is absent from activeContexts. Stateless subscriptions are left alone.
+func (m *Multiplexer) cleanupRemovedContexts(activeContexts map[string]struct{}) {
+	var connsToClose []*Connection
+
+	m.mutex.Lock()
+	for key, conn := range m.connections {
+		if !shouldCleanupRemovedContext(conn, activeContexts) {
+			continue
+		}
+
+		delete(m.connections, key)
+		m.forgetCompletedConnectionLocked(key)
+
+		conn.mu.Lock()
+		if conn.dialCancel != nil {
+			conn.dialCancel()
+		}
+		conn.mu.Unlock()
+
+		connsToClose = append(connsToClose, conn)
+	}
+
+	for client, entries := range m.completed {
+		for key, entry := range entries {
+			if shouldCleanupRemovedContext(entry.conn, activeContexts) {
+				delete(entries, key)
+			}
+		}
+
+		if len(entries) == 0 {
+			delete(m.completed, client)
+		}
+	}
+	m.mutex.Unlock()
+
+	for _, conn := range connsToClose {
+		conn.safeClose()
+	}
+}
+
+func shouldCleanupRemovedContext(conn *Connection, activeContexts map[string]struct{}) bool {
+	contextKey := storedContextKey(conn)
+	if contextKey == "" {
+		return false
+	}
+
+	_, stillActive := activeContexts[contextKey]
+
+	return !stillActive
+}
+
+func storedContextKey(conn *Connection) string {
+	if conn == nil {
+		return ""
+	}
+
+	conn.mu.RLock()
+	contextKey := conn.contextKey
+	if contextKey == "" {
+		contextKey = conn.watchContextKey
+	}
+	isStateless := conn.isStateless
+	conn.mu.RUnlock()
+
+	if contextKey == "" || isStateless || strings.Contains(contextKey, statelessContextKeySep) {
+		return ""
+	}
+
+	return contextKey
 }
 
 // getClusterConfig retrieves the REST config for a given cluster.
