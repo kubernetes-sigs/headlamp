@@ -21,6 +21,8 @@
 export class ApiError extends Error {
   /** HTTP status code of the error */
   public status?: number;
+  /** Present on a proxy-generated 502 for a direct API server DNS or dial failure. */
+  public declare code?: 'upstream_unreachable';
   /** Namespace of the requested resource */
   public namespace?: string;
   /** Cluster name */

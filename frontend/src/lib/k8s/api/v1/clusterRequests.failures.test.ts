@@ -134,7 +134,41 @@ describe('clusterRequest failure handling', () => {
 
     expect(err.status).toBe(502);
     expect(err.message).toContain('Failed to fetch');
+    expect(err).not.toHaveProperty('code');
   });
+
+  it.each([
+    ['proxy-generated 502', 502, 'upstream_unreachable', null, 'test', false, true],
+    ['plain 502', 502, null, null, 'test', false, false],
+    ['upstream body', 502, null, { code: 'upstream_unreachable' }, 'test', false, false],
+    ['unknown header value', 502, 'other', null, 'test', false, false],
+    ['non-502 response', 403, 'upstream_unreachable', null, 'test', false, false],
+    ['non-cluster route', 502, 'upstream_unreachable', null, '', false, false],
+    ['redirected response', 502, 'upstream_unreachable', null, 'test', true, false],
+  ] as const)(
+    'only exposes the proxy error code for a trusted 502: %s',
+    async (_name, status, code, body, cluster, redirected, expected) => {
+      const response = new Response(body && JSON.stringify(body), {
+        status,
+        statusText: status === 502 ? 'Bad Gateway' : 'Forbidden',
+        headers: code ? { 'X-Headlamp-Proxy-Error': code } : {},
+      });
+      vi.spyOn(response, 'redirected', 'get').mockReturnValue(redirected);
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+
+      const error = await clusterRequest('/version', { cluster }).catch(err => err);
+
+      expect(error).toMatchObject({
+        status,
+        message: response.statusText + (body ? ' - undefined' : ''),
+      });
+      if (expected) {
+        expect(error).toHaveProperty('code', 'upstream_unreachable');
+      } else {
+        expect(error).not.toHaveProperty('code');
+      }
+    }
+  );
 
   // A request that never produced a response has no body to read, so the failure path
   // must not try to parse one and report the parse error instead of the real cause.

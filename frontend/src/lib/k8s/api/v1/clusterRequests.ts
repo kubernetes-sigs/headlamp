@@ -388,6 +388,15 @@ export async function clusterRequest(
 
     const error = new Error(message) as ApiError;
     error.status = status;
+    // The cluster proxy strips this reserved header from upstream responses.
+    if (
+      cluster &&
+      status === 502 &&
+      !response.redirected &&
+      response.headers.get('X-Headlamp-Proxy-Error') === 'upstream_unreachable'
+    ) {
+      error.code = 'upstream_unreachable';
+    }
     return Promise.reject(error);
   }
 
