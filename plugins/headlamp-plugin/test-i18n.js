@@ -245,6 +245,18 @@ test('shorthand count defaults outrank JSX without replacing existing plural tra
     { text: '`{{count}} widgets`', options: 'count: 2', key: 'items_other' },
     { text: "('{{count}} widgets')", options: 'count: 2', key: 'items_other' },
     {
+      prelude: "const widgets = '{{count}} widgets';",
+      text: 'widgets',
+      options: 'count: 2',
+      key: 'items_other',
+    },
+    {
+      prelude: "const text = { widgets: '{{count}} widgets' };",
+      text: 'text.widgets',
+      options: 'count: 2',
+      key: 'items_other',
+    },
+    {
       text: "'labels|{{ count }} widgets'",
       options: 'count: 2',
       key: 'items_other',
@@ -266,7 +278,9 @@ test('shorthand count defaults outrank JSX without replacing existing plural tra
   for (const scenario of cases) {
     for (const callFirst of [false, true]) {
       const project = fixture(t);
-      const call = `t('labels|items', ${scenario.text}, { ${scenario.options} });`;
+      const call = `${scenario.prelude ?? ''}\nt('labels|items', ${scenario.text}, { ${
+        scenario.options
+      } });`;
       const jsx = `const message = <Trans i18nKey="labels|items" count={2} ${
         scenario.attributes ?? ''
       }>JSX items</Trans>;`;
@@ -297,6 +311,38 @@ test('shorthand count defaults outrank JSX without replacing existing plural tra
       project.run();
       assert.equal(project.read('locales/en/labels.json')[scenario.key], 'Existing plural text');
     }
+  }
+});
+
+test('empty Trans calls remain fallbacks without displacing children or explicit defaults', t => {
+  for (const empty of [
+    '<Trans i18nKey="labels|welcome" />',
+    '<Trans i18nKey="labels|welcome" defaults="" />',
+    '<Trans i18nKey="labels|welcome"></Trans>',
+    '<Trans i18nKey="labels|welcome">{/* no text */}</Trans>',
+  ]) {
+    const project = fixture(t);
+    const filename = path.join(project.directory, 'src/index.tsx');
+    fs.writeFileSync(filename, `const empty = ${empty};`);
+    project.run();
+    assert.equal(project.read('locales/en/labels.json').welcome, 'welcome');
+    for (const emptyFirst of [true, false]) {
+      fs.rmSync(path.join(project.directory, 'locales/en'), { recursive: true, force: true });
+      const calls = [`const empty = ${empty};`, '<Trans i18nKey="labels|welcome">Welcome</Trans>;'];
+      fs.writeFileSync(filename, (emptyFirst ? calls : calls.reverse()).join('\n'));
+      project.run();
+      assert.equal(project.read('locales/en/labels.json').welcome, 'Welcome');
+    }
+    fs.writeFileSync(filename, '<Trans i18nKey="labels|welcome" defaults="" />;');
+    project.run();
+    assert.equal(project.read('locales/en/labels.json').welcome, 'Welcome');
+    fs.rmSync(path.join(project.directory, 'locales/en'), { recursive: true, force: true });
+    project.run();
+    assert.equal(project.read('locales/en/labels.json').welcome, 'welcome');
+    fs.writeFileSync(filename, '<Trans i18nKey="labels|welcome" defaults="">Welcome</Trans>;');
+    fs.rmSync(path.join(project.directory, 'locales/en'), { recursive: true, force: true });
+    project.run();
+    assert.equal(project.read('locales/en/labels.json').welcome, 'Welcome');
   }
 });
 

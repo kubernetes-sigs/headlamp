@@ -469,6 +469,10 @@ test('i18n configures package collections, preserves translations, and validates
   assert.equal((await run(['i18n', path.resolve('packages/two'), 'es'])).status, 0);
   assert.equal((await run(['i18n', path.resolve('packages/two'), 'invalid'])).status, 1);
   fs.writeFileSync('packages/two/i18next-parser.config.js', 'module.exports = {};');
+  const legacy = await run(['i18n', path.resolve('packages/two')]);
+  assert.equal(legacy.status, 1);
+  assert.ok(legacy.messages.some(message => message.includes('Migrate i18next-parser.config.js')));
+  fs.renameSync('packages/two/i18next-parser.config.js', 'packages/two/i18next.config.cjs');
   assert.equal((await run(['i18n', path.resolve('packages/two')])).status, 0);
   assert.equal((await run(['i18n', 'missing'])).status, 1);
   assert.equal((await run(['i18n', 'missing', '--setup'])).status, 1);

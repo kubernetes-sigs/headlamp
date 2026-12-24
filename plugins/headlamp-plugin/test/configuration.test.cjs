@@ -34,21 +34,22 @@ function fixture(t) {
 
 test('translation configuration prefers explicit locales, otherwise scans folders or falls back to English', t => {
   const dir = fixture(t);
-  const config = () => load('config/i18next-parser.config.js');
+  const config = () => load('config/i18next.config.cjs');
   assert.equal(config().locales.join(), 'en');
   fs.mkdirSync('locales/fr', { recursive: true });
   assert.equal(config().locales.join(), 'fr');
   fs.writeFileSync('package.json', JSON.stringify({ headlamp: { i18n: ['en', 'de'] } }));
   const explicit = config();
   assert.equal(explicit.locales.join(), 'en,de');
-  assert.equal(explicit.output, path.join(dir, 'locales/$LOCALE/$NAMESPACE.json'));
-  assert.equal(explicit.defaultValue('en', 'translation', 'Name//context:menu'), 'Name');
-  assert.equal(explicit.defaultValue('en', 'translation', 'Name'), 'Name');
-  assert.equal(explicit.defaultValue('fr', 'translation', 'Name'), '');
+  assert.equal(explicit.extract.output, path.join(dir, 'locales/{{language}}/{{namespace}}.json'));
+  assert.equal(explicit.extract.defaultValue('Name//context:menu', 'translation', 'en'), 'Name');
+  assert.equal(explicit.extract.defaultValue('Name', 'translation', 'en'), 'Name');
+  assert.equal(explicit.extract.defaultValue('Name', 'translation', 'en', 'Explicit'), 'Explicit');
+  assert.equal(explicit.extract.defaultValue('Name', 'translation', 'fr'), '');
   fs.writeFileSync('package.json', '{');
   const warnings = [];
   assert.equal(
-    load('config/i18next-parser.config.js', {
+    load('config/i18next.config.cjs', {
       console: { ...console, warn: (...args) => warnings.push(args) },
     }).locales.join(),
     'fr'
