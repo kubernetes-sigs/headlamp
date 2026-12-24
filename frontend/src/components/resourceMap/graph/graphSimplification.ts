@@ -101,18 +101,24 @@ export const EXTREME_SIMPLIFIED_NODE_LIMIT = 300;
  * @param filteredGraph Unsimplified graph after applying active filters.
  * @param simplifiedGraph Graph used for the overview.
  * @param namespaceName Selected namespace name, if the selection is a namespace.
+ * @param cluster Cluster of the selected namespace.
  * @returns The selected namespace graph, or the overview graph when not applicable.
  */
 export function getGraphForSelectedNamespace(
   filteredGraph: { nodes: GraphNode[]; edges: GraphEdge[] },
   simplifiedGraph: { nodes: GraphNode[]; edges: GraphEdge[]; simplified: boolean },
-  namespaceName?: string
+  namespaceName?: string,
+  cluster?: string
 ) {
   if (!simplifiedGraph.simplified || !namespaceName) return simplifiedGraph;
 
   const inNamespaceIds = new Set(
     filteredGraph.nodes
-      .filter(node => node.kubeObject?.metadata?.namespace === namespaceName)
+      .filter(
+        node =>
+          node.kubeObject?.metadata?.namespace === namespaceName &&
+          (!cluster || node.kubeObject.cluster === cluster)
+      )
       .map(node => node.id)
   );
   // Keep the cluster-scoped resources those nodes link to, such as the DeviceClass a claim

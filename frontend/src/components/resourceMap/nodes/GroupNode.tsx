@@ -21,6 +21,7 @@ import { memo } from 'react';
 import { LightTooltip } from '../../common/Tooltip';
 import { useGraphView, useNode } from '../graphViewContext';
 import { KubeIcon } from '../kubeIcon/KubeIcon';
+import { ClusterLabel } from './ClusterLabel';
 
 const Container = styled('div')(({ theme }) => ({
   width: '100%',
@@ -82,7 +83,7 @@ export const GroupNodeComponent = memo(({ id }: { id: string }) => {
         handleSelect();
       }}
     >
-      {(node?.label || node?.subtitle) &&
+      {(node?.label || node?.subtitle || node?.cluster) &&
         (() => {
           const labelContent = (
             <Label>
@@ -98,13 +99,15 @@ export const GroupNodeComponent = memo(({ id }: { id: string }) => {
               )}
               <Box sx={{ opacity: 0.8 }}>{node?.subtitle}</Box>
               <Box sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{node?.label}</Box>
+              {node?.cluster && <ClusterLabel cluster={node.cluster} />}
             </Label>
           );
 
-          // Include the subtitle so the tooltip (and the aria-label the tooltip
-          // sets on its child) announces both the subtitle and the label, rather
-          // than dropping the subtitle from the accessible name.
-          const tooltipTitle = [node?.subtitle, node?.label].filter(Boolean).join(' ');
+          // Include the subtitle and the cluster so the tooltip (and the aria-label the tooltip
+          // sets on its child) announces everything the label shows.
+          const tooltipTitle = [node?.subtitle, node?.label, node?.cluster]
+            .filter(Boolean)
+            .join(' ');
 
           // Only wrap in a tooltip when there's something to show; otherwise an
           // empty title would render an empty tooltip (and an empty aria-label).

@@ -29,16 +29,32 @@ export const UNSCHEDULED_GROUP = 'Unscheduled';
 
 const NAMESPACE_GROUP_LABEL = 'Namespace';
 
-const getGroupId = (label: string, property: string) => label + '-' + property;
+// The property can't contain a slash, so the ids of two clusters can't collide.
+const getGroupId = (label: string, property: string, cluster?: string) =>
+  label + '-' + property + (cluster ? '/' + cluster : '');
+
+/**
+ * Returns the cluster of a node, or of the first Kubernetes object inside a group.
+ */
+const getNodeCluster = (node: GraphNode): string | undefined => {
+  if (node.kubeObject) return node.kubeObject.cluster;
+
+  for (const child of node.nodes ?? []) {
+    const cluster = getNodeCluster(child);
+    if (cluster) return cluster;
+  }
+};
 
 /**
  * Returns the id of the group created for a namespace when grouping by namespace. The group
  * keeps this id when the namespace has no uid, e.g. a namespace the user cannot get.
  *
  * @param name - The namespace name.
+ * @param cluster - The cluster of the namespace.
  * @returns The namespace group id.
  */
-export const getNamespaceGroupId = (name: string) => getGroupId(NAMESPACE_GROUP_LABEL, name);
+export const getNamespaceGroupId = (name: string, cluster?: string) =>
+  getGroupId(NAMESPACE_GROUP_LABEL, name, cluster);
 
 /**
  * Returns the amount of nodes in the graph
@@ -537,6 +553,7 @@ export const getMainNode = (nodes: GraphNode[]): GraphNode | undefined => {
 /**
  * Groups a list of nodes into 'group' type nodes
  * Groping property is determined by the accessor
+ * Nodes from different clusters are never put in the same group
  *
  * @param nodes - list of nodes
  * @param accessor - function returning which property to group by
@@ -555,23 +572,22 @@ const groupByProperty = (
     allowSingleMemberGroup?: boolean;
   }
 ) => {
-  const groups = Object.entries(
-    groupBy(nodes, node => {
-      return accessor(node);
-    })
-  ).map(
-    ([property, components]): GraphNode => ({
-      id: getGroupId(label, property),
-      nodes: components,
-      edges: [],
-      subtitle: label,
-      label: property,
-    })
+  const groups = Object.values(groupBy(nodes, node => getNodeCluster(node) ?? '')).flatMap(
+    clusterNodes =>
+      Object.entries(groupBy(clusterNodes, node => accessor(node))).map(
+        ([property, components]): GraphNode => ({
+          id: getGroupId(label, property, getNodeCluster(components[0])),
+          nodes: components,
+          edges: [],
+          subtitle: label,
+          label: property,
+        })
+      )
   );
 
   const result = groups
     .flatMap(it => {
-      const nonGroup = it.id.includes('undefined');
+      const nonGroup = it.label?.includes('undefined');
       const hasOneMember = it.nodes?.length === 1;
 
       return nonGroup || (hasOneMember && !allowSingleMemberGroup) ? it.nodes : [it];
@@ -588,6 +604,7 @@ const groupByProperty = (
  * @param nodes - List of nodes
  * @param edges - List of edge
  * @param params.groupBy - group by which property
+ * @param params.showClusters - set the cluster to show on each top-level node
  * @returns Graph, a single root node with groups as its' children
  */
 export function groupGraph(
@@ -597,7 +614,8 @@ export function groupGraph(
     groupBy,
     namespaces,
     k8sNodes,
-  }: { groupBy?: GroupBy; namespaces: Namespace[]; k8sNodes: Node[] }
+    showClusters = false,
+  }: { groupBy?: GroupBy; namespaces: Namespace[]; k8sNodes: Node[]; showClusters?: boolean }
 ): GraphNode {
   const perfStart = performance.now();
 
@@ -628,7 +646,9 @@ export function groupGraph(
     components.forEach(component => {
       if (!component.kubeObject) {
         component.kubeObject = namespaces.find(
-          namespace => namespace.metadata.name === component.label
+          namespace =>
+            namespace.metadata.name === component.label &&
+            namespace.cluster === getNodeCluster(component)
         );
         // A namespace the user cannot get is a name-only placeholder without a uid,
         // so it keeps the synthetic group id.
@@ -665,7 +685,10 @@ export function groupGraph(
 
     components.forEach(component => {
       if (!component.kubeObject && component.label !== UNSCHEDULED_GROUP) {
-        component.kubeObject = k8sNodes.find(node => node.metadata.name === component.label);
+        component.kubeObject = k8sNodes.find(
+          node =>
+            node.metadata.name === component.label && node.cluster === getNodeCluster(component)
+        );
         if (component.kubeObject) {
           component.id = component.kubeObject.metadata.uid;
         }
@@ -686,6 +709,10 @@ export function groupGraph(
       },
       { label: 'Instance' }
     );
+  }
+
+  if (showClusters) {
+    components = components.map(it => ({ ...it, cluster: getNodeCluster(it) }));
   }
 
   root.nodes?.push(...components);
