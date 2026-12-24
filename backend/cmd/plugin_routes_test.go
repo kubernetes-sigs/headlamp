@@ -21,10 +21,15 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/stretchr/testify/require"
 )
 
@@ -112,4 +117,62 @@ func TestLocalStaticPluginCacheControl(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Equal(t, "no-cache", recorder.Header().Get("Cache-Control"))
+}
+
+// Outside in-cluster mode, -watch-plugins-changes=false must stop the
+// backend from picking up plugin changes while it runs.
+func TestWatchPluginsChangesSetting(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		watch bool
+	}{
+		{name: "enabled", watch: true},
+		{name: "disabled", watch: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			pluginDir := t.TempDir()
+			handler := createHeadlampHandler(newTestHandlerCtx(t), &HeadlampConfig{
+				HeadlampConfig: &headlampconfig.HeadlampConfig{
+					HeadlampCFG: &headlampconfig.HeadlampCFG{
+						PluginDir:           pluginDir,
+						UserPluginDir:       t.TempDir(),
+						KubeConfigDir:       t.TempDir(),
+						KubeConfigStore:     kubeconfig.NewContextStore(),
+						WatchPluginsChanges: test.watch,
+					},
+					Cache:           cache.New[interface{}](),
+					TelemetryConfig: GetDefaultTestTelemetryConfig(),
+				},
+			})
+
+			pluginListed := func() bool {
+				recorder := httptest.NewRecorder()
+				handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/plugins", nil))
+				require.Equal(t, http.StatusOK, recorder.Code)
+
+				return strings.Contains(recorder.Body.String(), "added-plugin")
+			}
+
+			require.False(t, pluginListed(), "plugin must not be listed before it is added")
+
+			added := filepath.Join(pluginDir, "added-plugin")
+			require.NoError(t, os.Mkdir(added, 0o750))
+			require.NoError(t, os.WriteFile(filepath.Join(added, "main.js"), []byte("plugin"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(added, "package.json"), []byte(`{"name":"added-plugin"}`), 0o600))
+
+			// Keep touching the plugin folder, in case the watcher was not
+			// ready yet when the plugin was added.
+			listed := false
+
+			for i := 0; i < 40 && !listed; i++ {
+				touch := filepath.Join(pluginDir, "touch-"+strconv.Itoa(i))
+				require.NoError(t, os.WriteFile(touch, nil, 0o600))
+				time.Sleep(50 * time.Millisecond)
+
+				listed = pluginListed()
+			}
+
+			require.Equal(t, test.watch, listed)
+		})
+	}
 }

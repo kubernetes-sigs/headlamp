@@ -1189,8 +1189,9 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 
 	skipFunc := kubeconfig.SkipKubeContextInCommaSeparatedString(config.SkippedKubeContexts)
 
-	if !config.UseInCluster || config.WatchPluginsChanges {
-		// in-cluster mode is unlikely to want reloading plugins.
+	// The config parser already turns watching off in-cluster unless the
+	// flag or env var was set, so only the setting itself decides here.
+	if config.WatchPluginsChanges {
 		pluginEventChan := make(chan string)
 		go plugins.Watch(ctx, config.PluginDir, pluginEventChan)
 
