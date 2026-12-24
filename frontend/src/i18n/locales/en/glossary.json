@@ -140,6 +140,7 @@
   "Job Sets": "Job Sets",
   "Checking if JobSet is enabled…": "Checking if JobSet is enabled…",
   "JobSet is not enabled. <1>Learn More</1>": "JobSet is not enabled. <1>Learn More</1>",
+  "Replicated Jobs": "Replicated Jobs",
   "Leader Worker Sets": "Leader Worker Sets",
   "Lease": "Lease",
   "LimitRange": "LimitRange",

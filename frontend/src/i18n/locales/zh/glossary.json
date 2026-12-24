@@ -140,6 +140,7 @@
   "Job Sets": "",
   "Checking if JobSet is enabled…": "",
   "JobSet is not enabled. <1>Learn More</1>": "",
+  "Replicated Jobs": "",
   "Leader Worker Sets": "",
   "Lease": "租约",
   "LimitRange": "限制范围",
