@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setDiscoveredNamespaces, storeClusterSettings } from '../../helpers/clusterSettings';
 import { AllowedNamespacesResolutionContext } from '../../lib/k8s/allowedNamespacesContext';
@@ -24,7 +24,7 @@ import { setConfig } from '../../redux/configSlice';
 import { setNamespaceFilter } from '../../redux/filterSlice';
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
-import { NamespacesAutocomplete } from './NamespacesAutocomplete';
+import { NamespacesAutocomplete, PureNamespacesAutocomplete } from './NamespacesAutocomplete';
 
 /** Makes the namespace list (of all the selected clusters) return these names. */
 function listNamespaces(names: string[]) {
@@ -237,5 +237,94 @@ describe('NamespacesAutocomplete', () => {
         expect([...store.getState().filter.namespaces]).toEqual([]);
       }
     );
+  });
+});
+
+describe('PureNamespacesAutocomplete tag tooltips', () => {
+  function renderSelectedNamespaces(selectedInRenderOrder: string[]) {
+    // PureNamespacesAutocomplete reverses filter.namespaces so the last chosen appears first.
+    const filterNamespaces = new Set([...selectedInRenderOrder].reverse());
+    return render(
+      <TestContext>
+        <PureNamespacesAutocomplete
+          namespaceNames={selectedInRenderOrder}
+          onChange={vi.fn()}
+          filter={{ namespaces: filterNamespaces }}
+        />
+      </TestContext>
+    );
+  }
+
+  it('shows the full name in a tooltip when the only selected namespace is truncated', async () => {
+    renderSelectedNamespaces(['very-long-namespace-name']);
+
+    const label = screen.getByText('very-long-na…');
+    expect(screen.queryByText(/^\+\d+$/)).not.toBeInTheDocument();
+
+    fireEvent.mouseOver(label);
+
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('very-long-namespace-name');
+  });
+
+  it('shows the full name in a tooltip when the first of multiple selected namespaces is truncated', async () => {
+    renderSelectedNamespaces(['very-long-namespace-name', 'ab']);
+
+    fireEvent.mouseOver(screen.getByText(/very-long-na…/));
+
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('very-long-namespace-name');
+  });
+
+  it('lists only omitted namespaces in the +N tooltip when the first namespace is truncated', async () => {
+    renderSelectedNamespaces(['very-long-namespace-name', 'ab']);
+
+    fireEvent.mouseOver(screen.getByText('+1'));
+
+    const tooltip = await screen.findByRole('tooltip');
+    expect(
+      within(tooltip)
+        .getAllByRole('listitem')
+        .map(item => item.textContent)
+    ).toEqual(['ab']);
+  });
+
+  it('stops packing at the first namespace that does not fit so hidden order matches selection order', async () => {
+    renderSelectedNamespaces(['ab', 'verylongname', 'cd']);
+
+    const badge = screen.getByText('+2');
+    expect(badge.closest('p')).toHaveTextContent(/^ab,\s*\+2$/);
+
+    fireEvent.mouseOver(badge);
+
+    const tooltip = await screen.findByRole('tooltip');
+    expect(
+      within(tooltip)
+        .getAllByRole('listitem')
+        .map(item => item.textContent)
+    ).toEqual(['verylongname', 'cd']);
+  });
+
+  it('keeps packing namespaces that fit and hides only the rest', async () => {
+    renderSelectedNamespaces(['dev', 'qa', 'staging', 'production', 'monitoring']);
+
+    const badge = screen.getByText('+3');
+    expect(badge.closest('p')).toHaveTextContent(/^dev, qa,\s*\+3$/);
+
+    fireEvent.mouseOver(badge);
+
+    const tooltip = await screen.findByRole('tooltip');
+    expect(
+      within(tooltip)
+        .getAllByRole('listitem')
+        .map(item => item.textContent)
+    ).toEqual(['staging', 'production', 'monitoring']);
+  });
+
+  it('does not show a tooltip when the selected namespace fits within 12 characters', () => {
+    renderSelectedNamespaces(['twelvechars1']);
+
+    fireEvent.mouseOver(screen.getByText('twelvechars1'));
+
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^\+\d+$/)).not.toBeInTheDocument();
   });
 });
