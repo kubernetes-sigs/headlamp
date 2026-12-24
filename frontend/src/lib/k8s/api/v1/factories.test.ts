@@ -17,6 +17,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCluster } from '../../../cluster';
 import { clusterRequest, jsonPatch, patch, post, put, remove } from './clusterRequests';
+import { clearEndpointCache } from './endpointCache';
 import {
   apiFactory,
   apiFactoryWithNamespace,
@@ -52,6 +53,7 @@ vi.mock('./scaleApi', () => ({
 describe('v1 api factories', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearEndpointCache();
   });
 
   it('singleApiFactory builds cluster-scoped CRUD and streaming methods', async () => {
@@ -266,5 +268,135 @@ describe('v1 api factories', () => {
       autoLogoutOnAuthError: false,
     });
     expect(crClient.isNamespaced).toBe(false);
+  });
+});
+
+describe('repeatStreamFunc endpoint cache', () => {
+  const notFound = () => Object.assign(new Error('404'), { status: 404 });
+
+  // Makes the next stream call fail with a 404 on its error callback.
+  function failNext(cancel = vi.fn()) {
+    vi.mocked(streamResultsForCluster).mockImplementationOnce(async (_url, { errCb }) => {
+      queueMicrotask(() => errCb?.(notFound(), cancel));
+      return cancel;
+    });
+  }
+
+  // Makes the next stream call succeed by delivering data to the callback.
+  function succeedNext(cancel = vi.fn()) {
+    vi.mocked(streamResultsForCluster).mockImplementationOnce(async (_url, { cb }) => {
+      queueMicrotask(() => cb([]));
+      return cancel;
+    });
+  }
+
+  const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearEndpointCache();
+  });
+
+  function makeClient() {
+    return apiFactory(
+      ['example.io', 'v1', 'widgets'],
+      ['example.io', 'v1beta1', 'widgets'],
+      ['example.io', 'v1alpha1', 'widgets']
+    );
+  }
+
+  it('skips endpoints that returned 404 on later calls', async () => {
+    const client = makeClient();
+
+    failNext();
+    failNext();
+    succeedNext();
+    await client.list(vi.fn(), vi.fn(), undefined, 'c1');
+    await flush();
+    expect(vi.mocked(streamResultsForCluster).mock.calls.map(c => c[0])).toEqual([
+      '/apis/example.io/v1/widgets',
+      '/apis/example.io/v1beta1/widgets',
+      '/apis/example.io/v1alpha1/widgets',
+    ]);
+
+    vi.mocked(streamResultsForCluster).mockClear();
+    succeedNext();
+    await client.list(vi.fn(), vi.fn(), undefined, 'c1');
+    expect(vi.mocked(streamResultsForCluster).mock.calls.map(c => c[0])).toEqual([
+      '/apis/example.io/v1alpha1/widgets',
+    ]);
+  });
+
+  it('keeps cache entries separate per cluster', async () => {
+    const client = makeClient();
+
+    failNext();
+    succeedNext();
+    await client.list(vi.fn(), vi.fn(), undefined, 'c1');
+    await flush();
+
+    vi.mocked(streamResultsForCluster).mockClear();
+    succeedNext();
+    await client.list(vi.fn(), vi.fn(), undefined, 'c2');
+    expect(vi.mocked(streamResultsForCluster).mock.calls[0][0]).toBe('/apis/example.io/v1/widgets');
+  });
+
+  it('tries the last successful endpoint first, then the rest', async () => {
+    const client = makeClient();
+
+    failNext();
+    succeedNext();
+    await client.list(vi.fn(), vi.fn(), undefined, 'c1');
+    await flush();
+
+    // The preferred endpoint now fails, so the cache must fall back to the others.
+    vi.mocked(streamResultsForCluster).mockClear();
+    failNext();
+    succeedNext();
+    await client.list(vi.fn(), vi.fn(), undefined, 'c1');
+    await flush();
+    expect(vi.mocked(streamResultsForCluster).mock.calls.map(c => c[0])).toEqual([
+      '/apis/example.io/v1beta1/widgets',
+      '/apis/example.io/v1alpha1/widgets',
+    ]);
+  });
+
+  it('does not probe other endpoints when a known endpoint reports a missing object', async () => {
+    const client = makeClient();
+
+    failNext();
+    succeedNext();
+    await client.list(vi.fn(), vi.fn(), undefined, 'c1');
+    await flush();
+
+    const errCb = vi.fn();
+    vi.mocked(streamResult).mockClear();
+    vi.mocked(streamResult).mockImplementationOnce(async (_url, _name, _cb, innerErrCb) => {
+      queueMicrotask(() =>
+        innerErrCb(Object.assign(new Error('widgets "w1" not found'), { status: 404 }))
+      );
+      return () => {};
+    });
+    await client.get('w1', vi.fn(), errCb, undefined, 'c1');
+    await flush();
+    expect(streamResult).toHaveBeenCalledTimes(1);
+    expect(errCb).toHaveBeenCalledWith(expect.objectContaining({ status: 404 }), expect.anything());
+  });
+
+  it('forgets cached endpoints after a CRD is changed', async () => {
+    const client = makeClient();
+
+    failNext();
+    succeedNext();
+    await client.list(vi.fn(), vi.fn(), undefined, 'c1');
+    await flush();
+
+    const crdClient = singleApiFactory('apiextensions.k8s.io', 'v1', 'customresourcedefinitions');
+    await crdClient.post({ metadata: { name: 'widgets.example.io' } }, undefined, 'c1');
+
+    vi.mocked(streamResultsForCluster).mockClear();
+    succeedNext();
+    await client.list(vi.fn(), vi.fn(), undefined, 'c1');
+    expect(vi.mocked(streamResultsForCluster).mock.calls[0][0]).toBe('/apis/example.io/v1/widgets');
   });
 });

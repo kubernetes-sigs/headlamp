@@ -32,6 +32,7 @@ import {
 } from '../v2/connectionCapability';
 import { clusterRequest } from './clusterRequests';
 import { CLUSTERS_PREFIX } from './constants';
+import { clearEndpointCache, isCrdUrl } from './endpointCache';
 import { asQuery, combinePath } from './formatUrl';
 import type { QueryParameters } from './queryParameters';
 
@@ -175,6 +176,7 @@ export function streamResultsForCluster(
   const clusterName = cluster || getCluster() || '';
 
   const results: Record<string, any> = {};
+  const isCrdList = isCrdUrl(url);
   let isCancelled = false;
   let socket: ReturnType<typeof stream>;
 
@@ -280,6 +282,11 @@ export function streamResultsForCluster(
   }
 
   function push() {
+    if (isCrdList) {
+      // CRDs changed or were reloaded, so the cached API endpoints may be stale.
+      clearEndpointCache(clusterName);
+    }
+
     const values = Object.values(results);
     // Limit the number of resources to maxResources. We do this because when we're streaming, the
     // API server will send us all the resources that match the query, without limitting, even if the
