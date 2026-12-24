@@ -603,6 +603,45 @@ describe('pluginI18n', () => {
       expect(result.current.t('Hello')).toBe('Hallo');
     });
 
+    it('does not let an unmounted initializing hook restore a superseded language', async () => {
+      const plugin = 'unmounted-hook-plugin';
+      serveTranslations({ en: { Hello: 'Hello' } });
+      await initializePluginI18n(
+        plugin,
+        { name: plugin, headlamp: { i18n: ['en', 'de'] } },
+        `/plugins/${plugin}`
+      );
+
+      let releaseDe: () => void = () => {};
+      let markDeStarted: () => void = () => {};
+      const deHeld = new Promise<void>(resolve => (releaseDe = resolve));
+      const deStarted = new Promise<void>(resolve => (markDeStarted = resolve));
+      fetchSpy.mockImplementation(async () => {
+        markDeStarted();
+        await deHeld;
+        return { ok: true, status: 200, json: async () => ({ Hello: 'Hallo' }) };
+      });
+
+      setAppLanguage('de');
+      const { result, unmount } = renderHook(() => useTranslation(plugin));
+      await deStarted;
+      expect(result.current.ready).toBe(false);
+      unmount();
+
+      // Return to the already loaded locale so the fresh getter can finish
+      // while the obsolete request is still pending.
+      setAppLanguage('en');
+      await changePluginLanguage('en');
+      const currentTranslation = await getPluginTranslation(plugin);
+      expect(currentTranslation('Hello')).toBe('Hello');
+
+      releaseDe();
+      // Let queued synchronization settle. Reusing the translator reads the
+      // shared instance without initiating another sync that could hide a rollback.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(currentTranslation('Hello')).toBe('Hello');
+    });
+
     it('does not let a hook restore a superseded language', async () => {
       const release: Record<string, () => void> = {};
       const held: Record<string, Promise<void>> = {};

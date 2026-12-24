@@ -47,15 +47,16 @@ import ActionsNotifier from '../common/ActionsNotifier';
 import AlertNotification from '../common/AlertNotification';
 import DetailsDrawer from '../common/Resource/DetailsDrawer';
 import Sidebar, { NavigationTabs } from '../Sidebar';
-import AllowedNamespacesSelectorGate, {
-  AllowedNamespacesSelectorProvider,
-} from './AllowedNamespacesSelectorGate';
+import AllowedNamespacesSelectorGate from './AllowedNamespacesSelectorGate';
+import ClusterLayout from './ClusterLayout';
+import { ClusterPreOpenStatus } from './ClusterPreOpenGate';
 import { fetchClusterConfig } from './fetchClusterConfig';
 import ResourceShortcuts from './ResourceShortcuts';
 import RouteSwitcher from './RouteSwitcher';
 import ShortcutsSettings from './Settings/ShortcutsSettings';
 import { applyAdminTheme, applyBackendThemeConfig, useAppThemes } from './themeSlice';
 import TopBar from './TopBar';
+import { useClusterPreOpen } from './useClusterPreOpen';
 import VersionDialog from './VersionDialog';
 
 export interface LayoutProps {}
@@ -101,6 +102,16 @@ declare global {
 
 const disableBackendLoader = true;
 
+export function initialSettingsPreparationTarget(
+  settingsCluster: string | null,
+  settingsTargetLoading: boolean,
+  allClusters: ReturnType<typeof useClustersConf>
+): string[] | undefined {
+  return settingsTargetLoading && settingsCluster && !allClusters?.[settingsCluster]
+    ? [settingsCluster]
+    : undefined;
+}
+
 export default function Layout({}: LayoutProps) {
   const arePluginsLoaded = useTypedSelector(state => state.plugins.loaded);
   const isThemeConfigReady = useTypedSelector(state => state.theme.backendConfigReady);
@@ -109,11 +120,20 @@ export default function Layout({}: LayoutProps) {
   const isFullWidth = useTypedSelector(state => state.ui.isFullWidth);
   const { t } = useTranslation();
   const allClusters = useClustersConf();
+  const { pathname, search } = useLocation();
+  const settingsCluster =
+    pathname.endsWith('/settings/cluster') && new URLSearchParams(search).get('c')
+      ? new URLSearchParams(search).get('c')
+      : null;
+  const backendClustersLoading = useTypedSelector(state => state.config.clusters === null);
   // Browser-stored clusters load after the server configuration. A cluster joining later
   // could make a mounted route wait for namespace discovery again and lose its state.
   const areStatelessClustersLoading = useTypedSelector(
     state => state.config.isDynamicClusterEnabled && state.config.statelessClusters === null
   );
+  const settingsTargetLoading =
+    !!settingsCluster && (backendClustersLoading || areStatelessClustersLoading);
+  const statelessConfigError = useTypedSelector(state => state.config.statelessConfigError);
 
   useClusterDefinedSettings();
 
@@ -171,6 +191,9 @@ export default function Layout({}: LayoutProps) {
   }, [dispatch, error, isThemeConfigReady]);
 
   const cluster = useCluster();
+  const preOpen = useClusterPreOpen(
+    initialSettingsPreparationTarget(settingsCluster, settingsTargetLoading, allClusters)
+  );
   useEffect(() => {
     if (cluster) {
       const saved = getSavedNamespaces(cluster);
@@ -200,7 +223,6 @@ export default function Layout({}: LayoutProps) {
   }, [backstageOrigin]);
 
   const selectedClusters = useSelectedClusters();
-  const { pathname } = useLocation();
   const clustersToResolve = [...new Set([cluster || '', ...selectedClusters].filter(Boolean))];
 
   const urlClusters = getSelectedClusters();
@@ -222,7 +244,14 @@ export default function Layout({}: LayoutProps) {
   // Selector-dependent routes stay unmounted until cluster configuration
   // arrives. A failed initial fetch never sets it, so report the failure
   // instead of loading indefinitely; the periodic refetch can still recover.
-  if (allClusters === null || areStatelessClustersLoading) {
+  if (
+    allClusters === null ||
+    (areStatelessClustersLoading && (!!cluster || !statelessConfigError))
+  ) {
+    const preparationTarget = cluster ?? settingsCluster;
+    if (preparationTarget && preOpen.isError) {
+      return <ClusterPreOpenStatus cluster={preparationTarget} preOpen={preOpen} />;
+    }
     if (allClusters === null && error) {
       return <ErrorPage message={<Trans>Failed to connect to the backend</Trans>} error={error} />;
     }
@@ -266,7 +295,7 @@ export default function Layout({}: LayoutProps) {
   }
 
   return (
-    <AllowedNamespacesSelectorProvider clusters={clustersToResolve}>
+    <>
       <Link
         href="#main"
         sx={{
@@ -288,21 +317,8 @@ export default function Layout({}: LayoutProps) {
       <ResourceShortcuts />
       <CssBaseline enableColorScheme />
       <ActionsNotifier />
-      <Box sx={{ display: 'flex', height: '100dvh' }}>
-        {panels.left.map(it => (
-          <it.component key={it.id} />
-        ))}
-        <Box
-          sx={{
-            display: 'flex',
-            overflow: 'auto',
-            flexDirection: 'column',
-            flexGrow: 1,
-          }}
-        >
-          {panels.top.map(it => (
-            <it.component key={it.id} />
-          ))}
+      <ClusterLayout panels={panels} clustersToResolve={clustersToResolve}>
+        <>
           <TopBar />
           <Box
             sx={{
@@ -325,10 +341,10 @@ export default function Layout({}: LayoutProps) {
                 gridRow: '1 / 2',
               }}
             >
+              <AlertNotification />
               {clustersNotInURL.slice(0, MAXIMUM_NUM_ALERTS).map(clusterName => (
                 <ClusterNotFoundPopup key={clusterName} cluster={clusterName} />
               ))}
-              <AlertNotification />
               <Box sx={{ height: '100%' }}>
                 <Div />
                 <Container {...containerProps} sx={{ height: '100%' }}>
@@ -352,14 +368,8 @@ export default function Layout({}: LayoutProps) {
             <ActivitiesRenderer />
             <DetailsDrawer />
           </Box>
-          {panels.bottom.map(it => (
-            <it.component key={it.id} />
-          ))}
-        </Box>
-        {panels.right.map(it => (
-          <it.component key={it.id} />
-        ))}
-      </Box>
-    </AllowedNamespacesSelectorProvider>
+        </>
+      </ClusterLayout>
+    </>
   );
 }

@@ -1,0 +1,8 @@
+config:
+  settings:
+    defaults:
+      plugins:
+        change-logo:
+          $value:
+            url: not-a-uri
+          $display: disabled

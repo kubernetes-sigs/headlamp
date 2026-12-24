@@ -22,6 +22,7 @@ import { getClusterAppearanceFromMeta } from '../../helpers/clusterAppearance';
 import { hasConfiguredClusterSources } from '../../helpers/clusterPresentation';
 import { isElectron } from '../../helpers/isElectron';
 import { useClusterPresentation } from '../../helpers/useClusterPresentation';
+import { formatClusterPathParam } from '../../lib/cluster';
 import { useClustersConf, useSelectedClusters } from '../../lib/k8s';
 import ClusterTrustBundle from '../../lib/k8s/clusterTrustBundle';
 import CRD from '../../lib/k8s/crd';
@@ -190,7 +191,9 @@ export const useSidebarItems = (sidebarName: string = DefaultSidebars.IN_CLUSTER
         label: shouldShowHomeItem ? t('translation|Home') : t('glossary|Cluster'),
         url: shouldShowHomeItem
           ? '/'
-          : createRouteURL('cluster', { cluster: Object.keys(clusters)[0] }),
+          : createRouteURL('cluster', {
+              clusterPathParam: formatClusterPathParam([Object.keys(clusters)[0]]),
+            }),
         divider: !shouldShowHomeItem,
       },
       {

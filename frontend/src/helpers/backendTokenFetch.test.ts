@@ -42,6 +42,57 @@ describe('createBackendTokenFetch', () => {
     expect(headers.get('X-HEADLAMP_BACKEND-TOKEN')).toBe('desktop-token');
   });
 
+  it('directs the bundled App Catalog proxy to the confirmed port before authenticating', async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(response);
+    const backendFetch = createBackendTokenFetch(
+      send,
+      () => ({ 'X-HEADLAMP_BACKEND-TOKEN': 'desktop-token' }),
+      () => 4479
+    );
+    const init = { headers: { 'Forward-To': 'https://artifacthub.io/api/v1/packages/search' } };
+
+    await backendFetch('http://localhost:4466/externalproxy', init);
+
+    expect(send).toHaveBeenCalledWith('http://127.0.0.1:4479/externalproxy', {
+      headers: expect.any(Headers),
+    });
+    const headers = new Headers(send.mock.calls[0][1]?.headers);
+    expect(headers.get('Forward-To')).toBe(init.headers['Forward-To']);
+    expect(headers.get('X-HEADLAMP_BACKEND-TOKEN')).toBe('desktop-token');
+
+    await backendFetch('http://localhost:4466/config', init);
+    expect(send).toHaveBeenLastCalledWith('http://localhost:4466/config', init);
+    await backendFetch('http://localhost:4466/externalproxy');
+    expect(send).toHaveBeenLastCalledWith('http://localhost:4466/externalproxy', undefined);
+    await backendFetch('http://localhost:4467/externalproxy', init);
+    expect(send).toHaveBeenLastCalledWith('http://localhost:4467/externalproxy', init);
+    const otherTarget = { headers: { 'Forward-To': 'https://other.example.com/' } };
+    await backendFetch('http://localhost:4466/externalproxy', otherTarget);
+    expect(send).toHaveBeenLastCalledWith('http://localhost:4466/externalproxy', otherTarget);
+    const post = { ...init, method: 'POST' };
+    await backendFetch('http://localhost:4466/externalproxy', post);
+    expect(send).toHaveBeenLastCalledWith('http://localhost:4466/externalproxy', post);
+  });
+
+  it('leaves the legacy port alone when Proxy-To overrides Forward-To', async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(response);
+    const backendFetch = createBackendTokenFetch(
+      send,
+      () => ({ 'X-HEADLAMP_BACKEND-TOKEN': 'desktop-token' }),
+      () => 4479
+    );
+    const request = new Request('http://localhost:4466/externalproxy', {
+      headers: {
+        'Forward-To': 'https://artifacthub.io/api/v1/packages/search',
+        'proxy-to': 'https://other.example.com/',
+      },
+    });
+
+    await backendFetch(request);
+
+    expect(send).toHaveBeenCalledWith(request, undefined);
+  });
+
   it('replaces stale tokens on Request objects', async () => {
     const fetchImplementation = vi.fn<typeof fetch>().mockResolvedValue(response);
     const backendFetch = createBackendTokenFetch(

@@ -1,7 +1,7 @@
 # i18n tool agent guide
 
 This package is the repository translation CLI. Inspect `package.json`, source
-files, and Jest tests before changing extraction or locale copying.
+files, and tests before changing extraction or locale copying.
 
 Run from `tools/i18n/`:
 

@@ -1,0 +1,9 @@
+config:
+  enableHelm: true
+env:
+  - name: XDG_CONFIG_HOME
+    value: ""
+  - name: HELM_CONFIG_HOME
+    value: "$(XDG_CONFIG_HOME)"
+  - name: HELM_REPOSITORY_CONFIG
+    value: "$(HELM_CONFIG_HOME)/repositories.yaml"

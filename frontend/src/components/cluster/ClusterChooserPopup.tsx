@@ -27,7 +27,6 @@ import TextField from '@mui/material/TextField';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { generatePath } from 'react-router';
 import { useHistory } from 'react-router-dom';
 import { getClusterAppearanceFromMeta } from '../../helpers/clusterAppearance';
 import {
@@ -38,9 +37,10 @@ import {
 import { isElectron } from '../../helpers/isElectron';
 import { getRecentClusters, setRecentCluster } from '../../helpers/recentClusters';
 import { useClusterPresentation } from '../../helpers/useClusterPresentation';
+import { formatClusterPathParam } from '../../lib/cluster';
 import { useClustersConf, useSelectedClusters } from '../../lib/k8s';
 import { Cluster } from '../../lib/k8s/cluster';
-import { createRouteURL } from '../../lib/router/createRouteURL';
+import { createRouteURL, generateClusterPath } from '../../lib/router/createRouteURL';
 import { getCluster, getClusterPrefixedPath } from '../../lib/util';
 import ClusterBadge from '../Sidebar/ClusterBadge';
 
@@ -183,9 +183,10 @@ function ClusterChooserPopup(props: ChooserPopupPros) {
     if (cluster.name !== getCluster()) {
       setRecentCluster(cluster);
       history.push({
-        pathname: generatePath(getClusterPrefixedPath(), {
-          cluster: cluster.name,
-        }),
+        pathname: generateClusterPath(
+          getClusterPrefixedPath(),
+          formatClusterPathParam([cluster.name])
+        ),
       });
     }
   }

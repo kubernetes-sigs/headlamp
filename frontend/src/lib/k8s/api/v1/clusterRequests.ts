@@ -22,11 +22,20 @@ import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { getHeadlampAPIHeaders } from '../../../../helpers/getHeadlampAPIHeaders';
 import { isBackstage } from '../../../../helpers/isBackstage';
-import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
+import {
+  establishDynamicOwnerSession,
+  requiresDynamicOwnerSession,
+} from '../../../../stateless/dynamicOwnerSession';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { logout } from '../../../auth';
 import { getCluster } from '../../../cluster';
+import {
+  rememberClusterConnectionCapability,
+  resolveClusterRequestKubeconfig,
+} from '../../../preparedClusterConnection';
+import { getClusterIdentityGeneration } from '../../../queryClient';
 import { notifyTokenRefreshed } from '../../../queryClient';
+import { usesDiscoveryServerContext } from '../../discoveryOrigin';
 import type { KubeObjectInterface } from '../../KubeObject';
 import type { ApiError } from '../v2/ApiError';
 import { CLUSTERS_PREFIX, DEFAULT_TIMEOUT, JSON_HEADERS } from './constants';
@@ -60,6 +69,8 @@ export interface ClusterRequest {
   certificateAuthorityData?: string;
   /** KubeConfig (base64 encoded)*/
   kubeconfig?: string;
+  /** The active pre-open run publishing this document, when called from a hook. */
+  preparationRunId?: number;
 }
 
 /**
@@ -94,7 +105,12 @@ export async function request(
   const cluster = (useCluster && getCluster()) || '';
 
   if (isDebugVerbose('k8s/apiProxy@request')) {
-    console.debug('k8s/apiProxy@request', { path, params, useCluster, queryParams });
+    console.debug('k8s/apiProxy@request', {
+      path,
+      params,
+      useCluster,
+      queryParams,
+    });
   }
 
   return clusterRequest(path, { cluster, autoLogoutOnAuthError, ...params }, queryParams);
@@ -202,14 +218,20 @@ export async function clusterRequest(
   const cluster = paramsCluster || '';
 
   let fullPath = path;
+  let statelessRequest = false;
+  let statelessKubeconfig: string | null = null;
   if (cluster) {
-    const kubeconfig = await findKubeconfigByClusterName(cluster);
+    const kubeconfig = usesDiscoveryServerContext(cluster)
+      ? null
+      : await resolveClusterRequestKubeconfig(cluster);
     if (kubeconfig !== null) {
+      statelessKubeconfig = kubeconfig;
       opts.headers['KUBECONFIG'] = kubeconfig;
       opts.headers['X-HEADLAMP-USER-ID'] = userID;
+      statelessRequest = true;
     }
 
-    fullPath = combinePath(`/${CLUSTERS_PREFIX}/${cluster}`, path);
+    fullPath = combinePath(`/${CLUSTERS_PREFIX}/${encodeURIComponent(cluster)}`, path);
   }
 
   const controller = new AbortController();
@@ -250,11 +272,23 @@ export async function clusterRequest(
     requestData.headers = addBackstageAuthHeaders(requestData.headers);
   }
   let response: Response | undefined;
+  let requestIdentityGeneration = cluster ? getClusterIdentityGeneration(cluster) : '';
   let caughtError: unknown;
   let requestError: Error | undefined;
 
   try {
     response = await fetch(url, requestData);
+
+    // Shared deployments reject a stateless request before contacting its
+    // destination when no owner session exists, so one retry is safe.
+    if (
+      statelessRequest &&
+      requiresDynamicOwnerSession(response) &&
+      (await establishDynamicOwnerSession())
+    ) {
+      requestIdentityGeneration = cluster ? getClusterIdentityGeneration(cluster) : '';
+      response = await fetch(url, requestData);
+    }
   } catch (err) {
     caughtError = err;
     requestError = err instanceof Error ? err : new Error(String(err));
@@ -289,6 +323,17 @@ export async function clusterRequest(
   if (cluster && response.headers.get('X-Headlamp-Auth-Changed') === '1') {
     notifyTokenRefreshed(cluster);
   }
+  if (
+    cluster &&
+    statelessKubeconfig !== null &&
+    requestIdentityGeneration === getClusterIdentityGeneration(cluster)
+  ) {
+    rememberClusterConnectionCapability(
+      cluster,
+      statelessKubeconfig,
+      response.headers.get('X-Headlamp-Connection-Capability')
+    );
+  }
 
   // The backend signals through this header that it wants a reload.
   // See plugins.go
@@ -300,7 +345,11 @@ export async function clusterRequest(
   if (!response.ok) {
     const { status, statusText } = response;
     if (autoLogoutOnAuthError && status === 401 && opts.headers.authorization && cluster) {
-      console.error('Logging out due to auth error', { status, statusText, path });
+      console.error('Logging out due to auth error', {
+        status,
+        statusText,
+        path,
+      });
       logout(cluster, true).catch(err => {
         console.error('Auto-logout failed after auth error:', err);
       });
@@ -408,7 +457,10 @@ export function patch(
   const opts = {
     method: 'PATCH',
     body,
-    headers: { ...JSON_HEADERS, 'Content-Type': 'application/merge-patch+json' },
+    headers: {
+      ...JSON_HEADERS,
+      'Content-Type': 'application/merge-patch+json',
+    },
     autoLogoutOnAuthError,
     cluster,
     ...requestOptions,
@@ -508,6 +560,11 @@ export function put<T extends KubeObjectInterface = KubeObjectInterface>(
 export function remove(url: string, requestOptions: ClusterRequestParams = {}) {
   const { cluster: clusterName, ...restOptions } = requestOptions;
   const cluster = clusterName || getCluster() || '';
-  const opts = { method: 'DELETE', headers: JSON_HEADERS, cluster, ...restOptions };
+  const opts = {
+    method: 'DELETE',
+    headers: JSON_HEADERS,
+    cluster,
+    ...restOptions,
+  };
   return clusterRequest(url, opts);
 }

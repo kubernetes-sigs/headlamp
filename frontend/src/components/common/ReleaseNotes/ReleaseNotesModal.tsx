@@ -29,6 +29,67 @@ import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import { DialogTitle } from '../Dialog';
 
+interface HastNode {
+  type: string;
+  value?: string;
+  tagName?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+}
+
+function splitGitHubReferences(value: string): HastNode[] {
+  const nodes: HastNode[] = [];
+  // Require a text boundary so identifiers such as item#1234 are left unchanged.
+  const referencePattern = /(^|[^\w#])#(\d+)\b/g;
+  let previousIndex = 0;
+
+  for (const match of value.matchAll(referencePattern)) {
+    const referenceIndex = match.index + match[1].length;
+    if (referenceIndex > previousIndex) {
+      nodes.push({ type: 'text', value: value.slice(previousIndex, referenceIndex) });
+    }
+
+    const reference = `#${match[2]}`;
+    nodes.push({
+      type: 'element',
+      tagName: 'a',
+      properties: {
+        href: `https://github.com/kubernetes-sigs/headlamp/issues/${match[2]}`,
+      },
+      children: [{ type: 'text', value: reference }],
+    });
+    previousIndex = referenceIndex + reference.length;
+  }
+
+  if (previousIndex < value.length) {
+    nodes.push({ type: 'text', value: value.slice(previousIndex) });
+  }
+
+  return nodes;
+}
+
+// Run after rehype-raw so Markdown and inline HTML links share the same tree shape.
+function rehypeLinkGitHubReferences() {
+  return (tree: HastNode) => {
+    const visit = (parent: HastNode) => {
+      if (!parent.children || ['a', 'code', 'pre'].includes(parent.tagName ?? '')) {
+        return;
+      }
+
+      parent.children = parent.children.flatMap(child => {
+        if (child.type === 'text' && child.value) {
+          return splitGitHubReferences(child.value);
+        }
+
+        visit(child);
+        return [child];
+      });
+    };
+
+    visit(tree);
+  };
+}
+
 export interface ReleaseNotesModalProps {
   releaseNotes: string;
   appVersion: string | null;
@@ -149,6 +210,7 @@ export default function ReleaseNotesModal(props: ReleaseNotesModalProps) {
             remarkPlugins={[remarkGfm]}
             rehypePlugins={[
               rehypeRaw,
+              rehypeLinkGitHubReferences,
               rehypeStripBlankRootText,
               [rehypeSanitize, releaseNotesSanitizeSchema],
             ]}

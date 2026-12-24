@@ -17,9 +17,18 @@
 import { addBackstageAuthHeaders } from '../../../../helpers/addBackstageAuthHeaders';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { getHeadlampAPIHeaders } from '../../../../helpers/getHeadlampAPIHeaders';
-import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
+import {
+  establishDynamicOwnerSession,
+  requiresDynamicOwnerSession,
+} from '../../../../stateless/dynamicOwnerSession';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import {
+  rememberClusterConnectionCapability,
+  resolveClusterRequestKubeconfig,
+} from '../../../preparedClusterConnection';
+import { getClusterIdentityGeneration } from '../../../queryClient';
 import { notifyTokenRefreshed } from '../../../queryClient';
+import { usesDiscoveryServerContext } from '../../discoveryOrigin';
 import { ApiError } from './ApiError';
 import { makeUrl } from './makeUrl';
 
@@ -53,7 +62,14 @@ export async function backendFetch(url: string | URL, init: RequestInit = {}) {
   // Always include credentials
   init.credentials = 'include';
   init.headers = addBackstageAuthHeaders(init.headers);
-  const response = await fetch(makeUrl([getAppUrl(), url]), init);
+  const fullUrl = makeUrl([getAppUrl(), url]);
+  let response = await fetch(fullUrl, init);
+
+  // Shared deployments reject a stateless request before contacting its
+  // destination when no owner session exists, so one retry is safe.
+  if (requiresDynamicOwnerSession(response) && (await establishDynamicOwnerSession())) {
+    response = await fetch(fullUrl, init);
+  }
 
   if (response.headers.get('X-Headlamp-Auth-Changed') === '1') {
     notifyTokenRefreshed(
@@ -105,7 +121,9 @@ export async function backendFetch(url: string | URL, init: RequestInit = {}) {
       );
     }
 
-    throw new ApiError(maybeErrorMessage ?? 'Unreachable', { status: response.status });
+    throw new ApiError(maybeErrorMessage ?? 'Unreachable', {
+      status: response.status,
+    });
   }
 
   return response;
@@ -130,17 +148,27 @@ export async function clusterFetch(url: string | URL, init: RequestInit & { clus
   }
 
   // Set stateless kubeconfig if exists
-  const kubeconfig = await findKubeconfigByClusterName(init.cluster);
-  if (kubeconfig !== null) {
+  const kubeconfig = usesDiscoveryServerContext(init.cluster)
+    ? null
+    : await resolveClusterRequestKubeconfig(init.cluster);
+  const identityGeneration = getClusterIdentityGeneration(init.cluster);
+  if (kubeconfig !== null && identityGeneration === getClusterIdentityGeneration(init.cluster)) {
     const userID = getUserIdFromLocalStorage();
     init.headers.set('KUBECONFIG', kubeconfig);
     init.headers.set('X-HEADLAMP-USER-ID', userID);
   }
 
-  const urlParts = init.cluster ? ['clusters', init.cluster, url] : [url];
+  const urlParts = init.cluster ? ['clusters', encodeURIComponent(init.cluster), url] : [url];
 
   try {
     const response = await backendFetch(makeUrl(urlParts), init);
+    if (kubeconfig !== null && identityGeneration === getClusterIdentityGeneration(init.cluster)) {
+      rememberClusterConnectionCapability(
+        init.cluster,
+        kubeconfig,
+        response.headers.get('X-Headlamp-Connection-Capability')
+      );
+    }
 
     return response;
   } catch (e) {
