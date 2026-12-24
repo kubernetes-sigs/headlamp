@@ -615,7 +615,7 @@ func TestStartPortForwardForOwnerErrors(t *testing.T) {
 	})
 }
 
-func startTestTCPListener(t *testing.T, stopChan <-chan struct{}) string {
+func startTestTCPListener(t *testing.T, stopChan <-chan struct{}) (string, <-chan struct{}) {
 	t.Helper()
 
 	var lc net.ListenConfig
@@ -623,7 +623,11 @@ func startTestTCPListener(t *testing.T, stopChan <-chan struct{}) string {
 	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
+	listenerClosed := make(chan struct{})
+
 	go func() {
+		defer close(listenerClosed)
+
 		<-stopChan
 
 		_ = ln.Close()
@@ -642,7 +646,7 @@ func startTestTCPListener(t *testing.T, stopChan <-chan struct{}) string {
 
 	t.Cleanup(func() { _ = ln.Close() })
 
-	return ln.Addr().String()
+	return ln.Addr().String(), listenerClosed
 }
 
 func requirePortForwardPreserved(
@@ -686,9 +690,9 @@ func TestSyncStoredContextsLifecycle(t *testing.T) {
 		safeCloseChan(statelessStop)
 	})
 
-	removedAddr := startTestTCPListener(t, removedStop)
-	keptAddr := startTestTCPListener(t, keptStop)
-	statelessAddr := startTestTCPListener(t, statelessStop)
+	removedAddr, removedListenerClosed := startTestTCPListener(t, removedStop)
+	keptAddr, _ := startTestTCPListener(t, keptStop)
+	statelessAddr, _ := startTestTCPListener(t, statelessStop)
 
 	for _, pf := range []portForward{
 		{
@@ -714,11 +718,8 @@ func TestSyncStoredContextsLifecycle(t *testing.T) {
 		SyncStoredContexts(sessions, []string{"kept-cluster"})
 	})
 
-	select {
-	case <-removedStop:
-	case <-time.After(time.Second):
-		t.Fatal("expected removed stored context stop channel to close")
-	}
+	awaitSignal(t, removedStop, "expected removed stored context stop channel to close")
+	awaitSignal(t, removedListenerClosed, "expected removed stored context listener to close")
 
 	_, err := getPortForwardByID(sessions, "owner-removed", "pf-removed")
 	require.ErrorIs(t, err, cache.ErrNotFound)
