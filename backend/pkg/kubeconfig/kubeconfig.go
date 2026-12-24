@@ -1400,8 +1400,7 @@ func sandboxProxyResponses(proxy *httputil.ReverseProxy) {
 			}
 		}
 
-		// Only locally generated 502s can supply this code.
-		resp.Header.Del(ProxyErrorHeader)
+		stripProxyErrorFromResponse(resp)
 		resp.Header.Set("Content-Security-Policy", "sandbox")
 		resp.Header.Del("Content-Security-Policy-Report-Only")
 		resp.Header.Set("X-Content-Type-Options", "nosniff")
@@ -1465,6 +1464,8 @@ func (c *Context) buildProxy() (*httputil.ReverseProxy, error) {
 	if gateway, err := c.APIProxy(); err == nil && gateway == nil {
 		proxy.Transport = &traceUpstreamDial{base: proxy.Transport, target: URL}
 	}
+
+	proxy.Transport = stripProxyErrorFromInformational{base: proxy.Transport}
 
 	if c.SharedDynamicCluster {
 		proxy.ErrorHandler = sharedDynamicProxyErrorHandler(c.Name)

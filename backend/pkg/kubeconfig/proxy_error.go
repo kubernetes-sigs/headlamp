@@ -19,9 +19,11 @@ package kubeconfig
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/textproto"
 	"net/url"
 	"strings"
 	"sync"
@@ -32,6 +34,50 @@ import (
 
 // ProxyErrorHeader carries a Headlamp-generated cluster proxy error code.
 const ProxyErrorHeader = "X-Headlamp-Proxy-Error"
+
+// Only locally generated 502s may carry the marker. Remove it from final
+// response headers and the announced trailer keys before ReverseProxy copies them.
+func stripProxyErrorFromResponse(resp *http.Response) {
+	resp.Header.Del(ProxyErrorHeader)
+	resp.Trailer.Del(ProxyErrorHeader)
+
+	// ReverseProxy closes the body after reading it and before copying the final
+	// trailers. Don't wrap upgrades: ReverseProxy needs the original writable body.
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		resp.Body = &proxyErrorTrailerBody{ReadCloser: resp.Body, response: resp}
+	}
+}
+
+type proxyErrorTrailerBody struct {
+	io.ReadCloser
+	response *http.Response
+}
+
+func (b *proxyErrorTrailerBody) Close() error {
+	err := b.ReadCloser.Close()
+	// Reading the body may replace the trailer map or add unannounced keys.
+	b.response.Trailer.Del(ProxyErrorHeader)
+
+	return err
+}
+
+type stripProxyErrorFromInformational struct {
+	base http.RoundTripper
+}
+
+func (rt stripProxyErrorFromInformational) RoundTrip(req *http.Request) (*http.Response, error) {
+	trace := &httptrace.ClientTrace{
+		// New trace hooks run before the existing ReverseProxy hook, which
+		// forwards informational responses without calling ModifyResponse.
+		Got1xxResponse: func(_ int, header textproto.MIMEHeader) error {
+			header.Del(ProxyErrorHeader)
+
+			return nil
+		},
+	}
+
+	return rt.base.RoundTrip(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
+}
 
 // upstreamDialError marks a DNS or TCP dial failure observed while connecting
 // directly to the configured API server. Its details are for logging only.
