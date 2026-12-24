@@ -145,3 +145,46 @@ func getPortForwardByID(cache cache.Cache[interface{}], cluster string, id strin
 
 	return pf, nil
 }
+
+// SyncStoredContexts stops and deletes any stored-context port-forward
+// sessions whose contextKey is no longer present in activeContextKeys.
+// Stateless port-forwards (storedContext == false) are never affected.
+func SyncStoredContexts(sessions cache.Cache[interface{}], activeContextKeys []string) {
+	if sessions == nil {
+		return
+	}
+
+	active := make(map[string]struct{}, len(activeContextKeys))
+	for _, key := range activeContextKeys {
+		active[key] = struct{}{}
+	}
+
+	storedContextSyncMu.Lock()
+	defer storedContextSyncMu.Unlock()
+
+	portforwards, err := sessions.GetAll(context.Background(), func(key string) bool {
+		return strings.HasPrefix(key, storeKeyPrefix)
+	})
+	if err != nil {
+		logger.Log(logger.LevelError, nil, err, "listing portforwards during context sync")
+		return
+	}
+
+	for key, v := range portforwards {
+		pf, ok := v.(portForward)
+		if !ok || !pf.storedContext || pf.contextKey == "" {
+			continue
+		}
+
+		if _, exists := active[pf.contextKey]; exists {
+			continue
+		}
+
+		safeCloseChan(pf.closeChan)
+
+		if err := sessions.Delete(context.Background(), key); err != nil {
+			logger.Log(logger.LevelError, map[string]string{"cluster": pf.contextKey, "id": pf.ID},
+				err, "deleting portforward for removed context")
+		}
+	}
+}
