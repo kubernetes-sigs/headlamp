@@ -28,6 +28,8 @@
   "Command": "Opdracht",
   "Environment": "Omgeving",
   "Liveness Probes": "Activiteitstests",
+  "Readiness Probes": "",
+  "Startup Probes": "",
   "Ports": "Poorten",
   "Volume Mounts": "Volumekoppelingen",
   "Containers": "Containers",

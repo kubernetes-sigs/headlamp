@@ -28,6 +28,8 @@
   "Command": "Kommando",
   "Environment": "Miljö",
   "Liveness Probes": "Live-avsökningar",
+  "Readiness Probes": "",
+  "Startup Probes": "",
   "Ports": "Portar",
   "Volume Mounts": "Volymmonteringar",
   "Containers": "Containrar",

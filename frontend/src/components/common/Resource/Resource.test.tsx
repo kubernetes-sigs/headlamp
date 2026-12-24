@@ -72,6 +72,43 @@ it('shows only explicitly configured container stop signals', () => {
   expect(screen.queryByText('Stop Signal')).not.toBeInTheDocument();
 });
 
+it('shows the liveness, readiness and startup probes of a container', () => {
+  render(
+    <TestContext>
+      <ThemedContext>
+        <ContainerInfo
+          container={{
+            ...container,
+            livenessProbe: { tcpSocket: { port: 8080 } },
+            readinessProbe: { httpGet: { path: '/ready', port: 80, scheme: 'HTTP' } },
+            startupProbe: { grpc: { port: 9090, service: 'health' } },
+          }}
+          resource={null}
+        />
+      </ThemedContext>
+    </TestContext>
+  );
+
+  expect(screen.getByText('Liveness Probes')).toBeVisible();
+  expect(screen.getByText('tcp-socket, port: 8080')).toBeVisible();
+  expect(screen.getByText('Readiness Probes')).toBeVisible();
+  expect(screen.getByText('http-get, path: /ready, port: 80, scheme: HTTP')).toBeVisible();
+  expect(screen.getByText('Startup Probes')).toBeVisible();
+  expect(screen.getByText('grpc, port: 9090, service: health')).toBeVisible();
+});
+
+it('hides the probes that a container does not have', () => {
+  render(
+    <TestContext>
+      <ThemedContext>
+        <ContainerInfo container={container} resource={null} />
+      </ThemedContext>
+    </TestContext>
+  );
+
+  expect(screen.queryByText(/Probes$/)).not.toBeInTheDocument();
+});
+
 it('shows configured writable-cgroup and OCI seccomp options', () => {
   render(
     <TestContext>

@@ -28,6 +28,8 @@
   "Command": "Parancs",
   "Environment": "Környezet",
   "Liveness Probes": "Üzemelési tesztek",
+  "Readiness Probes": "",
+  "Startup Probes": "",
   "Ports": "Portok",
   "Volume Mounts": "Kötetcsatlakoztatások",
   "Containers": "Tárolók",
