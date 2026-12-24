@@ -150,6 +150,16 @@ describe('KubeObjectNodeComponent', () => {
     vi.useRealTimers();
   });
 
+  it('shows the cluster only when the node has one', () => {
+    mocks.node = { id: 'pod', kubeObject: makeKubeObject() };
+    const { rerender } = render(<KubeObjectNodeComponent {...nodeProps('pod')} />);
+    expect(screen.queryByText('test-cluster')).not.toBeInTheDocument();
+
+    mocks.node = { ...mocks.node, cluster: 'test-cluster' };
+    rerender(<KubeObjectNodeComponent {...nodeProps('pod-2')} />);
+    expect(screen.getByText('test-cluster')).toBeInTheDocument();
+  });
+
   it('renders nothing when the graph node is missing', () => {
     const { container } = render(<KubeObjectNodeComponent {...nodeProps('missing')} />);
 

@@ -204,6 +204,92 @@ describe('groupGraph', () => {
     expect(namespaceGroup?.id).toBe('ns1-uid');
   });
 
+  describe('with several clusters', () => {
+    const makePod = (cluster: string) => ({
+      id: `${cluster}-pod`,
+      kubeObject: {
+        kind: 'Pod',
+        cluster,
+        metadata: {
+          namespace: 'default',
+          name: 'pod',
+          labels: { 'app.kubernetes.io/instance': 'app' },
+        },
+        spec: { nodeName: 'worker' },
+      } as any as KubeObject,
+    });
+    const makeOwner = (kind: string, name: string, cluster: string) =>
+      ({ kind, cluster, metadata: { name, uid: `${cluster}-${name}` } } as any);
+    const clusters = ['cluster-a', 'cluster-b'];
+    const podNodes = clusters.map(makePod);
+
+    it.each([
+      ['namespace', ['cluster-a-default', 'cluster-b-default']],
+      ['node', ['cluster-a-worker', 'cluster-b-worker']],
+    ] as const)('makes one group per cluster when grouping by %s', (groupBy, ids) => {
+      const groups = groupGraph(podNodes, [], {
+        groupBy,
+        namespaces: clusters.map(it => makeOwner('Namespace', 'default', it)),
+        k8sNodes: clusters.map(it => makeOwner('Node', 'worker', it)),
+        showClusters: true,
+      }).nodes!;
+
+      expect(groups.map(it => it.id)).toEqual(ids);
+      expect(groups.map(it => it.cluster)).toEqual(clusters);
+      expect(groups.map(it => it.kubeObject?.cluster)).toEqual(clusters);
+      expect(groups.map(it => it.nodes?.map(node => node.id))).toEqual([
+        ['cluster-a-pod'],
+        ['cluster-b-pod'],
+      ]);
+    });
+
+    it('finds the cluster of groups that only contain connected resources', () => {
+      const services = clusters.map(it => ({
+        id: `${it}-service`,
+        kubeObject: { ...podNodes[0].kubeObject, kind: 'Service', cluster: it } as KubeObject,
+      }));
+      const edges = clusters.map(it => ({
+        id: it,
+        source: `${it}-service`,
+        target: `${it}-pod`,
+      }));
+      const groups = groupGraph([...services, ...podNodes], edges, {
+        groupBy: 'namespace',
+        namespaces: clusters.map(it => makeOwner('Namespace', 'default', it)),
+        k8sNodes: [],
+        showClusters: true,
+      }).nodes!;
+
+      expect(groups.map(it => it.id)).toEqual(['cluster-a-default', 'cluster-b-default']);
+      expect(groups.map(it => it.cluster)).toEqual(clusters);
+    });
+
+    it('does not merge the same instance of two clusters', () => {
+      const secondPods = podNodes.map(it => ({ ...it, id: it.id + '-2' }));
+      const groups = groupGraph([...podNodes, ...secondPods], [], {
+        groupBy: 'instance',
+        namespaces: [],
+        k8sNodes: [],
+      }).nodes!;
+
+      expect(groups.map(it => it.id)).toEqual(['Instance-app/cluster-a', 'Instance-app/cluster-b']);
+    });
+
+    it('sets the cluster only when asked to', () => {
+      const clustersOf = (showClusters?: boolean) =>
+        groupGraph(podNodes, [], {
+          groupBy: 'namespace',
+          namespaces: [],
+          k8sNodes: [],
+          showClusters,
+        }).nodes?.map(it => it.cluster);
+
+      expect(clustersOf()).toEqual([undefined, undefined]);
+      expect(clustersOf(true)).toEqual(clusters);
+      expect(podNodes.some(it => 'cluster' in it)).toBe(false);
+    });
+  });
+
   it('keeps the synthetic group id for a namespace placeholder without a uid', () => {
     const placeholder = { kind: 'Namespace', metadata: { name: 'ns1' } } as any;
 

@@ -65,6 +65,25 @@ describe('graphSimplification', () => {
       );
     });
 
+    it('leaves out the same namespace of another cluster', () => {
+      const inCluster = (cluster: string) =>
+        makeNamespacePods(15, 'small').map(node => {
+          const pod = new Pod(node.kubeObject!.jsonData as any, cluster);
+          return { id: `${cluster}-${node.id}`, kubeObject: pod };
+        });
+      const nodes = [...inCluster('cluster-a'), ...inCluster('cluster-b')];
+
+      const result = getGraphForSelectedNamespace(
+        { nodes, edges: [] },
+        { nodes: [], edges: [], simplified: true },
+        'small',
+        'cluster-b'
+      );
+
+      expect(result.nodes).toHaveLength(15);
+      expect(result.nodes.every(node => node.kubeObject?.cluster === 'cluster-b')).toBe(true);
+    });
+
     it('keeps the cluster-scoped resources a selected namespace links to', () => {
       const namespaceNodes = makeNamespacePods(15, 'small');
       const otherNodes = makeNamespacePods(1000, 'other');

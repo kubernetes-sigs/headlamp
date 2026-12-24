@@ -29,6 +29,18 @@ vi.mock('./kubeIcon/KubeIcon', () => ({
 }));
 
 describe('SelectionBreadcrumbs', () => {
+  it('shows the cluster of the selected group', () => {
+    const graph: GraphNode = {
+      id: 'root',
+      nodes: [{ id: 'ns', label: 'default', subtitle: 'Namespace', cluster: 'cluster-b' }],
+    };
+
+    render(<SelectionBreadcrumbs graph={graph} selectedNodeId="ns" onNodeClick={vi.fn()} />);
+
+    expect(screen.getByText('cluster-b')).toBeInTheDocument();
+    expect(screen.getByLabelText('Namespace default cluster-b')).toBeInTheDocument();
+  });
+
   it('renders the path to the selection and invokes clicks for ancestor nodes', () => {
     const onNodeClick = vi.fn();
     const graph: GraphNode = {

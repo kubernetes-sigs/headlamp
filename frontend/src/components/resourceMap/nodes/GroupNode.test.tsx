@@ -76,6 +76,18 @@ describe('GroupNodeComponent', () => {
     expect(screen.getByTestId('kube-icon')).toHaveAttribute('data-height', '24px');
   });
 
+  it('shows the cluster of the group', () => {
+    mocks.node = { id: 'ns', label: 'default', subtitle: 'Namespace', cluster: 'cluster-b' };
+
+    render(<GroupNodeComponent id="ns" />);
+
+    expect(screen.getByText('cluster-b')).toBeInTheDocument();
+    expect(screen.getByTestId('tooltip')).toHaveAttribute(
+      'data-title',
+      'Namespace default cluster-b'
+    );
+  });
+
   it('uses the core API group and supports a label without a subtitle', () => {
     mocks.node = {
       id: 'pod',

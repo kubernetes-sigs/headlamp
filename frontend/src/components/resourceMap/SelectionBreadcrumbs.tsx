@@ -22,6 +22,7 @@ import { LightTooltip } from '../common/Tooltip';
 import { getMainNode } from './graph/graphGrouping';
 import { GraphNode } from './graph/graphModel';
 import { KubeIcon } from './kubeIcon/KubeIcon';
+import { ClusterLabel } from './nodes/ClusterLabel';
 
 /**
  * Find a path in graph from root to the selected node
@@ -102,10 +103,11 @@ export function SelectionBreadcrumbs({
         const subtitle = it.subtitle ?? it?.kubeObject?.kind;
         const subtitleElement = subtitle ? <Box sx={{ opacity: 0.7 }}>{subtitle}</Box> : null;
         const label = getLabel(it);
+        const clusterElement = it.cluster ? <ClusterLabel cluster={it.cluster} /> : null;
         // Include the subtitle so the tooltip (and the aria-label the tooltip
         // sets on its child) announces both the subtitle and the label, rather
         // than relabeling the child with the label alone.
-        const tooltipTitle = [subtitle, label].filter(Boolean).join(' ');
+        const tooltipTitle = [subtitle, label, it.cluster].filter(Boolean).join(' ');
 
         return i === path.length - 1 ? (
           <LightTooltip title={tooltipTitle} key={it.id}>
@@ -113,7 +115,7 @@ export function SelectionBreadcrumbs({
               sx={{
                 display: 'flex',
                 gap: 0.5,
-                maxWidth: '200px',
+                maxWidth: it.cluster ? '400px' : '200px',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
               }}
@@ -127,6 +129,7 @@ export function SelectionBreadcrumbs({
               >
                 {label}
               </Box>
+              {clusterElement}
             </Box>
           </LightTooltip>
         ) : (
@@ -137,7 +140,7 @@ export function SelectionBreadcrumbs({
                 display: 'flex',
                 gap: 0.5,
                 textTransform: 'unset',
-                maxWidth: '200px',
+                maxWidth: it.cluster ? '400px' : '200px',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -153,6 +156,7 @@ export function SelectionBreadcrumbs({
               >
                 {label}
               </Box>
+              {clusterElement}
             </Link>
           </LightTooltip>
         );
