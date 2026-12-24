@@ -19,6 +19,7 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { storeClusterSettings } from '../../../helpers/clusterSettings';
+import { renameCluster } from '../../../lib/k8s/api/v1/clusterApi';
 import { notifyClusterTagsChanged } from '../../../helpers/clusterTags';
 import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';
@@ -30,10 +31,19 @@ vi.mock('../../../lib/k8s/api/v1/clusterApi', () => ({
   renameCluster: vi.fn(),
 }));
 
-afterEach(() => localStorage.clear());
+afterEach(() => {
+  localStorage.clear();
+  vi.clearAllMocks();
+});
 const theme = createMuiTheme({ base: 'light', name: 'light' });
 
-function Editor({ cluster = 'test' }: { cluster?: string }) {
+function Editor({
+  cluster = 'test',
+  otherCluster,
+}: {
+  cluster?: string;
+  otherCluster?: string;
+}) {
   const [settings, setSettings] = useClusterSettings(cluster);
   return (
     <ThemeProvider theme={theme}>
@@ -41,6 +51,15 @@ function Editor({ cluster = 'test' }: { cluster?: string }) {
         cluster={cluster}
         clusterConf={{
           [cluster]: { name: cluster, auth_type: '', meta_data: { source: 'kubeconfig' } },
+          ...(otherCluster
+            ? {
+                [otherCluster]: {
+                  name: otherCluster,
+                  auth_type: '',
+                  meta_data: { source: 'kubeconfig' },
+                },
+              }
+            : {}),
         }}
         clusterSettings={settings}
         setClusterSettings={setSettings}
@@ -95,4 +114,36 @@ it('resets the name input when the selected cluster changes', async () => {
     </TestContext>
   );
   expect(name).toHaveValue('second');
+});
+
+it.each([
+  ['an empty name', ''],
+  ['a name already in use', 'beta'],
+])('does not rename on Enter with %s', async (_label, value) => {
+  render(
+    <TestContext>
+      <Editor cluster="alpha" otherCluster="beta" />
+    </TestContext>
+  );
+  const name = screen.getByRole('textbox', { name: 'Name' });
+  await userEvent.clear(name);
+  if (value) {
+    await userEvent.type(name, value);
+  }
+  await userEvent.type(name, '{Enter}');
+  expect(screen.queryByText('Change name')).not.toBeInTheDocument();
+  expect(renameCluster).not.toHaveBeenCalled();
+});
+
+it('asks for confirmation on Enter with a valid name instead of renaming directly', async () => {
+  render(
+    <TestContext>
+      <Editor cluster="alpha" otherCluster="beta" />
+    </TestContext>
+  );
+  const name = screen.getByRole('textbox', { name: 'Name' });
+  await userEvent.clear(name);
+  await userEvent.type(name, 'gamma{Enter}');
+  expect(await screen.findByText('Change name')).toBeInTheDocument();
+  expect(renameCluster).not.toHaveBeenCalled();
 });
