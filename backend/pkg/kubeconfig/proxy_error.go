@@ -30,7 +30,8 @@ import (
 	"golang.org/x/net/idna"
 )
 
-const proxyErrorHeader = "X-Headlamp-Proxy-Error"
+// ProxyErrorHeader carries a Headlamp-generated cluster proxy error code.
+const ProxyErrorHeader = "X-Headlamp-Proxy-Error"
 
 // upstreamDialError marks a DNS or TCP dial failure observed while connecting
 // directly to the configured API server. Its details are for logging only.
@@ -41,7 +42,7 @@ func (e *upstreamDialError) Unwrap() error { return e.error }
 func writeProxyBadGateway(w http.ResponseWriter, err error) {
 	var dialErr *upstreamDialError
 	if errors.As(err, &dialErr) {
-		w.Header().Set(proxyErrorHeader, "upstream_unreachable")
+		w.Header().Set(ProxyErrorHeader, "upstream_unreachable")
 	}
 
 	w.WriteHeader(http.StatusBadGateway)

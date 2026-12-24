@@ -353,7 +353,7 @@ func TestProxyErrorCodeForResolverFailure(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			proxy.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/version", nil))
 			assert.Equal(t, http.StatusBadGateway, recorder.Code)
-			assert.Equal(t, "upstream_unreachable", recorder.Header().Get(proxyErrorHeader))
+			assert.Equal(t, "upstream_unreachable", recorder.Header().Get(ProxyErrorHeader))
 		})
 	}
 }

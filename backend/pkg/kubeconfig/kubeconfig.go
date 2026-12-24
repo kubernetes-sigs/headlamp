@@ -1401,7 +1401,7 @@ func sandboxProxyResponses(proxy *httputil.ReverseProxy) {
 		}
 
 		// Only locally generated 502s can supply this code.
-		resp.Header.Del(proxyErrorHeader)
+		resp.Header.Del(ProxyErrorHeader)
 		resp.Header.Set("Content-Security-Policy", "sandbox")
 		resp.Header.Del("Content-Security-Policy-Report-Only")
 		resp.Header.Set("X-Content-Type-Options", "nosniff")
