@@ -38,6 +38,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/clusterdiscovery"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/ratelimit"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/spa"
 	"golang.org/x/time/rate"
 	"k8s.io/apimachinery/pkg/labels"
@@ -85,6 +86,9 @@ type Config struct {
 	DynamicClusterAllowedNetworks string `koanf:"dynamic-cluster-allowed-networks"` // Non-public CIDRs/IPs to allow.
 	DynamicClusterAllowedPorts    string `koanf:"dynamic-cluster-allowed-ports"`    // Ports allowed beyond 443/6443.
 	AllowKubeconfigChanges        bool   `koanf:"allow-kubeconfig-changes"`
+	AuthRateLimit                 int    `koanf:"auth-rate-limit"`       // Requests per minute per client, 0 disables.
+	AuthRateLimitBurst            int    `koanf:"auth-rate-limit-burst"` // Burst size per client.
+	TrustedProxyCIDRs             string `koanf:"trusted-proxy-cidrs"`   // Proxies whose X-Forwarded-For is trusted.
 	ListenAddr                    string `koanf:"listen-addr"`
 	WatchPluginsChanges           bool   `koanf:"watch-plugins-changes"`
 	Port                          uint   `koanf:"port"`
@@ -310,6 +314,23 @@ func (c *Config) Validate() error {
 
 	if _, err := networkpolicy.ParseAllowedPorts(c.DynamicClusterAllowedPorts); err != nil {
 		return fmt.Errorf("dynamic-cluster-allowed-ports: %w", err)
+	}
+
+	return c.validateAuthRateLimit()
+}
+
+// validateAuthRateLimit checks the auth endpoint rate limit and trusted proxy settings.
+func (c *Config) validateAuthRateLimit() error {
+	if c.AuthRateLimit < 0 {
+		return errors.New("auth-rate-limit cannot be negative")
+	}
+
+	if c.AuthRateLimit > 0 && c.AuthRateLimitBurst < 1 {
+		return errors.New("auth-rate-limit-burst must be at least 1 when auth-rate-limit is enabled")
+	}
+
+	if _, err := ratelimit.ParseTrustedProxies(c.TrustedProxyCIDRs); err != nil {
+		return fmt.Errorf("trusted-proxy-cidrs: %w", err)
 	}
 
 	return nil
@@ -862,6 +883,7 @@ func flagset(appName string) *flag.FlagSet {
 	f := flag.NewFlagSet("config", flag.ContinueOnError)
 
 	addGeneralFlags(f, appName)
+	addAuthRateLimitFlags(f)
 	addCacheFlags(f)
 	addOIDCFlags(f)
 	addProxyAuthFlags(f)
@@ -877,6 +899,18 @@ func addCacheFlags(f *flag.FlagSet) {
 	f.Bool("cache-enabled", false, "K8s cache in backend")
 	f.Int("cache-max-clientsets", defaultCacheMaxClientsets,
 		"Maximum number of Kubernetes clientsets to keep in the authorization cache")
+}
+
+// addAuthRateLimitFlags registers the login endpoint rate limiting flags.
+func addAuthRateLimitFlags(f *flag.FlagSet) {
+	f.Int("auth-rate-limit", 300,
+		"Maximum requests per minute per client IP to the login endpoints (/oidc, /oidc-callback, "+
+			"/auth/set-token). Set to 0 to disable rate limiting")
+	f.Int("auth-rate-limit-burst", 30,
+		"Number of login endpoint requests a client IP can make at once before being rate limited")
+	f.String("trusted-proxy-cidrs", "",
+		"Comma-separated CIDRs or IPs of reverse proxies whose X-Forwarded-For header is used to find the "+
+			"client IP for rate limiting. Without it, the connection's peer address is used")
 }
 
 // addGeneralFlags registers the general server flags on f, using appName as
