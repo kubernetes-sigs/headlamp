@@ -154,6 +154,8 @@
   "Resources": "Resource",
   "Mutating Admission Policies": "",
   "Mutating Admission Policy Bindings": "",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "ipBlock": "IP ব্লক",
   "except: {{ cidrExceptions }}": "ছাড়া: {{ cidrExceptions }}",
   "namespaceSelector": "নেমস্পেস সিলেক্টর",

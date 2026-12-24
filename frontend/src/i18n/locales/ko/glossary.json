@@ -154,6 +154,8 @@
   "Resources": "리소스",
   "Mutating Admission Policies": "변형 어드미션 정책",
   "Mutating Admission Policy Bindings": "변형 어드미션 정책 바인딩",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "ipBlock": "IP 블록",
   "except: {{ cidrExceptions }}": "제외: {{ cidrExceptions }}",
   "namespaceSelector": "네임스페이스 셀렉터",

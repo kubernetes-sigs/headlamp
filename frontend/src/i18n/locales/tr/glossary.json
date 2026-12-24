@@ -154,6 +154,8 @@
   "Resources": "Kaynaklar",
   "Mutating Admission Policies": "",
   "Mutating Admission Policy Bindings": "",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "ipBlock": "ipBlock",
   "except: {{ cidrExceptions }}": "özel durumlar: {{ cidrExceptions }}",
   "namespaceSelector": "namespaceSelector",

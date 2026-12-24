@@ -154,6 +154,8 @@
   "Resources": "リソース",
   "Mutating Admission Policies": "",
   "Mutating Admission Policy Bindings": "",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "ipBlock": "IP ブロック",
   "except: {{ cidrExceptions }}": "例外: {{ cidrExceptions }}",
   "namespaceSelector": "ネームスペースセレクター",
