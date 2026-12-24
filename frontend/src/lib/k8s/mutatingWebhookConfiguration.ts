@@ -29,6 +29,8 @@ export interface KubeRuleWithOperations {
   resources: string[];
   /** `Cluster` or `Namespaced` scope, when the rule is restricted to one scope. */
   scope?: string;
+  /** Resource names the rule is limited to; an empty or missing list matches every name. */
+  resourceNames?: string[];
 }
 
 const virtualAdmissionResources = [

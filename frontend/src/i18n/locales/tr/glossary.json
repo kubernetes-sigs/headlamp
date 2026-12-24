@@ -337,6 +337,8 @@
   "Upper Bound": "Üst Sınır",
   "Uptime": "Çalışma süresi",
   "VPAs": "VPA'lar",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "Validating Webhook Configurations": "Web Kancası Yapılandırmaları Doğrulanıyor",
   "Verbs": "Fiiller",
   "Vertical Pod Autoscaler is not enabled. <1>Learn More</1>": "Dikey Pod Otomatik Ölçeklendiricisi etkinleştirilmedi. <1>Daha Fazla Bilgi</1>",

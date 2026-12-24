@@ -337,6 +337,8 @@
   "Upper Bound": "Felső határérték",
   "Uptime": "Üzemidő",
   "VPAs": "VPA-k",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "Validating Webhook Configurations": "Webhook-konfigurációk érvényesítése",
   "Verbs": "Műveletek",
   "Vertical Pod Autoscaler is not enabled. <1>Learn More</1>": "A podok automatikus horizontális skálázója nincs engedélyezve. <1>További információ</1>",

@@ -337,6 +337,8 @@
   "Upper Bound": "Limite Superiore",
   "Uptime": "Tempo di attività",
   "VPAs": "VPA",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "Validating Webhook Configurations": "Configurazioni Validating Webhook",
   "Verbs": "Verbi",
   "Vertical Pod Autoscaler is not enabled. <1>Learn More</1>": "Vertical Pod Autoscaler non è abilitato. <1>Per saperne di più</1>",

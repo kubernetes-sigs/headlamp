@@ -337,6 +337,8 @@
   "Upper Bound": "زیادہ سے زیادہ حد",
   "Uptime": "اپ ٹائم",
   "VPAs": "عمودی Pod آٹو اسکیلرز",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "Validating Webhook Configurations": "ویلیڈیٹنگ ویب ہُک کنفیگریشنز",
   "Verbs": "افعال",
   "Vertical Pod Autoscaler is not enabled. <1>Learn More</1>": "VPA فعال نہیں ہے۔ <1>مزید جانیں</1>",

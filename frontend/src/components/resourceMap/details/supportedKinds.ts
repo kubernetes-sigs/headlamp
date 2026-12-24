@@ -58,6 +58,8 @@ export const supportedKinds = [
   'VerticalPodAutoscaler',
   'MutatingAdmissionPolicy',
   'MutatingAdmissionPolicyBinding',
+  'ValidatingAdmissionPolicy',
+  'ValidatingAdmissionPolicyBinding',
   'MutatingWebhookConfiguration',
   'ValidatingWebhookConfiguration',
   'IngressClass',

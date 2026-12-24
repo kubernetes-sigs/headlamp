@@ -337,6 +337,8 @@
   "Upper Bound": "上限",
   "Uptime": "稼働時間",
   "VPAs": "VPA",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "Validating Webhook Configurations": "検証ウェブフックの設定",
   "Verbs": "動詞",
   "Vertical Pod Autoscaler is not enabled. <1>Learn More</1>": "垂直ポッドオートスケーラーが有効になっていません。<1>詳細を見る</1>",

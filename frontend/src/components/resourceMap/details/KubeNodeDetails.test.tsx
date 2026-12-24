@@ -73,6 +73,12 @@ vi.mock('../../mutatingAdmissionPolicy/Details', () => ({
 vi.mock('../../mutatingAdmissionPolicyBinding/Details', () => ({
   default: makeDetails('MutatingAdmissionPolicyBinding'),
 }));
+vi.mock('../../validatingAdmissionPolicy/Details', () => ({
+  default: makeDetails('ValidatingAdmissionPolicy'),
+}));
+vi.mock('../../validatingAdmissionPolicyBinding/Details', () => ({
+  default: makeDetails('ValidatingAdmissionPolicyBinding'),
+}));
 vi.mock('../../namespace/Details', () => ({ default: makeDetails('Namespace') }));
 vi.mock('../../networkpolicy/Details', () => ({
   NetworkPolicyDetails: makeDetails('NetworkPolicy'),
@@ -165,6 +171,8 @@ const dispatchCases = [
   ['VerticalPodAutoscaler', 'VerticalPodAutoscaler'],
   ['MutatingAdmissionPolicy', 'MutatingAdmissionPolicy'],
   ['MutatingAdmissionPolicyBinding', 'MutatingAdmissionPolicyBinding'],
+  ['ValidatingAdmissionPolicy', 'ValidatingAdmissionPolicy'],
+  ['ValidatingAdmissionPolicyBinding', 'ValidatingAdmissionPolicyBinding'],
   ['MutatingWebhookConfiguration', 'MutatingWebhookConfiguration'],
   ['ValidatingWebhookConfiguration', 'ValidatingWebhookConfiguration'],
   ['CertificateSigningRequest', 'CertificateSigningRequest'],

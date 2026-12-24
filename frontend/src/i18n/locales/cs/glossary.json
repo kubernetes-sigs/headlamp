@@ -337,6 +337,8 @@
   "Upper Bound": "Horní mez",
   "Uptime": "Doba provozu",
   "VPAs": "VPA",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "Validating Webhook Configurations": "Ověřování konfigurací webhooků",
   "Verbs": "Příkazy",
   "Vertical Pod Autoscaler is not enabled. <1>Learn More</1>": "Automatické vertikální škálování podů není povolené. <1>Další informace</1>",
