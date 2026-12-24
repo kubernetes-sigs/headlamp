@@ -109,6 +109,19 @@ describe('KubeConfigLoader', () => {
     expect(click).toHaveBeenCalledTimes(1);
   });
 
+  it('shows the server URL and user of each context when selecting clusters', async () => {
+    const { input } = renderLoader();
+    await importFiles(input, [
+      file('first.yaml', config('first')),
+      file('second.yaml', config('second')),
+    ]);
+    const firstRow = screen.getByRole('checkbox', { name: 'first' }).closest('tr') as HTMLElement;
+    expect(within(firstRow).getByText('https://first.example.com')).toBeInTheDocument();
+    expect(within(firstRow).getAllByText('first')).toHaveLength(2);
+    expect(screen.getByRole('columnheader', { name: 'Server URL' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'User' })).toBeInTheDocument();
+  });
+
   it('merges files and submits only the selected contexts and their dependencies', async () => {
     const { input } = renderLoader();
     await importFiles(input, [

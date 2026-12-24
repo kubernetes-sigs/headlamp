@@ -21,11 +21,17 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import FormControl from '@mui/material/FormControl';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Grid from '@mui/material/Grid';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableContainer from '@mui/material/TableContainer';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { styled } from '@mui/system';
+import { visuallyHidden } from '@mui/utils';
 import * as yaml from 'js-yaml';
 import React, { useEffect, useState } from 'react';
 import { useDropzone } from 'react-dropzone';
@@ -330,36 +336,51 @@ export function PureKubeConfigLoader(props: PureKubeConfigLoaderProps) {
                     justifyContent: 'center',
                     padding: '15px',
                     width: '100%',
-                    maxWidth: '300px',
+                    maxWidth: '700px',
                   }}
                 >
-                  <FormControl
-                    sx={{
-                      overflowY: 'auto',
-                      height: '150px',
-                      paddingLeft: '10px',
-                      paddingRight: '10px',
-                      width: '100%',
-                    }}
-                  >
-                    {fileContent.contexts.map(context => {
-                      return (
-                        <FormControlLabel
-                          key={context.name}
-                          control={
-                            <Checkbox
-                              value={context.name}
-                              name={context.name}
-                              onChange={onCheckboxChange}
-                              color="primary"
-                              checked={selectedClusterNames.has(context.name)}
-                            />
-                          }
-                          label={context.name}
-                        />
-                      );
-                    })}
-                  </FormControl>
+                  <TableContainer sx={{ maxHeight: '240px', width: '100%' }}>
+                    <Table size="small" stickyHeader>
+                      <TableHead>
+                        <TableRow>
+                          <TableCell padding="checkbox">
+                            <Box component="span" sx={visuallyHidden}>
+                              {t('translation|Selection')}
+                            </Box>
+                          </TableCell>
+                          <TableCell>{t('translation|Context Name')}</TableCell>
+                          <TableCell>{t('translation|Server URL')}</TableCell>
+                          <TableCell>{t('translation|User')}</TableCell>
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {fileContent.contexts.map(context => {
+                          const server = fileContent.clusters.find(
+                            cluster => cluster.name === context.context.cluster
+                          )?.cluster.server;
+                          return (
+                            <TableRow key={context.name} hover>
+                              <TableCell padding="checkbox">
+                                <Checkbox
+                                  value={context.name}
+                                  name={context.name}
+                                  onChange={onCheckboxChange}
+                                  color="primary"
+                                  checked={selectedClusterNames.has(context.name)}
+                                  inputProps={{ 'aria-label': context.name }}
+                                />
+                              </TableCell>
+                              <TableCell sx={{ wordBreak: 'break-word' }}>{context.name}</TableCell>
+                              <TableCell sx={{ wordBreak: 'break-all' }}>{server ?? '-'}</TableCell>
+                              <TableCell sx={{ wordBreak: 'break-word' }}>
+                                {context.context.user ?? '-'}
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+                      </TableBody>
+                    </Table>
+                  </TableContainer>
                   <Grid
                     container
                     direction="column"
