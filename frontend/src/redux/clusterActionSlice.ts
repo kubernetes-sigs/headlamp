@@ -125,13 +125,14 @@ export interface CallbackActionOptions {
    */
   cancelledOptions?: SnackbarProps;
   /**
-   * The props to pass to the snackbar when there is an error.
+   * The props to pass to the snackbar when it is successful.
    */
   successOptions?: SnackbarProps;
   /**
-   * The props to pass to the snackbar when it is successful.
+   * The props to pass to the snackbar when there is an error, or a function that
+   * makes them from the error.
    */
-  errorOptions?: SnackbarProps;
+  errorOptions?: SnackbarProps | ((error: Error) => SnackbarProps);
   /**
    * A callback to execute when the action is cancelled.
    */
@@ -300,7 +301,7 @@ export const executeClusterAction = createAsyncThunk(
         })
       );
     }
-    function dispatchError(err?: Error | string | null) {
+    function dispatchError(err: Error) {
       let message = errorMessage || '';
       if (err) {
         const rawMessage = typeof err === 'string' ? err : err.message;
@@ -345,7 +346,7 @@ export const executeClusterAction = createAsyncThunk(
           id: actionKey,
           message,
           state: 'error',
-          snackbarProps: errorOptions,
+          snackbarProps: typeof errorOptions === 'function' ? errorOptions(err) : errorOptions,
           url: errorUrl,
         })
       );

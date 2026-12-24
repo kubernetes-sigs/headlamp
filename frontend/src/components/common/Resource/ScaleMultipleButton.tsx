@@ -30,6 +30,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { useLocation } from 'react-router-dom';
+import { getBulkErrorOptions, runBulkAction } from '../../../helpers/bulkAction';
 import Deployment from '../../../lib/k8s/deployment';
 import type { KubeObject } from '../../../lib/k8s/KubeObject';
 import ReplicaSet from '../../../lib/k8s/replicaSet';
@@ -103,7 +104,7 @@ export default function ScaleMultipleButton(props: ScaleMultipleButtonProps) {
   const authChecksPending = authQueries.some(q => q.isLoading);
 
   async function scaleResources() {
-    return Promise.all(authorizedItems.map(item => item.scale(numReplicas)));
+    return runBulkAction(authorizedItems, item => item.scale(numReplicas));
   }
 
   function handleSave() {
@@ -114,7 +115,12 @@ export default function ScaleMultipleButton(props: ScaleMultipleButtonProps) {
         startMessage: t('Scaling {{ itemsLength }} items…', { itemsLength }),
         cancelledMessage: t('Cancelled scaling {{ itemsLength }} items.', { itemsLength }),
         successMessage: t('Scaled {{ itemsLength }} items.', { itemsLength }),
-        errorMessage: t('Failed to scale {{ itemsLength }} items.', { itemsLength }),
+        ...getBulkErrorOptions(
+          t,
+          t('Failed to scale {{ itemsLength }} items.', { itemsLength }),
+          (count, failed) =>
+            t('translation|{{ count }} items scaled, {{ failed }} failed', { count, failed })
+        ),
         cancelUrl: location.pathname,
         startUrl: location.pathname,
         errorUrl: location.pathname,
