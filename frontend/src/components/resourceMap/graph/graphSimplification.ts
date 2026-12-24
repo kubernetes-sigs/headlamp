@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { getStatus } from '../nodes/KubeObjectStatus';
+import { getGraphNodeStatus } from '../nodes/KubeObjectStatus';
 import { addPerformanceMetric } from '../PerformanceStats';
 import { makeGraphLookup } from './graphLookup';
 import { getNodeWeight, GraphEdge, GraphNode } from './graphModel';
@@ -156,7 +156,7 @@ export function getGraphForSelectedNamespace(
  * Importance is based on:
  * - Node weight (higher weight = more important)
  * - Number of connections (more connected = more important, +5 points per edge)
- * - Nodes with errors/warnings (always kept, +10000 priority boost via getStatus() check)
+ * - Nodes with errors/warnings (always kept, +10000 priority boost via getGraphNodeStatus() check)
  * - Group size (larger groups = more important, +2 per child node)
  *
  * @param nodes - List of all nodes
@@ -202,12 +202,10 @@ export function simplifyGraph(
 
     // PERFORMANCE: Always keep nodes with errors/warnings using canonical status logic
     // This ensures simplification preserves the same error/warning resources the UI shows
-    // Uses getStatus() helper to match app's status logic (Deployments, Pods, etc.)
-    if (node.kubeObject) {
-      const status = getStatus(node.kubeObject);
-      if (status !== 'success') {
-        score += 10000; // High priority for error/warning nodes
-      }
+    // Uses getGraphNodeStatus() helper to match app's status logic (Deployments, Pods, etc.)
+    // and to respect a status set on the node itself, which plugins use for custom nodes
+    if (getGraphNodeStatus(node) !== 'success') {
+      score += 10000; // High priority for error/warning nodes
     }
 
     // Boost score for group nodes

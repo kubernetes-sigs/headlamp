@@ -244,6 +244,42 @@ describe('graphSimplification', () => {
       expect(result.nodes.some(n => n.id === 'error-node-2')).toBe(true);
     });
 
+    it('should preserve custom nodes with an explicit error or warning status', () => {
+      const customNode = (id: string, status: GraphNode['status']): GraphNode => ({
+        id,
+        label: id,
+        status,
+      });
+      const nodes: GraphNode[] = [
+        ...makeNamespacePods(1200, 'default'),
+        customNode('custom-error', 'error'),
+        customNode('custom-warning', 'warning'),
+        customNode('custom-success', 'success'),
+      ];
+
+      const ids = simplifyGraph(nodes, []).nodes.map(node => node.id);
+
+      expect(ids).toContain('custom-error');
+      expect(ids).toContain('custom-warning');
+      // Healthy nodes get no priority, so a light custom node makes room for others.
+      expect(ids).not.toContain('custom-success');
+    });
+
+    it('should let an explicit status override the status of the kube object', () => {
+      const [failedPod, runningPod, ...otherPods] = makeNamespacePods(1202, 'default');
+      failedPod.kubeObject!.jsonData.status = { phase: 'Failed', conditions: [] };
+      const nodes: GraphNode[] = [
+        ...otherPods,
+        { ...failedPod, id: 'marked-healthy', status: 'success' },
+        { ...runningPod, id: 'marked-failing', status: 'error' },
+      ];
+
+      const ids = simplifyGraph(nodes, []).nodes.map(node => node.id);
+
+      expect(ids).toContain('marked-failing');
+      expect(ids).not.toContain('marked-healthy');
+    });
+
     it('should preserve highly connected nodes', () => {
       const hubNode: GraphNode = {
         id: 'hub',
