@@ -25,6 +25,9 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"unicode/utf8"
+
+	"golang.org/x/net/idna"
 )
 
 const proxyErrorHeader = "X-Headlamp-Proxy-Error"
@@ -62,7 +65,7 @@ func (rt *traceUpstreamDial) RoundTrip(req *http.Request) (*http.Response, error
 		}
 	}
 
-	host := rt.target.Hostname()
+	host := proxyDialHostname(rt.target.Hostname())
 	targetAddr := net.JoinHostPort(host, port)
 
 	// Trace callbacks may run concurrently, even after RoundTrip returns.
@@ -108,6 +111,18 @@ func (rt *traceUpstreamDial) RoundTrip(req *http.Request) (*http.Response, error
 	}
 
 	return resp, err
+}
+
+// Match net/http's dial target: it converts non-ASCII hostnames to IDNA before
+// calling GetConn and resolving DNS, but leaves ASCII names (including IPs) alone.
+func proxyDialHostname(host string) string {
+	if len(host) != utf8.RuneCountInString(host) {
+		if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+			return ascii
+		}
+	}
+
+	return host
 }
 
 func upstreamFailureCause(err error, host string) error {

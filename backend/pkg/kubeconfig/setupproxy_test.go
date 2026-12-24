@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
@@ -329,6 +330,30 @@ func TestProxyErrorCodeUsesOnlyObservedUpstreamFailures(t *testing.T) {
 				assert.Equal(t, tt.want, recorder.Header().Get("X-Headlamp-Proxy-Error"))
 				assert.Empty(t, recorder.Body.String())
 			}
+		})
+	}
+}
+
+func TestProxyErrorCodeForResolverFailure(t *testing.T) {
+	for _, host := range []string{"cluster.test.", "clüstér.test."} {
+		t.Run(host, func(t *testing.T) {
+			// Fail the resolver's connection without using the machine's DNS servers.
+			resolver := &net.Resolver{
+				PreferGo: true,
+				Dial: func(context.Context, string, string) (net.Conn, error) {
+					return nil, syscall.ECONNREFUSED
+				},
+			}
+			base := &http.Transport{DialContext: (&net.Dialer{Resolver: resolver}).DialContext}
+			upstream := &url.URL{Scheme: "http", Host: host}
+			proxy := httputil.NewSingleHostReverseProxy(upstream)
+			proxy.Transport = &traceUpstreamDial{base: base, target: upstream}
+			proxy.ErrorHandler = proxyErrorHandler("test")
+
+			recorder := httptest.NewRecorder()
+			proxy.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/version", nil))
+			assert.Equal(t, http.StatusBadGateway, recorder.Code)
+			assert.Equal(t, "upstream_unreachable", recorder.Header().Get(proxyErrorHeader))
 		})
 	}
 }
