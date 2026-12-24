@@ -388,11 +388,9 @@ func TestSharedDynamicProxyReportsPolicyDenialAsForbidden(t *testing.T) {
 			}
 			require.NoError(t, connection.ConfigureSharedDynamic(test.allowances))
 
-			proxy, err := connection.buildProxy()
-			require.NoError(t, err)
-
 			response := httptest.NewRecorder()
-			proxy.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/version", nil))
+			require.NoError(t, connection.ProxyRequest(response,
+				httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/version", nil)))
 
 			assert.Equal(t, test.wantStatus, response.Code)
 			assert.Contains(t, response.Body.String(), test.wantBody)
@@ -400,8 +398,34 @@ func TestSharedDynamicProxyReportsPolicyDenialAsForbidden(t *testing.T) {
 			assert.Equal(t, "nosniff", response.Header().Get("X-Content-Type-Options"))
 			assert.Empty(t, response.Header().Get("Set-Cookie"))
 			assert.Empty(t, response.Header().Get("Clear-Site-Data"))
+			assert.Empty(t, response.Header().Values(ProxyErrorHeader))
 		})
 	}
+}
+
+func TestSharedDynamicProxyMarksAllowlistedDialFailure(t *testing.T) {
+	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	addr := closed.Listener.Addr().(*net.TCPAddr).AddrPort()
+	closed.Close()
+
+	connection := &Context{
+		Name:        "dynamic",
+		Source:      DynamicCluster,
+		Cluster:     &api.Cluster{Server: closed.URL},
+		KubeContext: &api.Context{},
+	}
+	require.NoError(t, connection.ConfigureSharedDynamic(networkpolicy.Allowances{
+		Networks: []netip.Prefix{netip.PrefixFrom(addr.Addr(), addr.Addr().BitLen())},
+		Ports:    []networkpolicy.PortRange{{First: addr.Port(), Last: addr.Port()}},
+	}))
+
+	response := httptest.NewRecorder()
+	require.NoError(t, connection.ProxyRequest(response,
+		httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/version", nil)))
+
+	assert.Equal(t, http.StatusBadGateway, response.Code)
+	assert.Empty(t, response.Body.String())
+	assert.Equal(t, "upstream_unreachable", response.Header().Get(ProxyErrorHeader))
 }
 
 func TestSharedDynamicProxyKeepsBadGatewayForUnreachableUpstreams(t *testing.T) {

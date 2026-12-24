@@ -17,11 +17,22 @@ limitations under the License.
 package kubeconfig //nolint:testpackage // tests inspect the unexported proxy transport.
 
 import (
+	"context"
+	"crypto/x509"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"net/http/httputil"
+	"net/textproto"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
@@ -261,6 +272,202 @@ func TestProxyRequestSandboxesResponses(t *testing.T) {
 	}
 }
 
+type proxyTestTransport func(*http.Request) (*http.Response, error)
+
+func (f proxyTestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestProxyErrorCodeUsesOnlyObservedUpstreamFailures(t *testing.T) {
+	dns := &net.DNSError{Name: "cluster.test", Err: "no such host"}
+	otherDNS := &net.DNSError{Name: "proxy.test", Err: "no such host"}
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+	upstream, err := url.Parse("https://cluster.test")
+	require.NoError(t, err)
+
+	for _, tt := range []struct {
+		name  string
+		addr  string
+		trace error
+		err   error
+		want  string
+	}{
+		{"DNS", "cluster.test:443", dns, fmt.Errorf("lookup: %w", dns), "upstream_unreachable"},
+		{"dial", "cluster.test:443", refused, refused, "upstream_unreachable"},
+		{"exec credentials", "", nil, &exec.Error{Name: "plugin", Err: exec.ErrNotFound}, ""},
+		{"x509", "cluster.test:443", nil, x509.UnknownAuthorityError{}, ""},
+		{"canceled", "cluster.test:443", dns, fmt.Errorf("%w: %w", dns, context.Canceled), ""},
+		{"unobserved dial", "cluster.test:443", nil, refused, ""},
+		{"other DNS host", "cluster.test:443", otherDNS, otherDNS, ""},
+		{"forward proxy", "proxy.test:443", dns, dns, ""},
+		{"same-address proxy", "cluster.test:443", refused, &net.OpError{Op: "proxyconnect", Err: refused}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			base := proxyTestTransport(func(req *http.Request) (*http.Response, error) {
+				trace := httptrace.ContextClientTrace(req.Context())
+				trace.GetConn(tt.addr)
+
+				if dns, ok := tt.trace.(*net.DNSError); ok {
+					trace.DNSDone(httptrace.DNSDoneInfo{Err: dns})
+				} else {
+					trace.ConnectDone("tcp", "192.0.2.1:443", tt.trace)
+				}
+
+				return nil, tt.err
+			})
+			transport := &traceUpstreamDial{target: upstream, base: base}
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/version", nil)
+
+			resp, err := transport.RoundTrip(req)
+			if resp != nil {
+				require.NoError(t, resp.Body.Close())
+			}
+
+			require.ErrorIs(t, err, tt.err)
+
+			for _, handler := range []func(http.ResponseWriter, *http.Request, error){
+				proxyErrorHandler("test"), sharedDynamicProxyErrorHandler("test"),
+			} {
+				recorder := httptest.NewRecorder()
+				handler(recorder, req, err)
+				assert.Equal(t, http.StatusBadGateway, recorder.Code)
+				assert.Equal(t, tt.want, recorder.Header().Get("X-Headlamp-Proxy-Error"))
+				assert.Empty(t, recorder.Body.String())
+			}
+		})
+	}
+}
+
+func TestProxyErrorCodeForResolverFailure(t *testing.T) {
+	for _, host := range []string{"cluster.test.", "clüstér.test."} {
+		t.Run(host, func(t *testing.T) {
+			// Fail the resolver's connection without using the machine's DNS servers.
+			resolver := &net.Resolver{
+				PreferGo: true,
+				Dial: func(context.Context, string, string) (net.Conn, error) {
+					return nil, syscall.ECONNREFUSED
+				},
+			}
+			base := &http.Transport{DialContext: (&net.Dialer{Resolver: resolver}).DialContext}
+			upstream := &url.URL{Scheme: "http", Host: host}
+			proxy := httputil.NewSingleHostReverseProxy(upstream)
+			proxy.Transport = &traceUpstreamDial{base: base, target: upstream}
+			proxy.ErrorHandler = proxyErrorHandler("test")
+
+			recorder := httptest.NewRecorder()
+			proxy.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/version", nil))
+			assert.Equal(t, http.StatusBadGateway, recorder.Code)
+			assert.Equal(t, "upstream_unreachable", recorder.Header().Get(ProxyErrorHeader))
+		})
+	}
+}
+
+func TestProxyRequestStripsUpstreamErrorCode(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Headlamp-Proxy-Error", "upstream_unreachable")
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer upstream.Close()
+
+	connection := &Context{Name: "upstream-502", Cluster: &api.Cluster{Server: upstream.URL}}
+	recorder := httptest.NewRecorder()
+	require.NoError(t, connection.ProxyRequest(recorder,
+		httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/version", nil)))
+
+	assert.Equal(t, http.StatusBadGateway, recorder.Code)
+	assert.Empty(t, recorder.Header().Values("X-Headlamp-Proxy-Error"))
+}
+
+func TestProxyRequestStripsUpstreamInformationalErrorCode(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(ProxyErrorHeader, "upstream_unreachable")
+		w.Header().Set("Link", "</style.css>; rel=preload; as=style")
+		w.WriteHeader(http.StatusEarlyHints)
+		w.Header().Del("Link")
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(upstream.Close)
+
+	proxy := newClusterProxyTestServer(t, upstream.URL)
+
+	var hints []http.Header
+
+	trace := &httptrace.ClientTrace{Got1xxResponse: func(code int, header textproto.MIMEHeader) error {
+		if code == http.StatusEarlyHints {
+			hints = append(hints, http.Header(header))
+		}
+
+		return nil
+	}}
+
+	resp := getClusterProxyTestResponse(t, proxy, httptrace.WithClientTrace(t.Context(), trace))
+	defer func() { assert.NoError(t, resp.Body.Close()) }()
+
+	assert.Equal(t, http.StatusBadGateway, resp.StatusCode)
+	require.Len(t, hints, 1)
+	assert.NotEmpty(t, hints[0].Get("Link"))
+	assert.Empty(t, hints[0].Values(ProxyErrorHeader))
+	assert.Empty(t, resp.Header.Values(ProxyErrorHeader))
+}
+
+func TestProxyRequestStripsUpstreamTrailerErrorCode(t *testing.T) {
+	for _, mode := range []string{"announced", "unannounced"} {
+		t.Run(mode, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				const safeTrailer = "X-Test-Trailer"
+				w.Header().Add("Trailer", safeTrailer)
+
+				key := ProxyErrorHeader
+				if mode == "announced" {
+					w.Header().Add("Trailer", key)
+				} else {
+					key = http.TrailerPrefix + key
+				}
+
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = io.WriteString(w, "upstream response")
+				w.Header().Set(key, "upstream_unreachable")
+				w.Header().Set(safeTrailer, "preserved")
+			}))
+			t.Cleanup(upstream.Close)
+
+			resp := getClusterProxyTestResponse(t, newClusterProxyTestServer(t, upstream.URL), t.Context())
+			defer func() { assert.NoError(t, resp.Body.Close()) }()
+
+			assert.Equal(t, http.StatusBadGateway, resp.StatusCode)
+			assert.NotContains(t, resp.Trailer, ProxyErrorHeader, "must not announce the reserved trailer")
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			assert.Equal(t, "upstream response", string(body))
+			assert.Equal(t, "preserved", resp.Trailer.Get("X-Test-Trailer"))
+			assert.NotContains(t, resp.Trailer, ProxyErrorHeader)
+		})
+	}
+}
+
+func newClusterProxyTestServer(t *testing.T, upstream string) *httptest.Server {
+	t.Helper()
+
+	connection := &Context{Name: "upstream-502", Cluster: &api.Cluster{Server: upstream}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := connection.ProxyRequest(w, r); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	return server
+}
+
+func getClusterProxyTestResponse(t *testing.T, server *httptest.Server, ctx context.Context) *http.Response {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/version", nil)
+	require.NoError(t, err)
+	resp, err := server.Client().Do(req)
+	require.NoError(t, err)
+
+	return resp
+}
+
 func TestProxyRequestSetsSecurityHeadersOnBadGateway(t *testing.T) {
 	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	closedURL := closed.URL
@@ -277,6 +484,7 @@ func TestProxyRequestSetsSecurityHeadersOnBadGateway(t *testing.T) {
 	require.NoError(t, kContext.ProxyRequest(rec, req))
 
 	assert.Equal(t, http.StatusBadGateway, rec.Code)
+	assert.Equal(t, "upstream_unreachable", rec.Header().Get("X-Headlamp-Proxy-Error"))
 	assert.Empty(t, rec.Body.String())
 	assert.Equal(t, []string{"sandbox"}, rec.Header().Values("Content-Security-Policy"))
 	assert.Equal(t, []string{"nosniff"}, rec.Header().Values("X-Content-Type-Options"))

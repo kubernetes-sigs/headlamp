@@ -7588,6 +7588,8 @@ func TestCreateHeadlampHandlerSetsSecurityHeaders(t *testing.T) {
 			handler.ServeHTTP(rr, req)
 
 			assert.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
+			assert.Equal(t, tc.devMode, strings.Contains(rr.Header().Get("Access-Control-Expose-Headers"),
+				"X-Headlamp-Proxy-Error"))
 
 			if tc.devMode {
 				assert.Contains(t, rr.Header().Get("Access-Control-Expose-Headers"),

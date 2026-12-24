@@ -37,7 +37,7 @@ import { getClusterIdentityGeneration } from '../../../queryClient';
 import { notifyTokenRefreshed } from '../../../queryClient';
 import { usesDiscoveryServerContext } from '../../discoveryOrigin';
 import type { KubeObjectInterface } from '../../KubeObject';
-import type { ApiError } from '../v2/ApiError';
+import { type ApiError, getClusterProxyErrorCode } from '../v2/ApiError';
 import { CLUSTERS_PREFIX, DEFAULT_TIMEOUT, JSON_HEADERS } from './constants';
 import { asQuery, combinePath } from './formatUrl';
 import type { QueryParameters } from './queryParameters';
@@ -388,6 +388,10 @@ export async function clusterRequest(
 
     const error = new Error(message) as ApiError;
     error.status = status;
+    const code = getClusterProxyErrorCode(response, cluster);
+    if (code) {
+      error.code = code;
+    }
     return Promise.reject(error);
   }
 
