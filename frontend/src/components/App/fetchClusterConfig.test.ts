@@ -26,6 +26,7 @@ import {
   setAdminSettings,
 } from '../../settings/adminSettingsSlice';
 import { parseAdminSettings } from '../../settings/parseAdminSettings';
+import * as stateless from '../../stateless';
 import { enqueueConfigOperation } from '../../stateless/configOperationQueue';
 import { fetchClusterConfig } from './fetchClusterConfig';
 
@@ -90,6 +91,39 @@ it('does not reset cluster readiness for unchanged admin settings polls', async 
 
   expect(store.getState().adminSettings.clusterSettingsRevision).toBe(revision);
   expect(store.getState().adminSettings.clusterSettingsReady.prod).toBe(true);
+});
+
+it('updates dynamic cluster mode when a restarted backend returns the same clusters', async () => {
+  const hub: Cluster = { name: 'hub', auth_type: '' };
+  store.dispatch(
+    setConfig({ clusters: { hub }, clusterSources: [], isDynamicClusterEnabled: false })
+  );
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [hub], isDynamicClusterEnabled: true });
+  await fetchClusterConfig(store.dispatch);
+  expect(store.getState().config.isDynamicClusterEnabled).toBe(true);
+
+  const local: Cluster = { name: 'local', auth_type: '' };
+  store.dispatch(setStatelessConfig({ statelessClusters: { local } }));
+
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [hub], isDynamicClusterEnabled: false });
+  await fetchClusterConfig(store.dispatch);
+  expect(store.getState().config).toMatchObject({
+    isDynamicClusterEnabled: false,
+    statelessClusters: null,
+  });
+  expect(store.getState().config.clusters).toEqual({ hub });
+});
+
+it('starts only one stored config load for a dynamic poll', async () => {
+  const stored = vi.spyOn(stateless, 'fetchStatelessClusterKubeConfigs').mockResolvedValue();
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [], isDynamicClusterEnabled: true });
+  try {
+    await fetchClusterConfig(store.dispatch);
+    expect(stored).toHaveBeenCalledOnce();
+    expect(stored).toHaveBeenCalledWith(store.dispatch);
+  } finally {
+    stored.mockRestore();
+  }
 });
 
 it('orders delayed server polling before saves and coalesces redundant requests', async () => {

@@ -30,6 +30,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyBuildResources,
   applyBuildTargets,
+  applyNativeBuildVersion,
   applyPlatformMetadata,
   applyProductMetadata,
   type BuildManifest,
@@ -800,13 +801,13 @@ describe('product metadata', () => {
     }
   );
 
-  it('applies a selected product manifest to the Electron Builder configuration', async () => {
+  it('applies a prerelease product manifest to the Electron Builder configuration', async () => {
     const manifestFile = temporaryFile(
       JSON.stringify({
         product: {
           name: 'example-desktop',
           productName: 'Example Desktop',
-          version: '1.2.3',
+          version: '1.2.3-rc.1',
           appId: 'io.example.desktop',
         },
       })
@@ -818,11 +819,59 @@ describe('product metadata', () => {
     expect(config.appId).toBe('io.example.desktop');
     expect(config.productName).toBe('Example Desktop');
     expect(config.buildVersion).toBe('1.2.3');
+    expect(config.mac.bundleVersion).toBe('1.2.3');
+    expect(config.mac.bundleShortVersion).toBe('1.2.3');
     expect(config.extraMetadata).toMatchObject({
       name: 'example-desktop',
       productName: 'Example Desktop',
-      version: '1.2.3',
+      version: '1.2.3-rc.1',
     });
+    expect(config.artifactName).toBe('${productName}-${version}-${os}-${arch}.${ext}');
+  });
+
+  it.each(['1.2.3-alpha.1', '1.2.3-beta.1', '1.2.3-rc.1'])(
+    'normalizes native installer versions for %s',
+    version => {
+      const input = {
+        artifactName: 'Headlamp-${version}-${os}-${arch}.${ext}',
+        mac: { artifactName: 'Headlamp-${version}.${ext}' },
+      };
+
+      expect(applyNativeBuildVersion(input, version)).toEqual({
+        ...input,
+        buildVersion: '1.2.3',
+        linux: {
+          desktop: {
+            entry: {
+              'X-AppImage-Version': version,
+            },
+          },
+        },
+        mac: {
+          artifactName: 'Headlamp-${version}.${ext}',
+          bundleShortVersion: '1.2.3',
+          bundleVersion: '1.2.3',
+        },
+      });
+    }
+  );
+
+  it('preserves stable native build configuration', () => {
+    const input = {
+      buildVersion: 'custom-build',
+      mac: { bundleVersion: '123', bundleShortVersion: '1.2.3' },
+    };
+
+    expect(applyNativeBuildVersion(input, '1.2.3')).toBe(input);
+  });
+
+  it('preserves explicit native version overrides for a prerelease', () => {
+    const input = {
+      buildVersion: '123.456',
+      mac: { bundleVersion: '456', bundleShortVersion: '1.2.3' },
+    };
+
+    expect(applyNativeBuildVersion(input, '1.2.3-rc.1')).toMatchObject(input);
   });
 });
 
@@ -1217,6 +1266,45 @@ describe('build manifest selection', () => {
         'development:headlamp_ai_assistantprerelease:@headlamp-k8s/ai-assistantprerelease',
       ])
     );
+  });
+
+  it('does not authorize the obsolete Azure AKS package identity', () => {
+    const manifest = loadBuildManifest(DEFAULT_MANIFEST_FILE);
+    const identities = (['development', 'production'] as const).flatMap(environment =>
+      productPluginCommandPolicies(manifest, environment).map(
+        policy => `${policy.source}:${policy.bundleName}:${policy.packageName}`
+      )
+    );
+
+    expect(identities).not.toContain('development:azure-aks:azure-aks');
+  });
+
+  it('validates the optional app-owned command environment module', () => {
+    const schema = JSON.parse(
+      fs.readFileSync(path.join(appPath, 'app-build-manifest.schema.json'), 'utf8')
+    );
+    const validate = addFormats(new Ajv()).compile(schema);
+    for (const [commandEnvironment, valid] of [
+      [undefined, true],
+      ['runtime/environment.cjs', true],
+      ['runtime.v2/environment.cjs', true],
+      ['', false],
+      ['.cjs', false],
+      [null, false],
+      ['/outside.cjs', false],
+      ['C:\\outside.cjs', false],
+      ['callback.js', false],
+      ['runtime.cjs/../outside.cjs', false],
+      ['runtime/.plugins/environment.cjs', false],
+      ['.plugins/environment.cjs', false],
+      ['D:outside.cjs', false],
+      ['a\0.cjs', false],
+    ] as const) {
+      const manifest = commandEnvironment === undefined ? {} : { commandEnvironment };
+      expect(validate(manifest)).toBe(valid);
+      if (valid) expect(() => validateBuildManifest(manifest)).not.toThrow();
+      else expect(() => validateBuildManifest(manifest)).toThrow('commandEnvironment');
+    }
   });
 
   it('requires schema command arguments to contain a non-whitespace character', () => {

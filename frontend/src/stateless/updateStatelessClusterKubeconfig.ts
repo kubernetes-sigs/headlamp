@@ -29,26 +29,30 @@ export function updateStatelessClusterKubeconfig(
   customName: string,
   clusterName: string
 ): Promise<void> {
-  return visitKubeconfigRows<void>('readwrite', cursor => {
-    if (!cursor) {
-      throw new Error(`Cluster with name ${clusterName} not found`);
-    }
-    const row = cursor.value;
-    const parsed = jsyaml.load(decodeBase64(row.kubeconfig)) as KubeconfigObject;
-    const { matchingKubeconfig, matchingContext } = findMatchingContexts(clusterName, parsed);
-    if (!matchingKubeconfig && !matchingContext) {
-      return;
-    }
-    const target = matchingContext ?? matchingKubeconfig!;
-    const extensions = target.context.extensions || [];
-    const headlampExtensions = extensions.find(ext => ext.name === 'headlamp_info');
-    if (!headlampExtensions) {
-      extensions.push({ name: 'headlamp_info', extension: { customName } });
-    } else {
-      headlampExtensions.extension = { ...headlampExtensions.extension, customName };
-    }
-    target.context.extensions = extensions;
-    cursor.update({ ...row, kubeconfig: encodeBase64(jsyaml.dump(parsed)) });
-    return { value: undefined };
-  });
+  return visitKubeconfigRows<void>(
+    'readwrite',
+    cursor => {
+      if (!cursor) {
+        throw new Error(`Cluster with name ${clusterName} not found`);
+      }
+      const row = cursor.value;
+      const parsed = jsyaml.load(decodeBase64(row.kubeconfig)) as KubeconfigObject;
+      const { matchingKubeconfig, matchingContext } = findMatchingContexts(clusterName, parsed);
+      if (!matchingKubeconfig && !matchingContext) {
+        return;
+      }
+      const target = matchingContext ?? matchingKubeconfig!;
+      const extensions = target.context.extensions || [];
+      const headlampExtensions = extensions.find(ext => ext.name === 'headlamp_info');
+      if (!headlampExtensions) {
+        extensions.push({ name: 'headlamp_info', extension: { customName } });
+      } else {
+        headlampExtensions.extension = { ...headlampExtensions.extension, customName };
+      }
+      target.context.extensions = extensions;
+      cursor.update({ ...row, kubeconfig: encodeBase64(jsyaml.dump(parsed)) });
+      return { value: undefined };
+    },
+    'prev'
+  );
 }

@@ -12,6 +12,7 @@ on:
   push:
     branches:
       - main
+      - hl-rc-*
       - rc-*
       - testing-rc-*
     paths:
@@ -191,7 +192,7 @@ jobs:
           npm ci
           npm run build:tests
           node ./dist/src/plugin-management.e2e.js
-          npm run test:unit -- --runInBand
+          npm run test:unit
           npm run test:desktop-characterization
           npm run test:cli
           npm run test

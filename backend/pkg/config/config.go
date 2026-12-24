@@ -80,6 +80,7 @@ type Config struct {
 	CacheMaxClientsets            int    `koanf:"cache-max-clientsets"`
 	CacheMaxClientsetsExplicit    bool   `koanf:"-"`
 	EnableHelm                    bool   `koanf:"enable-helm"`
+	EnableServiceProxy            *bool  `koanf:"enable-service-proxy"`
 	EnableDynamicClusters         bool   `koanf:"enable-dynamic-clusters"`
 	DynamicClusterAllowedNetworks string `koanf:"dynamic-cluster-allowed-networks"` // Non-public CIDRs/IPs to allow.
 	DynamicClusterAllowedPorts    string `koanf:"dynamic-cluster-allowed-ports"`    // Ports allowed beyond 443/6443.
@@ -527,6 +528,9 @@ func loadDefaultsFromFlags(k *koanf.Koanf, f *flag.FlagSet) error {
 		return fmt.Errorf("error loading default config from flags: %w", err)
 	}
 
+	// Only an explicit override should replace the effective Helm setting.
+	k.Delete("enable-service-proxy")
+
 	return nil
 }
 
@@ -563,8 +567,14 @@ func isCacheMaxClientsetsExplicit(explicitFlags map[string]bool) bool {
 
 // loadConfigFromEnv loads config values from environment variables into koanf.
 func loadConfigFromEnv(k *koanf.Koanf) error {
-	err := k.Load(env.Provider("HEADLAMP_CONFIG_", ".", func(s string) string {
-		return strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(s, "HEADLAMP_CONFIG_")), "_", "-")
+	err := k.Load(env.ProviderWithValue("HEADLAMP_CONFIG_", ".", func(key, value string) (string, interface{}) {
+		key = strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(key, "HEADLAMP_CONFIG_")), "_", "-")
+		if key == "enable-service-proxy" && value == "" {
+			// Preserve Helm inheritance instead of decoding an empty override as false.
+			return "", nil
+		}
+
+		return key, value
 	}), nil)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "loading config from env")
@@ -760,11 +770,25 @@ func MakeHeadlampKubeConfigsDir() (string, error) {
 	return MakeKubeConfigsDir("")
 }
 
-// MakeKubeConfigsDir returns the configured directory for persisted kubeconfigs.
-// When kubeConfigDir is empty, it uses Headlamp's platform-specific default.
+// MakeKubeConfigsDir resolves and creates the configured persistence directory.
+// An empty kubeConfigDir selects Headlamp's platform-specific default; it
+// returns the created directory or the resolution/creation error.
 func MakeKubeConfigsDir(kubeConfigDir string) (string, error) {
+	dir, err := KubeConfigsDir(kubeConfigDir)
+	if err != nil {
+		return "", err
+	}
+
+	return makeConfiguredKubeConfigsDir(dir)
+}
+
+// KubeConfigsDir returns kubeConfigDir when explicit, without creating it.
+// Otherwise it selects the platform default or falls back to the executable
+// directory if the default cannot be resolved or created. It creates the default
+// when needed so policy, loading, and writing select the same directory.
+func KubeConfigsDir(kubeConfigDir string) (string, error) {
 	if kubeConfigDir != "" {
-		return makeConfiguredKubeConfigsDir(kubeConfigDir)
+		return kubeConfigDir, nil
 	}
 
 	userConfigDir, err := os.UserConfigDir()
@@ -776,25 +800,23 @@ func MakeKubeConfigsDir(kubeConfigDir string) (string, error) {
 			kubeConfigDir = filepath.Join(userConfigDir, "Headlamp", "Config", "kubeconfigs")
 		}
 
-		// Create the directory if it doesn't exist.
-		fileMode := 0o755
-
-		err = os.MkdirAll(kubeConfigDir, fs.FileMode(fileMode))
-		if err == nil {
+		if _, createErr := makeConfiguredKubeConfigsDir(kubeConfigDir); createErr == nil {
 			return kubeConfigDir, nil
+		} else {
+			err = createErr
 		}
 	}
 
-	// if any error occurred, fallback to the current directory.
-	ex, err := os.Executable()
-	if err == nil {
-		return filepath.Dir(ex), nil
+	ex, executableErr := os.Executable()
+	if executableErr != nil {
+		return "", fmt.Errorf("failed to get default kubeconfig persistence directory: %w", errors.Join(err, executableErr))
 	}
 
-	return "", fmt.Errorf("failed to get default kubeconfig persistence directory: %w", err)
+	return filepath.Dir(ex), nil
 }
 
-// makeConfiguredKubeConfigsDir creates and returns the configured kubeconfig directory.
+// makeConfiguredKubeConfigsDir creates kubeConfigDir and all missing parents,
+// returning the same path or a wrapped creation error.
 func makeConfiguredKubeConfigsDir(kubeConfigDir string) (string, error) {
 	if err := os.MkdirAll(kubeConfigDir, fs.FileMode(0o755)); err != nil {
 		return "", fmt.Errorf("creating kubeconfig persistence directory: %w", err)
@@ -905,6 +927,7 @@ func addGeneralFlags(f *flag.FlagSet, appName string) {
 	f.String("backstage-origin", "",
 		"Comma-separated list of trusted Backstage origins for postMessage integration")
 	f.Bool("enable-helm", false, "Enable Helm operations")
+	f.Bool("enable-service-proxy", false, "Enable the Kubernetes service proxy (defaults to the enable-helm setting)")
 	addClusterDiscoveryFlags(f)
 	f.String("default-light-theme", "", "Default theme to use when user prefers light mode")
 	f.String("default-dark-theme", "", "Default theme to use when user prefers dark mode")

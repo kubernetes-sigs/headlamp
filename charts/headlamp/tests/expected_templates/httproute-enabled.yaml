@@ -6,10 +6,10 @@ metadata:
   name: headlamp
   namespace: default
   labels:
-    helm.sh/chart: headlamp-0.46.0
+    helm.sh/chart: headlamp-0.47.0
     app.kubernetes.io/name: headlamp
     app.kubernetes.io/instance: headlamp
-    app.kubernetes.io/version: "0.46.0"
+    app.kubernetes.io/version: "0.47.0"
     app.kubernetes.io/managed-by: Helm
 ---
 # Source: headlamp/templates/secret.yaml
@@ -28,10 +28,10 @@ metadata:
   name: headlamp
   namespace: default
   labels:
-    helm.sh/chart: headlamp-0.46.0
+    helm.sh/chart: headlamp-0.47.0
     app.kubernetes.io/name: headlamp
     app.kubernetes.io/instance: headlamp
-    app.kubernetes.io/version: "0.46.0"
+    app.kubernetes.io/version: "0.47.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   type: ClusterIP
@@ -54,10 +54,10 @@ metadata:
   name: headlamp
   namespace: default
   labels:
-    helm.sh/chart: headlamp-0.46.0
+    helm.sh/chart: headlamp-0.47.0
     app.kubernetes.io/name: headlamp
     app.kubernetes.io/instance: headlamp
-    app.kubernetes.io/version: "0.46.0"
+    app.kubernetes.io/version: "0.47.0"
     app.kubernetes.io/managed-by: Helm
   annotations:
     headlamp.dev/cluster-role-binding-managed: "false"
@@ -92,7 +92,7 @@ spec:
             runAsUser: 100
             seccompProfile:
               type: RuntimeDefault
-          image: "ghcr.io/headlamp-k8s/headlamp:v0.46.0"
+          image: "ghcr.io/headlamp-k8s/headlamp:v0.47.0"
           imagePullPolicy: IfNotPresent
           env:
             - name: XDG_CONFIG_HOME
@@ -147,10 +147,10 @@ metadata:
   name: headlamp
   namespace: default
   labels:
-    helm.sh/chart: headlamp-0.46.0
+    helm.sh/chart: headlamp-0.47.0
     app.kubernetes.io/name: headlamp
     app.kubernetes.io/instance: headlamp
-    app.kubernetes.io/version: "0.46.0"
+    app.kubernetes.io/version: "0.47.0"
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/component: ingress
   annotations:

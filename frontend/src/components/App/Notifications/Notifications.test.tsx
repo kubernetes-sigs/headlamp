@@ -14,12 +14,16 @@
  * limitations under the License.
  */
 
+import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDefaultRoutes, setDefaultRoutes } from '../../../lib/router/getDefaultRoutes';
+import { createMuiTheme } from '../../../lib/themes';
 import { setConfig } from '../../../redux/configSlice';
+import { setRoute } from '../../../redux/routesSlice';
 import store from '../../../redux/stores/store';
 import { TestContext } from '../../../test';
+import NotificationList from './List/List';
 import Notifications from './Notifications';
 import { Notification, setNotifications } from './notificationsSlice';
 
@@ -30,7 +34,7 @@ vi.mock('react-router', async importOriginal => {
   const actual = (await importOriginal()) as Record<string, any>;
   return {
     ...actual,
-    useHistory: () => ({ push: mockPush }),
+    useHistory: () => ({ push: mockPush, location: { search: '' } }),
   };
 });
 
@@ -76,6 +80,15 @@ describe('Notifications', () => {
           c1: { name: 'c1', server: 'https://c1' },
           c2: { name: 'c2', server: 'https://c2' },
         },
+      } as any)
+    );
+    store.dispatch(
+      setRoute({
+        path: '/c/:cluster/',
+        name: 'Cluster',
+        sidebar: 'cluster',
+        useClusterURL: true,
+        component: () => null,
       } as any)
     );
   });
@@ -178,6 +191,48 @@ describe('Notifications', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mark all as read' }));
 
     expect(store.getState().notifications.notifications[0].seen).toBe(true);
+  });
+
+  it.each([
+    ['%41', '/c/%2541/'],
+    ['team+prod', '/c/team%2Bprod/'],
+  ])('formats notification cluster links for %s', (rawCluster, expectedHref) => {
+    setDefaultRoutes({
+      ...originalRoutes,
+      cluster: {
+        path: '/c/:cluster/',
+        name: 'Cluster',
+        sidebar: 'cluster',
+        component: () => null,
+      },
+    });
+    store.dispatch(
+      setConfig({
+        clusters: {
+          [rawCluster]: { name: rawCluster },
+          other: { name: 'other' },
+        },
+      } as any)
+    );
+    const notification = new Notification({
+      message: 'Reserved cluster warning',
+      date: Date.now(),
+      cluster: rawCluster,
+    }).toJSON();
+    notification.id = 'reserved';
+    store.dispatch(setNotifications([notification]));
+
+    render(
+      <ThemeProvider theme={createMuiTheme({ name: 'light', base: 'light' })}>
+        <TestContext>
+          <NotificationList />
+        </TestContext>
+      </ThemeProvider>
+    );
+
+    expect(
+      screen.getByRole('link', { name: rawCluster }).getAttribute('href')?.startsWith(expectedHref)
+    ).toBe(true);
   });
 
   it('ingests cluster warning events into notifications store', async () => {

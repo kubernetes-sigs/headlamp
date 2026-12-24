@@ -70,6 +70,47 @@ Headlamp has two primary deployment models with different trust boundaries:
   Operator-loaded trusted kubeconfigs and desktop kubeconfigs, including those
   loaded through the desktop UI, retain file-backed and plugin-based
   credential support.
+- **Persistence paths:** Keep operator- and administrator-selected kubeconfig
+  files separate from the directory configured with `-kubeconfig-dir` (Headlamp
+  persists desktop imports in `<kubeconfig-dir>/config`). This applies to
+  shared in-cluster deployments as well as desktop mode. A configured kubeconfig
+  path is rejected if it is, resolves to, or is a hard link of the managed file,
+  including when the file is missing and is created later. Upgrades that used
+  `<kubeconfig-dir>/config` as an operator-trusted file must move it to a
+  separate path and update `-kubeconfig`. Administrator kubeconfig files can
+  themselves be hard-linked or single-file bind mounted for read-only loading,
+  but Headlamp cannot edit them: atomic replacement would detach a hard link
+  or cannot replace a single-file mount. Every kubeconfig that Headlamp must
+  edit, not only the managed file, requires a writable parent directory and a
+  regular, single-linked file; writable file contents alone are not sufficient.
+  A symlink at the
+  managed `<kubeconfig-dir>/config` path is hidden from loading and rejected
+  for mutations, even if its target is readable; replace it with a regular file
+  to restore managed loading and editing. Headlamp mutations reject hard-linked
+  managed files and commit validated kubeconfigs by atomic replacement while
+  preserving file metadata (including ownership and access permissions). Because
+  atomic replacement stages files beside the destination and uses platform
+  atomic-exchange and no-replace rename primitives (Linux `renameat2`
+  `RENAME_EXCHANGE`/`RENAME_NOREPLACE`, macOS `renamex_np` `RENAME_SWAP`/`RENAME_EXCL`,
+  and Windows `ReplaceFileW`/`MoveFileExW`), each editable kubeconfig parent,
+  including `-kubeconfig-dir`, must be writable and on a supported local
+  filesystem rather than a single-file bind mount or filesystem lacking atomic
+  exchange support. The directory must also be writable to create the Headlamp
+  file lock and client-go-compatible locks for edits and imports. Headlamp locks
+  both the configured name and its resolved target when they differ, so concurrent
+  writers using either spelling cannot overwrite an acknowledged edit. A lock
+  named `<kubeconfig>.lock` (for example, `<kubeconfig-dir>/config.lock`) can
+  remain empty: client-go writers and older Headlamp versions can leave it behind
+  even after a successful write. Headlamp waits up to 30 seconds for it and never
+  deletes an existing lock based on its age or contents. After upgrading, if an
+  edit or import still reports a lock conflict, first stop or confirm that no
+  Headlamp, kubectl, or other kubeconfig writer is active; then manually remove
+  the reported lock once and retry. Do not remove a lock while any writer could
+  still be using it. Managed fallback loading holds the managed read lock through
+  publication, and watcher shutdown waits for in-progress reloads. The policy retains a bounded set of managed file
+  identities across rotations; if that limit is reached, unrecognized administrator
+  origins fail closed rather than risking a historical alias. Restart Headlamp to
+  reset that history after investigating repeated rotations.
 - **Shared stateless ownership:** Stateless kubeconfig requests in shared mode
   always require a Headlamp login that the trusted cluster validates; a
   kubeconfig alone is never accepted as proof of ownership, so deployments
@@ -124,11 +165,33 @@ Headlamp has two primary deployment models with different trust boundaries:
 
 ## External proxies, Helm, and iframe embedding
 
+- **Kubernetes service proxy (`-enable-service-proxy`):** The proxy is off by
+  default unless Helm operations are enabled. When upgrading, explicitly set
+  `-enable-service-proxy=true` (chart: `config.enableServiceProxy: true`) if
+  you rely on this proxy without Helm. To keep Helm operations enabled but
+  disable the proxy, set `-enable-service-proxy=false`. Some App Catalog
+  configurations use the proxy to retrieve chart details and values.
 - **External proxy allowlist (`-proxy-urls`):** Keep `-proxy-urls` unset or
   restricted to narrow, explicitly trusted external URL patterns (such as
   `https://artifacthub.io/*` if needed). Because this setting controls
   server-side fetches, never use catch-all patterns or patterns that can reach
-  loopback, link-local/metadata, or cluster-internal services.
+  loopback, link-local/metadata, or cluster-internal services. Patterns are
+  matched by URL component, so a hostname wildcard cannot continue into a
+  path, query, or fragment. A `?` remains a single-character glob in an
+  unambiguous hostname or path position (for example,
+  `https://api?.example.com/*`). Use `[?]` (or `\?`) when the question mark is
+  intended as the literal URL query delimiter, especially next to a hostname
+  or port where glob and query syntax could otherwise be ambiguous. Raw
+  question marks in a port glob remain single-character port wildcards (for
+  example, `http://grafana:30??/*`); use `[?]` after the completed port to
+  match a query (for example, `http://grafana:3000[?]tenant=trusted`). Classes
+  that can match `?`, `#`, or `/` are treated as glob syntax unless they are
+  explicitly disambiguated as URL delimiters. In particular, do not place
+  authorization-significant suffixes behind a path or query class that can
+  match `#`: that interpretation makes the suffix a URL fragment. For
+  example, `tenant=[!a]trusted` also admits a fragment interpretation and
+  should not be used as a query restriction; exclude delimiters explicitly
+  (for example, `[!a#]`) or use literal, non-glob component restrictions.
 - **Shared in-cluster dynamic cluster destination policy:** Stateless dynamic
   connections supplied through `-enable-dynamic-clusters` in shared in-cluster
   mode may dial only public unicast addresses on ports 443 and 6443 by
@@ -176,7 +239,7 @@ sandbox` and `X-Content-Type-Options: nosniff`; browser state-changing
 
 ### Caller verification
 
-In-cluster deployments, OIDC connections, and request-supplied dynamic
+By default, in-cluster deployments, OIDC connections, and request-supplied dynamic
 kubeconfigs require a Kubernetes Bearer token, sent as an
 `Authorization: Bearer` header or through the Headlamp login cookie, on every
 Helm route, including read-only routes and action-status polling. Headlamp
@@ -200,6 +263,16 @@ for dynamic clusters with `400`, whether the kubeconfig comes in the
 `KUBECONFIG` header used for stateless clusters or was supplied by an earlier
 request. The desktop app and other servers that don't run in-cluster still
 accept them.
+
+For clusters imported through **Load from KubeConfig** or added through the
+API, the desktop app can use inline kubeconfig credentials and the shared
+repository store without a `SelfSubjectReview`. This requires a verified
+desktop backend token, an HTTPS endpoint without embedded credentials, and
+no Kubernetes Bearer token on the request. The kubeconfig must contain a
+token, a username and password, or both a client certificate and its key.
+The exception does not apply to WebSockets, file references, exec plugins,
+auth providers, or OIDC. If `HEADLAMP_BACKEND_TOKEN` is unset, the exception
+is disabled.
 
 Desktop mode with persisted kubeconfigs and `--unsafe-use-service-account-token`
 keep the previous behavior: they don't verify the caller and use one shared

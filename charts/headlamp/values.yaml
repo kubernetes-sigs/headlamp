@@ -135,6 +135,9 @@ config:
     # image paths; this sets HEADLAMP_STATIC_PLUGINS_DIR to an empty string so the backend skips them.
     enabled: true
   enableHelm: false
+  # -- Enable the Kubernetes service proxy. Null follows the backend's effective
+  # Helm setting. Set true or false to override it independently.
+  enableServiceProxy: null
   watchPlugins: false
   # -- Default image to use when creating pod debug containers. If empty, Headlamp uses its built-in default.
   podDebugImage: ""

@@ -18,6 +18,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -25,6 +26,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -535,4 +537,137 @@ func TestDrainPreservesUserRBACDenial(t *testing.T) {
 	require.Contains(t, drainStatus, "forbidden")
 	require.Equal(t, "Bearer restricted-user", <-requests)
 	require.Empty(t, requests, "Denied operation must not retry with service-account permissions")
+}
+
+//nolint:funlen // Verifies trusted CA rotation takes effect for cached shared dynamic node drain contexts.
+func TestClusterScopedDrainUsesRevalidatedDynamicBinding(t *testing.T) {
+	certA, caA := testSelfSignedTLSAuthority(t)
+	certB, caB := testSelfSignedTLSAuthority(t)
+
+	var activeCert atomic.Pointer[tls.Certificate]
+	activeCert.Store(&certA)
+
+	drainRequests := make(chan string, 16)
+	kubeAPI := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		switch r.URL.Path {
+		case "/apis/authentication.k8s.io/v1/selfsubjectreviews":
+			if r.Header.Get("Authorization") != "Bearer alice-token" {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+
+			_, _ = w.Write([]byte(`{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview",` +
+				`"status":{"userInfo":{"username":"alice","uid":"alice-id"}}}`))
+		case "/api/v1/nodes/test-node":
+			drainRequests <- r.Header.Get("Authorization")
+
+			require.NoError(t, json.NewEncoder(w).Encode(corev1.Node{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-node"},
+			}))
+		case "/api/v1/pods":
+			drainRequests <- r.Header.Get("Authorization")
+
+			require.NoError(t, json.NewEncoder(w).Encode(corev1.PodList{}))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	kubeAPI.TLS = &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{certA},
+		GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+			return &tls.Config{
+				MinVersion:   tls.VersionTLS12,
+				Certificates: []tls.Certificate{*activeCert.Load()},
+			}, nil
+		},
+	}
+	kubeAPI.StartTLS()
+	t.Cleanup(kubeAPI.Close)
+
+	initialTrusted := &kubeconfig.Context{
+		Name:        "main",
+		Source:      kubeconfig.InCluster,
+		Cluster:     &api.Cluster{Server: kubeAPI.URL, CertificateAuthorityData: caA},
+		KubeContext: &api.Context{Cluster: "main"},
+		AuthInfo:    &api.AuthInfo{},
+	}
+	cfg := newDrainAuthConfig(t, initialTrusted)
+	cfg.EnableDynamicClusters = true
+	cfg.DynamicClusterAllowedNetworks = "127.0.0.0/8"
+	cfg.DynamicClusterAllowedPorts = "1-65535"
+
+	router := mux.NewRouter()
+	handleClusterAPI(cfg, router)
+
+	ownerCookie := establishOwnerSession(t, cfg, "alice-token")
+
+	// Register Alice's cached SharedDynamicCluster matching the trusted server (bound to caA).
+	kc := mainDynamicKubeconfig(t, kubeAPI.URL, "", nil)
+	registerReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/main/version", nil)
+	registerReq = mux.SetURLVars(registerReq, map[string]string{"clusterName": "main"})
+	registerReq.Header.Set("Authorization", "Bearer alice-token")
+
+	contextKey, err := cfg.handleStatelessReq(registerReq, kc)
+	require.NoError(t, err)
+
+	// Operator rotates the trusted CA from caA to caB while the cached dynamic entry still holds caA.
+	rotated := initialTrusted.Copy()
+	rotated.Cluster.CertificateAuthorityData = caB
+	replaced, err := cfg.KubeConfigStore.ReplaceContext("main", initialTrusted, rotated)
+	require.NoError(t, err)
+	require.True(t, replaced)
+
+	pollStatus := func(nodeName string) interface{} {
+		key := drainCacheKey(nodeName, contextKey)
+
+		val, getErr := cfg.Cache.Get(t.Context(), key)
+		if getErr != nil {
+			return nil
+		}
+
+		return val
+	}
+
+	// While server still presents revoked certA, drain must fail TLS verification and send no credentials.
+	reqOld, err := makeDrainJSONReq("/clusters/main/drain-node",
+		map[string]string{"cluster": "main", "nodeName": "test-node"})
+	require.NoError(t, err)
+	reqOld.Header.Set("KUBECONFIG", kc)
+	addOwnerSessionCookie(reqOld, ownerCookie)
+	addClusterAuthCookie(t, reqOld, "main", "alice-token")
+
+	recOld := httptest.NewRecorder()
+	router.ServeHTTP(recOld, reqOld)
+	require.Equal(t, http.StatusOK, recOld.Code, recOld.Body.String())
+
+	var oldStatus interface{}
+
+	require.Eventually(t, func() bool {
+		oldStatus = pollStatus("test-node")
+		return oldStatus != nil && oldStatus != drainStatusInProgress
+	}, 2*time.Second, 10*time.Millisecond)
+	require.Contains(t, oldStatus, "error:")
+	require.Empty(t, drainRequests, "drain must not send credentials to a server presenting a revoked CA")
+
+	// After the server presents rotated certB, the revalidated context succeeds.
+	activeCert.Store(&certB)
+
+	reqNew, err := makeDrainJSONReq("/clusters/main/drain-node",
+		map[string]string{"cluster": "main", "nodeName": "test-node"})
+	require.NoError(t, err)
+	reqNew.Header.Set("KUBECONFIG", kc)
+	addOwnerSessionCookie(reqNew, ownerCookie)
+	addClusterAuthCookie(t, reqNew, "main", "alice-token")
+
+	recNew := httptest.NewRecorder()
+	router.ServeHTTP(recNew, reqNew)
+	require.Equal(t, http.StatusOK, recNew.Code, recNew.Body.String())
+
+	require.Eventually(t, func() bool {
+		return pollStatus("test-node") == "success"
+	}, 2*time.Second, 10*time.Millisecond)
+	require.Equal(t, "Bearer alice-token", <-drainRequests)
 }

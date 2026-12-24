@@ -21,7 +21,7 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import { styled } from '@mui/system';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { generatePath, useHistory } from 'react-router-dom';
+import { useHistory } from 'react-router-dom';
 import { getClusterAppearanceFromMeta } from '../../../helpers/clusterAppearance';
 import {
   ClusterSourceView,
@@ -32,7 +32,7 @@ import { isElectron } from '../../../helpers/isElectron';
 import { getRecentClusters, setRecentCluster } from '../../../helpers/recentClusters';
 import { formatClusterPathParam, getClusterPrefixedPath } from '../../../lib/cluster';
 import { Cluster } from '../../../lib/k8s/cluster';
-import { createRouteURL } from '../../../lib/router/createRouteURL';
+import { createRouteURL, generateClusterPath } from '../../../lib/router/createRouteURL';
 import { MULTI_HOME_ENABLED } from './config';
 import SquareButton from './SquareButton';
 const ToggleButton = styled(MuiToggledButton)({
@@ -74,10 +74,12 @@ export interface RecentClustersProps {
   clusters: Cluster[];
   /** Callback for when a cluster button is clicked. The button's respective cluster is passed as a parameter. */
   onButtonClick: (cluster: Cluster) => void;
+  /** Registers clusters whose recent status should change only when navigation commits. */
+  onOpenClusters?: (names: string[]) => void;
 }
 
 export default function RecentClusters(props: RecentClustersProps) {
-  const { clusters, sourceViews: sources = EMPTY_SOURCE_VIEWS } = props;
+  const { clusters, sourceViews: sources = EMPTY_SOURCE_VIEWS, onOpenClusters } = props;
   const history = useHistory();
   const focusedRef = React.useCallback((node: HTMLButtonElement | null) => {
     if (node !== null) {
@@ -124,11 +126,13 @@ export default function RecentClusters(props: RecentClustersProps) {
   }
 
   function onClusterButtonClicked(cluster: Cluster) {
-    setRecentCluster(cluster);
+    if (onOpenClusters) onOpenClusters([cluster.name]);
+    else setRecentCluster(cluster);
     history.push({
-      pathname: generatePath(getClusterPrefixedPath(), {
-        cluster: cluster.name,
-      }),
+      pathname: generateClusterPath(
+        getClusterPrefixedPath(),
+        formatClusterPathParam([cluster.name])
+      ),
     });
   }
 
@@ -136,14 +140,15 @@ export default function RecentClusters(props: RecentClustersProps) {
    * Callback for when the "View" button is clicked. It will navigate to the selected clusters.
    */
   function onViewClusters() {
-    selectedClusters.forEach(cluster => {
-      setRecentCluster(cluster);
-    });
+    const names = selectedClusters.map(cluster => cluster.name);
+    if (onOpenClusters) onOpenClusters(names);
+    else names.forEach(name => setRecentCluster(name));
 
     history.push({
-      pathname: generatePath(getClusterPrefixedPath(), {
-        cluster: formatClusterPathParam(selectedClusters.map(cluster => cluster.name)),
-      }),
+      pathname: generateClusterPath(
+        getClusterPrefixedPath(),
+        formatClusterPathParam(selectedClusters.map(cluster => cluster.name))
+      ),
     });
   }
 

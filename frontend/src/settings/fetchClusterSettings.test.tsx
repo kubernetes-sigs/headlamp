@@ -208,6 +208,23 @@ describe('cluster settings sources', () => {
     expect(store.getState().adminSettings.clusterSettings).toEqual({});
   });
 
+  it('rejects malformed UTF-8 Secret data', async () => {
+    vi.mocked(clusterFetch).mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: { 'settings.json': Buffer.from([0xc3, 0x28]).toString('base64') },
+        })
+      )
+    );
+    const { store, queryClient } = renderSettings({
+      prod: [{ name: 'policy', type: 'Secret' }],
+    });
+
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(store.getState().adminSettings.clusterSettings).toEqual({});
+    expect(store.getState().adminSettings.clusterSettingsReady).not.toHaveProperty('prod');
+  });
+
   it('marks an authoritative empty source result ready without creating settings', async () => {
     vi.mocked(clusterFetch).mockResolvedValue(new Response(JSON.stringify({ data: {} })));
     const { store, queryClient } = renderSettings();

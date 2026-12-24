@@ -137,7 +137,7 @@ From this directory:
 
 ```bash
 npm ci
-npm run test:unit -- --runInBand
+npm run test:unit
 npm run test:cli
 npm run test:coverage
 ```
@@ -146,7 +146,7 @@ npm run test:coverage
 argument validation, listing, and removal. Fixtures use temporary directories and
 do not require network access, a global npm link, or an installed Headlamp app.
 
-`test:coverage` combines the existing Jest unit suite, those CLI tests, and the
+`test:coverage` combines the existing Vitest unit suite, those CLI tests, and the
 compiled `dist/src/plugin-management.e2e.js` install/update/uninstall workflow. The unit
 suite and that existing workflow **require access to Artifact Hub and its plugin
 archive host**; this is not an offline or deterministic-network test command.
@@ -158,7 +158,7 @@ The report covers the compiled package entrypoint (`dist/index.js`), CLI
 (`dist/bin/**/*.js`), and implementation (`dist/src/**/*.js`), excluding
 compiled test and E2E files.
 All four production files remain in the denominator, even if unexecuted.
-Istanbul coverage from Jest and
+Istanbul coverage from Vitest and
 instrumented CLI subprocesses is merged by source location, not by averaging
 percentages. Production code and existing test behavior are not excluded to
 improve the score.
@@ -206,6 +206,32 @@ To unlink:
 ```bash
 npm unlink @headlamp-k8s/pluginctl
 ```
+
+## Releasing
+
+Do not manually upload locally packed unsigned `.tgz` files to GitHub Releases.
+After merging the version bump (`package.json` and `package-lock.json`) to
+`main`:
+
+1. Run the launcher script from the repository root (pass `upstream` if your
+   `origin` is a fork):
+
+   ```bash
+   node .github/scripts/start-package-release.js pluginctl [remote]
+   ```
+
+   This fetches `main`, creates and pushes a GitHub-verified signed annotated
+   `pluginctl-<version>` tag, pre-creates the draft GitHub Release, and
+   dispatches **Prepare signed package release**
+   (`.github/workflows/prepare-package-release.yml`) pinned with
+   `expected_source`.
+2. Review and publish the staged draft GitHub Release (containing the `.tgz`,
+   `.tgz.sigstore.json`, and `.tgz.intoto.jsonl` attachments).
+
+See the [Release Guide](../../docs/development/release-guide.md#releasing-headlamp-k8spluginctl)
+for the full release workflow (including manual steps) and
+[Verifying Releases](../../docs/installation/verify-releases.md#plugin-sdk-and-pluginctl)
+for consumer verification instructions.
 
 ## Relationship with @kinvolk/headlamp-plugin
 

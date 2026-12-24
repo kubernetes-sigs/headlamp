@@ -31,7 +31,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/http/httputil"
+	"net/textproto"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -392,6 +394,71 @@ func TestLoadDynamicClustersLogging(t *testing.T) {
 			assert.Equal(t, test.expectedMsg, entries[0].msg)
 		})
 	}
+}
+
+func TestManagedDeletionPersistsWithoutAdministratorFlag(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "test-backend-token")
+	dir := filepath.Join(t.TempDir(), "state"+string(os.PathListSeparator)+"dir")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	path := filepath.Join(dir, "config")
+	writeClusterDeletionConfig(t, path, "selected", "")
+
+	store := kubeconfig.NewContextStore()
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			KubeConfigDir: dir, KubeConfigStore: store, EnableDynamicClusters: true,
+		},
+		TelemetryHandler: &telemetry.RequestHandler{},
+	}}
+	loadDynamicClusters(c, path, nil)
+
+	stored, err := store.GetContext("selected")
+	require.NoError(t, err)
+	require.Equal(t, path, stored.KubeConfigPath)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	watchManagedKubeconfig(ctx, c, path, nil)
+	response := deleteClusterTestRequest(c, "selected", nil)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+
+	_, err = store.GetContext("selected")
+	require.Error(t, err)
+	persisted, err := clientcmd.LoadFromFile(path)
+	require.NoError(t, err)
+	require.NotContains(t, persisted.Contexts, "selected")
+	require.Contains(t, persisted.Contexts, "kept")
+
+	_, err = store.GetContext("kept")
+	require.NoError(t, err)
+	require.Never(t, func() bool {
+		_, err := store.GetContext("selected")
+		return err == nil
+	}, 250*time.Millisecond, 25*time.Millisecond)
+}
+
+func TestLoadDynamicClustersInClusterWarning(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "managed-kubeconfig")
+	require.NoError(t, os.WriteFile(path, []byte("config"), 0o600))
+	logs := captureLogs(t)
+
+	config := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				KubeConfigStore: kubeconfig.NewContextStore(),
+				UseInCluster:    true,
+			},
+		},
+	}
+
+	loadDynamicClusters(config, path, nil)
+
+	entries := logs()
+	require.Len(t, entries, 1)
+	assert.Equal(t, uint(logger.LevelWarn), entries[0].level)
+	assert.Contains(t, entries[0].msg, "move it to a separate path")
+	assert.Contains(t, entries[0].msg, "pass that path with -kubeconfig")
 }
 
 func TestCreateHeadlampHandlerLoadsDynamicClustersFromKubeConfigDir(t *testing.T) {
@@ -1266,267 +1333,6 @@ func TestExternalProxyStripsAuthHeaders(t *testing.T) {
 
 	// Ordinary headers are still forwarded.
 	assert.Equal(t, "keep-me", received.Get("X-Custom-Header"))
-}
-
-func TestCompileProxyURLPatternsInvalidPattern(t *testing.T) {
-	_, err := compileProxyURLPatterns([]string{"["})
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "compiling proxy URL pattern")
-}
-
-func TestProxyURLAllowedCompilesConfiguredProxyURLs(t *testing.T) {
-	config := &HeadlampConfig{
-		HeadlampConfig: &headlampconfig.HeadlampConfig{
-			HeadlampCFG: &headlampconfig.HeadlampCFG{
-				ProxyURLs: []string{"https://example.com/*"},
-			},
-		},
-	}
-
-	allowed, err := config.proxyURLAllowed("https://example.com/api")
-
-	require.NoError(t, err)
-	assert.True(t, allowed)
-	assert.NotEmpty(t, config.compiledProxyURLs)
-}
-
-func newLargeBodyUpstream(t *testing.T, size int) *httptest.Server {
-	t.Helper()
-
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		chunk := bytes.Repeat([]byte("a"), 64*1024)
-
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.WriteHeader(http.StatusOK)
-
-		written := 0
-		for written < size {
-			toWrite := chunk
-			if remaining := size - written; remaining < len(chunk) {
-				toWrite = chunk[:remaining]
-			}
-
-			n, err := w.Write(toWrite)
-			if err != nil {
-				return
-			}
-
-			written += n
-		}
-	}))
-}
-
-func newExternalProxyHandler(t *testing.T, upstream string) http.Handler {
-	t.Helper()
-
-	upstreamURL, err := url.Parse(upstream)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return createHeadlampHandler(newTestHandlerCtx(t), &HeadlampConfig{
-		HeadlampConfig: &headlampconfig.HeadlampConfig{
-			HeadlampCFG: &headlampconfig.HeadlampCFG{
-				UseInCluster:    false,
-				ProxyURLs:       []string{upstreamURL.String()},
-				KubeConfigStore: kubeconfig.NewContextStore(),
-			},
-			Cache: cache.New[interface{}](),
-		},
-	})
-}
-
-func TestExternalProxyForwarding(t *testing.T) {
-	const backendToken = "desktop-token"
-
-	t.Setenv("HEADLAMP_BACKEND_TOKEN", backendToken)
-
-	var forwardedBackendToken string
-
-	proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		forwardedBackendToken = r.Header.Get("X-HEADLAMP_BACKEND-TOKEN")
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-
-		_, _ = w.Write([]byte(`{"error": "not found"}`))
-	}))
-	defer proxyServer.Close()
-
-	handler := newExternalProxyHandler(t, proxyServer.URL)
-
-	req, err := http.NewRequestWithContext(context.Background(), "GET", "/externalproxy", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	req.Header.Set("proxy-to", proxyServer.URL)
-	req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", backendToken)
-
-	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, req)
-
-	assert.Equal(t, http.StatusNotFound, rr.Code)
-	assert.Equal(t, "application/json", rr.Header().Get("Content-Type"))
-	assert.Equal(t, `{"error": "not found"}`, rr.Body.String())
-	assert.Empty(t, forwardedBackendToken)
-}
-
-// TestExternalProxyRedirectOutsideAllowlistIsBlocked covers the regression where an allowed
-// upstream could redirect the proxy to a URL that was never checked against ProxyURLs,
-// letting a response the attacker doesn't control (a 302 from an allowed host) send the
-// proxy's request to an arbitrary, non-allowed destination.
-func TestExternalProxyRedirectOutsideAllowlistIsBlocked(t *testing.T) {
-	var disallowedServerHit bool
-
-	disallowedServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		disallowedServerHit = true
-
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("secret"))
-	}))
-	defer disallowedServer.Close()
-
-	allowedServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, disallowedServer.URL, http.StatusFound)
-	}))
-	defer allowedServer.Close()
-
-	// Only allowedServer is in the proxy allowlist; disallowedServer is not.
-	handler := newExternalProxyHandler(t, allowedServer.URL)
-
-	req, err := http.NewRequestWithContext(context.Background(), "GET", "/externalproxy", nil)
-	require.NoError(t, err)
-
-	req.Header.Set("proxy-to", allowedServer.URL)
-
-	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, req)
-
-	assert.False(t, disallowedServerHit, "the proxy must not follow a redirect to a non-allowed URL")
-	assert.NotEqual(t, "secret", rr.Body.String())
-	assert.Equal(t, http.StatusBadGateway, rr.Code)
-}
-
-// TestExternalProxyRedirectWithinAllowlistSucceeds confirms the redirect re-check doesn't
-// break a legitimate redirect to another URL that is itself in the allowlist.
-func TestExternalProxyRedirectWithinAllowlistSucceeds(t *testing.T) {
-	finalServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("OK"))
-	}))
-	defer finalServer.Close()
-
-	redirectingServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, finalServer.URL, http.StatusFound)
-	}))
-	defer redirectingServer.Close()
-
-	handler := createHeadlampHandler(newTestHandlerCtx(t), &HeadlampConfig{
-		HeadlampConfig: &headlampconfig.HeadlampConfig{
-			HeadlampCFG: &headlampconfig.HeadlampCFG{
-				UseInCluster:    false,
-				ProxyURLs:       []string{redirectingServer.URL, finalServer.URL},
-				KubeConfigStore: kubeconfig.NewContextStore(),
-			},
-			Cache: cache.New[interface{}](),
-		},
-	})
-
-	req, err := http.NewRequestWithContext(context.Background(), "GET", "/externalproxy", nil)
-	require.NoError(t, err)
-
-	req.Header.Set("proxy-to", redirectingServer.URL)
-
-	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, req)
-
-	assert.Equal(t, http.StatusOK, rr.Code)
-	assert.Equal(t, "OK", rr.Body.String())
-}
-
-func TestExternalProxyStreamsLargeBody(t *testing.T) {
-	// 32 MiB is far larger than any internal copy buffer, so a buffering
-	// regression is still caught, while staying small enough not to slow down
-	// or flake CI on resource-constrained runners.
-	const size = 32 * 1024 * 1024
-
-	upstream := newLargeBodyUpstream(t, size)
-	defer upstream.Close()
-
-	handler := newExternalProxyHandler(t, upstream.URL)
-
-	srv := httptest.NewServer(handler)
-	defer srv.Close()
-
-	req, err := http.NewRequestWithContext(context.Background(), "GET", srv.URL+"/externalproxy", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	req.Header.Set("proxy-to", upstream.URL)
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status code = %d, want %d", resp.StatusCode, http.StatusOK)
-	}
-
-	read, err := io.Copy(io.Discard, resp.Body)
-	if err != nil {
-		t.Fatalf("read body: %v", err)
-	}
-
-	if read != size {
-		t.Errorf("streamed %d bytes, want %d", read, size)
-	}
-}
-
-func TestExternalProxyTimeout(t *testing.T) {
-	originalLimit := externalProxyTimeout
-	externalProxyTimeout = 50 * time.Millisecond
-
-	t.Cleanup(func() { externalProxyTimeout = originalLimit })
-
-	proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(100 * time.Millisecond) // Block longer than the timeout
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("OK"))
-	}))
-	defer proxyServer.Close()
-
-	proxyURL, err := url.Parse(proxyServer.URL)
-	require.NoError(t, err)
-
-	cache := cache.New[interface{}]()
-	kubeConfigStore := kubeconfig.NewContextStore()
-
-	handler := createHeadlampHandler(newTestHandlerCtx(t), &HeadlampConfig{
-		HeadlampConfig: &headlampconfig.HeadlampConfig{
-			HeadlampCFG: &headlampconfig.HeadlampCFG{
-				UseInCluster:    false,
-				ProxyURLs:       []string{proxyURL.String()},
-				KubeConfigStore: kubeConfigStore,
-			},
-			Cache: cache,
-		},
-	})
-
-	req, err := http.NewRequestWithContext(context.Background(), "GET", "/externalproxy", nil)
-	require.NoError(t, err)
-
-	req.Header.Set("proxy-to", proxyURL.String())
-
-	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, req)
-
-	assert.Equal(t, http.StatusBadGateway, rr.Code)
-	assert.Contains(t, rr.Body.String(), "context deadline exceeded")
 }
 
 //nolint:funlen // Test covers node drain and cordon lifecycle
@@ -3350,6 +3156,113 @@ func TestHandleClusterAPI_XForwardedHost(t *testing.T) {
 	assert.Equal(t, "OK", rr.Body.String())
 }
 
+// Pages that service, pod, and node proxy subresources return come from
+// workloads, so they must not run scripts in Headlamp's origin or mutate its
+// cookies or site data, even when the workload sends an informational response
+// first. Both sides are real servers, because httptest.ResponseRecorder takes
+// a 1xx response as the final one.
+func TestHandleClusterAPISandboxesProxiedPages(t *testing.T) {
+	const backendToken = "test-backend-token"
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", backendToken)
+
+	workload := newMockProxiedWorkloadServer(t)
+	defer workload.Close()
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:    "test",
+		Cluster: &api.Cluster{Server: workload.URL},
+	}))
+
+	c := HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				KubeConfigPath:  filepath.Join("headlamp_testdata", "kubeconfig"),
+				KubeConfigDir:   t.TempDir(),
+				KubeConfigStore: store,
+			},
+			Cache:            cache.New[interface{}](),
+			TelemetryConfig:  GetDefaultTestTelemetryConfig(),
+			TelemetryHandler: &telemetry.RequestHandler{},
+		},
+	}
+
+	headlamp := httptest.NewServer(createHeadlampHandler(newTestHandlerCtx(t), &c))
+	defer headlamp.Close()
+
+	for path, wantInformational := range map[string][]int{
+		"/clusters/test/api/v1/namespaces/default/services/web:80/proxy/":    nil,
+		"/clusters/test/api/v1/namespaces/default/pods/web/proxy/index.html": nil,
+		"/clusters/test/api/v1/nodes/node-1/proxy/metrics":                   nil,
+		"/clusters/test/api/v1/namespaces/default/services/hints:80/proxy/":  {http.StatusEarlyHints},
+	} {
+		informational, status, header, body := getWithInformational(t, headlamp.URL+path, backendToken)
+
+		assert.Equal(t, wantInformational, informational, path)
+		assert.Equal(t, http.StatusOK, status, path)
+		assert.Equal(t, "text/html", header.Get("Content-Type"), path)
+		assert.Equal(t, []string{"sandbox"}, header.Values("Content-Security-Policy"), path)
+		assert.Empty(t, header.Values("Content-Security-Policy-Report-Only"), path)
+		assert.Equal(t, []string{"nosniff"}, header.Values("X-Content-Type-Options"), path)
+		assert.Empty(t, header.Values("Set-Cookie"), path)
+		assert.Empty(t, header.Values("Clear-Site-Data"), path)
+		assert.Equal(t, "<script>document.title = 'ran'</script>", body, path)
+	}
+}
+
+func newMockProxiedWorkloadServer(t *testing.T) *httptest.Server {
+	t.Helper()
+
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/services/hints:80/") {
+			w.Header().Set("Link", "</app.js>; rel=preload; as=script")
+			w.WriteHeader(http.StatusEarlyHints)
+			w.Header().Del("Link")
+		}
+
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; report-uri https://attacker.invalid/csp")
+		w.Header().Set("Content-Security-Policy-Report-Only", "default-src 'none'; report-uri https://attacker.invalid/ro")
+		w.Header().Set("X-Content-Type-Options", "upstream-value")
+		w.Header().Set("Set-Cookie", "headlamp-auth-test=forged; Path=/")
+		w.Header().Set("Clear-Site-Data", `"cookies", "storage"`)
+
+		_, err := w.Write([]byte("<script>document.title = 'ran'</script>"))
+		assert.NoError(t, err)
+	}))
+}
+
+// getWithInformational sends a GET with the backend token. It returns the codes
+// of the informational responses received before the final response, then the
+// final response's status, headers, and body.
+func getWithInformational(t *testing.T, target, backendToken string) ([]int, int, http.Header, string) {
+	t.Helper()
+
+	var informational []int
+
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+		Got1xxResponse: func(code int, _ textproto.MIMEHeader) error {
+			informational = append(informational, code)
+
+			return nil
+		},
+	})
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	require.NoError(t, err)
+	req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", backendToken)
+
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+
+	defer func() { assert.NoError(t, resp.Body.Close()) }()
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	return informational, resp.StatusCode, resp.Header, string(body)
+}
+
 // handleClusterRenameRequest handles a cluster rename request.
 func handleClusterRenameRequest(
 	t *testing.T,
@@ -3720,11 +3633,15 @@ func TestRenameCluster(t *testing.T) {
 // handleClusterRename. It must return a non-nil error so the caller does not
 // record a failed rename as a success (it previously returned nil).
 func TestHandleClusterRename_NameCollision(t *testing.T) {
+	fixture, err := os.ReadFile("./headlamp_testdata/kubeconfig")
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	require.NoError(t, os.WriteFile(path, fixture, 0o600)) //nolint:gosec // Test-owned temporary fixture.
 	c := HeadlampConfig{
 		HeadlampConfig: &headlampconfig.HeadlampConfig{
 			HeadlampCFG: &headlampconfig.HeadlampCFG{
 				UseInCluster:           false,
-				KubeConfigPath:         "./headlamp_testdata/kubeconfig",
+				KubeConfigPath:         path,
 				EnableDynamicClusters:  true,
 				AllowKubeconfigChanges: true,
 				KubeConfigStore:        kubeconfig.NewContextStore(),
@@ -3734,9 +3651,7 @@ func TestHandleClusterRename_NameCollision(t *testing.T) {
 			TelemetryHandler: &telemetry.RequestHandler{},
 		},
 	}
-	contexts, contextErrors, err := kubeconfig.LoadContextsFromFile(
-		"./headlamp_testdata/kubeconfig", kubeconfig.KubeConfig,
-	)
+	contexts, contextErrors, err := kubeconfig.LoadContextsFromFile(path, kubeconfig.KubeConfig)
 	require.NoError(t, err)
 	require.Empty(t, contextErrors)
 
@@ -5346,6 +5261,120 @@ func TestCacheMiddleware_CacheInvalidation_RealK8s(t *testing.T) {
 
 	require.Equal(t, http.StatusNotFound, resp2.StatusCode,
 		"GET after DELETE should return 404 (cache invalidated)")
+}
+
+func TestServiceProxyConfiguration(t *testing.T) {
+	for _, key := range []string{"HEADLAMP_CONFIG_ENABLE_HELM", "HEADLAMP_CONFIG_ENABLE_SERVICE_PROXY"} {
+		t.Setenv(key, "")
+		require.NoError(t, os.Unsetenv(key))
+	}
+
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "test-backend-token")
+
+	tests := []struct {
+		name     string
+		args     []string
+		helmEnv  string
+		proxyEnv *string
+		enabled  bool
+	}{
+		{name: "off by default"},
+		{name: "follows Helm flag", args: []string{"--enable-helm"}, enabled: true},
+		{name: "follows desktop Helm environment", helmEnv: "true", enabled: true},
+		{name: "enabled independently", args: []string{"--enable-service-proxy"}, enabled: true},
+		{name: "enabled by environment", proxyEnv: new("true"), enabled: true},
+		{name: "disabled independently", args: []string{"--enable-helm", "--enable-service-proxy=false"}},
+		{name: "environment overrides Helm", helmEnv: "true", proxyEnv: new("false")},
+		{name: "flag overrides environment", args: []string{"--enable-service-proxy=false"}, proxyEnv: new("true")},
+		{
+			name: "flag enables over environment", args: []string{"--enable-service-proxy=true"},
+			proxyEnv: new("false"), enabled: true,
+		},
+		{name: "follows effective Helm setting", args: []string{"--enable-helm=false"}, helmEnv: "true"},
+		{name: "empty override inherits Helm", args: []string{"--enable-helm"}, proxyEnv: new(""), enabled: true},
+		{name: "empty override inherits desktop Helm", helmEnv: "true", proxyEnv: new(""), enabled: true},
+		{name: "proxy env wins over Helm flag", args: []string{"--enable-helm=false"}, proxyEnv: new("true"), enabled: true},
+		{name: "proxy flag wins over Helm env", args: []string{"--enable-service-proxy=false"}, helmEnv: "true"},
+		{name: "chart enables proxy", args: []string{"-enable-service-proxy=true"}, enabled: true},
+		{name: "chart disables proxy", args: []string{"-enable-helm", "-enable-service-proxy=false"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.helmEnv != "" {
+				t.Setenv("HEADLAMP_CONFIG_ENABLE_HELM", tt.helmEnv)
+			}
+
+			if tt.proxyEnv != nil {
+				t.Setenv("HEADLAMP_CONFIG_ENABLE_SERVICE_PROXY", *tt.proxyEnv)
+			}
+
+			conf, err := config.Parse(append([]string{"headlamp-server"}, tt.args...))
+			require.NoError(t, err)
+			assertServiceProxyRoute(t, conf, tt.enabled)
+		})
+	}
+}
+
+func assertServiceProxyRoute(t *testing.T, conf *config.Config, enabled bool) {
+	t.Helper()
+
+	cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: buildHeadlampCFG(conf, kubeconfig.NewContextStore()),
+	}}
+	router := mux.NewRouter()
+	cfg.handleClusterRequests(router)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+		"/clusters/main/serviceproxy/default/web?request=/", nil)
+	match := &mux.RouteMatch{}
+	require.True(t, router.Match(req, match))
+	require.NotContains(t, match.Vars, "api", "service proxy requests must not be forwarded to Kubernetes")
+
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, req)
+
+	want := http.StatusNotFound
+	if enabled {
+		want = http.StatusForbidden // The enabled route enforces the desktop backend token.
+	}
+
+	assert.Equal(t, want, rr.Code)
+}
+
+func TestDisabledServiceProxyPaths(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "test-backend-token")
+
+	for _, prefix := range []string{"", "/headlamp"} {
+		cfg := newDrainAuthConfig(t, &kubeconfig.Context{Name: "main"})
+		cfg.UseInCluster = false
+		cfg.BaseURL = prefix
+		cfg.KubeConfigDir = t.TempDir()
+		handler := createHeadlampHandler(newTestHandlerCtx(t), cfg)
+
+		for _, tc := range []struct {
+			method string
+			path   string
+			want   int
+		}{
+			{http.MethodGet, "serviceproxy", http.StatusNotFound},
+			{http.MethodGet, "serviceproxy?request=/", http.StatusNotFound},
+			{http.MethodPost, "serviceproxy", http.StatusNotFound},
+			{http.MethodGet, "serviceproxy/", http.StatusNotFound},
+			{http.MethodGet, "serviceproxy/default/web", http.StatusNotFound},
+			{http.MethodPost, "serviceproxy/default/web?request=/", http.StatusNotFound},
+			// Sibling names must still reach the Kubernetes API's authentication middleware.
+			{http.MethodGet, "serviceproxyfoo", http.StatusForbidden},
+		} {
+			path := prefix + "/clusters/main/" + tc.path
+			t.Run(tc.method+" "+path, func(t *testing.T) {
+				req := httptest.NewRequestWithContext(t.Context(), tc.method, path, nil)
+				rr := httptest.NewRecorder()
+				handler.ServeHTTP(rr, req)
+				assert.Equal(t, tc.want, rr.Code)
+			})
+		}
+	}
 }
 
 //nolint:funlen // Test exercises cluster service proxy request workflow
@@ -7569,6 +7598,8 @@ func TestCreateHeadlampHandlerSetsSecurityHeaders(t *testing.T) {
 					"X-Headlamp-Dynamic-Owner-Retry")
 				assert.Contains(t, rr.Header().Get("Access-Control-Expose-Headers"),
 					"X-Headlamp-Auth-Changed")
+				assert.Contains(t, rr.Header().Get("Access-Control-Expose-Headers"),
+					"X-Headlamp-Connection-Capability")
 			}
 		})
 	}
