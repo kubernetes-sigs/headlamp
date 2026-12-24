@@ -602,6 +602,10 @@ export interface KubeContainerProbe {
   tcpSocket?: {
     port: number;
   };
+  grpc?: {
+    port: number;
+    service?: string;
+  };
   initialDelaySeconds?: number;
   timeoutSeconds?: number;
   periodSeconds?: number;
