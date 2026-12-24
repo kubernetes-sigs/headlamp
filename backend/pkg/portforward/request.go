@@ -76,7 +76,7 @@ func RequestHandler(store kubeconfig.ContextStore, sessions cache.Cache[interfac
 		return
 	}
 
-	RequestHandlerForStoredContext(kContext, sessions, unsafeUseServiceAccountToken,
+	RequestHandlerForStoredContextInStore(store, kContext, sessions, unsafeUseServiceAccountToken,
 		allowUploadedCredentials, contextKey, w, r)
 }
 
@@ -84,6 +84,17 @@ func RequestHandler(store kubeconfig.ContextStore, sessions cache.Cache[interfac
 // request using a stored context already resolved for the request, preserving
 // the same credential-provenance trust rules as RequestHandler.
 func RequestHandlerForStoredContext(kContext *kubeconfig.Context, sessions cache.Cache[interface{}],
+	unsafeUseServiceAccountToken, allowUploadedCredentials bool, contextKey string, w http.ResponseWriter, r *http.Request,
+) {
+	RequestHandlerForStoredContextInStore(nil, kContext, sessions, unsafeUseServiceAccountToken,
+		allowUploadedCredentials, contextKey, w, r)
+}
+
+// RequestHandlerForStoredContextInStore authenticates and dispatches a
+// port-forward request using a stored context already resolved from store,
+// enabling active-context rechecks during concurrent context removal.
+func RequestHandlerForStoredContextInStore(store kubeconfig.ContextStore,
+	kContext *kubeconfig.Context, sessions cache.Cache[interface{}],
 	unsafeUseServiceAccountToken, allowUploadedCredentials bool, contextKey string, w http.ResponseWriter, r *http.Request,
 ) {
 	if kContext == nil {
@@ -100,9 +111,22 @@ func RequestHandlerForStoredContext(kContext *kubeconfig.Context, sessions cache
 		trustedSource = true
 	}
 
+	var isStoredContextActive func(string) bool
+	if store != nil {
+		isStoredContextActive = func(key string) bool {
+			if key == "" {
+				return true
+			}
+
+			ctx, err := store.GetContext(key)
+
+			return err == nil && ctx != nil
+		}
+	}
+
 	trustedContext := !kContext.Internal && trustedSource
 	handleRequestContext(kContext, sessions, unsafeUseServiceAccountToken, contextKey,
-		trustedContext, trustedContext, w, r)
+		trustedContext, trustedContext, true, isStoredContextActive, w, r)
 }
 
 // RequestHandlerWithContext uses a context freshly resolved from this request's
@@ -113,7 +137,7 @@ func RequestHandlerWithContext(kContext *kubeconfig.Context, sessions cache.Cach
 	unsafeUseServiceAccountToken, allowLocalCredentials bool, contextKey string, w http.ResponseWriter, r *http.Request,
 ) {
 	handleRequestContext(kContext, sessions, unsafeUseServiceAccountToken, contextKey,
-		true, allowLocalCredentials, w, r)
+		true, allowLocalCredentials, false, nil, w, r)
 }
 
 func requestContextUsesLocalCredentials(info *api.AuthInfo) bool {
@@ -237,6 +261,7 @@ func preparePortForwardTrust(kContext *kubeconfig.Context, token string, allowFi
 //nolint:funlen // Authentication must complete before dispatching any local session operation.
 func handleRequestContext(kContext *kubeconfig.Context, sessions cache.Cache[interface{}],
 	unsafeUseServiceAccountToken bool, contextKey string, allowContextCredentials, allowLocalCredentials bool,
+	storedContext bool, isStoredContextActive func(string) bool,
 	w http.ResponseWriter, r *http.Request,
 ) {
 	kContext = kContext.Copy()
@@ -329,7 +354,8 @@ func handleRequestContext(kContext *kubeconfig.Context, sessions cache.Cache[int
 
 	switch r.Method {
 	case http.MethodPost:
-		startPortForwardForOwner(kContext, sessions, unsafeUseServiceAccountToken, contextKey, cacheKey, w, r)
+		startPortForwardForOwnerWithProvenance(kContext, sessions, unsafeUseServiceAccountToken,
+			contextKey, cacheKey, storedContext, isStoredContextActive, w, r)
 	case http.MethodDelete:
 		StopOrDeletePortForward(sessions, cacheKey, w, r)
 	case http.MethodGet:

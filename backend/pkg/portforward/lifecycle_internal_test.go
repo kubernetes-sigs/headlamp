@@ -20,9 +20,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -447,4 +449,239 @@ func TestStartPortForwardForOwnerErrors(t *testing.T) {
 		startPortForwardForOwner(kCtx, cache.New[interface{}](), false, "c1", "c1", recUnauth, reqUnauth)
 		assert.Equal(t, http.StatusUnauthorized, recUnauth.Code)
 	})
+}
+
+func startTestTCPListener(t *testing.T, stopChan <-chan struct{}) (string, <-chan struct{}) {
+	t.Helper()
+
+	var lc net.ListenConfig
+
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	listenerClosed := make(chan struct{})
+
+	go func() {
+		defer close(listenerClosed)
+
+		<-stopChan
+
+		_ = ln.Close()
+	}()
+
+	go func() {
+		for {
+			conn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+
+			_ = conn.Close()
+		}
+	}()
+
+	t.Cleanup(func() { _ = ln.Close() })
+
+	return ln.Addr().String(), listenerClosed
+}
+
+func requirePortForwardPreserved(
+	t *testing.T,
+	sessions cache.Cache[interface{}],
+	owner, id, addr string,
+	stopChan <-chan struct{},
+) {
+	t.Helper()
+
+	entry, err := getPortForwardByID(sessions, owner, id)
+	require.NoError(t, err)
+	assert.Equal(t, id, entry.ID)
+
+	select {
+	case <-stopChan:
+		t.Fatalf("%s stop channel should remain open", id)
+	default:
+	}
+
+	var dialer net.Dialer
+
+	conn, err := dialer.DialContext(t.Context(), "tcp", addr)
+	require.NoError(t, err)
+
+	_ = conn.Close()
+}
+
+func TestSyncStoredContextsLifecycle(t *testing.T) {
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	removedStop := make(chan struct{})
+	keptStop := make(chan struct{})
+	statelessStop := make(chan struct{})
+
+	t.Cleanup(func() {
+		safeCloseChan(removedStop)
+		safeCloseChan(keptStop)
+		safeCloseChan(statelessStop)
+	})
+
+	removedAddr, removedListenerClosed := startTestTCPListener(t, removedStop)
+	keptAddr, _ := startTestTCPListener(t, keptStop)
+	statelessAddr, _ := startTestTCPListener(t, statelessStop)
+
+	for _, pf := range []portForward{
+		{
+			ID: "pf-removed", Cluster: "removed-cluster", cacheKey: "owner-removed",
+			contextKey: "removed-cluster", storedContext: true, closeChan: removedStop, Status: RUNNING,
+		},
+		{
+			ID: "pf-kept", Cluster: "kept-cluster", cacheKey: "owner-kept",
+			contextKey: "kept-cluster", storedContext: true, closeChan: keptStop, Status: RUNNING,
+		},
+		{
+			ID: "pf-stateless", Cluster: "stateless-cluster", cacheKey: "owner-stateless",
+			contextKey: "stateless-key", storedContext: false, closeChan: statelessStop, Status: RUNNING,
+		},
+	} {
+		portforwardstore(sessions, pf)
+	}
+
+	SyncStoredContexts(sessions, []string{"kept-cluster"})
+
+	// Repeated cleanup must be safe and not panic or double-close.
+	require.NotPanics(t, func() {
+		SyncStoredContexts(sessions, []string{"kept-cluster"})
+	})
+
+	awaitSignal(t, removedStop, "expected removed stored context stop channel to close")
+	awaitSignal(t, removedListenerClosed, "expected removed stored context listener to close")
+
+	_, err := getPortForwardByID(sessions, "owner-removed", "pf-removed")
+	require.ErrorIs(t, err, cache.ErrNotFound)
+
+	var dialer net.Dialer
+
+	_, err = dialer.DialContext(t.Context(), "tcp", removedAddr)
+	require.Error(t, err, "removed context listener must stop accepting connections")
+
+	requirePortForwardPreserved(t, sessions, "owner-kept", "pf-kept", keptAddr, keptStop)
+	requirePortForwardPreserved(t, sessions, "owner-stateless", "pf-stateless", statelessAddr, statelessStop)
+}
+
+func testConcurrentRemovalBeforeReady(t *testing.T) {
+	t.Helper()
+
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	stopChan := make(chan struct{})
+	pfDetails := &portForward{
+		mu:            &sync.Mutex{},
+		ID:            "pf-race-before",
+		Cluster:       "ephemeral",
+		cacheKey:      "owner-ephemeral",
+		contextKey:    "ephemeral",
+		storedContext: true,
+		isStoredContextActive: func(string) bool {
+			return false
+		},
+		closeChan: stopChan,
+		Status:    RUNNING,
+	}
+
+	readyChan := make(chan struct{}, 1)
+	readyChan <- struct{}{}
+
+	err := handlePortForwardReadiness(
+		sessions, pfDetails, readyChan, &bytes.Buffer{},
+		map[string]string{"id": pfDetails.ID}, make(chan error, 1),
+	)
+	require.Error(t, err)
+
+	select {
+	case <-stopChan:
+	default:
+		t.Fatal("expected stopChan to close when context was already removed")
+	}
+
+	_, getErr := getPortForwardByID(sessions, "owner-ephemeral", "pf-race-before")
+	require.ErrorIs(t, getErr, cache.ErrNotFound)
+}
+
+func awaitSignal(t *testing.T, ch <-chan struct{}, msg string) {
+	t.Helper()
+
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatal(msg)
+	}
+}
+
+func testConcurrentRemovalWithSync(t *testing.T) {
+	t.Helper()
+
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	var contextActive atomic.Bool
+	contextActive.Store(true)
+
+	enteredCheck, releaseCheck, stopChan := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	pfDetails := &portForward{
+		mu: &sync.Mutex{}, ID: "pf-race-concurrent", Cluster: "ephemeral",
+		cacheKey: "owner-ephemeral", contextKey: "ephemeral", storedContext: true,
+		closeChan: stopChan, Status: RUNNING,
+		isStoredContextActive: func(string) bool {
+			close(enteredCheck)
+			<-releaseCheck
+
+			return contextActive.Load()
+		},
+	}
+
+	readyChan := make(chan struct{}, 1)
+	readyChan <- struct{}{}
+
+	readinessDone := make(chan error, 1)
+
+	go func() {
+		readinessDone <- handlePortForwardReadiness(
+			sessions, pfDetails, readyChan, &bytes.Buffer{},
+			map[string]string{"id": pfDetails.ID}, make(chan error, 1),
+		)
+	}()
+
+	awaitSignal(t, enteredCheck, "handlePortForwardSuccessIfActive did not enter active-context check")
+	contextActive.Store(false)
+
+	syncDone := make(chan struct{})
+
+	go func() {
+		SyncStoredContexts(sessions, nil)
+		close(syncDone)
+	}()
+
+	close(releaseCheck)
+
+	select {
+	case err := <-readinessDone:
+		require.Error(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("readiness did not complete")
+	}
+
+	awaitSignal(t, syncDone, "SyncStoredContexts did not complete")
+	awaitSignal(t, stopChan, "expected stopChan to be closed")
+
+	_, getErr := getPortForwardByID(sessions, "owner-ephemeral", "pf-race-concurrent")
+	require.ErrorIs(t, getErr, cache.ErrNotFound)
+}
+
+func TestConcurrentPortForwardCreationAndContextRemoval(t *testing.T) {
+	t.Run("removed_before_readiness_completes", testConcurrentRemovalBeforeReady)
+	t.Run("removed_concurrently_with_readiness_sync", testConcurrentRemovalWithSync)
 }

@@ -39,6 +39,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/plugins"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/portforward"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/spa"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"go.opentelemetry.io/otel/attribute"
@@ -164,8 +165,12 @@ func buildTelemetryConfig(conf *config.Config) config.Config {
 }
 
 // setupKubeConfigStoreWatcher sets up a listener on the kubeConfigStore to sync watchers
-// when kubeconfig contexts change.
-func setupKubeConfigStoreWatcher(kubeConfigStore kubeconfig.ContextStore, authCache *k8cache.ClientsetCache) {
+// and clean up port-forwards when kubeconfig contexts change.
+func setupKubeConfigStoreWatcher(
+	kubeConfigStore kubeconfig.ContextStore,
+	authCache *k8cache.ClientsetCache,
+	sessions cache.Cache[interface{}],
+) {
 	var (
 		syncTimer  *time.Timer
 		syncMu     sync.Mutex
@@ -198,7 +203,11 @@ func setupKubeConfigStoreWatcher(kubeConfigStore kubeconfig.ContextStore, authCa
 			}
 
 			active := make([]string, 0, len(contexts))
+
+			activeContextNames := make([]string, 0, len(contexts))
 			for _, kContext := range contexts {
+				activeContextNames = append(activeContextNames, kContext.Name)
+
 				key, err := k8cache.ContextCacheKey(kContext.Name, kContext)
 				if err == nil {
 					active = append(active, key)
@@ -206,6 +215,7 @@ func setupKubeConfigStoreWatcher(kubeConfigStore kubeconfig.ContextStore, authCa
 			}
 
 			k8cache.SyncWatchers(k8sResponseCache, authCache, active)
+			portforward.SyncStoredContexts(sessions, activeContextNames)
 		})
 	})
 }
@@ -250,7 +260,7 @@ func createHeadlampConfig(conf *config.Config) *HeadlampConfig {
 
 	authCache := k8cache.NewClientsetCache(cacheOptions...)
 	kubeConfigStore := kubeconfig.NewContextStore()
-	setupKubeConfigStoreWatcher(kubeConfigStore, authCache)
+	setupKubeConfigStoreWatcher(kubeConfigStore, authCache, cache)
 
 	multiplexer := NewMultiplexer(kubeConfigStore, conf.InCluster && conf.UnsafeUseServiceAccountToken)
 
