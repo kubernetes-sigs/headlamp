@@ -14,6 +14,19 @@
  * limitations under the License.
  */
 
+/** Read the reserved error code, which the cluster proxy strips from upstream responses. */
+export function getClusterProxyErrorCode(response: Response, cluster?: string): ApiError['code'] {
+  if (
+    cluster &&
+    response.status === 502 &&
+    !response.redirected &&
+    response.headers.get('X-Headlamp-Proxy-Error') === 'upstream_unreachable'
+  ) {
+    return 'upstream_unreachable';
+  }
+  return undefined;
+}
+
 /**
  * Error with additional information about the request that casued it
  * Used for backend response error handling

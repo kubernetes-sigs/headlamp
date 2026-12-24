@@ -304,6 +304,42 @@ describe('clusterFetch', () => {
     await expect(clusterFetch(testUrl, { cluster: clusterName })).rejects.toThrow('Unreachable');
   });
 
+  it.each([
+    { name: 'proxy-generated 502', expected: true },
+    { name: 'plain 502', marker: '' },
+    { name: 'body-only code', marker: '', body: { code: 'upstream_unreachable' } },
+    { name: 'unknown marker', marker: 'other' },
+    { name: 'multiple markers', marker: 'upstream_unreachable, other' },
+    { name: 'non-502 response', status: 503 },
+    { name: 'non-cluster request', cluster: '' },
+    { name: 'redirected response', redirected: true },
+  ])('only exposes the proxy error code for a trusted 502: $name', async testCase => {
+    const {
+      status = 502,
+      cluster = clusterName,
+      marker = 'upstream_unreachable',
+      body,
+      redirected,
+      expected,
+    } = testCase;
+    const path = cluster ? `/clusters/${cluster}${testUrl}` : testUrl;
+    const destination = redirected ? `${path}/redirected` : path;
+    if (redirected) {
+      nock(BASE_HTTP_URL).get(path).reply(302, undefined, { Location: destination });
+    }
+    nock(BASE_HTTP_URL)
+      .get(destination)
+      .reply(status, body, marker ? { 'X-Headlamp-Proxy-Error': marker } : {});
+
+    const error = await clusterFetch(testUrl, { cluster }).catch(err => err);
+    expect(error).toMatchObject({ status, message: 'Unreachable', cluster });
+    if (expected) {
+      expect(error).toHaveProperty('code', 'upstream_unreachable');
+    } else {
+      expect(error).not.toHaveProperty('code');
+    }
+  });
+
   it('extracts plain text error message from non-JSON response', async () => {
     nock(BASE_HTTP_URL)
       .get(`/clusters/${clusterName}${testUrl}`)
