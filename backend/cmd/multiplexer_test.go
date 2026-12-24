@@ -673,7 +673,7 @@ func TestEstablishClusterConnectionRejectsDotSegments(t *testing.T) {
 			conn, dialErr := m.establishClusterConnectionContext(
 				t.Context(),
 				m.createConnectionKey("test-cluster", clientPath, "test-user", clientConn),
-				"test-user", "watch=1", "watch=1", "", nil)
+				"test-user", "watch=1", "watch=1", nil)
 			require.ErrorContains(t, dialErr, "invalid subscription path")
 			assert.Nil(t, conn)
 		})
@@ -1200,7 +1200,7 @@ func TestEstablishClusterConnection(t *testing.T) {
 	// Test successful connection establishment
 	conn, err := m.establishClusterConnectionContext(
 		t.Context(), m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user", clientConn),
-		"test-user", "watch=true", "watch=true", "", nil)
+		"test-user", "watch=true", "watch=true", nil)
 	assert.NoError(t, err)
 	assert.NotNil(t, conn)
 	assert.Equal(t, "test-cluster", conn.ClusterID)
@@ -1211,7 +1211,7 @@ func TestEstablishClusterConnection(t *testing.T) {
 	// Test with invalid cluster
 	conn, err = m.establishClusterConnectionContext(
 		t.Context(), m.createConnectionKey("non-existent", "/api/v1/pods", "test-user", clientConn),
-		"test-user", "watch=true", "watch=true", "", nil)
+		"test-user", "watch=true", "watch=true", nil)
 	assert.Error(t, err)
 	assert.Nil(t, conn)
 }
@@ -1249,7 +1249,7 @@ func TestMultiplexerRejectsDynamicExecBeforeCredentialResolution(t *testing.T) {
 
 	connection, err := m.establishClusterConnectionContext(
 		t.Context(), m.createConnectionKey("dynamic", "/api/v1/pods", "owner", clientConn),
-		"owner", "", "", "", nil)
+		"owner", "", "", nil)
 	require.ErrorContains(t, err, "exec authentication")
 	assert.Nil(t, connection)
 
@@ -1306,7 +1306,7 @@ func TestMultiplexerAppliesDynamicDestinationPolicy(t *testing.T) {
 
 	connection, err := m.establishClusterConnectionContext(
 		t.Context(), m.createConnectionKey("dynamic", "/api/v1/pods", "owner", client),
-		"owner", "", "", "", nil)
+		"owner", "", "", nil)
 	require.ErrorContains(t, err, "disallowed address 127.0.0.1")
 	assert.Nil(t, connection)
 }
@@ -1427,7 +1427,7 @@ func TestEstablishClusterConnectionUsesServiceAccountToken(t *testing.T) {
 	conn, err := m.establishClusterConnectionContext(
 		t.Context(),
 		m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user", clientConn),
-		"test-user", "watch=true", "watch=true", "",
+		"test-user", "watch=true", "watch=true",
 		&requestToken,
 	)
 	require.NoError(t, err)
@@ -1495,7 +1495,7 @@ func TestEstablishClusterConnectionUsesAPIProxy(t *testing.T) {
 	conn, err := m.establishClusterConnectionContext(
 		t.Context(),
 		m.createConnectionKey("test-cluster", "/api/v1/pods", "test-user", clientConn),
-		"test-user", "watch=true", "watch=true", "",
+		"test-user", "watch=true", "watch=true",
 		&oidcBearer,
 	)
 	require.NoError(t, err)

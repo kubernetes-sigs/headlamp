@@ -165,7 +165,11 @@ func buildTelemetryConfig(conf *config.Config) config.Config {
 
 // setupKubeConfigStoreWatcher sets up a listener on the kubeConfigStore to sync watchers
 // when kubeconfig contexts change.
-func setupKubeConfigStoreWatcher(kubeConfigStore kubeconfig.ContextStore, authCache *k8cache.ClientsetCache) {
+func setupKubeConfigStoreWatcher(
+	kubeConfigStore kubeconfig.ContextStore,
+	authCache *k8cache.ClientsetCache,
+	multiplexer *Multiplexer,
+) {
 	var (
 		syncTimer  *time.Timer
 		syncMu     sync.Mutex
@@ -198,7 +202,15 @@ func setupKubeConfigStoreWatcher(kubeConfigStore kubeconfig.ContextStore, authCa
 			}
 
 			active := make([]string, 0, len(contexts))
+			activeContextNames := make(map[string]struct{}, len(contexts))
+
 			for _, kContext := range contexts {
+				if kContext == nil {
+					continue
+				}
+
+				activeContextNames[kContext.Name] = struct{}{}
+
 				key, err := k8cache.ContextCacheKey(kContext.Name, kContext)
 				if err == nil {
 					active = append(active, key)
@@ -206,6 +218,10 @@ func setupKubeConfigStoreWatcher(kubeConfigStore kubeconfig.ContextStore, authCa
 			}
 
 			k8cache.SyncWatchers(k8sResponseCache, authCache, active)
+
+			if multiplexer != nil {
+				multiplexer.cleanupRemovedContexts(activeContextNames)
+			}
 		})
 	})
 }
@@ -250,9 +266,8 @@ func createHeadlampConfig(conf *config.Config) *HeadlampConfig {
 
 	authCache := k8cache.NewClientsetCache(cacheOptions...)
 	kubeConfigStore := kubeconfig.NewContextStore()
-	setupKubeConfigStoreWatcher(kubeConfigStore, authCache)
-
 	multiplexer := NewMultiplexer(kubeConfigStore, conf.InCluster && conf.UnsafeUseServiceAccountToken)
+	setupKubeConfigStoreWatcher(kubeConfigStore, authCache, multiplexer)
 
 	cfg := &headlampconfig.HeadlampConfig{
 		HeadlampCFG:               buildHeadlampCFG(conf, kubeConfigStore),
