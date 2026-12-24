@@ -50,6 +50,7 @@ import ConfirmButton from '../ConfirmButton';
 import { ConfirmDialog, Dialog, DialogProps } from '../Dialog';
 import Loader from '../Loader';
 import Tabs from '../Tabs';
+import { validateAgainstCRDSchema } from './crdSchemaValidation';
 import DocsViewer from './DocsViewer';
 import SimpleEditor from './SimpleEditor';
 import { UploadDialog } from './UploadDialog';
@@ -165,6 +166,9 @@ export default function EditorDialog(props: EditorDialogProps) {
 
   const monacoRef = React.useRef<Monaco | null>(null);
   const editorRef = React.useRef<editor.IStandaloneCodeEditor | null>(null);
+  const schemaCheckId = React.useRef(0);
+  const itemCluster = (item as KubeObjectIsh)?.cluster;
+  const resolveTargetCluster = () => cluster || itemCluster || getCluster() || '';
 
   function handleEditorDidMount(
     editorInstance: editor.IStandaloneCodeEditor,
@@ -172,7 +176,60 @@ export default function EditorDialog(props: EditorDialogProps) {
   ) {
     editorRef.current = editorInstance;
     monacoRef.current = monacoInstance;
+    runSchemaValidation(editorInstance.getValue?.() ?? '', resolveTargetCluster());
   }
+
+  // Check the YAML against the CRD schema from the cluster and show the result as markers.
+  function runSchemaValidation(text: string, clusterName: string) {
+    const requestId = ++schemaCheckId.current;
+    validateAgainstCRDSchema(text, clusterName).then(problems => {
+      const monacoInstance = monacoRef.current;
+      const model = editorRef.current?.getModel?.();
+      // Ignore results that are stale or arrive after the editor went away.
+      if (requestId !== schemaCheckId.current || !monacoInstance || !model) {
+        return;
+      }
+      monacoInstance.editor.setModelMarkers(
+        model,
+        'headlamp-crd-schema',
+        problems.map(problem => ({
+          ...problem,
+          severity: monacoInstance.MarkerSeverity.Warning,
+        }))
+      );
+    });
+  }
+
+  // Re-check the schema whenever the editor text or the target cluster changes. Keying on the
+  // text rather than on the change event also covers edits the editor does not report, such
+  // as Undo, uploads and item synchronization.
+  React.useEffect(() => {
+    if (useSimpleEditor) {
+      return;
+    }
+    const checkIdRef = schemaCheckId;
+    const handle = window.setTimeout(() => {
+      const { error: err } = getObjectsFromCode({
+        code: code.code || '',
+        format: originalCodeRef.current.format,
+      });
+      if (err) {
+        // Text that does not parse has no meaningful schema problems.
+        const model = editorRef.current?.getModel?.();
+        if (monacoRef.current && model) {
+          monacoRef.current.editor.setModelMarkers(model, 'headlamp-crd-schema', []);
+        }
+        return;
+      }
+      runSchemaValidation(code.code || '', resolveTargetCluster());
+    }, 500); // ms
+    return () => {
+      window.clearTimeout(handle);
+      // Results of checks started for the previous text or cluster are stale.
+      checkIdRef.current++;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code.code, cluster, itemCluster, useSimpleEditor]);
 
   React.useEffect(() => {
     // Avoid holding onto disposed Monaco instances when switching editors/unmounting.
