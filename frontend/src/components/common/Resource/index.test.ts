@@ -33,6 +33,8 @@ const avoidCheck = [
   'getResourceRowId',
   'hasListSnapshot',
   'useIdentityFilteredItems',
+  // Internal editor helper, deliberately kept out of the plugin API.
+  'crdSchemaValidation',
 ];
 
 const checkExports = [
