@@ -47,6 +47,7 @@ import {
   fingerprintStatelessConfig,
   fingerprintStatelessConnections,
 } from '../../stateless/configFingerprint';
+import { normalizeKubeconfigContextName } from '../../stateless/findMatchingContexts';
 import { DialogTitle } from '../common/Dialog';
 import { DropZoneBox } from '../common/DropZoneBox';
 import Loader from '../common/Loader';
@@ -475,7 +476,10 @@ function KubeConfigLoader() {
   useEffect(() => {
     if (state === Step.ValidateKubeConfig) {
       const alreadyConfiguredClusters = selectedClusters.filter(
-        clusterName => configuredClusters && configuredClusters[clusterName]
+        clusterName =>
+          configuredClusters &&
+          (configuredClusters[clusterName] ||
+            configuredClusters[normalizeKubeconfigContextName(clusterName)])
       );
 
       if (alreadyConfiguredClusters.length > 0) {

@@ -21,7 +21,7 @@ import { decodeBase64, encodeBase64 } from '../../helpers/base64';
 import { clusterConfigReadiness } from '../../lib/clusterPreOpen';
 import { setCluster } from '../../lib/k8s/api/v1/clusterApi';
 import { createMuiTheme } from '../../lib/themes';
-import { setStatelessConfig } from '../../redux/configSlice';
+import { setConfig, setStatelessConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
 import {
   fingerprintStatelessConfig,
@@ -636,4 +636,70 @@ describe('KubeConfigLoader', () => {
     });
     expect(screen.getByText('No kubeconfig files selected')).not.toHaveClass('MuiAlertTitle-root');
   });
+
+  it.each([
+    ['team/prod', 'team--prod'],
+    ['team prod', 'team__prod'],
+    ['arn:aws:eks:us-east-1:123:cluster/my prod', 'arn:aws:eks:us-east-1:123:cluster--my__prod'],
+  ])(
+    'rejects duplicate context %s when %s is already configured',
+    async (rawName, configuredName) => {
+      const previous = store.getState().config;
+      store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+      store.dispatch(
+        setStatelessConfig({
+          statelessClusters: {
+            [configuredName]: { name: configuredName, auth_type: '' },
+          },
+          statelessConfigLoaded: true,
+          statelessConfigFingerprint: previous.statelessConfigFingerprint,
+          statelessConfigConnectionFingerprint: previous.statelessConfigConnectionFingerprint,
+        })
+      );
+      const { input, unmount } = renderLoader();
+      try {
+        await importFiles(input, [
+          file('duplicate.yaml', {
+            clusters: [{ name: 'c1', cluster: { server: 'https://cluster.example.com' } }],
+            users: [{ name: 'u1', user: { token: 'token' } }],
+            contexts: [
+              { name: rawName, context: { cluster: 'c1', user: 'u1' } },
+              { name: 'fresh/ctx', context: { cluster: 'c1', user: 'u1' } },
+            ],
+          }),
+        ]);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent(
+          `Duplicate cluster: ${rawName} in the list. Please edit the context name.`
+        );
+        expect(setCluster).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole('checkbox', { name: rawName }));
+        fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+        await screen.findByText('Clusters successfully set up!');
+        expect(submittedConfig()).toMatchObject({
+          contexts: [{ name: 'fresh/ctx' }],
+        });
+      } finally {
+        unmount();
+        store.dispatch(
+          setConfig({
+            clusters: previous.clusters,
+            isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+          })
+        );
+        store.dispatch(
+          setStatelessConfig({
+            statelessClusters: previous.statelessClusters,
+            statelessConfigLoaded: previous.statelessConfigLoaded,
+            statelessConfigFingerprint: previous.statelessConfigFingerprint,
+            statelessConfigConnectionFingerprint: previous.statelessConfigConnectionFingerprint,
+          })
+        );
+      }
+    }
+  );
 });
