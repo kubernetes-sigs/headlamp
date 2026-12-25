@@ -27,10 +27,20 @@ vi.mock('../../../../lib/k8s/namespace', () => ({
 }));
 
 const { ContainerTextField } = await import('./workloadFields');
-const { ServicePortsTextField } = await import('./CreateResourceForm');
+const { parseYaml, ServicePortsTextField } = await import('./CreateResourceForm');
 const { default: CreateResourceForm } = await import('./index');
 const { default: CreatePodForm } = await import('../../../pod/CreatePodForm');
 const { default: CreateDeploymentForm } = await import('../../../deployments/CreateDeploymentForm');
+
+describe('parseYaml', () => {
+  it('parses kubectl-compatible YAML scalars and falls back to an empty object', () => {
+    expect(parseYaml('defaultMode: 0400\nrelease: 2024-01-15')).toEqual({
+      defaultMode: 256,
+      release: '2024-01-15',
+    });
+    expect(parseYaml('kind: [invalid')).toEqual({});
+  });
+});
 
 describe('Container port validation feedback', () => {
   it.each([

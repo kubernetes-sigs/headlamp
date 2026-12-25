@@ -33,20 +33,9 @@ const {
   mockTextarea,
   mockEditorInstance,
   mockOnChangeRef,
-  MockYAMLException,
   capturedAction,
 } = vi.hoisted(() => {
   const textarea = document.createElement('textarea');
-  class YAMLException extends Error {
-    reason: string;
-    mark: any;
-    constructor(reason: string, mark: any) {
-      super(reason);
-      this.name = 'YAMLException';
-      this.reason = reason;
-      this.mark = mark;
-    }
-  }
   return {
     mockApply: vi.fn(),
     mockClusterAction: vi.fn((action: () => Promise<void>) => {
@@ -76,18 +65,19 @@ const {
       addCommand: vi.fn(),
     },
     mockOnChangeRef: { current: undefined as ((value: string | undefined) => void) | undefined },
-    MockYAMLException: YAMLException,
     capturedAction: { current: undefined as (() => Promise<void>) | undefined },
   };
 });
 
 vi.mock('js-yaml', () => {
   return {
-    YAMLException: MockYAMLException,
     dump: vi.fn((value: unknown) => JSON.stringify(value, null, 2)),
-    loadAll: mockLoadAll,
   };
 });
+
+vi.mock('../../../lib/yaml', () => ({
+  parseKubernetesYamlDocuments: mockLoadAll,
+}));
 
 vi.mock('../../../lib/cluster', () => ({
   getCluster: mockGetCluster,
@@ -191,7 +181,10 @@ describe('EditorDialog', () => {
     mockApply.mockResolvedValue({});
     mockLoadAll.mockImplementation((value: string) => {
       if (value.includes('invalid')) {
-        throw new MockYAMLException('Invalid YAML', { line: 2, column: 5 });
+        const error = new Error('Invalid YAML') as Error & { mark?: any; reason?: string };
+        error.mark = { line: 2, column: 5 };
+        error.reason = 'Invalid YAML';
+        throw error;
       }
       return [{ apiVersion: 'v1', kind: 'Node', metadata: { name: 'node-1' } }];
     });

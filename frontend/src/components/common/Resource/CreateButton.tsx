@@ -22,7 +22,6 @@ import InputLabel from '@mui/material/InputLabel';
 import MenuItem from '@mui/material/MenuItem';
 import Select from '@mui/material/Select';
 import { alpha } from '@mui/system';
-import * as yaml from 'js-yaml';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelectedClusters } from '../../../lib/k8s';
@@ -37,6 +36,7 @@ import Pod from '../../../lib/k8s/pod';
 import ReplicaSet from '../../../lib/k8s/replicaSet';
 import Service from '../../../lib/k8s/service';
 import StatefulSet from '../../../lib/k8s/statefulSet';
+import { parseKubernetesYamlDocument } from '../../../lib/yaml';
 import { Activity } from '../../activity/Activity';
 import CreateCronJobForm from '../../cronjob/CreateCronJobForm';
 import CreateDaemonSetForm from '../../daemonset/CreateDaemonSetForm';
@@ -76,7 +76,7 @@ export function parseEditorObject(input: string): Record<string, any> | null {
   if (!input.trim()) return {};
 
   try {
-    const parsed = yaml.load(input);
+    const parsed = parseKubernetesYamlDocument(input);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       return parsed as Record<string, any>;
     }
