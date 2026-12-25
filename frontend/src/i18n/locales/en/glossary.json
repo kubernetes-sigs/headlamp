@@ -360,5 +360,12 @@
   "TTL After Finished": "TTL After Finished",
   "Pods Status": "Pods Status",
   "Completion Time": "Completion Time",
-  "Duration": "Duration"
+  "Duration": "Duration",
+  "ClusterRoleBinding": "ClusterRoleBinding",
+  "RoleBinding": "RoleBinding",
+  "Cluster-wide": "Cluster-wide",
+  "ClusterRole": "ClusterRole",
+  "{{count}} rules_one": "{{count}} rules",
+  "{{count}} rules_other": "{{count}} rules",
+  "RBAC Visualizer": "RBAC Visualizer"
 }

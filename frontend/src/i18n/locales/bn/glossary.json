@@ -360,5 +360,12 @@
   "TTL After Finished": "সম্পন্নের পর TTL",
   "Pods Status": "পডের স্ট্যাটাস",
   "Completion Time": "সম্পন্নের সময়",
-  "Duration": "সময়কাল"
+  "Duration": "সময়কাল",
+  "ClusterRoleBinding": "",
+  "RoleBinding": "",
+  "Cluster-wide": "",
+  "ClusterRole": "",
+  "{{count}} rules_one": "",
+  "{{count}} rules_other": "",
+  "RBAC Visualizer": ""
 }

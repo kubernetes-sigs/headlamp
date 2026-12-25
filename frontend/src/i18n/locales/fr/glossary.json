@@ -360,5 +360,13 @@
   "TTL After Finished": "TTL après achèvement",
   "Pods Status": "État des Pods",
   "Completion Time": "Heure d'achèvement",
-  "Duration": "Durée"
+  "Duration": "Durée",
+  "ClusterRoleBinding": "",
+  "RoleBinding": "",
+  "Cluster-wide": "",
+  "ClusterRole": "",
+  "{{count}} rules_one": "",
+  "{{count}} rules_many": "",
+  "{{count}} rules_other": "",
+  "RBAC Visualizer": ""
 }

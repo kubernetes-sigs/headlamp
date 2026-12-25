@@ -360,5 +360,11 @@
   "TTL After Finished": "완료 후 TTL",
   "Pods Status": "파드 상태",
   "Completion Time": "완료 시간",
-  "Duration": "소요 시간"
+  "Duration": "소요 시간",
+  "ClusterRoleBinding": "",
+  "RoleBinding": "",
+  "Cluster-wide": "",
+  "ClusterRole": "",
+  "{{count}} rules_other": "",
+  "RBAC Visualizer": ""
 }
