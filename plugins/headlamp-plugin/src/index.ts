@@ -90,6 +90,7 @@ import Registry, {
   registerProjectGrouping,
   registerProjectHeaderAction,
   registerProjectOverviewSection,
+  registerResourceActionProvider,
   registerResourceRelationProvider,
   registerResourceTableColumnsProcessor,
   registerRoute,
@@ -102,6 +103,7 @@ import Registry, {
 import type { ClusterDeleteHandler, ClusterEmptyStateProps } from './redux/clusterProviderSlice';
 import { PluginSettingsAPI as Settings } from './settings/pluginSettings';
 export type { ApiResource } from './plugin/registry';
+export type { ResourceAction, ResourceActionProvider } from './plugin/registry';
 export type { PluginSettingsValidatedOptions } from './settings/pluginSettings';
 export type {
   PluginSettingsSchema,
@@ -159,6 +161,7 @@ export {
   registerKindIcon,
   registerMapSource,
   registerResourceRelationProvider,
+  registerResourceActionProvider,
   PluginManager,
   registerUIPanel,
   registerAppTheme,

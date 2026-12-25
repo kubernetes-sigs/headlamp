@@ -16,6 +16,7 @@
 
 import reducer, {
   addDetailsViewHeaderActionsProcessor,
+  addResourceActionProvider,
   setAppBarAction,
   setAppBarActionsProcessor,
   setDetailsViewHeaderAction,
@@ -28,10 +29,18 @@ describe('actionButtonsSlice', () => {
     headerActionsProcessors: [],
     appBarActions: [],
     appBarActionsProcessors: [],
+    resourceActionProviders: [],
   };
 
   it('should return the initial state', () => {
     expect(reducer(undefined, { type: '' })).toEqual(initialState);
+  });
+
+  it('stores resource action providers', () => {
+    const provider = () => [{ id: 'sync', label: 'Sync', action: () => {} }];
+    expect(
+      reducer(initialState, addResourceActionProvider(provider)).resourceActionProviders
+    ).toEqual([provider]);
   });
 
   describe('setDetailsViewHeaderAction', () => {
