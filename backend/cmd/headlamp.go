@@ -2481,6 +2481,20 @@ func serverHandler(ctx context.Context, config *HeadlampConfig) (http.Handler, e
 	handler = config.OIDCTokenRefreshMiddleware(handler)
 	handler = captureInvalidHelmAuthorization(config.BaseURL, handler)
 
+	if digest := os.Getenv("HEADLAMP_HEADLESS_PAIRING_DIGEST"); digest != "" {
+		if config.UseInCluster || config.ListenAddr != "127.0.0.1" || config.BaseURL != "" ||
+			os.Getenv("HEADLAMP_BACKEND_TOKEN") == "" {
+			return nil, errors.New("headless browser pairing requires an authenticated loopback backend")
+		}
+
+		pairing, err := auth.NewHeadlessPairing(net.JoinHostPort(config.ListenAddr, fmt.Sprint(config.Port)), digest)
+		if err != nil {
+			return nil, err
+		}
+
+		handler = pairing.Handler(handler)
+	}
+
 	// Only validate the Host header when listening on a loopback address.
 	// When bound to a non-loopback address (e.g. behind a reverse proxy),
 	// arbitrary Host headers are expected and must be allowed through.
