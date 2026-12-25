@@ -914,9 +914,115 @@ func removeRejectedContextsContext(
 	return errors.Join(errs...)
 }
 
+// failedContextDefinitions groups the definitions of contexts that failed to
+// load this reload by ClusterID, so a stored context can be matched against
+// the source context whose reload failed even after a rename.
+func failedContextDefinitions(
+	contextErrors []ContextLoadError,
+	ignoreFunc shouldBeSkippedFunc,
+) map[string][]*Context {
+	failed := make(map[string][]*Context, len(contextErrors))
+
+	for _, contextError := range contextErrors {
+		context := contextError.Context
+		if context == nil || context.ClusterID == "" {
+			continue
+		}
+
+		if ignoreFunc != nil && ignoreFunc(*context) {
+			continue
+		}
+
+		failed[context.ClusterID] = append(failed[context.ClusterID], context)
+	}
+
+	return failed
+}
+
+// A partial rewrite can omit a referenced cluster or user, or interrupt a
+// write of inline certificate data. Keep the same stored context only while
+// its readable configuration still matches.
+func failedContextMatchesStored(stored *Context, failed map[string][]*Context) bool {
+	if failedFileHasNamelessContext(stored.KubeConfigPath, failed) {
+		return true
+	}
+
+	for _, definition := range failed[stored.ClusterID] {
+		if stored.KubeConfigPath == definition.KubeConfigPath &&
+			stored.KubeConfigContextName == definition.KubeConfigContextName &&
+			reflect.DeepEqual(stored.KubeContext, definition.KubeContext) &&
+			failedClusterMatches(stored, definition) &&
+			failedAuthInfoMatches(stored, definition) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func failedClusterMatches(stored, definition *Context) bool {
+	if definition.invalidInlineData&invalidCAData == 0 {
+		return definition.Cluster == nil || reflect.DeepEqual(stored.Cluster, definition.Cluster)
+	}
+
+	if stored.Cluster == nil || len(stored.Cluster.CertificateAuthorityData) == 0 {
+		return false
+	}
+
+	cluster := *stored.Cluster
+	cluster.CertificateAuthorityData = nil
+
+	return reflect.DeepEqual(&cluster, definition.Cluster)
+}
+
+func failedAuthInfoMatches(stored, definition *Context) bool {
+	ignoreCertificate := definition.invalidInlineData&invalidClientCertificateData != 0
+	ignoreKey := definition.invalidInlineData&invalidClientKeyData != 0
+
+	if !ignoreCertificate && !ignoreKey {
+		return definition.AuthInfo == nil || reflect.DeepEqual(stored.AuthInfo, definition.AuthInfo)
+	}
+
+	if stored.AuthInfo == nil ||
+		(ignoreCertificate && len(stored.AuthInfo.ClientCertificateData) == 0) ||
+		(ignoreKey && len(stored.AuthInfo.ClientKeyData) == 0) {
+		return false
+	}
+
+	authInfo := *stored.AuthInfo
+	if ignoreCertificate {
+		authInfo.ClientCertificateData = nil
+	}
+
+	if ignoreKey {
+		authInfo.ClientKeyData = nil
+	}
+
+	return reflect.DeepEqual(&authInfo, definition.AuthInfo)
+}
+
+// A rewrite can be caught after a context stanza is written but before its
+// name is. Such an entry cannot say which of the file's contexts it is, so
+// every stored context of that file is kept. Contexts of the other files are
+// still reconciled, so one genuinely removed elsewhere is still removed.
+func failedFileHasNamelessContext(path string, failed map[string][]*Context) bool {
+	if path == "" {
+		return false
+	}
+
+	for _, definition := range failed[contextClusterID(path, "")] {
+		if definition.KubeConfigPath == path && definition.KubeConfigContextName == "" {
+			return true
+		}
+	}
+
+	return false
+}
+
 // removeUnloadedContexts removes the stored kubeconfig contexts that are no
 // longer defined, or whose definition no longer loads, unless that is only
-// because a credential file it needs can't be used yet; see keepStoredContext.
+// because a credential file it needs can't be used yet (see keepStoredContext),
+// or because the reload failed to parse that same source context.
 func removeUnloadedContexts(
 	kubeConfigStore ContextStore,
 	stored []*Context,
@@ -933,6 +1039,8 @@ func removeUnloadedContextsContext(
 	ctx context.Context, kubeConfigStore ContextStore, stored []*Context, source int,
 	defined, reloaded map[string]*Context, contextErrors []ContextLoadError,
 ) error {
+	failed := failedContextDefinitions(contextErrors, nil)
+
 	for _, s := range stored {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -941,6 +1049,10 @@ func removeUnloadedContextsContext(
 		if s.Source != source ||
 			(s.Source == DynamicCluster && (s.Internal || s.KubeConfigPath == "")) ||
 			reloaded[s.Name] != nil || hasSymlinkLoopError(contextErrors, s.KubeConfigPath) {
+			continue
+		}
+
+		if failedContextMatchesStored(s, failed) {
 			continue
 		}
 
