@@ -297,4 +297,69 @@ describe('PodLogViewer', () => {
       }
     });
   });
+
+  describe('clearing the terminal buffer', () => {
+    it('resets via write queue instead of clear() on Since change and full re-render', async () => {
+      vi.useFakeTimers();
+      try {
+        const emitters: Array<(batch: { logs: string[]; hasJsonLogs: boolean }) => void> = [];
+        const getLogs = vi.fn((_container: string, onLogs: any) => {
+          emitters.push(onLogs);
+          return () => {};
+        });
+        render(
+          <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }}>
+            <PodLogViewer open item={makeMockPod(getLogs)} onClose={() => {}} />
+          </TestContext>
+        );
+
+        vi.mocked(Terminal)
+          .mock.results.map(result => result.value)
+          .forEach(t => {
+            t.clear.mockClear();
+            t.write.mockClear();
+          });
+
+        // First batch sets lastLineShown to 1; a shorter batch triggers a full re-render
+        // after the 500 ms debounce.
+        act(() => {
+          emitters[0]({ logs: ['first\n', 'partial'], hasJsonLogs: false });
+        });
+        const activeTerminals = vi.mocked(Terminal).mock.results.map(result => result.value);
+        activeTerminals.forEach(t => {
+          t.clear.mockClear();
+          t.write.mockClear();
+        });
+
+        act(() => {
+          emitters[0]({ logs: ['fresh\n'], hasJsonLogs: false });
+          vi.advanceTimersByTime(1000);
+        });
+
+        const allWrites = activeTerminals.flatMap(t => t.write.mock.calls);
+        expect(allWrites).toEqual([['\x1bc'], ['fresh\r\n']]);
+        vi.mocked(Terminal)
+          .mock.results.map(r => r.value)
+          .forEach(t => expect(t.clear).not.toHaveBeenCalled());
+
+        // Switching Since resets the terminal before starting the new stream.
+        vi.mocked(Terminal)
+          .mock.results.map(r => r.value)
+          .forEach(t => {
+            t.clear.mockClear();
+            t.write.mockClear();
+          });
+        fireEvent.mouseDown(screen.getByRole('combobox', { name: /Since/ }));
+        fireEvent.click(screen.getByRole('option', { name: 'Last 15 minutes' }));
+
+        const sinceWrites = vi.mocked(Terminal).mock.results.flatMap(r => r.value.write.mock.calls);
+        expect(sinceWrites).toContainEqual(['\x1bc']);
+        vi.mocked(Terminal)
+          .mock.results.map(r => r.value)
+          .forEach(t => expect(t.clear).not.toHaveBeenCalled());
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 });

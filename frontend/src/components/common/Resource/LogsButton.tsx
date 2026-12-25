@@ -170,7 +170,8 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
     const shown = logs.logs.slice(0, logs.lastLineShown + 1);
 
     if (xtermRef.current && shown.length > 0) {
-      xtermRef.current.clear();
+      // Use RIS via write() so queued writes finish first and partial last lines are wiped.
+      xtermRef.current.write('\x1bc');
       const filtered = filterLogsBySeverity(shown, selectedSeverities);
       xtermRef.current.write(filtered.join('').replaceAll('\n', '\r\n'));
     }
@@ -182,7 +183,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
 
   const clearLogs = React.useCallback(() => {
     if (xtermRef.current) {
-      xtermRef.current.clear();
+      xtermRef.current.write('\x1bc');
     }
     setLogs({ logs: [], lastLineShown: -1 });
   }, []);
@@ -336,7 +337,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
       const filteredLogs = filterLogsBySeverity(allLogs, selectedSeverities);
 
       if (xtermRef.current) {
-        xtermRef.current.clear();
+        xtermRef.current.write('\x1bc');
         xtermRef.current.write(filteredLogs.join('').replaceAll('\n', '\r\n'));
       }
 
