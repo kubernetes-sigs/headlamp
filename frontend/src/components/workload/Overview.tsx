@@ -35,8 +35,30 @@ import ResourceListView from '../common/Resource/ResourceListView';
 import { SectionBox } from '../common/SectionBox';
 import { WorkloadCircleChart } from './Charts';
 
+const JOBSET_NAME_LABEL = 'jobset.sigs.k8s.io/jobset-name';
+
 interface WorkloadDict {
   [key: string]: Workload[];
+}
+
+function getJobSetPodKey(cluster: string | undefined, namespace: string | undefined, name: string) {
+  return JSON.stringify([cluster ?? '', namespace ?? '', name]);
+}
+
+function getJobSetTotalPods(jobSet: JobSet): number {
+  const replicatedJobs = jobSet.spec?.replicatedJobs;
+  if (!Array.isArray(replicatedJobs)) {
+    return 0;
+  }
+  return replicatedJobs.reduce((sum, rj) => {
+    const replicas = rj?.replicas ?? 1;
+    const jobSpec = rj?.template?.spec;
+    const parallelism = jobSpec?.parallelism ?? 1;
+    const completions = jobSpec?.completions;
+    const podsPerJob =
+      typeof completions === 'number' ? Math.min(parallelism, completions) : parallelism;
+    return sum + Math.max(0, replicas) * Math.max(0, podsPerJob);
+  }, 0);
 }
 
 export default function Overview() {
@@ -118,14 +140,75 @@ export default function Overview() {
 
   const { t } = useTranslation('glossary');
 
+  const jobSetReadyPods = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (!pods) {
+      return counts;
+    }
+    for (const pod of pods) {
+      const jobSetName = pod?.metadata?.labels?.[JOBSET_NAME_LABEL];
+      if (!jobSetName || pod.metadata?.deletionTimestamp) {
+        continue;
+      }
+      const isReady =
+        pod.status?.phase === 'Running' &&
+        (pod.status?.conditions ?? []).some(
+          condition => condition.type === 'Ready' && condition.status === 'True'
+        );
+      if (!isReady) {
+        continue;
+      }
+      const key = getJobSetPodKey(pod.cluster, pod.metadata?.namespace, jobSetName);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }, [pods]);
+
+  function hasClusterPods(cluster: string | undefined): boolean {
+    if (!pods) {
+      return false;
+    }
+    const clusterResult = cluster !== undefined ? podsList.clusterResults?.[cluster] : undefined;
+    if (clusterResult) {
+      return !!clusterResult.hasCompleteSnapshot && !clusterResult.isError;
+    }
+    return (
+      podsList.hasCompleteSnapshot !== false &&
+      !(podsList.errors ?? []).some(err => !err.cluster || err.cluster === cluster)
+    );
+  }
+
+  function getPodCounts(item: Workload): { ready: number; total: number } | null {
+    if (CronJob.isClassOf(item)) {
+      return null;
+    }
+    if (JobSet.isClassOf(item)) {
+      if (!hasClusterPods(item.cluster)) {
+        return null;
+      }
+      const key = getJobSetPodKey(item.cluster, item.metadata?.namespace, item.metadata.name);
+      return {
+        ready: jobSetReadyPods.get(key) ?? 0,
+        total: getJobSetTotalPods(item),
+      };
+    }
+    return {
+      ready: getReadyReplicas(item),
+      total: getTotalReplicas(item),
+    };
+  }
+
   function getPods(item: Workload) {
-    return `${getReadyReplicas(item)}/${getTotalReplicas(item)}`;
+    const counts = getPodCounts(item);
+    return counts ? `${counts.ready}/${counts.total}` : '-';
   }
 
   function sortByReplicas(w1: Workload, w2: Workload) {
-    const totalReplicasDiff = getTotalReplicas(w1) - getTotalReplicas(w2);
+    const c1 = getPodCounts(w1);
+    const c2 = getPodCounts(w2);
+    const totalReplicasDiff = (c1?.total ?? -1) - (c2?.total ?? -1);
     if (totalReplicasDiff === 0) {
-      return getReadyReplicas(w1) - getReadyReplicas(w2);
+      return (c1?.ready ?? -1) - (c2?.ready ?? -1);
     }
 
     return totalReplicasDiff;

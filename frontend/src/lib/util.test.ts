@@ -116,6 +116,109 @@ describe('getReadyReplicas / getTotalReplicas', () => {
     expect(getReadyReplicas(daemonSet)).toBe(2);
     expect(getTotalReplicas(daemonSet)).toBe(3);
   });
+
+  it('returns ready and parallelism counts for a running Job', () => {
+    const job = {
+      kind: 'Job',
+      spec: { parallelism: 3, completions: 5 },
+      status: { active: 2, ready: 1, succeeded: 1 },
+    } as any;
+    expect(getReadyReplicas(job)).toBe(1);
+    expect(getTotalReplicas(job)).toBe(3);
+  });
+
+  it('does not fall back to status.active when Job status.ready is 0 or absent', () => {
+    const zeroReady = {
+      kind: 'Job',
+      spec: { parallelism: 3 },
+      status: { active: 2, ready: 0 },
+    } as any;
+    const missingReady = {
+      kind: 'Job',
+      spec: { parallelism: 3 },
+      status: { active: 2 },
+    } as any;
+    expect(getReadyReplicas(zeroReady)).toBe(0);
+    expect(getTotalReplicas(zeroReady)).toBe(3);
+    expect(getReadyReplicas(missingReady)).toBe(0);
+    expect(getTotalReplicas(missingReady)).toBe(3);
+  });
+
+  it('preserves explicit parallelism: 0 on a Job', () => {
+    const job = {
+      kind: 'Job',
+      spec: { parallelism: 0, completions: 2 },
+      status: {},
+    } as any;
+    expect(getReadyReplicas(job)).toBe(0);
+    expect(getTotalReplicas(job)).toBe(0);
+  });
+
+  it('falls back to completions and succeeded counts for a Job without parallelism', () => {
+    const withCompletions = {
+      kind: 'Job',
+      spec: { completions: 4 },
+      status: {},
+    } as any;
+    const completed = {
+      kind: 'Job',
+      spec: {},
+      status: { succeeded: 1 },
+    } as any;
+    const noStatus = {
+      kind: 'Job',
+      spec: { parallelism: 2 },
+    } as any;
+    expect(getTotalReplicas(withCompletions)).toBe(4);
+    expect(getReadyReplicas(completed)).toBe(0);
+    expect(getTotalReplicas(completed)).toBe(1);
+    expect(getReadyReplicas(noStatus)).toBe(0);
+    expect(getTotalReplicas(noStatus)).toBe(2);
+  });
+
+  it('returns 0 for a CronJob instead of reading status.active as a count', () => {
+    const cronJob = {
+      kind: 'CronJob',
+      spec: { schedule: '*/5 * * * *' },
+      status: { active: [{ name: 'job-1' }, { name: 'job-2' }] },
+    } as any;
+    expect(getReadyReplicas(cronJob)).toBe(0);
+    expect(getTotalReplicas(cronJob)).toBe(0);
+  });
+
+  it('keeps JobSet counts at 0 because status tracks child Jobs, not Pods', () => {
+    const jobSet = {
+      kind: 'JobSet',
+      spec: {
+        replicatedJobs: [
+          {
+            name: 'workers',
+            replicas: 2,
+            template: { spec: { parallelism: 3, completions: 3 } },
+          },
+        ],
+      },
+      status: { replicatedJobsStatus: [{ name: 'workers', ready: 2 }] },
+    } as any;
+    expect(getReadyReplicas(jobSet)).toBe(0);
+    expect(getTotalReplicas(jobSet)).toBe(0);
+  });
+
+  it('preserves explicit 0 readyReplicas and desiredNumberScheduled counts', () => {
+    const deployment = {
+      kind: 'Deployment',
+      spec: { replicas: 0 },
+      status: { readyReplicas: 0, numberReady: 2 },
+    } as any;
+    const daemonSet = {
+      kind: 'DaemonSet',
+      spec: {},
+      status: { desiredNumberScheduled: 0, currentNumberScheduled: 3, numberReady: 0 },
+    } as any;
+    expect(getReadyReplicas(deployment)).toBe(0);
+    expect(getTotalReplicas(deployment)).toBe(0);
+    expect(getTotalReplicas(daemonSet)).toBe(0);
+  });
 });
 
 describe('combineClusterListErrors', () => {
