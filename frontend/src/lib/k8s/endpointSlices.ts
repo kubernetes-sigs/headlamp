@@ -37,7 +37,8 @@ export interface KubeEndpointSliceEndpoint {
 
 export interface KubeEndpointSlicePort {
   name?: string;
-  port: number;
+  /** Unset means the slice applies to all ports. */
+  port?: number;
   protocol: string;
   appProtocol?: string;
 }
@@ -68,8 +69,9 @@ class EndpointSlice extends KubeObject<KubeEndpointSlice> {
     return this.jsonData;
   }
 
+  /** Ports for display. A port without a number shows its name, or `*` if it has no name. */
   get ports() {
-    return this.jsonData?.ports?.map(port => port.port) ?? [];
+    return this.jsonData?.ports?.map(({ port, name }) => port ?? (name || '*')) ?? [];
   }
 
   getOwnerServiceName() {
