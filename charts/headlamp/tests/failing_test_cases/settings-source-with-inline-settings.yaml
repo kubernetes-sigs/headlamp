@@ -1,0 +1,8 @@
+config:
+  settings:
+    defaults:
+      plugins:
+        example-plugin:
+          retries: 3
+  settingsSource:
+    existingConfigMap: my-admin-cm

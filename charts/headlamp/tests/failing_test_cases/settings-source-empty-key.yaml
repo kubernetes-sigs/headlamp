@@ -1,0 +1,4 @@
+config:
+  settingsSource:
+    existingConfigMap: my-admin-cm
+    key: ""

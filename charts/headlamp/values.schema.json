@@ -297,6 +297,43 @@
             }
           }
         },
+        "settingsSource": {
+          "type": "object",
+          "description": "Experimental / Preview: reference an existing ConfigMap or Secret in the release namespace containing the admin settings JSON document",
+          "additionalProperties": false,
+          "properties": {
+            "existingConfigMap": {
+              "type": "string",
+              "description": "Name of an existing ConfigMap in the release namespace containing the admin settings document",
+              "default": ""
+            },
+            "existingSecret": {
+              "type": "string",
+              "description": "Name of an existing Secret in the release namespace containing the admin settings document",
+              "default": ""
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Key within the ConfigMap or Secret containing the admin settings JSON document",
+              "default": "settings.json"
+            }
+          },
+          "not": {
+            "required": [
+              "existingConfigMap",
+              "existingSecret"
+            ],
+            "properties": {
+              "existingConfigMap": {
+                "minLength": 1
+              },
+              "existingSecret": {
+                "minLength": 1
+              }
+            }
+          }
+        },
         "unsafeUseServiceAccountToken": {
           "type": "boolean",
           "description": "UNSAFE: authenticate every user as the pod's service account in-cluster mode"

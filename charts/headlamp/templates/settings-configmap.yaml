@@ -1,3 +1,5 @@
+{{- $settingsSource := include "headlamp.adminSettingsSource" . | fromJson }}
+{{- if not $settingsSource.enabled }}
 {{- $adminSettings := include "headlamp.adminSettings" . | fromJson }}
 {{- with $adminSettings }}
 apiVersion: v1
@@ -9,4 +11,5 @@ metadata:
     {{- include "headlamp.labels" $ | nindent 4 }}
 data:
   settings.json: {{ toJson . | quote }}
+{{- end }}
 {{- end }}
