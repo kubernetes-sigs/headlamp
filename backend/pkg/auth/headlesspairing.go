@@ -111,6 +111,7 @@ func (p *HeadlessPairing) Handler(next http.Handler) http.Handler {
 				}
 			}
 		}
+
 		next.ServeHTTP(w, r)
 	})
 }
@@ -125,6 +126,7 @@ func (p *HeadlessPairing) servePairing(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "pairing required", http.StatusUnauthorized)
 			return
 		}
+
 		w.WriteHeader(http.StatusNoContent)
 	case http.MethodPost:
 		code, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64))
@@ -154,12 +156,16 @@ func (p *HeadlessPairing) redeem(code []byte) bool {
 	if subtle.ConstantTimeCompare(digest[:], p.digest) != 1 {
 		return false
 	}
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
+
 	if p.redeemed || !time.Now().Before(p.deadline) {
 		return false
 	}
+
 	p.redeemed = true
+
 	return true
 }
 
