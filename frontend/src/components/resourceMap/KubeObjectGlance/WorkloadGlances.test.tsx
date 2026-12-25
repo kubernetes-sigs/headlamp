@@ -24,7 +24,11 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key.split('|').at(-1) }),
 }));
 vi.mock('../../common/Label', () => ({
-  StatusLabel: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
+  StatusLabel: ({ children, status, title }: any) => (
+    <span data-status={status} title={title}>
+      {children}
+    </span>
+  ),
 }));
 vi.mock('../../pod/List', () => ({
   makePodStatusLabel: (pod: any, detailed: boolean) =>
@@ -72,6 +76,19 @@ describe('DeploymentGlance', () => {
     render(<DeploymentGlance deployment={{ spec: { replicas: 3 }, status } as any} />);
 
     expect(screen.getByText(`Pods: ${pods}`)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['Available', 'True', 'success'],
+    ['Available', 'False', 'warning'],
+    ['Available', 'Unknown', 'error'],
+    ['ReplicaFailure', 'True', 'error'],
+  ])('colors %s=%s as %s and shows its message', (type, status, expected) => {
+    const conditions = [{ type, status, message: 'Condition message' }];
+    render(<DeploymentGlance deployment={{ status: { conditions } } as any} />);
+
+    expect(screen.getByText(type)).toHaveAttribute('data-status', expected);
+    expect(screen.getByText(type)).toHaveAttribute('title', 'Condition message');
   });
 
   it('falls back to zero for missing replica counts', () => {
