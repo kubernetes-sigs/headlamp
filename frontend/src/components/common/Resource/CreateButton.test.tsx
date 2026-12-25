@@ -122,6 +122,13 @@ describe('parseEditorObject', () => {
     expect(parseEditorObject('{"kind":"Service"}')).toEqual({ kind: 'Service' });
   });
 
+  it('parses YAML 1.1 scalars like kubectl', () => {
+    expect(parseEditorObject('defaultMode: 0400\nrelease: 2024-01-15')).toEqual({
+      defaultMode: 256,
+      release: '2024-01-15',
+    });
+  });
+
   it('returns null for non-object YAML or syntax errors', () => {
     expect(parseEditorObject('just a string')).toBeNull();
     expect(parseEditorObject('- item1\n- item2')).toBeNull();

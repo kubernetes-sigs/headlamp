@@ -34,6 +34,7 @@ import type { RecursivePartial } from '../../../../lib/k8s/api/v1/factories';
 import Namespace from '../../../../lib/k8s/namespace';
 import type { KubeServicePort } from '../../../../lib/k8s/service';
 import { useId } from '../../../../lib/util';
+import { parseKubernetesYamlDocument } from '../../../../lib/yaml';
 import { ContainerTextField } from './workloadFields';
 
 /** An option for a select field. */
@@ -1017,7 +1018,7 @@ export function labelMapsEqual(a: Record<string, string>, b: Record<string, stri
 export function parseYaml(input: string | undefined): Record<string, any> {
   if (!input) return {};
   try {
-    const parsed = yaml.load(input);
+    const parsed = parseKubernetesYamlDocument(input);
     return parsed && typeof parsed === 'object' ? (parsed as Record<string, any>) : {};
   } catch {
     return {};
