@@ -35,6 +35,7 @@ export default function VolumeList() {
       resourceClass={PersistentVolume}
       columns={[
         'name',
+        'cluster',
         {
           id: 'className',
           label: t('Class Name'),

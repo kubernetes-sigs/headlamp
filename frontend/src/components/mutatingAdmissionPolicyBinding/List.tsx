@@ -27,6 +27,7 @@ export default function MutatingAdmissionPolicyBindingList() {
       resourceClass={MutatingAdmissionPolicyBinding}
       columns={[
         'name',
+        'cluster',
         {
           id: 'policyName',
           label: t('translation|Policy Name'),
