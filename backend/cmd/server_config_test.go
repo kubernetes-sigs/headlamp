@@ -51,6 +51,7 @@ func TestBuildHeadlampCFG(t *testing.T) {
 			PluginsDir:             "/plugins",
 			UserPluginsDir:         "/user-plugins",
 			AllowKubeconfigChanges: true,
+			EnableServiceProxy:     new(false),
 			WatchPluginsChanges:    false,
 			BaseURL:                "/headlamp",
 			ProxyURLs:              "http://proxy1,http://proxy2",
@@ -68,6 +69,7 @@ func TestBuildHeadlampCFG(t *testing.T) {
 		assert.Equal(t, "/plugins", headlampCFG.PluginDir)
 		assert.Equal(t, "/user-plugins", headlampCFG.UserPluginDir)
 		assert.True(t, headlampCFG.AllowKubeconfigChanges)
+		assert.Equal(t, conf.EnableServiceProxy, headlampCFG.EnableServiceProxy)
 		assert.False(t, headlampCFG.WatchPluginsChanges)
 		assert.Equal(t, "/headlamp", headlampCFG.BaseURL)
 		assert.Equal(t, []string{"http://proxy1", "http://proxy2"}, headlampCFG.ProxyURLs)
@@ -133,6 +135,12 @@ func TestLoadAdminSettings(t *testing.T) {
 		_, err := loadAdminSettings(writeSettings(t, "{not json"))
 
 		require.ErrorContains(t, err, "not valid JSON")
+	})
+
+	t.Run("non-object json is an error", func(t *testing.T) {
+		_, err := loadAdminSettings(writeSettings(t, `["not", "a", "settings", "object"]`))
+
+		require.ErrorContains(t, err, "must contain a JSON object")
 	})
 }
 

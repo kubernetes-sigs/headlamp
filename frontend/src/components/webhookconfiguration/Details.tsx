@@ -14,8 +14,13 @@
  * limitations under the License.
  */
 
+import Alert from '@mui/material/Alert';
+import { Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
-import MutatingWebhookConfiguration from '../../lib/k8s/mutatingWebhookConfiguration';
+import MutatingWebhookConfiguration, {
+  getExcludedAdmissionWebhookResources,
+  KubeRuleWithOperations,
+} from '../../lib/k8s/mutatingWebhookConfiguration';
 import ValidatingWebhookConfiguration from '../../lib/k8s/validatingWebhookConfiguration';
 import Link from '../common/Link';
 import NameValueTable from '../common/NameValueTable';
@@ -28,6 +33,31 @@ export interface WebhookConfigurationDetailsProps {
   resourceClass: typeof ValidatingWebhookConfiguration | typeof MutatingWebhookConfiguration;
   name: string;
   cluster?: string;
+}
+
+/**
+ * Warns when a webhook's rules target virtual review resources that admission webhooks
+ * no longer receive. It is rendered per webhook so the warning sits next to the
+ * webhook it applies to.
+ *
+ * @param props.rules - The webhook's admission rules.
+ */
+function ExcludedResourcesWarning(props: { rules?: KubeRuleWithOperations[] }) {
+  const { t } = useTranslation();
+  const excludedResources = getExcludedAdmissionWebhookResources([{ rules: props.rules }]);
+
+  if (excludedResources.length === 0) {
+    return null;
+  }
+
+  return (
+    <Alert severity="warning" sx={{ mb: 2 }}>
+      {t(
+        'translation|When ExcludeAdmissionWebhookVirtualResources is enabled (the default since Kubernetes 1.37), admission webhooks do not receive requests for these virtual review resources: {{resources}}.',
+        { resources: excludedResources.join(', ') }
+      )}
+    </Alert>
+  );
 }
 
 export default function WebhookConfigurationDetails(props: WebhookConfigurationDetailsProps) {
@@ -64,134 +94,136 @@ export default function WebhookConfigurationDetails(props: WebhookConfigurationD
                       | ValidatingWebhookConfiguration['webhooks'][number]
                       | MutatingWebhookConfiguration['webhooks'][number]
                   ) => (
-                    <NameValueTable
-                      key={webhook.name}
-                      rows={[
-                        {
-                          name: t('translation|Name'),
-                          value: webhook.name,
-                        },
-                        {
-                          name: t('translation|Admission Review Versions'),
-                          value: webhook.admissionReviewVersions?.join(', '),
-                        },
-                        {
-                          name: webhook.clientConfig?.url
-                            ? t('translation|Client Config: URL')
-                            : t('translation|Client Config: Service'),
-                          value: webhook.clientConfig?.url ? (
-                            webhook.clientConfig?.url
-                          ) : (
-                            <>
-                              <Link
-                                routeName="service"
-                                params={{
-                                  name: webhook.clientConfig?.service?.name,
-                                  namespace: webhook.clientConfig?.service?.namespace,
-                                }}
-                                activeCluster={item.cluster}
-                              >
-                                {t('translation|Service: {{namespace}}/{{name}}', {
-                                  namespace: webhook.clientConfig?.service?.namespace,
-                                  name: webhook.clientConfig?.service?.name,
-                                })}
-                              </Link>
-                              <br />
-                              {t('translation|Port: {{ port }}', {
-                                port: webhook.clientConfig?.service?.port || 443,
-                              })}
-                              {webhook.clientConfig?.service?.path && (
-                                <>
-                                  <br />
-                                  {t('translation|Path: {{ path }}', {
-                                    path: webhook.clientConfig.service.path,
+                    <Fragment key={webhook.name}>
+                      <ExcludedResourcesWarning rules={webhook.rules} />
+                      <NameValueTable
+                        rows={[
+                          {
+                            name: t('translation|Name'),
+                            value: webhook.name,
+                          },
+                          {
+                            name: t('translation|Admission Review Versions'),
+                            value: webhook.admissionReviewVersions?.join(', '),
+                          },
+                          {
+                            name: webhook.clientConfig?.url
+                              ? t('translation|Client Config: URL')
+                              : t('translation|Client Config: Service'),
+                            value: webhook.clientConfig?.url ? (
+                              webhook.clientConfig?.url
+                            ) : (
+                              <>
+                                <Link
+                                  routeName="service"
+                                  params={{
+                                    name: webhook.clientConfig?.service?.name,
+                                    namespace: webhook.clientConfig?.service?.namespace,
+                                  }}
+                                  activeCluster={item.cluster}
+                                >
+                                  {t('translation|Service: {{namespace}}/{{name}}', {
+                                    namespace: webhook.clientConfig?.service?.namespace,
+                                    name: webhook.clientConfig?.service?.name,
                                   })}
-                                </>
-                              )}
-                            </>
-                          ),
-                        },
-                        {
-                          name: t('Client Config: Ca Bundle'),
-                          value: <SecretField value={webhook.clientConfig?.caBundle} />,
-                        },
-                        {
-                          name: t('Failure Policy'),
-                          value: webhook.failurePolicy,
-                        },
-                        {
-                          name: t('Match Policy'),
-                          value: webhook.matchPolicy,
-                        },
-                        {
-                          name: t('Side Effects'),
-                          value: webhook.sideEffects,
-                        },
-                        {
-                          name: t('Timeout Seconds'),
-                          value: webhook.timeoutSeconds?.toString(),
-                        },
-                        {
-                          name: t('Namespace Selector'),
-                          value: (
-                            <MatchExpressions
-                              matchLabels={webhook.namespaceSelector?.matchLabels}
-                              matchExpressions={webhook.namespaceSelector?.matchExpressions}
-                            />
-                          ),
-                        },
-                        {
-                          name: t('Object Selector'),
-                          value: (
-                            <MatchExpressions
-                              matchLabels={webhook.objectSelector?.matchLabels}
-                              matchExpressions={webhook.objectSelector?.matchExpressions}
-                            />
-                          ),
-                        },
-                        {
-                          name: t('Reinvocation Policy'),
-                          value: (webhook as MutatingWebhookConfiguration['webhooks'][number])
-                            .reinvocationPolicy,
-                          hide: !(webhook as MutatingWebhookConfiguration['webhooks'][number])
-                            .reinvocationPolicy,
-                        },
-                        {
-                          name: t('Rules'),
-                          value: (
-                            <SimpleTable
-                              data={webhook.rules || []}
-                              columns={[
-                                {
-                                  label: t('API Groups'),
-                                  // "" is the core API group, which the resource map also calls core.
-                                  getter: rule =>
-                                    rule.apiGroups
-                                      ?.map((group: string) => group || 'core')
-                                      .join(', '),
-                                },
-                                {
-                                  label: t('API Versions'),
-                                  getter: rule => rule.apiVersions?.join(', '),
-                                },
-                                {
-                                  label: t('translation|Operations'),
-                                  getter: rule => rule.operations?.join(', '),
-                                },
-                                {
-                                  label: t('Resources'),
-                                  getter: rule => rule.resources?.join(', '),
-                                },
-                                {
-                                  label: t('Scope'),
-                                  getter: rule => rule.scope,
-                                },
-                              ]}
-                            />
-                          ),
-                        },
-                      ]}
-                    />
+                                </Link>
+                                <br />
+                                {t('translation|Port: {{ port }}', {
+                                  port: webhook.clientConfig?.service?.port || 443,
+                                })}
+                                {webhook.clientConfig?.service?.path && (
+                                  <>
+                                    <br />
+                                    {t('translation|Path: {{ path }}', {
+                                      path: webhook.clientConfig.service.path,
+                                    })}
+                                  </>
+                                )}
+                              </>
+                            ),
+                          },
+                          {
+                            name: t('Client Config: Ca Bundle'),
+                            value: <SecretField value={webhook.clientConfig?.caBundle} />,
+                          },
+                          {
+                            name: t('Failure Policy'),
+                            value: webhook.failurePolicy,
+                          },
+                          {
+                            name: t('Match Policy'),
+                            value: webhook.matchPolicy,
+                          },
+                          {
+                            name: t('Side Effects'),
+                            value: webhook.sideEffects,
+                          },
+                          {
+                            name: t('Timeout Seconds'),
+                            value: webhook.timeoutSeconds?.toString(),
+                          },
+                          {
+                            name: t('Namespace Selector'),
+                            value: (
+                              <MatchExpressions
+                                matchLabels={webhook.namespaceSelector?.matchLabels}
+                                matchExpressions={webhook.namespaceSelector?.matchExpressions}
+                              />
+                            ),
+                          },
+                          {
+                            name: t('Object Selector'),
+                            value: (
+                              <MatchExpressions
+                                matchLabels={webhook.objectSelector?.matchLabels}
+                                matchExpressions={webhook.objectSelector?.matchExpressions}
+                              />
+                            ),
+                          },
+                          {
+                            name: t('Reinvocation Policy'),
+                            value: (webhook as MutatingWebhookConfiguration['webhooks'][number])
+                              .reinvocationPolicy,
+                            hide: !(webhook as MutatingWebhookConfiguration['webhooks'][number])
+                              .reinvocationPolicy,
+                          },
+                          {
+                            name: t('Rules'),
+                            value: (
+                              <SimpleTable
+                                data={webhook.rules || []}
+                                columns={[
+                                  {
+                                    label: t('API Groups'),
+                                    // "" is the core API group, which the resource map also calls core.
+                                    getter: rule =>
+                                      rule.apiGroups
+                                        ?.map((group: string) => group || 'core')
+                                        .join(', '),
+                                  },
+                                  {
+                                    label: t('API Versions'),
+                                    getter: rule => rule.apiVersions?.join(', '),
+                                  },
+                                  {
+                                    label: t('translation|Operations'),
+                                    getter: rule => rule.operations?.join(', '),
+                                  },
+                                  {
+                                    label: t('Resources'),
+                                    getter: rule => rule.resources?.join(', '),
+                                  },
+                                  {
+                                    label: t('Scope'),
+                                    getter: rule => rule.scope,
+                                  },
+                                ]}
+                              />
+                            ),
+                          },
+                        ]}
+                      />
+                    </Fragment>
                   )
                 )}
               </SectionBox>

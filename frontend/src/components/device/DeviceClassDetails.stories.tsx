@@ -18,7 +18,7 @@ import { Meta, StoryFn } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
 import { API_BASE, TestContext } from '../../test';
 import DeviceClassDetails from './DeviceClassDetails';
-import { DEVICE_CLASS_DUMMY_DATA } from './storyHelper';
+import { DEVICE_CLASS_DUMMY_DATA, DEVICE_CLASS_EXTENDED_CAPACITY } from './storyHelper';
 
 const configuredClass = DEVICE_CLASS_DUMMY_DATA[1];
 const selectorLessClass = DEVICE_CLASS_DUMMY_DATA[2];
@@ -105,6 +105,23 @@ Error.parameters = {
     handlers: {
       story: [
         http.get(detailsUrl(configuredClass.metadata.name), () => HttpResponse.error()),
+        collectionWatch,
+        emptyEvents,
+      ],
+    },
+  },
+};
+
+/** An extended resource that requests a fixed share of each device's capacity. */
+export const ExtendedResourceCapacity = Template.bind({});
+ExtendedResourceCapacity.args = { name: DEVICE_CLASS_EXTENDED_CAPACITY.metadata.name };
+ExtendedResourceCapacity.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(detailsUrl(DEVICE_CLASS_EXTENDED_CAPACITY.metadata.name), () =>
+          HttpResponse.json(DEVICE_CLASS_EXTENDED_CAPACITY)
+        ),
         collectionWatch,
         emptyEvents,
       ],

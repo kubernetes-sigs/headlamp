@@ -1,6 +1,6 @@
 {
   "name": "headlamp",
-  "version": "0.46.0",
+  "version": "0.47.0",
   "description": "Easy-to-use and extensible Kubernetes web UI",
   "main": "build/main.js",
   "homepage": "https://github.com/kubernetes-sigs/headlamp/#readme",
@@ -15,8 +15,8 @@
     "build": "npm run copy-icons && npm run copy-plugins && npm run compile-electron && electron-builder --config electron-builder.config.ts --dir --publish never",
     "compile-electron": "node scripts/build-electron.js",
     "precompile-electron": "npm --prefix ../plugins/pluginctl run build",
-    "copy-icons": "mkdirp build/icons && copyfiles -f ../frontend/build/*.png ../frontend/build/*.ico ../frontend/build/*.icns ../frontend/build/*.svg build/icons",
-    "copy-plugins": "npx --no-install shx rm -rf build/.plugins && mkdirp build/.plugins && copyfiles ../.plugins build/.plugins",
+    "copy-icons": "node scripts/copy-assets.js icons",
+    "copy-plugins": "node scripts/copy-assets.js plugins",
     "predev": "npm run electron:install",
     "dev": "npm run compile-electron -- --dev && cross-env ELECTRON_DEV=1 electron .",
     "predev:debug": "npm run electron:install",
@@ -27,7 +27,7 @@
     "dev-only-app:debug": "npm run compile-electron -- --dev && cross-env ELECTRON_DEV=1 ELECTRON_START_URL=http://localhost:3000 EXTERNAL_SERVER=true HEADLAMP_BACKEND_TOKEN=headlamp electron . --remote-debugging-port=9222",
     "electron:install": "node scripts/install-electron.js",
     "format": "cd .. && npm run frontend:format",
-    "i18n": "npx --no-install i18next ./electron/main.ts ./electron/protocolHandler.ts ./electron/developmentPlugins.ts -c ./electron/i18next-parser.config.ts",
+    "i18n": "npx --no-install i18next ./electron/main.ts ./electron/pluginManagerIpc.ts ./electron/protocolHandler.ts ./electron/developmentPlugins.ts -c ./electron/i18next-parser.config.ts",
     "i18n-check": "npm run i18n -- --fail-on-update",
     "lint": "cd .. && npm run frontend:lint",
     "lint-fix": "cd .. && npm run frontend:lint:fix",
@@ -40,10 +40,10 @@
     "star": "node scripts/start.js --star",
     "pretest": "npm run electron:install",
     "test": "vitest run",
-    "test:plugin-management-coverage": "vitest run electron/runCmd.test.ts --coverage --coverage.provider=istanbul --coverage.include=electron/runCmd.ts --coverage.thresholds.branches=90",
+    "test:plugin-management-coverage": "vitest run electron/runCmd.test.ts electron/pluginManagerIpc.test.ts --coverage --coverage.provider=istanbul --coverage.include=electron/runCmd.ts --coverage.include=electron/pluginManagerIpc.ts --coverage.thresholds.branches=90",
     "test:backend-token-coverage": "vitest run electron/backendToken.test.ts --coverage --coverage.provider=istanbul --coverage.include=electron/backendToken.ts --coverage.thresholds.branches=80",
     "pretest:oauth-coverage": "npm run electron:install",
-    "test:oauth-coverage": "vitest run electron/oauthProvider.test.ts electron/protocolHandler.test.ts --coverage --coverage.provider=istanbul --coverage.include=electron/oauthProvider.ts --coverage.include=electron/protocolHandler.ts --coverage.thresholds.branches=80",
+    "test:oauth-coverage": "vitest run electron/oauthProvider.test.ts electron/protocolHandler.test.ts electron/githubOAuth.test.ts --coverage --coverage.provider=istanbul --coverage.include=electron/oauthProvider.ts --coverage.include=electron/protocolHandler.ts --coverage.include=electron/githubOAuth.ts --coverage.thresholds.branches=90",
     "tsc": "tsc",
     "verify-build-linux": "bash scripts/verify-build-linux.sh",
     "verify-build-mac": "bash scripts/verify-build-mac.sh",
@@ -157,7 +157,8 @@
       "build/main.js",
       "build/mcp/MCPAdapter.js",
       "build/lazy/*.js",
-      "build/preload.js"
+      "build/preload.js",
+      "!**/node_modules/**"
     ],
     "extraResources": [
       {
@@ -201,10 +202,11 @@
     "name": "Kinvolk",
     "email": "hello@kinvolk.io"
   },
-  "prettier": "@headlamp-k8s/eslint-config/prettier-config",
   "devDependencies": {
-    "@headlamp-k8s/eslint-config": "^0.6.0",
     "@headlamp-k8s/pluginctl": "file:../plugins/pluginctl",
+    "@langchain/core": "1.2.7",
+    "@langchain/langgraph": "1.4.9",
+    "@langchain/mcp-adapters": "^1.0.0",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^22.14.0",
     "@types/semver": "^7.7.0",
@@ -212,18 +214,29 @@
     "@vitest/coverage-istanbul": "4.1.12",
     "ajv": "^8.18.0",
     "ajv-formats": "^3.0.1",
+    "cross-env": "^7.0.3",
+    "cross-spawn": "^7.0.6",
+    "dotenv": "^16.4.5",
     "electron": "^43.8.1",
     "electron-builder": "^26.6.0",
+    "electron-wix-msi": "^5.1.3",
     "esbuild": "^0.25.0",
+    "find-process": "^1.4.10",
+    "glob": "^14.0.2",
+    "i18next": "^26.3.4",
     "i18next-parser": "^9.0.0",
     "istanbul-lib-coverage": "^3.2.2",
     "istanbul-lib-instrument": "^6.0.3",
     "istanbul-lib-report": "^3.0.1",
     "istanbul-lib-source-maps": "^5.0.6",
     "istanbul-reports": "^3.2.0",
+    "nock": "^14.0.5",
+    "tar": "^8.0.4",
     "typescript": "5.5.4",
     "vite": "^7.3.6",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "yaml": "^2.6.1",
+    "yargs": "^17.7.2"
   },
   "overrides": {
     "typescript": "5.5.4",
@@ -234,26 +247,16 @@
     "@langchain/langgraph-sdk": "1.9.29",
     "@langchain/langgraph-checkpoint": "1.1.3",
     "zod": "4.6.7",
-    "i18next": "$i18next"
-  },
-  "dependencies": {
-    "@langchain/core": "1.2.7",
-    "@langchain/langgraph": "1.4.9",
-    "@langchain/mcp-adapters": "^1.0.0",
-    "copyfiles": "^2.4.1",
-    "cross-env": "^7.0.3",
-    "cross-spawn": "^7.0.6",
-    "dotenv": "^16.4.5",
-    "electron-wix-msi": "^5.1.3",
-    "find-process": "^1.4.10",
-    "glob": "^14.0.2",
-    "i18next": "^26.3.4",
-    "mkdirp": "^3.0.1",
-    "nock": "^14.0.5",
-    "shx": "^0.4.0",
-    "tar": "^8.0.4",
-    "yaml": "^2.6.1",
-    "yargs": "^17.7.2"
+    "i18next": "$i18next",
+    "css-what": "^8.1.0",
+    "plist": "5.2.2",
+    "app-builder-lib": {
+      "semver@7": "^7.8.6",
+      "tar": "8.0.4",
+      "node-gyp": {
+        "tar": "^7.5.4"
+      }
+    }
   },
   "optionalDependencies": {
     "dmg-license": "^1.0.11"

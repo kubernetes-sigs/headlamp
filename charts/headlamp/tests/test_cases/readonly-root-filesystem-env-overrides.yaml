@@ -1,0 +1,19 @@
+config:
+  enableHelm: false
+env:
+  - name: XDG_CONFIG_HOME
+    value: /var/lib/headlamp/config
+  - name: HELM_CONFIG_HOME
+    value: /var/lib/headlamp/helm/config
+  - name: HELM_CACHE_HOME
+    value: /var/lib/headlamp/helm/cache
+  - name: HELM_DATA_HOME
+    value: /var/lib/headlamp/helm/data
+
+volumeMounts:
+  - name: headlamp-data
+    mountPath: /var/lib/headlamp
+
+volumes:
+  - name: headlamp-data
+    emptyDir: {}

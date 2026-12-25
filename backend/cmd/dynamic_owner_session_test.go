@@ -17,6 +17,8 @@ limitations under the License.
 package main
 
 import (
+	"context"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -29,7 +31,9 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/gorilla/websocket"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
@@ -38,6 +42,7 @@ import (
 	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"k8s.io/client-go/tools/clientcmd/api"
 )
 
 func TestOwnerSessionSignerRejectsTamperedExpiredAndForeignSessions(t *testing.T) {
@@ -69,9 +74,15 @@ func TestOwnerSessionSignerRejectsTamperedExpiredAndForeignSessions(t *testing.T
 		"other version": strings.Join([]string{"v2", parts[1], parts[2], parts[3]}, "."),
 		"other key":     newOwnerSessionSigner().issue("auth-alice", now.Add(time.Minute)),
 		"not an owner":  signer.issue("kubeconfig-abc", now.Add(time.Minute)),
-		"expired":       signer.issue("auth-alice", now),
-		"empty":         "",
-		"malformed":     "v1.auth-alice",
+		"owner separator": signer.issue(
+			"auth-0.2000000000", now.Add(time.Minute),
+		),
+		"generation separator": signer.issueWithGeneration(
+			"auth-alice", "browser.example", now.Add(time.Minute),
+		),
+		"expired":   signer.issue("auth-alice", now),
+		"empty":     "",
+		"malformed": "v1.auth-alice",
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, ok := signer.verify(value, now)
@@ -674,12 +685,193 @@ func TestWebSocketCapabilityRequiresMatchingOwner(t *testing.T) {
 	_, err = c.getContextKeyForRequest(webSocketRequest(nil, "/clusters/shared/logs"))
 	require.ErrorIs(t, err, errDynamicOwnerTokenRequired)
 
-	ownerID, err := c.multiplexerOwnerResolver(webSocketRequest(aliceSession, "/wsMultiplexer"))("shared", "forged")
+	resolve := c.multiplexerOwnerResolver(webSocketRequest(aliceSession, "/wsMultiplexer"))
+	ownerID, err := resolve("shared", "forged")
 	require.NoError(t, err)
 	assert.Equal(t, stored.ConnectionID, ownerID)
 
+	ownerID, err = resolve("shared", "")
+	require.NoError(t, err)
+	assert.Empty(t, ownerID, "a server-context frame selects the registered cluster on the same socket")
+
 	_, err = c.multiplexerOwnerResolver(webSocketRequest(bobSession, "/wsMultiplexer"))("shared", "forged")
 	require.ErrorIs(t, err, errDynamicOwnerAuthentication)
+}
+
+func registerSharedOwnerCookies(
+	t *testing.T, c *HeadlampConfig, session *http.Cookie, kubeconfigB64 string,
+) (string, []*http.Cookie) {
+	t.Helper()
+
+	registration := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/shared/version", nil)
+	registration = mux.SetURLVars(registration, map[string]string{"clusterName": "shared"})
+	addOwnerSessionCookie(registration, session)
+
+	key, err := c.handleStatelessReq(registration, kubeconfigB64)
+	require.NoError(t, err)
+
+	stored, err := c.KubeConfigStore.GetContext(key)
+	require.NoError(t, err)
+
+	capabilities := httptest.NewRecorder()
+	auth.SetMultiplexerOwnerCookie(capabilities, registration, "shared", stored.ConnectionID, "", 60)
+
+	return key, capabilities.Result().Cookies()
+}
+
+func TestDirectWebSocketServerContextBypassesOwnerCookie(t *testing.T) {
+	review := dynamicOwnerReviewServer(t)
+	t.Cleanup(review.Close)
+	c := dynamicOwnerConfig(t, review.URL)
+	aliceSession := establishOwnerSession(t, c, "alice-token")
+
+	statelessKey, capabilityCookies := registerSharedOwnerCookies(t, c, aliceSession, dynamicKubeconfig())
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/shared/logs", nil)
+	req = mux.SetURLVars(req, map[string]string{"clusterName": "shared"})
+	req.Header.Set("Upgrade", "websocket")
+	req.Header.Set("Sec-Websocket-Protocol", "base64.binary.k8s.io, "+webSocketServerContextProtocol)
+	addOwnerSessionCookie(req, aliceSession)
+
+	for _, cookie := range capabilityCookies {
+		if strings.HasPrefix(req.URL.Path, cookie.Path) {
+			addOwnerSessionCookie(req, cookie)
+		}
+	}
+
+	unpinned := req.Clone(req.Context())
+	unpinned.Header.Set("Sec-Websocket-Protocol", "base64.binary.k8s.io")
+	cookieKey, err := c.getContextKeyForRequest(unpinned)
+	require.NoError(t, err)
+	require.Equal(t, statelessKey, cookieKey)
+
+	// A missing server context must stop authentication before the proxy
+	// can resolve the request again with only the owner cookie remaining.
+	_, _, err = c.resolveRequestContext(req.Clone(req.Context()), "shared")
+	require.ErrorIs(t, err, cache.ErrNotFound)
+
+	registered := &kubeconfig.Context{Name: "shared", Source: kubeconfig.InCluster}
+	require.NoError(t, c.KubeConfigStore.AddContext(registered))
+	resolved, selected, err := c.resolveRequestContext(req, "shared")
+	require.NoError(t, err)
+	require.Same(t, registered, selected)
+
+	serverKey, err := c.getContextKeyForRequest(resolved)
+	require.NoError(t, err)
+	assert.Equal(t, "shared", serverKey,
+		"direct WebSocket with server-context subprotocol must bypass the stateless owner cookie")
+	assert.Equal(t, "base64.binary.k8s.io", req.Header.Get("Sec-Websocket-Protocol"),
+		"server-context subprotocol must be stripped before proxying upstream")
+}
+
+func statelessEchoKubeconfigB64(serverURL string) string {
+	raw := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: shared
+  cluster:
+    server: %s
+    insecure-skip-tls-verify: true
+contexts:
+- name: shared
+  context:
+    cluster: shared
+    user: shared
+users:
+- name: shared
+  user:
+    token: stateless-token
+current-context: shared
+`, serverURL)
+
+	return base64.StdEncoding.EncodeToString([]byte(raw))
+}
+
+func dialSharedModeMultiplexer(
+	t *testing.T, c *HeadlampConfig, session *http.Cookie, capabilityCookies []*http.Cookie,
+) *websocket.Conn {
+	t.Helper()
+
+	m := NewMultiplexer(c.KubeConfigStore, false)
+	c.Multiplexer = m
+
+	wsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.normalizeMultiplexerHandshakeCredentials(r)
+		resolver := c.multiplexerOwnerResolver(r)
+		r = r.WithContext(context.WithValue(r.Context(), multiplexerOwnerResolverKey{}, resolver))
+		m.HandleClientWebSocket(w, r)
+	}))
+	t.Cleanup(wsServer.Close)
+
+	cookieReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/wsMultiplexer", nil)
+	addOwnerSessionCookie(cookieReq, session)
+
+	for _, cookie := range capabilityCookies {
+		addOwnerSessionCookie(cookieReq, cookie)
+	}
+
+	wsURL := "ws" + strings.TrimPrefix(wsServer.URL, "http") + "/wsMultiplexer"
+	client, resp, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Cookie": cookieReq.Header.Values("Cookie")})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = resp.Body.Close()
+		_ = client.Close()
+	})
+
+	return client
+}
+
+func TestSharedModeMultiplexerServerContextBypassesOwnerCookie(t *testing.T) {
+	review := dynamicOwnerReviewServer(t)
+	t.Cleanup(review.Close)
+	c := dynamicOwnerConfig(t, review.URL)
+	c.DynamicClusterAllowedNetworks = "127.0.0.0/8"
+	c.DynamicClusterAllowedPorts = "1-65535"
+	aliceSession := establishOwnerSession(t, c, "alice-token")
+
+	var registeredDials atomic.Int32
+
+	registeredEcho := createMockKubeAPIServer()
+	t.Cleanup(registeredEcho.Close)
+
+	registeredServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		registeredDials.Add(1)
+		registeredEcho.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(registeredServer.Close)
+
+	statelessEcho := createMockKubeAPIServer()
+	t.Cleanup(statelessEcho.Close)
+
+	require.NoError(t, c.KubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:    "shared",
+		Cluster: &api.Cluster{Server: registeredServer.URL, InsecureSkipTLSVerify: true},
+	}))
+
+	_, capabilityCookies := registerSharedOwnerCookies(
+		t, c, aliceSession, statelessEchoKubeconfigB64(statelessEcho.URL),
+	)
+
+	client := dialSharedModeMultiplexer(t, c, aliceSession, capabilityCookies)
+	messages := pumpMultiplexerFrames(t, client)
+
+	require.NoError(t, client.WriteJSON(Message{
+		Type: "REQUEST", ClusterID: "shared", Path: "/pods", Query: "watch=1",
+		UserID: "forged", Data: "stateless-watch",
+	}))
+	awaitMultiplexerFrame(t, messages, func(frame Message) bool {
+		return frame.Type == "DATA" && frame.Data == "stateless-watch"
+	})
+	require.Zero(t, registeredDials.Load())
+
+	require.NoError(t, client.WriteJSON(Message{
+		Type: "REQUEST", ClusterID: "shared", Path: "/pods", Query: "watch=1",
+		UserID: "forged", ServerContext: true, Data: "server-watch",
+	}))
+	awaitMultiplexerFrame(t, messages, func(frame Message) bool {
+		return frame.Type == "DATA" && frame.Data == "server-watch"
+	})
+	require.EqualValues(t, 1, registeredDials.Load())
 }
 
 func TestLogoutClearsDynamicOwnerSession(t *testing.T) {
@@ -1036,6 +1228,30 @@ func TestMultiplexerOwnerResolverRejectsInvalidCapabilities(t *testing.T) {
 		"shared\x00other", "forged")
 	require.ErrorIs(t, err, errInvalidPublicClusterName)
 
+	replacedCookie := httptest.NewRecorder()
+
+	auth.SetMultiplexerOwnerCookie(
+		replacedCookie,
+		httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil),
+		"shared",
+		"connection-"+strings.Repeat("c", 64),
+		"",
+		60,
+	)
+
+	acceptedRequest := socket(func(request *http.Request) {
+		request.Header.Del("Cookie")
+
+		for _, cookie := range replacedCookie.Result().Cookies() {
+			addOwnerSessionCookie(request, cookie)
+		}
+
+		addOwnerSessionCookie(request, aliceSession)
+	})
+	ownerID, err := c.multiplexerOwnerResolver(acceptedRequest)("shared", stored.ConnectionID)
+	require.NoError(t, err)
+	assert.Equal(t, stored.ConnectionID, ownerID)
+
 	expired := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/wsMultiplexer", nil)
 	cookies := httptest.NewRecorder()
 	auth.SetMultiplexerOwnerCookie(cookies, expired, "evicted", "connection-"+strings.Repeat("a", 64), "", 60)
@@ -1058,7 +1274,7 @@ func TestMultiplexerOwnerResolverRejectsInvalidCapabilities(t *testing.T) {
 		return request
 	}
 
-	ownerID, err := c.multiplexerOwnerResolver(subprotocol(aliceSession, stored.ConnectionID))("shared", "forged")
+	ownerID, err = c.multiplexerOwnerResolver(subprotocol(aliceSession, stored.ConnectionID))("shared", "forged")
 	require.NoError(t, err)
 	assert.Equal(t, stored.ConnectionID, ownerID)
 
@@ -1086,4 +1302,29 @@ func TestMultiplexerOwnerResolverRejectsInvalidCapabilities(t *testing.T) {
 	ownerID, err = desktop.multiplexerOwnerResolver(subprotocol(aliceSession, stored.ConnectionID))("shared", "routing-id")
 	require.NoError(t, err)
 	assert.Equal(t, "routing-id", ownerID, "desktop keeps the client routing ID")
+}
+
+func TestMultiplexerExplicitCapabilityDoesNotFallbackToGlobal(t *testing.T) {
+	review := dynamicOwnerReviewServer(t)
+	t.Cleanup(review.Close)
+	c := dynamicOwnerConfig(t, review.URL)
+	_, socket := registeredMultiplexerSocket(t, c)
+	aliceSession := establishOwnerSession(t, c, "alice-token")
+	require.NoError(t, c.KubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:   "shared",
+		Source: kubeconfig.KubeConfig,
+	}))
+
+	request := socket(func(request *http.Request) {
+		addOwnerSessionCookie(request, aliceSession)
+	})
+	_, err := c.multiplexerOwnerResolver(request)(
+		"shared",
+		"connection-"+strings.Repeat("d", 64),
+	)
+	require.ErrorContains(t, err, "invalid stateless WebSocket capability")
+
+	ownerID, err := c.multiplexerOwnerResolver(request)("shared", "headlamp.backend.connection.k8s.io")
+	require.NoError(t, err)
+	require.Empty(t, ownerID)
 }

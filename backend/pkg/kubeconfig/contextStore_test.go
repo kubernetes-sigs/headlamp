@@ -285,27 +285,105 @@ func TestContextStoreListeners(t *testing.T) {
 	require.Equal(t, 2, count)
 
 	// Test notification on AddContextWithKeyAndTTL
-	err = store.AddContextWithKeyAndTTL(&kubeconfig.Context{Name: "test-listener-2"}, "test-listener-2", 10*time.Second)
-	require.NoError(t, err)
+	const ttlContext = "test-listener-2"
+	require.NoError(t, store.AddContextWithKeyAndTTL(&kubeconfig.Context{Name: ttlContext}, ttlContext, 10*time.Second))
+	t.Cleanup(func() { require.NoError(t, store.RemoveContext(ttlContext)) })
 	require.Equal(t, 3, count)
+}
 
-	// Add a listener that panics
+func TestContextStoreListenerPanicRecovery(t *testing.T) {
+	// Use a fresh store so TTL eviction cannot call the panicking listener later.
+	store := kubeconfig.NewContextStore()
+
 	store.AddListener(func() {
 		panic("simulated listener panic")
 	})
 
-	// Add another listener after the panicking one to verify it still gets called
 	var afterPanicCalled bool
 
 	store.AddListener(func() {
 		afterPanicCalled = true
 	})
 
-	// Trigger listener notifications, it should not crash the test and the subsequent listener should still be called
-	err = store.AddContext(&kubeconfig.Context{Name: "test-listener-panic-recovery"})
-	require.NoError(t, err)
-	require.Equal(t, 4, count)
+	require.NoError(t, store.AddContext(&kubeconfig.Context{Name: "test-listener-panic-recovery"}))
 	require.True(t, afterPanicCalled)
+}
+
+func TestDiscoveryRootsChangedIgnoresInternalAndDiscoveredConnections(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	changes := store.DiscoveryRootsChanged()
+
+	internal := &kubeconfig.Context{Name: "private", Internal: true}
+	discovered := &kubeconfig.Context{Name: "spoke", Discovery: &kubeconfig.DiscoveryOrigin{}}
+	require.NoError(t, store.AddContextWithKeyAndTTL(internal, internal.Name, time.Minute))
+	require.NoError(t, store.AddContext(discovered))
+	require.NoError(t, store.UpdateContextIfCurrent(internal, internal.Copy()))
+	require.NoError(t, store.RemoveContext(internal.Name))
+
+	select {
+	case <-changes:
+		t.Fatal("internal and discovered connections woke root discovery")
+	default:
+	}
+
+	root := &kubeconfig.Context{Name: discovered.Name}
+	replaced, err := store.ReplaceContext(root.Name, discovered, root)
+	require.NoError(t, err)
+	require.True(t, replaced)
+	requireRootChange(t, changes)
+
+	changes = store.DiscoveryRootsChanged()
+	require.NoError(t, store.AddContext(discovered))
+	requireRootChange(t, changes)
+
+	changes = store.DiscoveryRootsChanged()
+	require.NoError(t, store.RemoveContext(discovered.Name))
+
+	select {
+	case <-changes:
+		t.Fatal("removing a discovered connection woke root discovery")
+	default:
+	}
+}
+
+func TestDiscoveryRootsChangedOnBatchAddAndMove(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	root := &kubeconfig.Context{Name: "seed"}
+	changes := store.DiscoveryRootsChanged()
+	require.NoError(t, store.AddContextsIfAbsent([]*kubeconfig.Context{root}))
+	requireRootChange(t, changes)
+
+	renamed := &kubeconfig.Context{Name: "renamed"}
+	changes = store.DiscoveryRootsChanged()
+	require.NoError(t, store.MoveContextIfCurrent(root.Name, root, renamed))
+	requireRootChange(t, changes)
+
+	changes = store.DiscoveryRootsChanged()
+	require.NoError(t, store.RemoveContext(renamed.Name))
+	requireRootChange(t, changes)
+}
+
+func TestRemovingExpiredRootStillWakesDiscovery(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	root := &kubeconfig.Context{Name: "seed"}
+	require.NoError(t, store.AddContext(root))
+
+	changes := store.DiscoveryRootsChanged()
+	require.NoError(t, store.UpdateTTL(root.Name, -time.Second))
+	_, err := store.GetContext(root.Name)
+	require.ErrorIs(t, err, cache.ErrNotFound)
+	require.NoError(t, store.RemoveContext(root.Name))
+	requireRootChange(t, changes)
+}
+
+func requireRootChange(t *testing.T, changes <-chan struct{}) {
+	t.Helper()
+
+	select {
+	case <-changes:
+	default:
+		t.Fatal("store root change was not signalled")
+	}
 }
 
 func TestContextStoreGetContextKeys(t *testing.T) {

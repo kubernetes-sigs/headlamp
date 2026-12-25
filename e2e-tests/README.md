@@ -33,6 +33,10 @@ npx playwright test tests/authorizationCache.spec.ts --project=chromium
 It requires Go and Node.js but not Kind, kubectl, Chromium navigation, or a
 pre-running Headlamp instance.
 
+Set `HEADLAMP_E2E_BACKEND` to reuse an existing Headlamp executable instead of
+building the backend for this suite. Relative paths are resolved from the
+directory where Playwright is invoked; bare command names use `PATH`.
+
 ## Desktop dynamic cluster process E2E
 
 `tests/desktopDynamicClusters.spec.ts` is also cluster-independent. It builds
@@ -52,6 +56,10 @@ npx playwright test tests/desktopDynamicClusters.spec.ts --project=chromium
 ```
 
 It requires Go and Node.js but not Kind, kubectl, or a running Headlamp.
+
+Set `HEADLAMP_E2E_BACKEND` to reuse an existing Headlamp executable instead of
+building the backend for this suite. Relative paths are resolved from the
+directory where Playwright is invoked; bare command names use `PATH`.
 
 ## Setup
 
@@ -252,6 +260,23 @@ acknowledgement, and concrete resource versions, without sleeps.
 These are opt-in backend protocol E2E tests; the `e2e` build tag keeps them out
 of cluster-independent unit runs. They do not exercise React shared-observer
 hooks or a browser UI.
+
+### Managed kubeconfig persistence in a real backend
+
+`backend/e2e/kubeconfig_persistence_test.go` starts the actual Headlamp backend
+without a Kubernetes cluster. It verifies accepted imports are persisted and
+exposed without replacement on collision, and that an administrator kubeconfig
+aliased or retargeted through a symlinked managed directory is neither exposed
+through `/config` nor overwritten by a dynamic-cluster import.
+
+After building the backend, run from `backend/`:
+
+```bash
+HEADLAMP_E2E_BINARY="$PWD/headlamp-server" \
+  go test -tags=e2e ./e2e \
+  -run '^TestLiveBackend.*ManagedKubeconfig' \
+  -count=1 -v -timeout=90s
+```
 
 ### Additional suites
 
@@ -454,8 +479,10 @@ From `e2e-tests/`, run:
 npx playwright test tests/helmRepositoryAuth.spec.ts --project=chromium
 ```
 
-Set `HEADLAMP_HELM_E2E_BACKEND` to reuse an existing backend executable instead
-of building one before the suite.
+Set `HEADLAMP_E2E_BACKEND` to reuse an existing backend executable instead of
+building one before the suite. `HEADLAMP_HELM_E2E_BACKEND` remains supported
+for compatibility. Relative paths are resolved from the directory where
+Playwright is invoked; bare command names use `PATH`.
 
 ## Run all tests
 

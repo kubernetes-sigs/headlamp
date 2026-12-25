@@ -175,6 +175,23 @@ Or, add a component to the bottom of a details view with
 - Example plugin: [How To set a Details View Section](https://github.com/kubernetes-sigs/headlamp/tree/main/plugins/examples/details-view)
 - API reference: [registerDetailsViewSection](../../api/plugin/registry/functions/registerdetailsviewsection)
 
+### Discovered Clusters
+
+Use [`K8s.useClustersConf()`](../../api/modules/lib_k8s.md#useclustersconf)
+to find the clusters that Headlamp has configured. Clusters discovered from
+Kubernetes resources include `meta_data.discoveryOrigin`. For example, an
+inventory plugin can find ClusterProfile-derived clusters by looking for
+`clusterprofiles` in the `multicluster.x-k8s.io` API group. Pass their
+`Cluster.name` values to resource hooks such as
+`K8s.ResourceClasses.Pod.useList({ clusters })`.
+
+To read the ClusterProfile itself, use a resource hook on the management cluster
+named in `discoveryOrigin.cluster`, in the recorded resource namespace. If the
+name is empty, skip the read. Headlamp could not identify a connection to the
+management cluster, for example because a browser kubeconfig uses its name. Match
+the resource by UID so that a replacement with the same name is distinguished
+from the original. The read uses the management cluster's normal authentication.
+
 ### Dynamic Clusters
 
 Set a cluster dynamically, instead of from a configuration file, with
@@ -233,6 +250,78 @@ be shared with workloads or other cluster users.
 
 - Example plugin: [How To Use Plugin Secure Storage](https://github.com/kubernetes-sigs/headlamp/tree/main/plugins/examples/secure-storage)
 
+### Cluster Pre-Open Hooks
+
+Prepare a cluster before Headlamp renders its views with
+[registerClusterProviderPreOpen](../../api/modules/plugin_registry#registerclusterproviderpreopen).
+Pre-open hooks can start a proxy or tunnel, refresh credentials, warm a cache, or
+perform another asynchronous prerequisite. While hooks run, Headlamp displays a
+connecting dialog. Rejecting a hook shows its error with a retry action.
+Both states include **Back to clusters**, which returns to Home and aborts
+pending preparation.
+
+In-app links and programmatic router navigation prepare the destination before
+committing the selected cluster. Existing panels and activity sessions remain
+mounted while preparation is pending or failed. On browser back/forward the
+address bar may change immediately, but the router and the default
+`getCluster()`/`getSelectedClusters()` helpers continue to report the previous
+prepared selection until the destination is ready. This also keeps existing
+polling callbacks on that selection. Preparation hooks should use the supplied
+`context.cluster` and `context.clusterConf`, not the current selection, to address
+their destination. Direct links and reloads still gate the initial cluster views.
+
+Hooks run sequentially whenever a single cluster is opened, after plugin
+initialization completes. Configuration discovery does not wait for plugins.
+If plugin discovery, execution, or initialization fails, opening a cluster stays
+gated even if no hook registered. The error's retry action reloads Headlamp
+instead of executing partially initialized modules again.
+Combined multi-cluster views currently skip pre-open hooks. Hooks that apply only to some
+clusters should inspect the supplied context and resolve immediately for other
+clusters. Long-running work should use the supplied `AbortSignal`, and hooks can
+report status text through `reportProgress`.
+
+Preparation is reused while navigating within the opened cluster. Changed cluster
+configuration or a switch between backend and stored-kubeconfig provenance runs
+preparation again, including when a hook initially received `clusterConf: null`.
+Equivalent configuration refreshes do not re-run hooks.
+
+If an already opened cluster needs preparation again, progress or failure is
+shown over its existing layout without resetting panel or activity state. The
+replacement gate is reserved for a cluster whose views have not yet opened.
+
+Initial stored-kubeconfig loading waits even for known clusters, because a stored
+override may arrive. Failed stored loads keep even known backend targets gated:
+requests independently select same-name stored kubeconfigs, so preparing only the
+backend configuration would not authorize the actual connection. Retry reloads
+`/config` or stored kubeconfigs as needed before running hooks; a failed
+stored-kubeconfig parse is not treated as an empty
+store. Partial imports do not clear a full-load failure; only a successful full
+reload does, and superseded loads cannot replace newer results. Periodic loads
+join in-flight work, allowing slow success or failure to settle; explicit
+replacement loads and Retry still supersede older results. Progress must be a
+string; invalid runtime values show generic progress and are not stored or logged.
+
+Cluster-defined ConfigMap and Secret settings wait for plugin registration and
+prepare each source's target cluster independently before reading it. Reads
+also wait for stored-kubeconfig failures to recover and for plugin initialization
+to succeed. They share preparation with an open cluster, without retaining it
+after the read finishes. A successful preparation retry refetches that cluster's settings
+immediately rather than waiting for the next settings poll.
+Successful settings for configured targets are retained while replacement
+preparation or source reads are pending or fail; deleted targets lose their
+settings. Optional missing sources (404) are skipped. Successful source data is
+merged in order only when all sources succeed or are missing. A non-404 source
+failure aborts the cluster's settings update and retains prior settings; it does
+not publish partial data from other successful sources. A successful read with
+no settings data clears that target's settings.
+
+A hook that publishes a kubeconfig with `Headlamp.setCluster({ kubeconfig })` can
+pass its context's `preparationRunId` as `Headlamp.setCluster({ kubeconfig,
+preparationRunId })` to bind the write to that exact run, including after an
+await. Unrelated imports are not adopted as preparation-owned writes.
+
+- API reference: [registerClusterProviderPreOpen](../../api/modules/plugin_registry#registerclusterproviderpreopen)
+
 ### Route
 
 Show a component in the main area at a given URL with
@@ -241,6 +330,28 @@ Show a component in the main area at a given URL with
 - Example plugin: [How To Register a Route](https://github.com/kubernetes-sigs/headlamp/tree/main/plugins/examples/sidebar)
 - API reference: [registerRoute](../../api/plugin/registry/functions/registerroute)
 - API reference: [registerRouteFilter](../../api/plugin/registry/functions/registerroutefilter)
+
+#### Cluster route URLs
+
+`Router.createRouteURL()` generates URLs for route names. For a raw cluster name,
+pass `cluster`. For an explicitly preformatted selection, use `clusterPathParam`:
+
+```ts
+import { Router } from '@kinvolk/headlamp-plugin/lib';
+import { formatClusterPathParam } from '@kinvolk/headlamp-plugin/lib/lib/cluster';
+
+Router.createRouteURL('pods', { cluster: 'east' });
+Router.createRouteURL('pods', { clusterPathParam: formatClusterPathParam(['east', 'west']) });
+Router.createRouteURL('pods', { clusterPathParam: formatClusterPathParam(['east+west']) });
+```
+
+The legacy `cluster` argument still interprets literal `+` characters as selection
+separators, so `cluster: formatClusterPathParam(['east', 'west'])` continues to
+select both clusters. When a single raw name itself contains `+` (or a name could
+contain literal percent escapes together with `+`), use `clusterPathParam:
+formatClusterPathParam([name])` to disambiguate it. The explicit `clusterPathParam`
+value is already encoded and takes precedence over `cluster`; do not encode it
+again. `getClusterPathParam()` can supply the current preformatted selection.
 
 ### Sidebar Item
 
@@ -322,6 +433,42 @@ React to Headlamp events with
 
 Plugins can have user settings. Create them with
 [registerPluginSettings](../../api/plugin/registry/functions/registerpluginsettings).
+Declare the accepted values in a
+[plugin settings schema](../settings.md) so Headlamp and deployment tools can
+validate and document them.
+Schema metadata and generated settings forms are **Experimental / Preview**;
+validate them before production use.
+
+Use the exported `Settings.useValidated(pluginName)` hook for the common
+runtime path. It loads the plugin's package schema, resolves user, cluster, and
+administrator precedence, applies defaults, and returns a typed value with one
+compact error:
+
+```ts
+import { Settings } from '@kinvolk/headlamp-plugin/lib';
+
+function Connect({ clusterName }: { clusterName: string }) {
+  const settings = Settings.useValidated<{ endpoint: string; retries: number }>('my-plugin', {
+    clusterName,
+  });
+
+  if (!settings.valid) {
+    return <Error message={settings.error} />;
+  }
+  return <Client endpoint={settings.value.endpoint} retries={settings.value.retries} />;
+}
+```
+
+Outside React, use `Settings.getValidated(pluginName, options)`. Custom
+settings forms can pass a draft as `{ candidate }` to the hook or call
+`Settings.validateForPlugin(pluginName, candidate)` before saving. The
+lower-level `Settings.validate(schema, candidate)` and
+`Settings.createValidator(schema)` remain available for tooling or schemas
+not loaded from a package, together with Headlamp-owned result and error types.
+Plugins should use these stable Headlamp surfaces instead of importing or
+bundling AJV or duplicating schema rules. See the
+[settings validation tutorial](../../../tutorials/plugin-development/getting-started/validating-plugin-settings/)
+for defaults, invalid-value fencing, and advanced use.
 
 - Example plugin: [How to create plugin settings and use them](https://github.com/kubernetes-sigs/headlamp/tree/main/plugins/examples/change-logo)
 

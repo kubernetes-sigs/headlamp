@@ -1,0 +1,4 @@
+pluginsManager:
+  enabled: true
+  securityContext:
+    readOnlyRootFilesystem: false

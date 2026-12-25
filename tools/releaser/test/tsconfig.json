@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "../dist/integration",
+    "noEmitOnError": true
+  },
+  "include": ["**/*.ts"]
+}

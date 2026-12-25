@@ -19,6 +19,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { configuredBackendExecutable } from "./backendExecutable";
 
 const repositoryRoot = path.resolve(__dirname, "../..");
 const backendRoot = path.join(repositoryRoot, "backend");
@@ -31,10 +32,12 @@ const fixtureRoot = path.join(
 const temporaryRoot = fs.mkdtempSync(
   path.join(os.tmpdir(), "headlamp-cache-playwright-"),
 );
-const backendExecutable = path.join(
+const localBackendExecutable = path.join(
   temporaryRoot,
   process.platform === "win32" ? "headlamp-server.exe" : "headlamp-server",
 );
+const sharedBackendExecutable = configuredBackendExecutable();
+const backendExecutable = sharedBackendExecutable || localBackendExecutable;
 const fixtureExecutable = path.join(
   temporaryRoot,
   process.platform === "win32"
@@ -45,11 +48,14 @@ const fixtureExecutable = path.join(
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(() => {
-  execFileSync("go", ["build", "-o", backendExecutable, "./cmd"], {
-    cwd: backendRoot,
-    stdio: "inherit",
-    timeout: 120_000,
-  });
+  test.setTimeout(240_000);
+  if (!sharedBackendExecutable) {
+    execFileSync("go", ["build", "-o", localBackendExecutable, "./cmd"], {
+      cwd: backendRoot,
+      stdio: "inherit",
+      timeout: 180_000,
+    });
+  }
   execFileSync(
     "go",
     ["build", "-o", fixtureExecutable, path.join(fixtureRoot, "main.go")],

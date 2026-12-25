@@ -77,10 +77,17 @@ function plugin(name = 'example', extra = {}) {
 test('extracts one package or a directory of packages without including unrelated folders', () => {
   const first = plugin('first');
   plugin('second');
+  const translation = 'locales/en/translation.json';
+  fs.mkdirSync(path.join(first, 'dist', path.dirname(translation)), { recursive: true });
+  fs.writeFileSync(path.join(first, 'dist', translation), '{"title":"Example"}');
   fs.mkdirSync(path.join(directory, 'packages/empty'));
   const single = path.join(directory, 'single');
   run(['extract', first + path.sep, single]);
   assert.equal(fs.readFileSync(path.join(single, 'first/main.js'), 'utf8'), '// first plugin');
+  assert.equal(
+    fs.readFileSync(path.join(single, 'first', translation), 'utf8'),
+    '{"title":"Example"}'
+  );
   assert.equal(
     JSON.parse(fs.readFileSync(path.join(single, 'first/package.json'))).name,
     '@example/first'
@@ -89,6 +96,10 @@ test('extracts one package or a directory of packages without including unrelate
   const all = path.join(directory, 'all');
   run(['extract', path.dirname(first), all]);
   assert.deepEqual(fs.readdirSync(all).sort(), ['first', 'second']);
+  assert.equal(
+    fs.readFileSync(path.join(all, 'first', translation), 'utf8'),
+    '{"title":"Example"}'
+  );
 });
 
 test('rejects nonexistent packages, empty directories, and invalid package metadata', () => {
@@ -104,18 +115,33 @@ test('rejects nonexistent packages, empty directories, and invalid package metad
   assert.match(run(['package', empty], 1).stderr, /Failed to read package.json/);
   fs.writeFileSync(path.join(empty, 'package.json'), '{"name":"empty","version":"1"}');
   assert.match(run(['package', empty], 1).stderr, /Failed to extract plugin package/);
+  assert.deepEqual(fs.readdirSync(path.join(directory, 'tmp')), []);
 });
 
-test('packages extra files, reports the correct checksum, and refuses overwrite', async () => {
+test('removes the packaging temp directory when extraction throws', () => {
+  const root = path.dirname(plugin());
+  fs.writeFileSync(
+    path.join(root, 'package.json'),
+    JSON.stringify({ name: 'packages', version: '1.2.3' })
+  );
+  fs.rmSync(path.join(root, 'example', 'package.json'));
+  assert.match(run(['package', root], 1).stderr, /ENOENT.*package\.json/);
+  assert.deepEqual(fs.readdirSync(path.join(directory, 'tmp')), []);
+});
+
+test('packages files and directory extras, reports the checksum, and refuses overwrite', async () => {
   const root = plugin('archive', {
     headlamp: {
       extraDist: {
         'config.json': './settings.json',
+        assets: './resources',
         'absent.txt': './missing.txt',
       },
     },
   });
   fs.writeFileSync(path.join(root, 'settings.json'), '{"enabled":true}');
+  fs.mkdirSync(path.join(root, 'resources', 'nested'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'resources', 'nested', 'icon.svg'), '<svg/>');
   const output = path.join(directory, 'archives');
   const result = run(['package', root, output]);
   const archive = path.join(output, 'example-archive-1.2.3.tar.gz');
@@ -136,6 +162,11 @@ test('packages extra files, reports the correct checksum, and refuses overwrite'
     fs.readFileSync(path.join(extracted, 'archive/main.js'), 'utf8'),
     '// archive plugin'
   );
+  assert.equal(
+    fs.readFileSync(path.join(extracted, 'archive/assets/nested/icon.svg'), 'utf8'),
+    '<svg/>'
+  );
+  assert.deepEqual(fs.readdirSync(path.join(directory, 'tmp')), []);
   assert.match(run(['package', root, output], 1).stderr, /already exists/);
 });
 
@@ -355,8 +386,7 @@ test('recovers a first install killed after rename without resurrecting it', asy
     { encoding: 'utf8', timeout: 45000 }
   );
   if (recovery.error) throw recovery.error;
-  assert.equal(recovery.status, 1, recovery.stdout + recovery.stderr);
-  assert.match(recovery.stderr, /No updates available/);
+  assert.equal(recovery.status, 0, recovery.stdout + recovery.stderr);
   assert.equal(fs.existsSync(path.join(installed, 'crashed')), false);
   assert.ok(fs.existsSync(keeper));
 });
@@ -380,6 +410,106 @@ test('returns failure for missing plugins in quiet mode', () => {
     /Plugin not found/
   );
 });
+
+test('returns failure for missing plugins without quiet mode', () => {
+  const installed = path.join(directory, 'installed');
+  fs.mkdirSync(installed);
+  assert.match(run(['update', 'missing', installed], 1).stderr, /Plugin not found/);
+  assert.match(
+    run(['uninstall', 'missing', '--folderName', installed], 1).stderr,
+    /Plugin not found/
+  );
+});
+
+test('treats up-to-date update as success in verbose and quiet modes', () => {
+  const installed = path.join(directory, 'installed');
+  const keeper = path.join(installed, 'keeper');
+  fs.mkdirSync(keeper, { recursive: true });
+  fs.writeFileSync(path.join(keeper, 'main.js'), '// keeper');
+  fs.writeFileSync(
+    path.join(keeper, 'package.json'),
+    JSON.stringify({
+      name: 'keeper',
+      version: '1.0.0',
+      isManagedByHeadlampPlugin: true,
+      artifacthub: {
+        title: 'Keeper',
+        url: 'https://artifacthub.io/packages/headlamp/example/keeper',
+        version: '1.0.0',
+      },
+    })
+  );
+  const preload = path.join(directory, 'up-to-date-fetch.cjs');
+  fs.writeFileSync(
+    preload,
+    [
+      'global.fetch = async () => new Response(JSON.stringify({',
+      "  package_id: '11111111-1111-4111-8111-111111111111',",
+      "  name: 'keeper', version: '1.0.0',",
+      "  repository: { repository_id: '22222222-2222-4222-8222-222222222222', name: 'example' },",
+      "  data: { 'headlamp/plugin/archive-url': 'https://github.com/example/keeper/releases/download/v1/keeper.tar.gz', 'headlamp/plugin/archive-checksum': '0'.repeat(64) }",
+      '}), { status: 200 });',
+    ].join('\n')
+  );
+  const verbose = spawnSync(
+    process.execPath,
+    ['--require', preload, cli, 'update', 'keeper', installed],
+    {
+      encoding: 'utf8',
+      timeout: 45000,
+    }
+  );
+  if (verbose.error) throw verbose.error;
+  assert.equal(verbose.status, 0, verbose.stdout + verbose.stderr);
+  assert.match(verbose.stdout, /No updates available/);
+
+  const quiet = spawnSync(
+    process.execPath,
+    ['--require', preload, cli, 'update', 'keeper', installed, '--quiet'],
+    { encoding: 'utf8', timeout: 45000 }
+  );
+  if (quiet.error) throw quiet.error;
+  assert.equal(quiet.status, 0, quiet.stdout + quiet.stderr);
+  assert.equal(quiet.stdout, '');
+  assert.equal(quiet.stderr, '');
+});
+
+test('returns failure when list cannot read the plugin folder', () => {
+  const notADir = path.join(directory, 'not-a-dir');
+  fs.writeFileSync(notADir, 'not a directory');
+  assert.match(run(['list', '--folderName', notADir], 1).stderr, /error:/);
+  const jsonResult = run(['list', '--folderName', notADir, '--json'], 1);
+  assert.match(jsonResult.stderr, /error:/);
+  assert.equal(jsonResult.stdout, '');
+});
+
+for (const quiet of [false, true]) {
+  test(`single plugin install failure exits nonzero (${quiet ? 'quiet' : 'verbose'})`, () => {
+    const preload = path.join(directory, 'fetch-failure.cjs');
+    fs.writeFileSync(
+      preload,
+      "global.fetch = async () => { throw new Error('Fixture metadata failure'); };\n"
+    );
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--require',
+        preload,
+        cli,
+        'install',
+        'https://artifacthub.io/packages/headlamp/example/example',
+        '--folderName',
+        path.join(directory, 'installed'),
+        ...(quiet ? ['--quiet'] : []),
+      ],
+      { encoding: 'utf8', timeout: 45000 }
+    );
+    if (result.error) throw result.error;
+    assert.equal(result.signal, null, result.stderr);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.equal(fs.existsSync(path.join(directory, 'installed', 'example')), false);
+  });
+}
 
 for (const parallel of [false, true]) {
   for (const quiet of [false, true]) {

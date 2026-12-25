@@ -246,6 +246,32 @@ func (c *HeadlampConfig) acceptHelmBearerToken(
 	return false
 }
 
+// Only an authenticated desktop request without a Kubernetes caller token
+// may use inline credentials from an imported or API-added cluster.
+func (c *HeadlampConfig) useDesktopKubeconfigCredentials(
+	r *http.Request,
+	kContext *kubeconfig.Context,
+	requireBearerToken bool,
+) bool {
+	user := kContext.AuthInfo
+	if user == nil {
+		return false
+	}
+
+	hasInlineCredentials := strings.TrimSpace(user.Token) != "" ||
+		(user.Username != "" && user.Password != "") ||
+		(len(user.ClientCertificateData) > 0 && len(user.ClientKeyData) > 0)
+
+	return !c.UseInCluster &&
+		auth.IsBackendTokenAuthenticated(r) &&
+		requireBearerToken &&
+		kContext.Source == kubeconfig.DynamicCluster &&
+		r.Header.Get("Authorization") == "" &&
+		!strings.EqualFold(r.Header.Get("Upgrade"), "websocket") &&
+		hasInlineCredentials &&
+		!kContext.UsesHostCredentials()
+}
+
 // resolveHelmContextAndUser resolves and copies the selected connection,
 // applies request credentials, and returns its authoritative username. On
 // failure it writes a sanitized response: 404 for context errors, 401 for
@@ -289,24 +315,25 @@ func (c *HeadlampConfig) resolveHelmContextAndUser(
 		return nil, "", false
 	}
 
-	if !c.acceptHelmBearerToken(ctx, span, w, r, verifyUser, requireBearerToken) {
+	var username string
+
+	switch {
+	case c.useDesktopKubeconfigCredentials(r, kContext, requireBearerToken):
+		err = auth.ValidateHelmEndpoints(kContext)
+	case !c.acceptHelmBearerToken(ctx, span, w, r, verifyUser, requireBearerToken):
+		return nil, "", false
+	case verifyUser:
+		username, err = auth.VerifyHelmRequestUser(ctx, r, kContext, requireBearerToken)
+	}
+
+	if err != nil {
+		status := helmUserVerificationStatus(err)
+		c.handleError(w, ctx, span, safeHelmVerificationError(err, status), "failed to verify Helm request", status)
+
 		return nil, "", false
 	}
 
-	if verifyUser {
-		username, err := auth.VerifyHelmRequestUser(ctx, r, kContext, requireBearerToken)
-		if err != nil {
-			status := helmUserVerificationStatus(err)
-			err = safeHelmVerificationError(err, status)
-			c.handleError(w, ctx, span, err, "failed to verify user authentication token", status)
-
-			return nil, "", false
-		}
-
-		return kContext, username, true
-	}
-
-	return kContext, "", true
+	return kContext, username, true
 }
 
 // safeHelmVerificationError replaces verification details with a response-safe

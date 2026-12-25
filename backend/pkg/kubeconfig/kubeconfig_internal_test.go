@@ -38,6 +38,31 @@ import (
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
+func TestSingleKubeconfigPathPreservesDelimiter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "managed"+string(os.PathListSeparator)+"config")
+	config := api.Config{
+		Clusters:  map[string]*api.Cluster{"cluster": {Server: "https://cluster.example.test"}},
+		AuthInfos: map[string]*api.AuthInfo{"user": {Token: "token"}},
+		Contexts:  map[string]*api.Context{"single": {Cluster: "cluster", AuthInfo: "user"}},
+	}
+	require.NoError(t, clientcmd.WriteToFile(config, path))
+	policy := NewFilePolicy(path)
+	contexts, contextErrors, err := policy.LoadContextsFromFile(path, DynamicCluster)
+	require.NoError(t, err)
+	require.Empty(t, contextErrors)
+	require.Len(t, contexts, 1)
+	require.Equal(t, path, contexts[0].KubeConfigPath)
+
+	plain := filepath.Join(t.TempDir(), "plain")
+	require.NoError(t, clientcmd.WriteToFile(config, plain))
+	loaded, defined, contextErrors, err := loadKubeConfigs(plain, KubeConfig, policy)
+	require.NoError(t, err)
+	require.Empty(t, contextErrors)
+	require.Len(t, loaded, 1)
+	require.Len(t, defined, 1)
+	require.Len(t, parseKubeConfigs(plain, KubeConfig, policy), 1)
+}
+
 func TestAPIProxyClientConfigAndDiscoveryMetadata(t *testing.T) {
 	baseCfg := clientcmd.NewDefaultClientConfig(api.Config{
 		Clusters:       map[string]*api.Cluster{"c1": {Server: "https://k8s.example.com"}},

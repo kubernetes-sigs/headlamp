@@ -17,11 +17,19 @@
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { getHeadlampWebSocketProtocol } from '../../../../helpers/getHeadlampAPIHeaders';
-import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { getCluster } from '../../../cluster';
+import { resolveClusterRequestKubeconfig } from '../../../preparedClusterConnection';
+import {
+  HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL,
+  usesDiscoveryServerContext,
+} from '../../discoveryOrigin';
 import type { KubeObjectInterface } from '../../KubeObject';
 import type { ApiError } from '../v2/ApiError';
+import {
+  BACKEND_CONNECTION_PROTOCOL,
+  ensureClusterConnectionCapability,
+} from '../v2/connectionCapability';
 import { clusterRequest } from './clusterRequests';
 import { CLUSTERS_PREFIX } from './constants';
 import { asQuery, combinePath } from './formatUrl';
@@ -93,9 +101,15 @@ export function streamResult<T extends KubeObjectInterface>(
 
       const watchUrl =
         url +
-        asQuery({ ...queryParams, ...{ watch: '1', fieldSelector: `metadata.name=${name}` } });
+        asQuery({
+          ...queryParams,
+          ...{ watch: '1', fieldSelector: `metadata.name=${name}` },
+        });
 
-      socket = stream(watchUrl, (x: any) => cb(x.object), { isJson: true, cluster: clusterName });
+      socket = stream(watchUrl, (x: any) => cb(x.object), {
+        isJson: true,
+        cluster: clusterName,
+      });
     } catch (err) {
       console.error('Error in api request', { err, url });
       // @todo: sometimes errCb is {}, the typing for apiProxy needs improving.
@@ -193,7 +207,10 @@ export function streamResultsForCluster(
 
       const watchUrl =
         url +
-        asQuery({ ...queryParams, ...{ watch: '1', resourceVersion: metadata.resourceVersion } });
+        asQuery({
+          ...queryParams,
+          ...{ watch: '1', resourceVersion: metadata.resourceVersion },
+        });
       socket = stream(watchUrl, update, { isJson: true, cluster: clusterName });
     } catch (err) {
       console.error('Error in api request', { err, url });
@@ -346,14 +363,20 @@ export function stream<T>(url: string, cb: StreamResultsCb<T>, args: StreamArgs)
   }
 
   function cancel() {
-    if (connection) connection.close();
     isCancelled = true;
+    if (connection) connection.close();
   }
 
   async function connect() {
+    if (isCancelled) return;
     if (connectCb) connectCb();
     try {
-      connection = await connectStream(url, cb, onFail, isJson, additionalProtocols, cluster);
+      const connected = await connectStream(url, cb, onFail, isJson, additionalProtocols, cluster);
+      if (isCancelled) {
+        connected.close();
+        return;
+      }
+      connection = connected;
     } catch (error) {
       console.error('Error connecting stream:', error);
       onFail();
@@ -373,6 +396,7 @@ export function stream<T>(url: string, cb: StreamResultsCb<T>, args: StreamArgs)
   }
 
   function onFail() {
+    if (isCancelled) return;
     if (!!failCb) {
       failCb();
     }
@@ -459,20 +483,28 @@ export async function connectStreamWithParams<T>(
   let fullPath = path;
   let url = '';
   if (cluster) {
-    fullPath = combinePath(`/${CLUSTERS_PREFIX}/${cluster}`, path);
-    try {
-      const kubeconfig = await findKubeconfigByClusterName(cluster);
-
-      if (kubeconfig !== null) {
-        protocols.push(`base64url.headlamp.authorization.k8s.io.${userID}`);
+    fullPath = combinePath(`/${CLUSTERS_PREFIX}/${encodeURIComponent(cluster)}`, path);
+    if (usesDiscoveryServerContext(cluster)) {
+      protocols.push(HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL);
+    } else {
+      const kubeconfig = await resolveClusterRequestKubeconfig(cluster);
+      if (usesDiscoveryServerContext(cluster)) {
+        protocols.push(HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL);
+      } else if (kubeconfig !== null) {
+        const capability = await ensureClusterConnectionCapability(cluster, kubeconfig);
+        if (usesDiscoveryServerContext(cluster)) {
+          protocols.push(HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL);
+        } else {
+          if (capability) {
+            protocols.push(`base64url.headlamp.connection.authorization.k8s.io.${capability}`);
+          }
+          protocols.push(`base64url.headlamp.authorization.k8s.io.${userID}`);
+        }
+      } else {
+        protocols.push(BACKEND_CONNECTION_PROTOCOL);
       }
-
-      url = combinePath(getBaseWsUrl(), fullPath);
-    } catch (error) {
-      console.error('Error while finding kubeconfig:', error);
-      // If we can't find the kubeconfig, we'll just use the base URL.
-      url = combinePath(getBaseWsUrl(), fullPath);
     }
+    url = combinePath(getBaseWsUrl(), fullPath);
   }
 
   let socket: WebSocket | null = null;

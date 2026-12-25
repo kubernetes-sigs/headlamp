@@ -28,6 +28,7 @@ func FuzzOwnerSessionVerify(f *testing.F) {
 	f.Add("v1.auth-alice.4102444800.AAAA", "alice")
 	f.Add("", "")
 	f.Add("v1.auth-a.b.c.d", "a.b")
+	f.Add("", "0.2000000000")
 
 	signer := newOwnerSessionSigner()
 	now := time.Now()
@@ -41,7 +42,7 @@ func FuzzOwnerSessionVerify(f *testing.F) {
 		issued := signer.issue(ownerID, now.Add(time.Minute))
 
 		verified, ok := signer.verify(issued, now)
-		if strings.Contains(owner, ".") {
+		if owner == "" || strings.Contains(owner, ".") {
 			if ok {
 				t.Fatalf("owner %q with a separator verified", ownerID)
 			}

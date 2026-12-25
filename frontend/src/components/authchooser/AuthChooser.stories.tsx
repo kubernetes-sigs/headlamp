@@ -189,6 +189,9 @@ const AuthChooserContainerTemplate: StoryFn<AuthChooserContainerStoryArgs> = arg
       <TestContext
         store={makeAuthChooserStore({ clusterName, clusterAuthType, useToken })}
         routerMap={{ ':path*': routePath }}
+        singletonClusters={{
+          [clusterName]: { name: clusterName, auth_type: clusterAuthType, useToken },
+        }}
       >
         <AuthChooser />
         <CurrentPath />

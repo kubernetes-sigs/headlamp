@@ -76,6 +76,23 @@ func RequestHandler(store kubeconfig.ContextStore, sessions cache.Cache[interfac
 		return
 	}
 
+	RequestHandlerForStoredContext(kContext, sessions, unsafeUseServiceAccountToken,
+		allowUploadedCredentials, contextKey, w, r)
+}
+
+// RequestHandlerForStoredContext authenticates and dispatches a port-forward
+// request using a stored context already resolved for the request, preserving
+// the same credential-provenance trust rules as RequestHandler.
+func RequestHandlerForStoredContext(kContext *kubeconfig.Context, sessions cache.Cache[interface{}],
+	unsafeUseServiceAccountToken, allowUploadedCredentials bool, contextKey string, w http.ResponseWriter, r *http.Request,
+) {
+	if kContext == nil {
+		logger.Log(logger.LevelError, nil, nil, "getting portforward context")
+		http.Error(w, "cluster not found", http.StatusNotFound)
+
+		return
+	}
+
 	trustedSource := allowUploadedCredentials
 
 	switch kContext.Source {

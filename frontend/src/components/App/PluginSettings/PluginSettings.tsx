@@ -495,7 +495,11 @@ export function PluginSettingsPure(props: PluginSettingsPureProps) {
               header: t('translation|Enable'),
               accessorFn: (plugin: PluginInfo) => plugin.isEnabled,
               Cell: ({ row: { original: plugin } }: { row: MRT_Row<PluginInfo> }) => {
-                if (plugin.isDevelopmentModeBlocked || !plugin.isCompatible || !isElectron()) {
+                if (
+                  plugin.isDevelopmentModeBlocked ||
+                  plugin.isCompatible === false ||
+                  !isElectron()
+                ) {
                   return null;
                 }
 

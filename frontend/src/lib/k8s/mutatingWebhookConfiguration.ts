@@ -19,11 +19,72 @@ import type { KubeObjectInterface } from './KubeObject';
 import { KubeObject } from './KubeObject';
 
 export interface KubeRuleWithOperations {
+  /** API groups the rule matches; an empty group denotes the core API. */
   apiGroups: string[];
+  /** API versions the rule matches. `*` matches every version. */
   apiVersions: string[];
+  /** API operations the rule matches, such as `CREATE`, or `*`. */
   operations: string[];
+  /** Resource names the rule matches. `*` matches every resource. */
   resources: string[];
+  /** `Cluster` or `Namespaced` scope, when the rule is restricted to one scope. */
   scope?: string;
+}
+
+const virtualAdmissionResources = [
+  ['authentication.k8s.io', 'tokenreviews', ['v1', 'v1beta1'], 'Cluster'],
+  ['authentication.k8s.io', 'selfsubjectreviews', ['v1', 'v1beta1', 'v1alpha1'], 'Cluster'],
+  ['authorization.k8s.io', 'subjectaccessreviews', ['v1', 'v1beta1'], 'Cluster'],
+  ['authorization.k8s.io', 'selfsubjectaccessreviews', ['v1', 'v1beta1'], 'Cluster'],
+  ['authorization.k8s.io', 'localsubjectaccessreviews', ['v1', 'v1beta1'], 'Namespaced'],
+  ['authorization.k8s.io', 'selfsubjectrulesreviews', ['v1', 'v1beta1'], 'Cluster'],
+] as const;
+
+/**
+ * Lists virtual review resources that the API server no longer sends to an admission
+ * webhook while ExcludeAdmissionWebhookVirtualResources is enabled.
+ *
+ * A resource is affected only when the rule can match a CREATE request at the resource's
+ * actual scope and API version. Wildcards are supported for operations, groups, versions,
+ * resources, and scope.
+ * @param webhooks - Optional webhooks and their admission rules.
+ * @returns A sorted, deduplicated list of affected authentication and authorization
+ * resource names. No entries are returned for rules that cannot match these requests.
+ */
+export function getExcludedAdmissionWebhookResources(
+  webhooks: { rules?: KubeRuleWithOperations[] }[] = []
+): string[] {
+  const matched = new Set<string>();
+
+  for (const webhook of webhooks) {
+    for (const rule of webhook.rules ?? []) {
+      if (!rule.operations?.some(operation => ['CREATE', '*'].includes(operation.toUpperCase()))) {
+        continue;
+      }
+
+      for (const [group, resource, versions, scope] of virtualAdmissionResources) {
+        const matchesGroup = rule.apiGroups?.some(value => value === group || value === '*');
+        const matchesVersion = rule.apiVersions?.some(
+          value => value === '*' || versions.some(version => version === value)
+        );
+        const matchesResource = rule.resources?.some(value => {
+          const parts = value.split('/');
+          const [name, subresource] = parts;
+          const matchesName = name === resource || name === '*';
+          const matchesBaseResource = parts.length === 1;
+          const matchesAllSubresources = parts.length === 2 && subresource === '*';
+          return matchesName && (matchesBaseResource || matchesAllSubresources);
+        });
+        const matchesScope = !rule.scope || rule.scope === scope || rule.scope === '*';
+
+        if (matchesGroup && matchesVersion && matchesResource && matchesScope) {
+          matched.add(resource);
+        }
+      }
+    }
+  }
+
+  return [...matched].sort();
 }
 
 export interface KubeWebhookClientConfig {

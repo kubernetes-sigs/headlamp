@@ -1,0 +1,9 @@
+env:
+  - name: XDG_CONFIG_HOME
+    value: /home/headlamp/.config/Headlamp-v2
+volumeMounts:
+  - name: legacy-config
+    mountPath: /home/headlamp/.config/Headlamp/
+volumes:
+  - name: legacy-config
+    emptyDir: {}

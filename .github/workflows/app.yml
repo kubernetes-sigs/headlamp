@@ -18,6 +18,7 @@ on:
   push:
     branches:
       - main
+      - hl-rc-*
       - rc-*
       - testing-rc-*
     paths:
@@ -87,13 +88,13 @@ jobs:
         run: |
           cd app/e2e-tests
           npm ci
-          npx playwright install --with-deps chromium
+          ./node_modules/.bin/playwright install --with-deps chromium
       - name: Test desktop privileged bridges
         run: xvfb-run --auto-servernum npm run app:test:e2e -- tests/listenerCleanup.spec.ts tests/clusterRegistration.spec.ts tests/pluginMenuReload.spec.ts tests/pluginManager.spec.ts
       - name: Test production frontend runtime
         run: xvfb-run --auto-servernum npm run app:test:e2e:frontend-build
       - name: Test desktop OAuth callbacks
-        run: xvfb-run --auto-servernum npm run app:test:e2e -- tests/oauthProvider.spec.ts tests/protocolScheme.spec.ts
+        run: xvfb-run --auto-servernum npm run app:test:e2e -- tests/oauthProvider.spec.ts tests/protocolScheme.spec.ts tests/githubOAuth.spec.ts
       - name: Test external backend token
         run: xvfb-run --auto-servernum npm run app:test:e2e -- tests/externalBackendToken.spec.ts
       - name: Verify Linux build
@@ -110,9 +111,7 @@ jobs:
           HEADLAMP_APP_E2E_CONTEXT: minikube
         run: |
           make backend
-          npm --prefix app/e2e-tests ci
-          npm --prefix app/e2e-tests exec -- playwright install --with-deps chromium
-            xvfb-run npm run app:test:e2e -- backendToken.spec.ts
+          xvfb-run npm run app:test:e2e -- backendToken.spec.ts
   build-windows:
     strategy:
       matrix:

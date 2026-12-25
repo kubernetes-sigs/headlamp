@@ -32,7 +32,7 @@ Complete tutorial from installation to your first working plugin, with practical
 
 ### 🛠️ [Building & Shipping Plugins](./building.md)
 
-Learn the development workflow, production builds, and deployment strategies.
+Learn the development workflow, testing, production builds, and deployment strategies.
 
 ### 🔐 [Desktop Command Capabilities](./command-capabilities.md)
 
@@ -57,6 +57,12 @@ Share your plugins with the community through Artifact Hub.
 ### 🌍 [Internationalization](./i18n.md)
 
 Add support for multiple languages and locales
+
+### ⚙️ [Plugin Settings Schemas (Experimental / Preview)](./settings.md)
+
+Describe settings once for generated forms, validation, localization, and
+preview deployment tooling. Validate schemas and rollout behavior before
+production use.
 
 ## Ready to Start?
 

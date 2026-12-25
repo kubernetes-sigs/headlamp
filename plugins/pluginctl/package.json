@@ -1,7 +1,13 @@
 {
   "name": "@headlamp-k8s/pluginctl",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "CLI for managing plugins in Headlamp",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kubernetes-sigs/headlamp.git",
+    "directory": "plugins/pluginctl"
+  },
   "bin": "dist/bin/pluginctl.js",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -15,7 +21,7 @@
     "prepack": "npm run build",
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && node node_modules/typescript/bin/tsc -p tsconfig.build.json",
     "build:tests": "npm run build && node node_modules/typescript/bin/tsc -p tsconfig.json",
-    "test:unit": "npm run build:tests && jest --runInBand",
+    "test:unit": "npm run build:tests && vitest run --exclude src/plugin-management.desktop.test.ts",
     "test:desktop-characterization": "npm run build:tests && vitest run src/plugin-management.desktop.test.ts",
     "test:cli": "npm run build:tests && node --test dist/test/cli.integration.js",
     "test:coverage": "npm run build:tests && node dist/scripts/test-coverage.js"
@@ -61,52 +67,19 @@
   },
   "devDependencies": {
     "@types/fs-extra": "^11.0.4",
-    "@types/jest": "^30.0.0",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^22.14.0",
     "@types/semver": "^7.7.0",
-    "jest": "^30.0.0",
+    "@types/yargs": "^17.0.35",
+    "istanbul-lib-coverage": "^3.2.2",
+    "istanbul-lib-instrument": "^6.0.3",
+    "istanbul-lib-report": "^3.0.1",
+    "istanbul-reports": "^3.2.0",
     "nock": "^14.0.10",
-    "nyc": "^17.1.0",
-    "ts-jest": "^29.4.5",
-    "typescript": "^5.5.4",
+    "typescript": "5.5.4",
     "vitest": "^4.1.12"
   },
-  "jest": {
-    "preset": "ts-jest/presets/default",
-    "transform": {
-      "^.+\\.tsx?$": [
-        "ts-jest",
-        {
-          "tsconfig": {
-            "noImplicitAny": false
-          }
-        }
-      ]
-    },
-    "testMatch": [
-      "<rootDir>/src/**/*.test.ts"
-    ],
-    "testPathIgnorePatterns": [
-      "plugin-management\\.desktop\\.test\\.ts$"
-    ]
-  },
   "overrides": {
-    "js-yaml": "^4.1.1",
-    "istanbul-lib-processinfo": {
-      "uuid": "^11.1.1"
-    }
-  },
-  "nyc": {
-    "all": true,
-    "include": [
-      "dist/index.js",
-      "dist/bin/**/*.js",
-      "dist/src/**/*.js"
-    ],
-    "exclude": [
-      "**/*.test.js",
-      "**/*.e2e.js"
-    ]
+    "js-yaml": "^4.1.1"
   }
 }

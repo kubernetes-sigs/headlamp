@@ -15,8 +15,16 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type { DeviceAttribute, ResourceSliceDevice } from '../../lib/k8s/resourceSlice';
-import { formatDeviceAttribute, getDeviceNodeAccess } from './resourceSliceDevice';
+import type {
+  DeviceAttribute,
+  NodeAllocatableResource,
+  ResourceSliceDevice,
+} from '../../lib/k8s/resourceSlice';
+import {
+  formatDeviceAttribute,
+  formatNodeAllocatableResource,
+  getDeviceNodeAccess,
+} from './resourceSliceDevice';
 
 describe('getDeviceNodeAccess', () => {
   it.each([
@@ -38,8 +46,35 @@ describe('formatDeviceAttribute', () => {
     [{ bool: false }, 'false'],
     [{ string: 'LATEST-GPU-MODEL' }, 'LATEST-GPU-MODEL'],
     [{ version: '1.0.0' }, '1.0.0'],
+    [{ ints: [0, 1, 2] }, '[0, 1, 2]'],
+    [{ bools: [true, false] }, '[true, false]'],
+    [{ strings: ['pci0000:00', 'pci0000:01'] }, '["pci0000:00", "pci0000:01"]'],
+    [{ strings: ['x, y', 'a"b', 'c\\d'] }, '["x, y", "a\\"b", "c\\\\d"]'],
+    [{ versions: ['1.0.0', '1.1.0'] }, '["1.0.0", "1.1.0"]'],
     [{}, undefined],
   ] as [DeviceAttribute, string | undefined][])('shows %o as %s', (attribute, text) => {
     expect(formatDeviceAttribute(attribute)).toBe(text);
+  });
+});
+
+describe('formatNodeAllocatableResource', () => {
+  it.each([
+    [
+      { mapping: { capacityMultiplier: '2', capacityKey: 'cores' } },
+      'mapping: capacityKey=cores, capacityMultiplier=2',
+    ],
+    [{ mapping: { deviceMultiplier: '8' } }, 'mapping: deviceMultiplier=8'],
+    [
+      { overhead: { perContainer: '50Mi', perPod: '100Mi' } },
+      'overhead: perPod=100Mi, perContainer=50Mi',
+    ],
+    [
+      { mapping: { deviceMultiplier: '1' }, overhead: { perPod: '1' } },
+      'mapping: deviceMultiplier=1; overhead: perPod=1',
+    ],
+    [{ mapping: {}, overhead: {} }, ''],
+    [{}, ''],
+  ] as [NodeAllocatableResource, string][])('shows %o as %s', (resource, text) => {
+    expect(formatNodeAllocatableResource(resource)).toBe(text);
   });
 });
