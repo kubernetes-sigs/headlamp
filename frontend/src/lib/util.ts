@@ -279,14 +279,28 @@ export function getPercentStr(value: number, total: number) {
 }
 
 export function getReadyReplicas(item: Workload) {
-  return item.status?.readyReplicas || item.status?.numberReady || 0;
+  if (item.kind === 'Job') {
+    return item.status?.ready ?? 0;
+  }
+  // CronJob.status.active lists child Jobs (not a count), and JobSet status tracks
+  // child Jobs rather than Pods, so neither exposes a pod-level ready count here.
+  if (item.kind === 'CronJob' || item.kind === 'JobSet') {
+    return 0;
+  }
+  return item.status?.readyReplicas ?? item.status?.numberReady ?? 0;
 }
 
 export function getTotalReplicas(item: Workload) {
+  if (item.kind === 'Job') {
+    return item.spec?.parallelism ?? item.spec?.completions ?? item.status?.succeeded ?? 0;
+  }
+  if (item.kind === 'CronJob' || item.kind === 'JobSet') {
+    return 0;
+  }
   return (
-    item.spec.replicas ||
-    item.status?.desiredNumberScheduled ||
-    item.status?.currentNumberScheduled ||
+    item.spec?.replicas ??
+    item.status?.desiredNumberScheduled ??
+    item.status?.currentNumberScheduled ??
     0
   );
 }

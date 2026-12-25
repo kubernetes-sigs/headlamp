@@ -1937,7 +1937,7 @@
                         <td
                           class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1s3kq9u-MuiTableCell-root"
                         >
-                          0/0
+                          0/1
                         </td>
                         <td
                           class="MuiTableCell-root MuiTableCell-alignRight MuiTableCell-sizeMedium css-14i1ub9-MuiTableCell-root"
@@ -2392,7 +2392,7 @@
                         <td
                           class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1s3kq9u-MuiTableCell-root"
                         >
-                          0/0
+                          -
                         </td>
                         <td
                           class="MuiTableCell-root MuiTableCell-alignRight MuiTableCell-sizeMedium css-14i1ub9-MuiTableCell-root"
