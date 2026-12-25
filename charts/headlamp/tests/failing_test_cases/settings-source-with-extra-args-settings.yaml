@@ -1,0 +1,5 @@
+config:
+  settingsSource:
+    existingConfigMap: my-admin-cm
+  extraArgs:
+    - "-settings=/custom/settings.json"

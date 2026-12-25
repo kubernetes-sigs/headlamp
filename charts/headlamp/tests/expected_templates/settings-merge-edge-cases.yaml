@@ -175,7 +175,7 @@ spec:
           volumeMounts:
             - name: headlamp-admin-settings
               mountPath: /etc/headlamp/settings.json
-              subPath: settings.json
+              subPath: "settings.json"
               readOnly: true
             - name: plugins-dir
               mountPath: /headlamp/plugins
