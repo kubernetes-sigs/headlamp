@@ -1,0 +1,84 @@
+/*
+ * Copyright 2025 The Kubernetes Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { parseKubernetesYamlDocument, parseKubernetesYamlDocuments } from './yaml';
+
+describe('parseKubernetesYamlDocuments', () => {
+  it('parses YAML 1.1 scalars like kubectl and keeps dates as strings', () => {
+    const [parsed] = parseKubernetesYamlDocuments(`
+defaultMode: 0400
+readWriteMode: 0644
+hexValue: 0x1F
+releaseDate: 2024-01-15
+releaseTimestamp: 2024-01-15T10:20:30Z
+yesValue: yes
+noValue: no
+onValue: on
+offValue: off
+quotedMode: "0400"
+`);
+
+    expect(parsed).toEqual({
+      defaultMode: 256,
+      readWriteMode: 420,
+      hexValue: 31,
+      releaseDate: '2024-01-15',
+      releaseTimestamp: '2024-01-15T10:20:30Z',
+      yesValue: true,
+      noValue: false,
+      onValue: true,
+      offValue: false,
+      quotedMode: '0400',
+    });
+  });
+
+  it('parses every document in a multi-document stream', () => {
+    const parsed = parseKubernetesYamlDocuments(
+      'kind: Secret\n---\n# empty document\n---\nkind: ConfigMap\n'
+    );
+
+    expect(parsed).toEqual([{ kind: 'Secret' }, null, { kind: 'ConfigMap' }]);
+  });
+
+  it('throws syntax errors with an editor marker position', () => {
+    let error: any;
+    try {
+      parseKubernetesYamlDocuments('kind: Pod\nmetadata:\n  name: [web');
+    } catch (caught) {
+      error = caught;
+    }
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toContain('line 3, column 13');
+    expect(error.reason).toBe(error.message);
+    expect(error.mark).toEqual({ line: 2, column: 12 });
+  });
+});
+
+describe('parseKubernetesYamlDocument', () => {
+  it('parses a single YAML document', () => {
+    expect(parseKubernetesYamlDocument('kind: Pod\ndefaultMode: 0400')).toEqual({
+      kind: 'Pod',
+      defaultMode: 256,
+    });
+  });
+
+  it('rejects streams with more than one document', () => {
+    expect(() => parseKubernetesYamlDocument('kind: Pod\n---\nkind: Service')).toThrow(
+      'Expected a single document in the stream, but found more'
+    );
+  });
+});

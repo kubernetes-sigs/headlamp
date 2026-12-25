@@ -36,6 +36,7 @@ import { getCluster } from '../../../lib/cluster';
 import { apply, ApplyOptions } from '../../../lib/k8s/api/v1/apply';
 import { KubeObjectInterface } from '../../../lib/k8s/KubeObject';
 import { useId } from '../../../lib/util';
+import { parseKubernetesYamlDocuments } from '../../../lib/yaml';
 import { clusterAction } from '../../../redux/clusterActionSlice';
 import {
   EventStatus,
@@ -444,14 +445,17 @@ export default function EditorDialog(props: EditorDialogProps) {
     if (!res.obj) {
       res.format = 'yaml';
       try {
-        res.obj = yaml.loadAll(code) as KubeObjectInterface[];
-        res.obj = res.obj.filter(obj => !!obj);
+        res.obj = parseKubernetesYamlDocuments(code).filter(obj => !!obj) as KubeObjectInterface[];
         return res;
-      } catch (e: any) {
-        const err = new Error((e as Error).message || t('Invalid YAML')) as any;
-        if (e instanceof yaml.YAMLException && e.mark) {
-          err.mark = e.mark;
-          err.reason = e.reason;
+      } catch (e) {
+        const parseError = e as Error & { mark?: unknown; reason?: string };
+        const err = new Error(parseError.message || t('Invalid YAML')) as Error & {
+          mark?: unknown;
+          reason?: string;
+        };
+        if (parseError.mark) {
+          err.mark = parseError.mark;
+          err.reason = parseError.reason;
         }
         res.error = err;
       }
