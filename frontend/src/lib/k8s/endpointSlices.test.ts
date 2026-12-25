@@ -20,7 +20,7 @@ import {
   areEndpointSliceEndpointsValid,
   areEndpointSlicePortsValid,
 } from '../../components/endpointSlices/endpointSliceValidation';
-import EndpointSlice from './endpointSlices';
+import EndpointSlice, { KubeEndpointSlicePort } from './endpointSlices';
 
 // cyclic imports fix
 // eslint-disable-next-line no-unused-vars
@@ -83,6 +83,28 @@ describe('EndpointSlice class', () => {
       expect(endpointSlice.getOwnerServiceName()).toBeUndefined();
     });
   });
+
+  describe('ports', () => {
+    function withPorts(ports?: KubeEndpointSlicePort[]) {
+      const data = JSON.parse(JSON.stringify(mockEndpointSliceData));
+      data.ports = ports;
+      return new EndpointSlice(data);
+    }
+
+    it.each<[string, KubeEndpointSlicePort, number | string]>([
+      ['the number when it is set', { name: 'http', port: 80, protocol: 'TCP' }, 80],
+      ['the name when there is no number', { name: 'http', protocol: 'TCP' }, 'http'],
+      ['* when there is no number or name', { protocol: 'TCP' }, '*'],
+      ['* when there is no number and the name is empty', { name: '', protocol: 'TCP' }, '*'],
+    ])('shows %s', (_description, port, expected) => {
+      expect(withPorts([port]).ports).toEqual([expected]);
+    });
+
+    it('returns an empty list when the slice has no ports', () => {
+      expect(withPorts(undefined).ports).toEqual([]);
+    });
+  });
+
   describe('EndpointSlice.getBaseObject', () => {
     it('seeds the create form with an IPv4 slice, one port and one ready endpoint', () => {
       expect(EndpointSlice.getBaseObject()).toEqual({
