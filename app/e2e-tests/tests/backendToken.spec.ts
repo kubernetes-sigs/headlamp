@@ -492,11 +492,15 @@ async function openAppCatalog(context: string) {
     window.location.hash = `/c/${name}`;
   }, context);
 
+  const apps = electronPage.getByRole('button', { name: 'Apps', exact: true });
+  if ((await apps.getAttribute('aria-expanded')) === 'false') {
+    await apps.click();
+  }
   const [search] = await Promise.all([
     electronPage.waitForRequest(request =>
       request.headers()['forward-to']?.startsWith('https://artifacthub.io/api/v1/packages/search?')
     ),
-    electronPage.getByText('Apps', { exact: true }).click(),
+    electronPage.getByText('Catalog', { exact: true }).click(),
   ]);
   const response = await search.response();
   const charts = electronPage

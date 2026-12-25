@@ -338,7 +338,7 @@
                               >
                                 <a
                                   class="MuiButtonBase-root MuiListItemButton-root MuiListItemButton-gutters MuiListItemButton-root MuiListItemButton-gutters css-5zzftf-MuiButtonBase-root-MuiListItemButton-root"
-                                  href="/"
+                                  href="/c/minikube/workloads"
                                   role="button"
                                   tabindex="0"
                                 >

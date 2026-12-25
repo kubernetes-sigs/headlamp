@@ -347,7 +347,7 @@
                               >
                                 <a
                                   class="MuiButtonBase-root MuiListItemButton-root MuiListItemButton-gutters MuiListItemButton-root MuiListItemButton-gutters css-5zzftf-MuiButtonBase-root-MuiListItemButton-root"
-                                  href="/"
+                                  href="/c/minikube+production/workloads"
                                   role="button"
                                   tabindex="0"
                                 >
