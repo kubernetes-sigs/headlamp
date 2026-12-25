@@ -1013,12 +1013,27 @@ func TestClusterRequestHandlerErrorsAndHelmNilCache(t *testing.T) {
 	h := clusterRequestHandler(cfg)
 
 	t.Run("missing context returns 404", func(t *testing.T) {
+		var completionLevel uint
+		var completionFields map[string]string
+		var completionMsg string
+		prevLogFunc := logger.SetLogFunc(func(level uint, str map[string]string, _ interface{}, msg string) {
+			if _, ok := str[logFieldDurationMs]; ok {
+				completionLevel = level
+				completionFields = str
+				completionMsg = msg
+			}
+		})
+		defer logger.SetLogFunc(prevLogFunc)
+
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/missing/api/v1/pods", nil)
 		req = mux.SetURLVars(req, map[string]string{"clusterName": "missing", "api": "api/v1/pods"})
 		rr := httptest.NewRecorder()
 
 		h.ServeHTTP(rr, req)
 		assert.Equal(t, http.StatusNotFound, rr.Code)
+		assert.Equal(t, uint(logger.LevelWarn), completionLevel)
+		assert.Equal(t, "404", completionFields[logFieldStatus])
+		assert.Equal(t, "Request completed with client error", completionMsg)
 	})
 
 	t.Run("context with error returns 400", func(t *testing.T) {
@@ -1547,4 +1562,70 @@ func TestClusterRequestHandlerMapsDynamicOwnerFailures(t *testing.T) {
 	unavailable.Close()
 
 	assert.Equal(t, http.StatusServiceUnavailable, serve(dynamicOwnerConfig(t, unavailableURL), "alice-token").Code)
+}
+
+func TestRecordRequestCompletionLogsByStatus(t *testing.T) {
+	cfg := newCmdTestConfig(t)
+
+	tests := []struct {
+		name      string
+		status    int
+		wantLevel uint
+		wantMsg   string
+	}{
+		{
+			name:      "2xx logs info success",
+			status:    http.StatusOK,
+			wantLevel: uint(logger.LevelInfo),
+			wantMsg:   "Request completed successfully",
+		},
+		{
+			name:      "4xx logs warn client error",
+			status:    http.StatusNotFound,
+			wantLevel: uint(logger.LevelWarn),
+			wantMsg:   "Request completed with client error",
+		},
+		{
+			name:      "5xx logs error server error",
+			status:    http.StatusInternalServerError,
+			wantLevel: uint(logger.LevelError),
+			wantMsg:   "Request completed with server error",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotLevel uint
+			var gotFields map[string]string
+			var gotMsg string
+			prevLogFunc := logger.SetLogFunc(func(level uint, str map[string]string, _ interface{}, msg string) {
+				gotLevel = level
+				gotFields = str
+				gotMsg = msg
+			})
+			defer logger.SetLogFunc(prevLogFunc)
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/test/api/v1/pods", nil)
+			req = mux.SetURLVars(req, map[string]string{"clusterName": "test"})
+
+			recordRequestCompletion(cfg, context.Background(), time.Now(), req, tc.status)
+
+			assert.Equal(t, tc.wantLevel, gotLevel)
+			assert.Equal(t, strconv.Itoa(tc.status), gotFields[logFieldStatus])
+			assert.NotEmpty(t, gotFields[logFieldDurationMs])
+			assert.Equal(t, tc.wantMsg, gotMsg)
+		})
+	}
+}
+
+func TestStatusResponseWriterIgnoresInformationalHeader(t *testing.T) {
+	rr := httptest.NewRecorder()
+	sw := newStatusResponseWriter(rr)
+
+	sw.WriteHeader(http.StatusContinue)
+	sw.WriteHeader(http.StatusBadGateway)
+	sw.WriteHeader(http.StatusOK)
+
+	assert.Equal(t, http.StatusBadGateway, sw.status)
+	assert.True(t, sw.wroteHeader)
 }
