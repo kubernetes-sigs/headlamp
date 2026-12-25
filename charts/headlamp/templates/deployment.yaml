@@ -35,6 +35,9 @@
 {{- end }}
 {{- $readOnlyRootFs := eq (include "headlamp.readOnlyRootFilesystem" .Values) "true" }}
 {{- $adminSettings := include "headlamp.adminSettings" . | fromJson }}
+{{- $adminSettingsSource := include "headlamp.adminSettingsSource" . | fromJson }}
+{{- $hasAdminSettings := or (not (empty $adminSettings)) $adminSettingsSource.enabled }}
+{{- $adminSettingsKey := ternary $adminSettingsSource.key "settings.json" $adminSettingsSource.enabled }}
 {{- $pluginManagerSecurityContext := dict }}
 {{- if .Values.pluginsManager.securityContext }}
 {{- $pluginManagerSecurityContext = deepCopy .Values.pluginsManager.securityContext }}
@@ -415,6 +418,7 @@
 {{- $skipNext := false }}
 {{- $parseArgs := true }}
 {{- $argumentScanKnown := true }}
+{{- $hasExplicitSettingsFlag := false }}
 {{- range $index, $argument := $argumentStates }}
   {{- $arg := $argument.value }}
   {{- if $parseArgs }}
@@ -427,6 +431,9 @@
       {{- $parseArgs = false }}
     {{- else }}
       {{- $flagName := first (splitList "=" (trimPrefix "-" (trimPrefix "-" $arg))) }}
+      {{- if eq $flagName "settings" }}
+        {{- $hasExplicitSettingsFlag = true }}
+      {{- end }}
       {{- if regexMatch "^--?oidc-(client-(id|secret)(-file)?|idp-issuer-url)(=|$)" $arg }}
         {{- $flag := regexFind "^--?oidc-(client-(id|secret)(-file)?|idp-issuer-url)" $arg }}
         {{- $value := "" }}
@@ -458,6 +465,18 @@
       {{- end }}
       {{- $skipNext = and (not (contains "=" $arg)) (not (has $flagName $booleanFlags)) }}
     {{- end }}
+  {{- end }}
+{{- end }}
+
+{{- if $adminSettingsSource.enabled }}
+  {{- if not (empty .Values.config.settings) }}
+    {{- fail "config.settingsSource cannot be combined with inline config.settings" }}
+  {{- end }}
+  {{- if not (empty $adminSettings) }}
+    {{- fail "config.settingsSource cannot be combined with pluginsManager plugin settings defaults" }}
+  {{- end }}
+  {{- if $hasExplicitSettingsFlag }}
+    {{- fail "config.settingsSource cannot be combined with an explicit -settings flag in config.extraArgs" }}
   {{- end }}
 {{- end }}
 
@@ -768,7 +787,7 @@ spec:
             {{- with .Values.config.dynamicClusterAllowedPorts }}
             - "-dynamic-cluster-allowed-ports={{ . }}"
             {{- end }}
-            {{- with $adminSettings }}
+            {{- if $hasAdminSettings }}
             - "-settings=/etc/headlamp/settings.json"
             {{- end }}
             {{- if and .Values.config.inCluster .Values.config.unsafeUseServiceAccountToken }}
@@ -930,12 +949,12 @@ spec:
             {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-          {{- if or .Values.pluginsManager.enabled $adminSettings .Values.volumeMounts $tmpCtx.addMount }}
+          {{- if or .Values.pluginsManager.enabled $hasAdminSettings .Values.volumeMounts $tmpCtx.addMount }}
           volumeMounts:
-            {{- with $adminSettings }}
+            {{- if $hasAdminSettings }}
             - name: headlamp-admin-settings
               mountPath: /etc/headlamp/settings.json
-              subPath: settings.json
+              subPath: {{ $adminSettingsKey }}
               readOnly: true
             {{- end }}
             {{- if .Values.pluginsManager.enabled }}
@@ -1025,9 +1044,18 @@ spec:
       {{- with .Values.priorityClassName }}
       priorityClassName: {{ . | quote }}
       {{- end }}
-      {{- if or .Values.pluginsManager.enabled $adminSettings .Values.volumes $tmpCtx.addVolume $pluginsTmpCtx.addVolume }}
+      {{- if or .Values.pluginsManager.enabled $hasAdminSettings .Values.volumes $tmpCtx.addVolume $pluginsTmpCtx.addVolume }}
       volumes:
-        {{- with $adminSettings }}
+        {{- if $adminSettingsSource.enabled }}
+        - name: headlamp-admin-settings
+          {{- if eq $adminSettingsSource.kind "configMap" }}
+          configMap:
+            name: {{ $adminSettingsSource.name }}
+          {{- else }}
+          secret:
+            secretName: {{ $adminSettingsSource.name }}
+          {{- end }}
+        {{- else if $adminSettings }}
         - name: headlamp-admin-settings
           configMap:
             name: {{ include "headlamp.adminSettingsName" $ }}

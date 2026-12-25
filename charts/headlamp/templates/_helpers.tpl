@@ -13,6 +13,51 @@ Build the name of the administrator settings ConfigMap.
 {{- end }}
 
 {{/*
+Resolve an optional external ConfigMap or Secret source for administrator settings.
+Validates that at most one source is set and returns JSON with enabled/kind/name/key.
+*/}}
+{{- define "headlamp.adminSettingsSource" -}}
+{{- $raw := .Values.config.settingsSource | default dict -}}
+{{- $rawConfigMap := "" -}}
+{{- if hasKey $raw "existingConfigMap" -}}
+  {{- $rawConfigMap = toString $raw.existingConfigMap -}}
+{{- end -}}
+{{- $rawSecret := "" -}}
+{{- if hasKey $raw "existingSecret" -}}
+  {{- $rawSecret = toString $raw.existingSecret -}}
+{{- end -}}
+{{- $configMap := trim $rawConfigMap -}}
+{{- $secret := trim $rawSecret -}}
+{{- if and (ne $rawConfigMap "") (eq $configMap "") -}}
+  {{- fail "config.settingsSource.existingConfigMap must not be whitespace-only" -}}
+{{- end -}}
+{{- if and (ne $rawSecret "") (eq $secret "") -}}
+  {{- fail "config.settingsSource.existingSecret must not be whitespace-only" -}}
+{{- end -}}
+{{- if and (ne $configMap "") (ne $secret "") -}}
+  {{- fail "config.settingsSource.existingConfigMap and config.settingsSource.existingSecret are mutually exclusive" -}}
+{{- end -}}
+{{- $key := "settings.json" -}}
+{{- if hasKey $raw "key" -}}
+  {{- $key = trim (toString $raw.key) -}}
+{{- end -}}
+{{- $enabled := or (ne $configMap "") (ne $secret "") -}}
+{{- if and $enabled (eq $key "") -}}
+  {{- fail "config.settingsSource.key must be non-empty when an external settings source is configured" -}}
+{{- end -}}
+{{- $kind := "" -}}
+{{- $name := "" -}}
+{{- if ne $configMap "" -}}
+  {{- $kind = "configMap" -}}
+  {{- $name = $configMap -}}
+{{- else if ne $secret "" -}}
+  {{- $kind = "secret" -}}
+  {{- $name = $secret -}}
+{{- end -}}
+{{- dict "enabled" $enabled "kind" $kind "name" $name "key" $key | toJson -}}
+{{- end }}
+
+{{/*
 Build the admin settings document. Per-plugin settings in pluginsManager configuration
 act as defaults; explicit config.settings values take precedence.
 */}}
