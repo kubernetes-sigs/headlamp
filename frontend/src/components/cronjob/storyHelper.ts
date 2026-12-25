@@ -90,7 +90,7 @@ export const cronJobList = [
   {
     ...baseCronJob,
     metadata: { ...baseCronJob.metadata, name: 'weekday-morning' },
-    spec: { ...baseCronJob.spec, schedule: '0 9 * * 1-5' },
+    spec: { ...baseCronJob.spec, schedule: '0 9 * * 1-5', timeZone: 'America/New_York' },
   },
   {
     ...baseCronJob,
