@@ -16,6 +16,7 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import ConfigMap from '../../lib/k8s/configMap';
 import { TestContext } from '../../test';
 import ConfigDetails from './Details';
 
@@ -96,6 +97,7 @@ describe('ConfigDetails', () => {
     );
 
     const props = mockDetailsGrid.mock.calls[0][0];
+    expect(props.resourceType).toBe(ConfigMap);
     expect(props.name).toBe('app-config');
     expect(props.namespace).toBe('default');
     expect(props.cluster).toBe('primary');
