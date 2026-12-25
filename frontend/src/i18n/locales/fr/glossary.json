@@ -178,6 +178,7 @@
   "Memory Requests": "Demandes de mémoire",
   "Min": "Min",
   "Min Ready Seconds": "Délai minimal avant disponibilité",
+  "Misscheduled": "",
   "Mount Options": "Options de montage",
   "Mutating Admission Policies": "",
   "Mutating Admission Policy Bindings": "",

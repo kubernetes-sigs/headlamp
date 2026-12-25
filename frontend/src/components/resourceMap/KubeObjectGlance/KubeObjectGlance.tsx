@@ -19,19 +19,25 @@ import { Box } from '@mui/system';
 import { memo, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { KubeObject } from '../../../lib/k8s/cluster';
+import CronJob from '../../../lib/k8s/cronJob';
+import DaemonSet from '../../../lib/k8s/daemonSet';
 import Deployment from '../../../lib/k8s/deployment';
 import Endpoints from '../../../lib/k8s/endpoints';
 import Event, { KubeEvent } from '../../../lib/k8s/event';
 import HPA from '../../../lib/k8s/hpa';
+import Job from '../../../lib/k8s/job';
 import Pod from '../../../lib/k8s/pod';
 import ReplicaSet from '../../../lib/k8s/replicaSet';
 import Service from '../../../lib/k8s/service';
 import StatefulSet from '../../../lib/k8s/statefulSet';
 import { DateLabel } from '../../common/Label';
 import { LightTooltip } from '../../common/Tooltip';
+import { CronJobGlance } from './CronJobGlance';
+import { DaemonSetGlance } from './DaemonSetGlance';
 import { DeploymentGlance } from './DeploymentGlance';
 import { EndpointsGlance } from './EndpointsGlance';
 import { HorizontalPodAutoscalerGlance } from './HorizontalPodAutoscalerGlance';
+import { JobGlance } from './JobGlance';
 import { PodGlance } from './PodGlance';
 import { ReplicaSetGlance } from './ReplicaSetGlance';
 import { ServiceGlance } from './ServiceGlance';
@@ -79,6 +85,18 @@ export const KubeObjectGlance = memo(({ resource }: { resource: KubeObject }) =>
 
   if (ReplicaSet.isClassOf(resource) || StatefulSet.isClassOf(resource)) {
     sections.push(<ReplicaSetGlance set={resource} />);
+  }
+
+  if (DaemonSet.isClassOf(resource)) {
+    sections.push(<DaemonSetGlance daemonSet={resource} />);
+  }
+
+  if (Job.isClassOf(resource)) {
+    sections.push(<JobGlance job={resource} />);
+  }
+
+  if (CronJob.isClassOf(resource)) {
+    sections.push(<CronJobGlance cronJob={resource} />);
   }
 
   if (HPA.isClassOf(resource)) {
