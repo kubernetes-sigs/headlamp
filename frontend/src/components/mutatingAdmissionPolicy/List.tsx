@@ -27,6 +27,7 @@ export default function MutatingAdmissionPolicyList() {
       resourceClass={MutatingAdmissionPolicy}
       columns={[
         'name',
+        'cluster',
         {
           id: 'mutations',
           label: t('translation|Mutations'),

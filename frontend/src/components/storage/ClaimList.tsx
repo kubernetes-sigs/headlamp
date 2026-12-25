@@ -32,6 +32,7 @@ export default function VolumeClaimList() {
       columns={[
         'name',
         'namespace',
+        'cluster',
         {
           id: 'className',
           label: t('Class Name'),

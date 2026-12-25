@@ -30,6 +30,7 @@ export default function IngressClassList() {
       resourceClass={IngressClass}
       columns={[
         'name',
+        'cluster',
         {
           id: 'controller',
           label: t('Controller'),

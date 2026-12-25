@@ -58,6 +58,7 @@ describe('ClassList (StorageClass)', () => {
     const columnIds = props.columns.map((c: any) => (typeof c === 'string' ? c : c.id));
     expect(columnIds).toEqual([
       'name',
+      'cluster',
       'provisioner',
       'default',
       'reclaimPolicy',
