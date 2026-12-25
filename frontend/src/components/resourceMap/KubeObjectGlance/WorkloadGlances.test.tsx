@@ -15,8 +15,11 @@
  */
 
 import { render, screen } from '@testing-library/react';
+import { CronJobGlance } from './CronJobGlance';
+import { DaemonSetGlance } from './DaemonSetGlance';
 import { DeploymentGlance } from './DeploymentGlance';
 import { HorizontalPodAutoscalerGlance } from './HorizontalPodAutoscalerGlance';
+import { JobGlance } from './JobGlance';
 import { PodGlance } from './PodGlance';
 import { ReplicaSetGlance } from './ReplicaSetGlance';
 
@@ -113,6 +116,106 @@ describe('PodGlance', () => {
 
     render(<PodGlance pod={{ spec: {} } as any} />);
     expect(screen.queryByText(/^Container:/)).not.toBeInTheDocument();
+  });
+});
+
+describe('DaemonSetGlance', () => {
+  it('renders ready over desired pods', () => {
+    render(
+      <DaemonSetGlance
+        daemonSet={{ status: { numberReady: 2, desiredNumberScheduled: 3 } } as any}
+      />
+    );
+
+    expect(screen.getByText('Ready: 2/3')).toBeInTheDocument();
+    expect(screen.queryByText(/Misscheduled/)).not.toBeInTheDocument();
+  });
+
+  it('shows misscheduled pods when any exist', () => {
+    render(
+      <DaemonSetGlance
+        daemonSet={
+          { status: { numberReady: 2, desiredNumberScheduled: 3, numberMisscheduled: 1 } } as any
+        }
+      />
+    );
+
+    expect(screen.getByText('Misscheduled: 1')).toBeInTheDocument();
+  });
+
+  it('falls back to zero when status is missing', () => {
+    render(<DaemonSetGlance daemonSet={{} as any} />);
+
+    expect(screen.getByText('Ready: 0/0')).toBeInTheDocument();
+  });
+});
+
+describe('JobGlance', () => {
+  it('renders completions and conditions', () => {
+    render(
+      <JobGlance
+        job={
+          {
+            spec: { completions: 3 },
+            status: {
+              succeeded: 2,
+              conditions: [{ type: 'Complete' }],
+            },
+          } as any
+        }
+      />
+    );
+
+    expect(screen.getByText('Completions: 2/3')).toBeInTheDocument();
+    expect(screen.getByText('Complete')).toBeInTheDocument();
+    expect(screen.queryByText(/Failed/)).not.toBeInTheDocument();
+  });
+
+  it('shows failed pods when any exist', () => {
+    render(
+      <JobGlance job={{ spec: { completions: 1 }, status: { succeeded: 0, failed: 4 } } as any} />
+    );
+
+    expect(screen.getByText('Failed: 4')).toBeInTheDocument();
+  });
+
+  it('defaults completions to 1 when spec is missing', () => {
+    render(<JobGlance job={{} as any} />);
+
+    expect(screen.getByText('Completions: 0/1')).toBeInTheDocument();
+  });
+});
+
+describe('CronJobGlance', () => {
+  it('renders schedule and active job count', () => {
+    render(
+      <CronJobGlance
+        cronJob={
+          {
+            spec: { schedule: '*/5 * * * *', suspend: false },
+            status: { active: [{ name: 'job-a' }, { name: 'job-b' }] },
+          } as any
+        }
+      />
+    );
+
+    expect(screen.getByText('Schedule: */5 * * * *')).toBeInTheDocument();
+    expect(screen.getByText('Active: 2')).toBeInTheDocument();
+    expect(screen.queryByText('Suspend')).not.toBeInTheDocument();
+  });
+
+  it('shows suspend when the CronJob is paused', () => {
+    render(<CronJobGlance cronJob={{ spec: { schedule: '0 * * * *', suspend: true } } as any} />);
+
+    expect(screen.getByText('Suspend')).toBeInTheDocument();
+    expect(screen.getByText('Active: 0')).toBeInTheDocument();
+  });
+
+  it('omits schedule when spec is missing', () => {
+    render(<CronJobGlance cronJob={{} as any} />);
+
+    expect(screen.queryByText(/^Schedule:/)).not.toBeInTheDocument();
+    expect(screen.getByText('Active: 0')).toBeInTheDocument();
   });
 });
 

@@ -39,6 +39,15 @@ vi.mock('../../../lib/k8s/pod', () => ({ default: { isClassOf: mocks.isClassOf('
 vi.mock('../../../lib/k8s/replicaSet', () => ({
   default: { isClassOf: mocks.isClassOf('ReplicaSet') },
 }));
+vi.mock('../../../lib/k8s/daemonSet', () => ({
+  default: { isClassOf: mocks.isClassOf('DaemonSet') },
+}));
+vi.mock('../../../lib/k8s/job', () => ({
+  default: { isClassOf: mocks.isClassOf('Job') },
+}));
+vi.mock('../../../lib/k8s/cronJob', () => ({
+  default: { isClassOf: mocks.isClassOf('CronJob') },
+}));
 vi.mock('../../../lib/k8s/service', () => ({
   default: { isClassOf: mocks.isClassOf('Service') },
 }));
@@ -72,6 +81,9 @@ vi.mock('./HorizontalPodAutoscalerGlance', () => ({
 }));
 vi.mock('./PodGlance', () => ({ PodGlance: () => <div>pod-glance</div> }));
 vi.mock('./ReplicaSetGlance', () => ({ ReplicaSetGlance: () => <div>set-glance</div> }));
+vi.mock('./DaemonSetGlance', () => ({ DaemonSetGlance: () => <div>daemonset-glance</div> }));
+vi.mock('./JobGlance', () => ({ JobGlance: () => <div>job-glance</div> }));
+vi.mock('./CronJobGlance', () => ({ CronJobGlance: () => <div>cronjob-glance</div> }));
 vi.mock('./ServiceGlance', () => ({ ServiceGlance: () => <div>service-glance</div> }));
 
 describe('KubeObjectGlance', () => {
@@ -94,6 +106,9 @@ describe('KubeObjectGlance', () => {
     ['Endpoints', 'endpoints-glance'],
     ['ReplicaSet', 'set-glance'],
     ['StatefulSet', 'set-glance'],
+    ['DaemonSet', 'daemonset-glance'],
+    ['Job', 'job-glance'],
+    ['CronJob', 'cronjob-glance'],
     ['HorizontalPodAutoscaler', 'hpa-glance'],
   ])('dispatches %s resources', (kind, expected) => {
     render(<KubeObjectGlance resource={{ matches: [kind] } as any} />);
@@ -113,6 +128,9 @@ describe('KubeObjectGlance', () => {
               'Endpoints',
               'ReplicaSet',
               'StatefulSet',
+              'DaemonSet',
+              'Job',
+              'CronJob',
               'HorizontalPodAutoscaler',
             ],
           } as any
@@ -125,6 +143,9 @@ describe('KubeObjectGlance', () => {
     expect(screen.getByText('service-glance')).toBeInTheDocument();
     expect(screen.getByText('endpoints-glance')).toBeInTheDocument();
     expect(screen.getByText('hpa-glance')).toBeInTheDocument();
+    expect(screen.getByText('daemonset-glance')).toBeInTheDocument();
+    expect(screen.getByText('job-glance')).toBeInTheDocument();
+    expect(screen.getByText('cronjob-glance')).toBeInTheDocument();
     expect(screen.getAllByText('set-glance')).toHaveLength(1);
   });
 
