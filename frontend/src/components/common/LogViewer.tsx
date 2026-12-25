@@ -217,7 +217,8 @@ export function LogViewer(props: LogViewerProps) {
       return;
     }
 
-    xtermRef.current?.clear();
+    // Use RIS via write() so queued writes finish first and partial last lines are wiped.
+    xtermRef.current?.write('\x1bc');
     xtermRef.current?.write(getJointLogs());
 
     return function cleanup() {};
@@ -341,7 +342,8 @@ export function LogViewer(props: LogViewerProps) {
 
 // clears logs for pod
 function clearPodLogs(xtermRef: React.MutableRefObject<XTerminal | null>) {
-  xtermRef.current?.clear();
+  // xterm.clear() keeps the active row and cursor column (and is a no-op on row 0).
+  xtermRef.current?.write('\x1bc');
   // keeping this comment if logs dont print after clear
   // xtermRef.current?.write(getJointLogs());
 }

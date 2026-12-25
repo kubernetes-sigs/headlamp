@@ -41,13 +41,18 @@ const mockBuffer = vi.hoisted(() => ({
       },
 }));
 
+const mockTerminal = vi.hoisted(() => ({
+  clear: vi.fn(),
+  write: vi.fn(),
+}));
+
 vi.mock('@xterm/xterm', () => ({
   Terminal: vi.fn().mockImplementation(function () {
     return {
       buffer: mockBuffer,
       open: vi.fn(),
-      clear: vi.fn(),
-      write: vi.fn(),
+      clear: mockTerminal.clear,
+      write: mockTerminal.write,
       focus: vi.fn(),
       onData: vi.fn(),
       onResize: vi.fn(),
@@ -217,5 +222,85 @@ describe('LogViewer copy action', () => {
 
       expect(navigator.clipboard.writeText).toHaveBeenCalledWith('first\nsecond\n');
     });
+  });
+});
+
+describe('LogViewer clearing', () => {
+  beforeEach(() => {
+    mockBuffer.active = undefined;
+    mockTerminal.clear.mockClear();
+    mockTerminal.write.mockClear();
+  });
+
+  it('resets the terminal via write queue instead of clear() when logs change', () => {
+    const { rerender } = render(
+      <TestContext>
+        <LogViewer
+          open
+          logs={['first\n', 'partial']}
+          title="test-pod"
+          onClose={() => {}}
+          noDialog
+        />
+      </TestContext>
+    );
+
+    mockTerminal.clear.mockClear();
+    mockTerminal.write.mockClear();
+
+    // Clear mocks after the second render settles xtermRef.current, then update logs again.
+    rerender(
+      <TestContext>
+        <LogViewer
+          open
+          logs={['first\n', 'partial', 'next\n']}
+          title="test-pod"
+          onClose={() => {}}
+          noDialog
+        />
+      </TestContext>
+    );
+    mockTerminal.clear.mockClear();
+    mockTerminal.write.mockClear();
+
+    rerender(
+      <TestContext>
+        <LogViewer
+          open
+          logs={['first\n', 'partial', 'next\n', 'last\n']}
+          title="test-pod"
+          onClose={() => {}}
+          noDialog
+        />
+      </TestContext>
+    );
+
+    expect(mockTerminal.clear).not.toHaveBeenCalled();
+    expect(mockTerminal.write.mock.calls.slice(-2)).toEqual([
+      ['\x1bc'],
+      ['first\r\npartialnext\r\nlast\r\n'],
+    ]);
+  });
+
+  it('resets the terminal via write queue instead of clear() when clicking Clear', async () => {
+    render(
+      <TestContext>
+        <LogViewer
+          open
+          logs={['first\n', 'partial']}
+          title="test-pod"
+          onClose={() => {}}
+          noDialog
+        />
+      </TestContext>
+    );
+
+    mockTerminal.clear.mockClear();
+    mockTerminal.write.mockClear();
+
+    await userEvent.click(screen.getByRole('button', { name: /clear/i }));
+
+    expect(mockTerminal.clear).not.toHaveBeenCalled();
+    expect(mockTerminal.write).toHaveBeenCalledWith('\x1bc');
   });
 });

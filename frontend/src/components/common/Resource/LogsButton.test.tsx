@@ -792,7 +792,8 @@ describe('LogsButton', () => {
         expect.objectContaining({ sinceSeconds: 900, follow: true })
       );
       expect(cancels[cancels.length - 1]).not.toHaveBeenCalled();
-      expect(mockXTermClear).toHaveBeenCalled();
+      expect(mockXTermClear).not.toHaveBeenCalled();
+      expect(mockXTermWrite).toHaveBeenCalledWith('\x1bc');
       expect(
         screen.queryByRole('button', { name: 'Reconnect test stream' })
       ).not.toBeInTheDocument();
@@ -966,6 +967,9 @@ describe('LogsButton', () => {
     await waitFor(() => expect(pod1Callback).toBeDefined());
     await waitFor(() => expect(pod2Callback).toBeDefined());
 
+    // Reset mock after initial clearLogs() so we assert only the debounced batch write.
+    mockXTermWrite.mockClear();
+
     // Send updates from both pods
     act(() => {
       pod1Callback({ logs: ['2023-01-01T00:00:01Z pod1 log\n'] });
@@ -980,9 +984,10 @@ describe('LogsButton', () => {
       vi.advanceTimersByTime(250);
     });
 
-    // Now it should be called once with aggregated logs
-    expect(mockXTermWrite).toHaveBeenCalledTimes(1);
-    const written = mockXTermWrite.mock.calls[0][0];
+    // Now it should reset via write queue and write aggregated logs once
+    expect(mockXTermWrite).toHaveBeenCalledTimes(2);
+    expect(mockXTermWrite.mock.calls[0][0]).toBe('\x1bc');
+    const written = mockXTermWrite.mock.calls[1][0];
     expect(written).toContain('[pod-1] 2023-01-01T00:00:01Z pod1 log');
     expect(written).toContain('[pod-2] 2023-01-01T00:00:02Z pod2 log');
 
@@ -1031,7 +1036,7 @@ describe('LogsButton', () => {
       vi.advanceTimersByTime(250);
     });
 
-    const written: string = mockXTermWrite.mock.calls[0][0];
+    const written: string = mockXTermWrite.mock.calls.map(call => call[0]).join('');
     expect(written.match(/first|second|third|fourth/g)).toEqual([
       'first',
       'second',
@@ -1213,11 +1218,13 @@ describe('LogsButton', () => {
     // Close the dropdown
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
 
-    // It should clear and write the filtered logs
+    // It should reset the terminal via write queue and write the filtered logs
     await waitFor(() => {
-      expect(mockXTermClear).toHaveBeenCalled();
+      expect(mockXTermWrite).toHaveBeenCalledWith('\x1bc');
     });
 
+    expect(mockXTermClear).not.toHaveBeenCalled();
+    expect(mockXTermWrite.mock.calls[0][0]).toBe('\x1bc');
     expect(mockXTermWrite).toHaveBeenCalledWith(expect.stringContaining('[ERROR] failed'));
     expect(mockXTermWrite).not.toHaveBeenCalledWith(expect.stringContaining('[INFO] started'));
 
@@ -1276,7 +1283,8 @@ describe('LogsButton', () => {
     );
     fireEvent.click(infoOption!);
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
-    await waitFor(() => expect(mockXTermClear).toHaveBeenCalled());
+    await waitFor(() => expect(mockXTermWrite).toHaveBeenCalledWith('\x1bc'));
+    expect(mockXTermClear).not.toHaveBeenCalled();
 
     // The repaint owes the terminal only what had been drained, so the frame that is still
     // queued can append the rest without any entry reaching the terminal twice.

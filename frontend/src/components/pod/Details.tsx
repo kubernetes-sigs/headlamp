@@ -189,7 +189,8 @@ export function PodLogViewer(props: PodLogViewerProps) {
   // Re-render xterm when selectedSeverities changes
   React.useEffect(() => {
     if (xtermRef.current && logs.logs.length > 0) {
-      xtermRef.current.clear();
+      // Use RIS via write() so queued writes finish first and partial last lines are wiped.
+      xtermRef.current.write('\x1bc');
       const displayLogs = logs.logs.map(logEntry => {
         if (prettifyLogs && hasJsonLogs) {
           return colorizePrettifiedLog(logEntry);
@@ -226,7 +227,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
           return logEntry;
         });
         const filteredLogs = filterLogsBySeverity(displayLogs, selectedSeveritiesRef.current);
-        xtermRef.current?.clear();
+        xtermRef.current?.write('\x1bc');
         xtermRef.current?.write(filteredLogs.join('').replaceAll('\n', '\r\n'));
       } else {
         // Incremental write: slice raw lines first, then format and filter
@@ -299,7 +300,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
   React.useEffect(
     () => {
       if (props.open) {
-        xtermRef.current?.clear();
+        xtermRef.current?.write('\x1bc');
         setLogs({ logs: [], lastLineShown: -1 });
         setHasJsonLogs(false);
 
