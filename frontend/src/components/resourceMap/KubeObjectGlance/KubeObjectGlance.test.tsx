@@ -45,6 +45,18 @@ vi.mock('../../../lib/k8s/service', () => ({
 vi.mock('../../../lib/k8s/statefulSet', () => ({
   default: { isClassOf: mocks.isClassOf('StatefulSet') },
 }));
+vi.mock('../../../lib/k8s/ingress', () => ({
+  default: { isClassOf: mocks.isClassOf('Ingress') },
+}));
+vi.mock('../../../lib/k8s/configMap', () => ({
+  default: { isClassOf: mocks.isClassOf('ConfigMap') },
+}));
+vi.mock('../../../lib/k8s/secret', () => ({
+  default: { isClassOf: mocks.isClassOf('Secret') },
+}));
+vi.mock('../../../lib/k8s/node', () => ({
+  default: { isClassOf: mocks.isClassOf('Node') },
+}));
 vi.mock('../../../lib/k8s/event', () => ({
   default: class MockEvent {
     static objectEvents = mocks.objectEvents;
@@ -73,6 +85,10 @@ vi.mock('./HorizontalPodAutoscalerGlance', () => ({
 vi.mock('./PodGlance', () => ({ PodGlance: () => <div>pod-glance</div> }));
 vi.mock('./ReplicaSetGlance', () => ({ ReplicaSetGlance: () => <div>set-glance</div> }));
 vi.mock('./ServiceGlance', () => ({ ServiceGlance: () => <div>service-glance</div> }));
+vi.mock('./IngressGlance', () => ({ IngressGlance: () => <div>ingress-glance</div> }));
+vi.mock('./ConfigMapGlance', () => ({ ConfigMapGlance: () => <div>configmap-glance</div> }));
+vi.mock('./SecretGlance', () => ({ SecretGlance: () => <div>secret-glance</div> }));
+vi.mock('./ClusterNodeGlance', () => ({ ClusterNodeGlance: () => <div>node-glance</div> }));
 
 describe('KubeObjectGlance', () => {
   let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
@@ -95,6 +111,10 @@ describe('KubeObjectGlance', () => {
     ['ReplicaSet', 'set-glance'],
     ['StatefulSet', 'set-glance'],
     ['HorizontalPodAutoscaler', 'hpa-glance'],
+    ['Ingress', 'ingress-glance'],
+    ['ConfigMap', 'configmap-glance'],
+    ['Secret', 'secret-glance'],
+    ['Node', 'node-glance'],
   ])('dispatches %s resources', (kind, expected) => {
     render(<KubeObjectGlance resource={{ matches: [kind] } as any} />);
 
@@ -114,6 +134,10 @@ describe('KubeObjectGlance', () => {
               'ReplicaSet',
               'StatefulSet',
               'HorizontalPodAutoscaler',
+              'Ingress',
+              'ConfigMap',
+              'Secret',
+              'Node',
             ],
           } as any
         }
@@ -125,6 +149,10 @@ describe('KubeObjectGlance', () => {
     expect(screen.getByText('service-glance')).toBeInTheDocument();
     expect(screen.getByText('endpoints-glance')).toBeInTheDocument();
     expect(screen.getByText('hpa-glance')).toBeInTheDocument();
+    expect(screen.getByText('ingress-glance')).toBeInTheDocument();
+    expect(screen.getByText('configmap-glance')).toBeInTheDocument();
+    expect(screen.getByText('secret-glance')).toBeInTheDocument();
+    expect(screen.getByText('node-glance')).toBeInTheDocument();
     expect(screen.getAllByText('set-glance')).toHaveLength(1);
   });
 
