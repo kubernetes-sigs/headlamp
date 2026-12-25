@@ -81,6 +81,11 @@ export default function CronJobList() {
           render: cronJob => getSchedule(cronJob, i18n.language),
         },
         {
+          id: 'timeZone',
+          label: t('Time Zone'),
+          getValue: cronJob => cronJob.spec.timeZone || t('translation|None'),
+        },
+        {
           id: 'suspend',
           label: t('translation|Suspend'),
           getValue: cronJob => (cronJob.spec?.suspend ?? false).toString(),

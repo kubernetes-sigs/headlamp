@@ -14,10 +14,21 @@
  * limitations under the License.
  */
 
+import { render } from '@testing-library/react';
 import cronstrue from 'cronstrue/i18n';
 import { describe, expect, it, vi } from 'vitest';
 import { supportedLanguages } from '../../i18n/config';
-import { getCronstrueLocale } from './List';
+import { TestContext } from '../../test';
+import CronJobList, { getCronstrueLocale } from './List';
+
+const mockListView = vi.hoisted(() => vi.fn());
+
+vi.mock('../common/Resource/ResourceListView', () => ({
+  default: (props: any) => {
+    mockListView(props);
+    return null;
+  },
+}));
 
 describe('getCronstrueLocale', () => {
   it.each([
@@ -41,5 +52,22 @@ describe('getCronstrueLocale', () => {
     }
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+});
+
+describe('CronJobList', () => {
+  it('shows the time zone next to the schedule, and None when it is unset', () => {
+    render(
+      <TestContext>
+        <CronJobList />
+      </TestContext>
+    );
+    const { columns } = mockListView.mock.calls[0][0];
+    const scheduleIndex = columns.findIndex((column: any) => column.id === 'schedule');
+    const timeZone = columns[scheduleIndex + 1];
+
+    expect(timeZone.id).toBe('timeZone');
+    expect(timeZone.getValue({ spec: { timeZone: 'America/New_York' } })).toBe('America/New_York');
+    expect(timeZone.getValue({ spec: {} })).toContain('None');
   });
 });
