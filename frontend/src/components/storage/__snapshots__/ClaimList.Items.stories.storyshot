@@ -1046,7 +1046,9 @@
                 </td>
                 <td
                   class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-12mnx8z-MuiTableCell-root"
-                />
+                >
+                  No StorageClass
+                </td>
                 <td
                   class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1l0ciqb-MuiTableCell-root"
                 >
@@ -1172,7 +1174,9 @@
                 </td>
                 <td
                   class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-12mnx8z-MuiTableCell-root"
-                />
+                >
+                  Unassigned
+                </td>
                 <td
                   class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1l0ciqb-MuiTableCell-root"
                 >
