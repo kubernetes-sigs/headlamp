@@ -21,6 +21,7 @@ import Deployment from '../../lib/k8s/deployment';
 import { StatusLabel } from '../common/Label';
 import ResourceListView from '../common/Resource/ResourceListView';
 import LightTooltip from '../common/Tooltip/TooltipLight';
+import { getConditionStatus } from './getConditionStatus';
 import { sortByPods } from './sortByPods';
 
 export default function DeploymentsList() {
@@ -39,22 +40,6 @@ export default function DeploymentsList() {
       return null;
     }
 
-    function renderStatus(c: any) {
-      const type = c.type?.toLowerCase();
-      const status = String(c.status)?.toLowerCase();
-
-      if (!type || !status) {
-        return '';
-      }
-
-      // ReplicaFailure is True when the controller cannot create pods.
-      if (type === 'replicafailure') {
-        return status === 'false' ? 'success' : 'error';
-      }
-
-      return status === 'true' ? 'success' : status === 'false' ? 'warning' : 'error';
-    }
-
     return [...conditions]
       .sort((c1: any, c2: any) => {
         if (c1.type < c2.type) {
@@ -69,7 +54,7 @@ export default function DeploymentsList() {
         const { type, message } = condition;
         return (
           <Box display="inline-block" key={type}>
-            <StatusLabel status={renderStatus(condition)} title={message}>
+            <StatusLabel status={getConditionStatus(condition)} title={message}>
               {type}
             </StatusLabel>
           </Box>

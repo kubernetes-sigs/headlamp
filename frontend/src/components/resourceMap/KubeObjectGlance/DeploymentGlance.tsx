@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next';
 import { KubeCondition } from '../../../lib/k8s/cluster';
 import Deployment from '../../../lib/k8s/deployment';
 import { StatusLabel } from '../../common/Label';
+import { getConditionStatus } from '../../deployments/getConditionStatus';
 
 export function DeploymentGlance({ deployment }: { deployment: Deployment }) {
   const { t } = useTranslation();
@@ -32,7 +33,7 @@ export function DeploymentGlance({ deployment }: { deployment: Deployment }) {
         {t('glossary|Pods')}: {pods}
       </StatusLabel>
       {deployment.status?.conditions?.map((it: KubeCondition) => (
-        <StatusLabel status="" key={it.type}>
+        <StatusLabel status={getConditionStatus(it)} title={it.message} key={it.type}>
           {it.type}
         </StatusLabel>
       ))}
