@@ -18,15 +18,13 @@ import { Box } from '@mui/system';
 import { useTranslation } from 'react-i18next';
 import type Node from '../../../lib/k8s/node';
 import { StatusLabel } from '../../common/Label';
+import { isNodeCordoned } from '../../node/utils';
 
 export function ClusterNodeGlance({ node }: { node: Node }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation(['glossary', 'translation']);
   const ready = node.status?.conditions?.find(condition => condition.type === 'Ready');
-  const roles = Object.keys(node.metadata?.labels ?? {})
-    .filter(key => key.startsWith('node-role.kubernetes.io/'))
-    .map(key => key.slice('node-role.kubernetes.io/'.length));
+  const roles = node.getRoles();
   const kubeletVersion = node.status?.nodeInfo?.kubeletVersion;
-  const unschedulable = Boolean(node.spec?.unschedulable);
 
   return (
     <Box display="flex" gap={1} alignItems="center" mt={2} flexWrap="wrap" key="cluster-node">
@@ -37,15 +35,17 @@ export function ClusterNodeGlance({ node }: { node: Node }) {
       )}
       {roles.length > 0 && (
         <StatusLabel status="">
-          {t('Roles')}: {roles.join(', ')}
+          {t('glossary|Roles')}: {roles.join(', ')}
         </StatusLabel>
       )}
       {kubeletVersion && (
         <StatusLabel status="">
-          {t('Kubelet')}: {kubeletVersion}
+          {t('translation|Version')}: {kubeletVersion}
         </StatusLabel>
       )}
-      {unschedulable && <StatusLabel status="warning">{t('Unschedulable')}</StatusLabel>}
+      {isNodeCordoned(node) && (
+        <StatusLabel status="warning">{t('translation|Cordoned')}</StatusLabel>
+      )}
     </Box>
   );
 }

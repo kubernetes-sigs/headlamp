@@ -15,45 +15,99 @@
  */
 
 import { render, screen } from '@testing-library/react';
+import App from '../../../App';
+import Ingress from '../../../lib/k8s/ingress';
+import Node from '../../../lib/k8s/node';
 import { ClusterNodeGlance } from './ClusterNodeGlance';
 import { ConfigMapGlance } from './ConfigMapGlance';
 import { IngressGlance } from './IngressGlance';
 import { SecretGlance } from './SecretGlance';
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key.split('|').at(-1) }),
-}));
+// cyclic imports fix
+// eslint-disable-next-line no-unused-vars
+const _dont_delete_me = App;
+
+vi.mock('react-i18next', async importOriginal => {
+  const actual = await importOriginal<typeof import('react-i18next')>();
+  return {
+    ...actual,
+    useTranslation: () => ({ t: (key: string) => key.split('|').at(-1) }),
+  };
+});
 vi.mock('../../common/Label', () => ({
   StatusLabel: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
 }));
+
+function makeIngress(overrides: Record<string, unknown> = {}) {
+  return new Ingress({
+    apiVersion: 'networking.k8s.io/v1',
+    kind: 'Ingress',
+    metadata: {
+      name: 'test-ingress',
+      namespace: 'default',
+      uid: 'ing-1',
+      creationTimestamp: '2026-01-01T00:00:00Z',
+    },
+    spec: {},
+    ...overrides,
+  } as any);
+}
+
+function makeNode(overrides: Record<string, unknown> = {}) {
+  return new Node({
+    apiVersion: 'v1',
+    kind: 'Node',
+    metadata: {
+      name: 'test-node',
+      resourceVersion: '1',
+      uid: 'node-1',
+      creationTimestamp: '2026-01-01T00:00:00Z',
+    },
+    spec: {},
+    status: {},
+    ...overrides,
+  } as any);
+}
 
 describe('IngressGlance', () => {
   it('renders class, hosts, TLS, and load balancer addresses', () => {
     render(
       <IngressGlance
-        ingress={
-          {
-            spec: {
-              ingressClassName: 'nginx',
-              rules: [{ host: 'app.example.com' }, { host: 'api.example.com' }],
-              tls: [{ hosts: ['app.example.com'] }],
-            },
-            status: {
-              loadBalancer: { ingress: [{ ip: '1.2.3.4' }, { hostname: 'lb.example.com' }] },
-            },
-          } as any
-        }
+        ingress={makeIngress({
+          spec: {
+            ingressClassName: 'nginx',
+            rules: [{ host: 'app.example.com' }, { host: 'api.example.com' }],
+            tls: [{ hosts: ['app.example.com'] }],
+          },
+          status: {
+            loadBalancer: { ingress: [{ ip: '1.2.3.4' }, { hostname: 'lb.example.com' }] },
+          },
+        })}
       />
     );
 
-    expect(screen.getByText('Class: nginx')).toBeInTheDocument();
+    expect(screen.getByText('Class Name: nginx')).toBeInTheDocument();
     expect(screen.getByText('Hosts: app.example.com, api.example.com')).toBeInTheDocument();
     expect(screen.getByText('TLS')).toBeInTheDocument();
     expect(screen.getByText('Address: 1.2.3.4, lb.example.com')).toBeInTheDocument();
   });
 
+  it('deduplicates repeated hosts', () => {
+    render(
+      <IngressGlance
+        ingress={makeIngress({
+          spec: {
+            rules: [{ host: 'app.example.com' }, { host: 'app.example.com' }],
+          },
+        })}
+      />
+    );
+
+    expect(screen.getByText('Hosts: app.example.com')).toBeInTheDocument();
+  });
+
   it('renders nothing extra when spec and status are empty', () => {
-    const { container } = render(<IngressGlance ingress={{} as any} />);
+    const { container } = render(<IngressGlance ingress={makeIngress()} />);
 
     expect(container.querySelectorAll('span').length).toBe(0);
   });
@@ -110,34 +164,38 @@ describe('SecretGlance', () => {
 });
 
 describe('ClusterNodeGlance', () => {
-  it('renders ready state, roles, kubelet version, and unschedulable', () => {
+  it('renders ready state, roles, kubelet version, and cordoned', () => {
     render(
       <ClusterNodeGlance
-        node={
-          {
-            metadata: { labels: { 'node-role.kubernetes.io/control-plane': '' } },
-            spec: { unschedulable: true },
-            status: {
-              conditions: [{ type: 'Ready', status: 'True' }],
-              nodeInfo: { kubeletVersion: 'v1.34.0' },
-            },
-          } as any
-        }
+        node={makeNode({
+          metadata: {
+            name: 'test-node',
+            resourceVersion: '1',
+            uid: 'node-1',
+            creationTimestamp: '2026-01-01T00:00:00Z',
+            labels: { 'node-role.kubernetes.io/control-plane': '' },
+          },
+          spec: { unschedulable: true },
+          status: {
+            conditions: [{ type: 'Ready', status: 'True' }],
+            nodeInfo: { kubeletVersion: 'v1.34.0' },
+          },
+        })}
       />
     );
 
     expect(screen.getByText('Ready: True')).toBeInTheDocument();
     expect(screen.getByText('Roles: control-plane')).toBeInTheDocument();
-    expect(screen.getByText('Kubelet: v1.34.0')).toBeInTheDocument();
-    expect(screen.getByText('Unschedulable')).toBeInTheDocument();
+    expect(screen.getByText('Version: v1.34.0')).toBeInTheDocument();
+    expect(screen.getByText('Cordoned')).toBeInTheDocument();
   });
 
   it('omits optional fields when they are missing', () => {
-    render(<ClusterNodeGlance node={{ metadata: {}, spec: {}, status: {} } as any} />);
+    render(<ClusterNodeGlance node={makeNode()} />);
 
     expect(screen.queryByText(/Ready/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Roles/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Kubelet/)).not.toBeInTheDocument();
-    expect(screen.queryByText('Unschedulable')).not.toBeInTheDocument();
+    expect(screen.queryByText('Cordoned')).not.toBeInTheDocument();
   });
 });

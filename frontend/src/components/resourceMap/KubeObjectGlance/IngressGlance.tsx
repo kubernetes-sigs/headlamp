@@ -20,30 +20,28 @@ import type Ingress from '../../../lib/k8s/ingress';
 import { StatusLabel } from '../../common/Label';
 
 export function IngressGlance({ ingress }: { ingress: Ingress }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation(['glossary', 'translation']);
   const className = ingress.spec?.ingressClassName;
-  const hosts = (ingress.spec?.rules ?? []).map(rule => rule.host).filter(Boolean);
+  const hosts = [...new Set((ingress.spec?.rules ?? []).map(rule => rule.host).filter(Boolean))];
   const hasTls = (ingress.spec?.tls?.length ?? 0) > 0;
-  const addresses = (ingress.status?.loadBalancer?.ingress ?? [])
-    .map(entry => entry.hostname || entry.ip)
-    .filter(Boolean);
+  const addresses = ingress.getAddresses();
 
   return (
     <Box display="flex" gap={1} alignItems="center" mt={2} flexWrap="wrap" key="ingress">
       {className && (
         <StatusLabel status="">
-          {t('Class')}: {className}
+          {t('glossary|Class Name')}: {className}
         </StatusLabel>
       )}
       {hosts.length > 0 && (
         <StatusLabel status="">
-          {t('Hosts')}: {hosts.join(', ')}
+          {t('glossary|Hosts')}: {hosts.join(', ')}
         </StatusLabel>
       )}
       {hasTls && <StatusLabel status="">TLS</StatusLabel>}
-      {addresses.length > 0 && (
+      {addresses && (
         <StatusLabel status="">
-          {t('Address')}: {addresses.join(', ')}
+          {t('translation|Address')}: {addresses}
         </StatusLabel>
       )}
     </Box>

@@ -31,7 +31,7 @@ export function ConfigMapGlance({ configMap }: { configMap: ConfigMap }) {
       </StatusLabel>
       {binaryKeys.length > 0 && (
         <StatusLabel status="">
-          {t('Binary Data')}: {binaryKeys.length}
+          {t('translation|Binary Data')}: {binaryKeys.length}
         </StatusLabel>
       )}
     </Box>
