@@ -122,8 +122,9 @@ export default function EndpointSliceDetails(props: {
                     },
                     {
                       label: t('Port'),
-                      datum: 'port',
-                      sort: true,
+                      getter: ({ port }: KubeEndpointSlicePort) => port ?? '*',
+                      // Sort by the number itself, as numbers can't be ordered against '*'.
+                      sort: ({ port }: KubeEndpointSlicePort) => port,
                     },
                     {
                       label: t('Protocol'),
