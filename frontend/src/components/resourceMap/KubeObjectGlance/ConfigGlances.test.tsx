@@ -195,7 +195,7 @@ describe('ClusterNodeGlance', () => {
 
     expect(screen.queryByText(/Ready/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Roles/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Kubelet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Version/)).not.toBeInTheDocument();
     expect(screen.queryByText('Cordoned')).not.toBeInTheDocument();
   });
 });
