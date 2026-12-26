@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -187,6 +188,7 @@ const (
 	logFieldCluster    = "cluster"
 	logFieldClusterID  = "clusterID"
 	logFieldDurationMs = "duration_ms"
+	logFieldStatus     = "status"
 )
 
 type clientConfig struct {
@@ -2801,7 +2803,11 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 		c.TelemetryHandler.RecordEvent(span, "Cluster API request started")
 
 		// A deferred function to record duration metrics & log the request completion
-		defer recordRequestCompletion(c, ctx, start, r)
+		sw := newStatusResponseWriter(w)
+		w = sw
+		defer func() {
+			recordRequestCompletion(c, ctx, start, r, sw.status)
+		}()
 
 		contextKey, err := c.getContextKeyForRequest(r)
 		if err != nil {
@@ -2942,17 +2948,88 @@ func (c *HeadlampConfig) handleClearToken(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusOK)
 }
 
+type statusResponseWriter struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func newStatusResponseWriter(w http.ResponseWriter) *statusResponseWriter {
+	return &statusResponseWriter{
+		ResponseWriter: w,
+		status:         http.StatusOK,
+	}
+}
+
+func (w *statusResponseWriter) WriteHeader(code int) {
+	if code >= http.StatusContinue && code < http.StatusOK {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
+
+	if !w.wroteHeader {
+		w.status = code
+		w.wroteHeader = true
+	}
+
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusResponseWriter) Write(b []byte) (int, error) {
+	if !w.wroteHeader {
+		w.status = http.StatusOK
+		w.wroteHeader = true
+	}
+
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *statusResponseWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *statusResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := w.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("response writer does not support hijacking")
+	}
+
+	return h.Hijack()
+}
+
+func (w *statusResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 func recordRequestCompletion(c *HeadlampConfig, ctx context.Context,
-	start time.Time, r *http.Request,
+	start time.Time, r *http.Request, status int,
 ) {
 	duration := time.Since(start).Seconds() * 1000 // duration in ms
 	c.TelemetryHandler.RecordDuration(ctx, start,
 		attribute.String("http.method", r.Method),
 		attribute.String("http.path", r.URL.Path),
 		attribute.String("cluster", mux.Vars(r)["clusterName"]))
-	logger.Log(logger.LevelInfo,
-		map[string]string{logFieldDurationMs: fmt.Sprintf("%.2f", duration)},
-		nil, "Request completed successfully")
+
+	fields := map[string]string{
+		logFieldDurationMs: fmt.Sprintf("%.2f", duration),
+		logFieldStatus:     strconv.Itoa(status),
+	}
+
+	if errors.Is(ctx.Err(), context.Canceled) {
+		logger.Log(logger.LevelInfo, fields, nil, "Request canceled by client")
+		return
+	}
+
+	switch {
+	case status >= http.StatusInternalServerError:
+		logger.Log(logger.LevelError, fields, nil, "Request completed with server error")
+	case status >= http.StatusBadRequest:
+		logger.Log(logger.LevelWarn, fields, nil, "Request completed with client error")
+	default:
+		logger.Log(logger.LevelInfo, fields, nil, "Request completed successfully")
+	}
 }
 
 // Handle WebSocket connections that include token in Sec-WebSocket-Protocol
@@ -3258,7 +3335,11 @@ func (c *HeadlampConfig) addCluster(w http.ResponseWriter, r *http.Request) {
 	c.TelemetryHandler.RecordEvent(span, "Add cluster request started")
 	defer span.End()
 	// Defer recording the duration and logging when the request is complete.
-	defer recordRequestCompletion(c, ctx, start, r)
+	sw := newStatusResponseWriter(w)
+	w = sw
+	defer func() {
+		recordRequestCompletion(c, ctx, start, r, sw.status)
+	}()
 
 	c.TelemetryHandler.RecordRequestCount(ctx, r)
 
