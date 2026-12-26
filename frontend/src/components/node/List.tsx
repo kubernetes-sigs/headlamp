@@ -25,7 +25,7 @@ import ResourceListView from '../common/Resource/ResourceListView';
 import { UsageBarChart } from './Charts';
 import { NodeReadyLabel } from './Details';
 import UpgradeVisualizationPanel from './UpgradeVisualizationPanel';
-import { formatTaint, isNodeCordoned, NodeTaintsLabel } from './utils';
+import { formatTaint, getNodeReadyStatus, isNodeCordoned, NodeTaintsLabel } from './utils';
 
 export function filterNode(node: Node, search: string) {
   const lowerSearch = search.trim().toLowerCase();
@@ -123,10 +123,10 @@ export default function NodeList() {
             label: t('translation|Ready'),
             filterVariant: 'multi-select',
             getValue: node => {
-              const isReady = !!node.status.conditions?.find(
-                condition => condition.type === 'Ready' && condition.status === 'True'
-              );
-              return isReady ? t('translation|Yes') : t('translation|No');
+              const readyStatus = getNodeReadyStatus(node);
+              if (readyStatus === 'True') return t('translation|Yes');
+              if (readyStatus === 'False') return t('translation|No');
+              return t('translation|Unknown');
             },
             render: node => (
               <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center', flexWrap: 'wrap' }}>
