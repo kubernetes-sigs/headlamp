@@ -1374,5 +1374,6 @@
   "Disable {{plugin}} and retry": "",
   "Back to clusters": "",
   "Connecting to \"{{cluster}}\"": "",
-  "Preparing cluster…": ""
+  "Preparing cluster…": "",
+  "Definitions": ""
 }

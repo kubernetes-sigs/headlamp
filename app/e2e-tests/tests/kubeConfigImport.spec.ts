@@ -270,7 +270,8 @@ test('App Catalog lists Helm releases for a UI-imported kubeconfig', async () =>
     await page.evaluate(clusterName => {
       window.location.hash = `/c/${clusterName}`;
     }, name);
-    await page.getByText('Apps', { exact: true }).click();
+    await page.getByRole('button', { name: 'Apps', exact: true, expanded: false }).click();
+    await page.getByText('Catalog', { exact: true }).click();
     await expect(page.getByRole('link', { name: 'sample-chart' })).toBeVisible();
 
     const listed = page.waitForResponse(
