@@ -608,3 +608,105 @@ describe('NodeDetails sections and actions', () => {
     expect(screen.getByText('No')).toBeInTheDocument();
   });
 });
+
+describe('NodeDetails drain notifications', () => {
+  let dispatchSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    renderModeRef.full = true;
+    useGet.mockReturnValue([node, null]);
+    useList.mockReturnValue({ items: [], isSuccess: true });
+    mockDrainNode.mockResolvedValue({});
+    mockDrainNodeStatus.mockResolvedValue({ id: 'success' });
+    dispatchSpy = vi.spyOn(store, 'dispatch').mockImplementation((action: any) => action);
+  });
+
+  afterEach(() => {
+    dispatchSpy.mockRestore();
+  });
+
+  function renderDetails() {
+    render(
+      <TestContext>
+        <ThemeProvider theme={createMuiTheme({ name: 'test' })}>
+          <NodeDetails name="worker" cluster="cluster-a" />
+        </ThemeProvider>
+      </TestContext>
+    );
+  }
+
+  function confirmDrain() {
+    fireEvent.click(screen.getByRole('button', { name: 'Drain' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    return dispatchSpy.mock.calls[dispatchSpy.mock.calls.length - 1][0];
+  }
+
+  it('lets a rejected drain request fail the cluster action', async () => {
+    mockDrainNode.mockRejectedValue(new Error('Forbidden'));
+    renderDetails();
+    const action = confirmDrain();
+
+    await expect(action.fn()).rejects.toThrow('Forbidden');
+    expect(action.opts.errorMessage).toBe('Failed to drain node worker.');
+    expect(mockDrainNodeStatus).not.toHaveBeenCalled();
+    expect(mockEnqueueSnackbar).not.toHaveBeenCalledWith('Drained node worker.', {
+      variant: 'success',
+    });
+  });
+
+  it('does not announce success when the drain request is only accepted', async () => {
+    mockDrainNodeStatus.mockResolvedValue({ id: 'in-progress' });
+    renderDetails();
+    const action = confirmDrain();
+    await action.fn();
+
+    expect(action.opts.successMessage).toBeUndefined();
+    await waitFor(() => expect(mockDrainNodeStatus).toHaveBeenCalled());
+    expect(mockEnqueueSnackbar).not.toHaveBeenCalledWith('Drained node worker.', {
+      variant: 'success',
+    });
+  });
+
+  it('announces success only after the drain status is success', async () => {
+    mockDrainNodeStatus
+      .mockResolvedValueOnce({ id: 'in-progress' })
+      .mockResolvedValueOnce({ id: 'success' });
+    renderDetails();
+    const action = confirmDrain();
+    await action.fn();
+
+    await waitFor(() => expect(mockDrainNodeStatus).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    await waitFor(() =>
+      expect(mockEnqueueSnackbar).toHaveBeenCalledWith('Drained node worker.', {
+        variant: 'success',
+      })
+    );
+  });
+
+  it('keeps polling when the drain status is missing', async () => {
+    mockDrainNodeStatus.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'success' });
+    renderDetails();
+    const action = confirmDrain();
+    await action.fn();
+
+    await waitFor(() => expect(mockDrainNodeStatus).toHaveBeenCalledTimes(2), { timeout: 3000 });
+  });
+
+  it('does not announce success when the drain status is an error', async () => {
+    mockDrainNodeStatus.mockResolvedValue({ id: 'error: failed to evict' });
+    renderDetails();
+    const action = confirmDrain();
+    await action.fn();
+
+    await waitFor(() =>
+      expect(mockEnqueueSnackbar).toHaveBeenCalledWith('error: failed to evict', {
+        variant: 'error',
+      })
+    );
+    expect(action.opts.successMessage).toBeUndefined();
+    expect(mockEnqueueSnackbar).not.toHaveBeenCalledWith('Drained node worker.', {
+      variant: 'success',
+    });
+  });
+});
