@@ -1570,6 +1570,7 @@ func TestRecordRequestCompletionLogsByStatus(t *testing.T) {
 	tests := []struct {
 		name      string
 		status    int
+		canceled  bool
 		wantLevel uint
 		wantMsg   string
 	}{
@@ -1591,6 +1592,13 @@ func TestRecordRequestCompletionLogsByStatus(t *testing.T) {
 			wantLevel: uint(logger.LevelError),
 			wantMsg:   "Request completed with server error",
 		},
+		{
+			name:      "canceled context with 502 logs info canceled",
+			status:    http.StatusBadGateway,
+			canceled:  true,
+			wantLevel: uint(logger.LevelInfo),
+			wantMsg:   "Request canceled by client",
+		},
 	}
 
 	for _, tc := range tests {
@@ -1605,10 +1613,17 @@ func TestRecordRequestCompletionLogsByStatus(t *testing.T) {
 			})
 			defer logger.SetLogFunc(prevLogFunc)
 
-			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/test/api/v1/pods", nil)
+			reqCtx := context.Background()
+			if tc.canceled {
+				var cancel context.CancelFunc
+				reqCtx, cancel = context.WithCancel(reqCtx)
+				cancel()
+			}
+
+			req := httptest.NewRequestWithContext(reqCtx, http.MethodGet, "/clusters/test/api/v1/pods", nil)
 			req = mux.SetURLVars(req, map[string]string{"clusterName": "test"})
 
-			recordRequestCompletion(cfg, context.Background(), time.Now(), req, tc.status)
+			recordRequestCompletion(cfg, reqCtx, time.Now(), req, tc.status)
 
 			assert.Equal(t, tc.wantLevel, gotLevel)
 			assert.Equal(t, strconv.Itoa(tc.status), gotFields[logFieldStatus])

@@ -3017,6 +3017,11 @@ func recordRequestCompletion(c *HeadlampConfig, ctx context.Context,
 		logFieldStatus:     strconv.Itoa(status),
 	}
 
+	if errors.Is(ctx.Err(), context.Canceled) {
+		logger.Log(logger.LevelInfo, fields, nil, "Request canceled by client")
+		return
+	}
+
 	switch {
 	case status >= http.StatusInternalServerError:
 		logger.Log(logger.LevelError, fields, nil, "Request completed with server error")
