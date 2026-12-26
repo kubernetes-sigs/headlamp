@@ -102,6 +102,21 @@ export const NETWORK_POLICY_DETAIL = {
   },
 };
 
+export const NETWORK_POLICY_EMPTY_POD_SELECTOR = {
+  apiVersion: 'networking.k8s.io/v1',
+  kind: 'NetworkPolicy',
+  metadata: {
+    name: 'default-deny-all',
+    namespace: 'default',
+    creationTimestamp,
+    uid: 'network-policy-3',
+  },
+  spec: {
+    podSelector: {},
+    policyTypes: ['Ingress', 'Egress'],
+  },
+};
+
 export const NETWORK_POLICY_ITEMS = [
   NETWORK_POLICY_DETAIL,
   {
