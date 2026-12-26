@@ -30,6 +30,7 @@ import ObjectEventList from '../common/ObjectEventList';
 import { ConditionsTable, MainInfoSection, PageGrid } from '../common/Resource';
 import SectionBox from '../common/SectionBox';
 import DetailsViewSection from '../DetailsViewSection';
+import { printerValueToString } from './printerColumnValue';
 
 export default function CustomResourceDetailsFromURL() {
   const params = useParams<CustomResourceDetailsProps>();
@@ -111,7 +112,7 @@ function getExtraInfo(extraInfoSpec: AdditionalPrinterColumns, item: KubeCRD) {
     // Make sure the value will be represented in string form (to account for
     // e.g. cases where we may get an array). JSONPath returns an empty array
     // for a missing field, which becomes '' here.
-    value = value?.toString();
+    value = printerValueToString(value);
 
     if (spec.type === 'date' && !!value) {
       value = localeDate(new Date(value));

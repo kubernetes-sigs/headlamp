@@ -45,6 +45,27 @@ describe('getPrinterColumnValue', () => {
     );
     expect(getPrinterColumnValue(item, { type: 'integer', jsonPath: '.status.missing' })).toBe('');
   });
+
+  it('shows object values as JSON instead of "[object Object]"', () => {
+    const item = {
+      jsonData: { spec: { selector: { app: 'web' }, ports: [{ port: 80 }, { port: 443 }] } },
+    };
+
+    expect(getPrinterColumnValue(item, { type: 'string', jsonPath: '.spec.selector' })).toBe(
+      '{"app":"web"}'
+    );
+    expect(getPrinterColumnValue(item, { type: 'string', jsonPath: '.spec.ports' })).toBe(
+      '{"port":80},{"port":443}'
+    );
+  });
+
+  it('keeps lists of plain values comma-separated', () => {
+    const item = { jsonData: { spec: { hosts: ['a.example.com', 'b.example.com'] } } };
+
+    expect(getPrinterColumnValue(item, { type: 'string', jsonPath: '.spec.hosts' })).toBe(
+      'a.example.com,b.example.com'
+    );
+  });
 });
 
 describe('getPrinterColumnTime', () => {
