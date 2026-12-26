@@ -28,9 +28,17 @@ import { DataField, DetailsGrid } from '../common/Resource';
 import { SectionBox } from '../common/SectionBox';
 import { NameValueTable, NameValueTableRow } from '../common/SimpleTable';
 
+function getResourceKey(item: ConfigMap): string {
+  return (
+    item.metadata?.uid ||
+    `${item.cluster ?? ''}/${item.metadata?.namespace ?? ''}/${item.metadata?.name ?? ''}`
+  );
+}
 function ConfigMapDataSection({ item }: { item: ConfigMap }) {
   const { t } = useTranslation(['translation']);
   const dispatch: AppDispatch = useDispatch();
+  const resourceKey = getResourceKey(item);
+  const lastResourceKeyRef = React.useRef(resourceKey);
 
   const [data, setData] = React.useState(() => _.cloneDeep(item.data || {}));
   const [binaryData, setBinaryData] = React.useState(() => _.cloneDeep(item.binaryData || {}));
@@ -60,16 +68,25 @@ function ConfigMapDataSection({ item }: { item: ConfigMap }) {
 
   React.useEffect(() => {
     const newData = _.cloneDeep(item.data || {});
+    const newBinaryData = _.cloneDeep(item.binaryData || {});
+    if (resourceKey !== lastResourceKeyRef.current) {
+      lastResourceKeyRef.current = resourceKey;
+      lastDataRef.current = newData;
+      lastBinaryDataRef.current = newBinaryData;
+      setData(newData);
+      setBinaryData(newBinaryData);
+      setIsDirty(false);
+      return;
+    }
     if (!isDirty && !_.isEqual(newData, lastDataRef.current)) {
       setData(newData);
       lastDataRef.current = newData;
     }
-    const newBinaryData = _.cloneDeep(item.binaryData || {});
     if (!isDirty && !_.isEqual(newBinaryData, lastBinaryDataRef.current)) {
       setBinaryData(newBinaryData);
       lastBinaryDataRef.current = newBinaryData;
     }
-  }, [item.data, item.binaryData, isDirty]);
+  }, [resourceKey, item.data, item.binaryData, isDirty]);
 
   const handleSave = () => {
     const updatedConfigMap = { ...item.jsonData, data, binaryData };
@@ -164,7 +181,7 @@ export default function ConfigDetails(props: {
         item && [
           {
             id: 'headlamp.configmap-data',
-            section: () => <ConfigMapDataSection item={item} />,
+            section: () => <ConfigMapDataSection key={getResourceKey(item)} item={item} />,
           },
         ]
       }

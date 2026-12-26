@@ -34,24 +34,38 @@ interface SecretDataSectionProps {
   /** The Secret resource whose data fields are displayed and edited. */
   item: Secret;
 }
-
+function getResourceKey(item: Secret): string {
+  return (
+    item.metadata?.uid ||
+    `${item.cluster ?? ''}/${item.metadata?.namespace ?? ''}/${item.metadata?.name ?? ''}`
+  );
+}
 function SecretDataSection({ item }: SecretDataSectionProps) {
   const { t } = useTranslation();
   const dispatch: AppDispatch = useDispatch();
 
+  const resourceKey = getResourceKey(item);
   const [data, setData] = React.useState<Record<string, string>>(() =>
     _.cloneDeep(item.data || {})
   );
   const [isDirty, setIsDirty] = React.useState(false);
   const lastDataRef = React.useRef<Record<string, string>>(_.cloneDeep(item.data || {}));
+  const lastResourceKeyRef = React.useRef(resourceKey);
 
   React.useEffect(() => {
     const newData = _.cloneDeep(item.data || {});
+    if (resourceKey !== lastResourceKeyRef.current) {
+      lastResourceKeyRef.current = resourceKey;
+      lastDataRef.current = newData;
+      setData(newData);
+      setIsDirty(false);
+      return;
+    }
     if (!isDirty && !_.isEqual(newData, lastDataRef.current)) {
       setData(newData);
       lastDataRef.current = newData;
     }
-  }, [item.data, isDirty]);
+  }, [resourceKey, item.data, isDirty]);
 
   const handleFieldChange = (key: string, newValue: string) => {
     setData(prev => {
@@ -143,7 +157,7 @@ export default function SecretDetails(props: {
         item && [
           {
             id: 'headlamp.secrets-data',
-            section: () => <SecretDataSection item={item} />,
+            section: () => <SecretDataSection key={getResourceKey(item)} item={item} />,
           },
         ]
       }
