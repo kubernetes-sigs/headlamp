@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Ingress from '../../lib/k8s/ingress';
 import { TestContext } from '../../test';
@@ -93,10 +93,11 @@ describe('IngressList', () => {
       { host: 'foo.com' },
       { host: 'bar.com' },
       { host: undefined },
+      { host: '' },
     ]);
 
     const hostsColumn = getColumn('hosts');
-    expect(hostsColumn.getValue(ingress)).toBe('foo.com, bar.com, *');
+    expect(hostsColumn.getValue(ingress)).toBe('foo.com, bar.com, *, *');
   });
 
   it('extracts paths with numeric service port', () => {
@@ -376,7 +377,7 @@ describe('IngressList', () => {
     expect(valueB.includes('auth-service')).toBe(true);
   });
 
-  it('handles ingress with empty rules array safely', () => {
+  it('shows * in Hosts when ingress has no rules', () => {
     render(
       <TestContext>
         <IngressList />
@@ -388,7 +389,10 @@ describe('IngressList', () => {
     const hostsColumn = getColumn('hosts');
 
     expect(pathsColumn.getValue(ingress)).toBe('');
-    expect(hostsColumn.getValue(ingress)).toBe('');
+    expect(hostsColumn.getValue(ingress)).toBe('*');
+
+    render(<TestContext>{hostsColumn.render(ingress)}</TestContext>);
+    expect(screen.getByText('*')).toBeInTheDocument();
   });
 });
 

@@ -21,6 +21,14 @@ import LabelListItem from '../common/LabelListItem';
 import Link from '../common/Link';
 import ResourceListView from '../common/Resource/ResourceListView';
 
+export function getIngressHosts(ingress: Ingress): string[] {
+  const rules = ingress.getRules();
+  if (rules.length === 0) {
+    return ['*'];
+  }
+  return rules.map(({ host }) => host || '*');
+}
+
 export function getIngressPaths(ingress: Ingress): string[] {
   const rules = ingress.getRules();
   let labels: string[] = [];
@@ -85,14 +93,8 @@ export default function IngressList() {
         {
           id: 'hosts',
           label: t('Hosts'),
-          getValue: ingress =>
-            ingress
-              .getRules()
-              .map(r => r.host ?? '*')
-              .join(', '),
-          render: ingress => (
-            <LabelListItem labels={ingress.getRules().map(({ host }) => host || '*')} />
-          ),
+          getValue: ingress => getIngressHosts(ingress).join(', '),
+          render: ingress => <LabelListItem labels={getIngressHosts(ingress)} />,
         },
         {
           id: 'paths',
