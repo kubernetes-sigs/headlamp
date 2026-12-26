@@ -14,14 +14,16 @@
  * limitations under the License.
  */
 
+import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 import { matchExpressionSimplifier, matchLabelsSimplifier } from '../../lib/k8s';
 import NetworkPolicy from '../../lib/k8s/networkpolicy';
+import { metadataStyles } from '../common/Resource';
 import { MatchExpressions } from '../common/Resource/MatchExpressions';
 import ResourceListView from '../common/Resource/ResourceListView';
 
 export function NetworkPolicyList() {
-  const { t } = useTranslation(['glossary']);
+  const { t } = useTranslation(['glossary', 'translation']);
   return (
     <ResourceListView
       title={t('Network Policies')}
@@ -61,13 +63,28 @@ export function NetworkPolicyList() {
               ...(Array.isArray(labels) ? labels : []),
               ...(Array.isArray(expressions) ? expressions : []),
             ];
+            // An empty selector matches every pod in the namespace.
+            if (parts.length === 0) {
+              return t('translation|All pods in the namespace');
+            }
             return parts.join(', ');
           },
           render: networkpolicy => {
             const podSelector = networkpolicy.jsonData.spec.podSelector || {};
             const { matchLabels, matchExpressions } = podSelector;
-            if (!matchLabels && !matchExpressions) {
-              return null;
+            const labels = matchLabelsSimplifier(matchLabels, true);
+            const expressions = matchExpressionSimplifier(matchExpressions);
+            const parts = [
+              ...(Array.isArray(labels) ? labels : []),
+              ...(Array.isArray(expressions) ? expressions : []),
+            ];
+            // An empty selector matches every pod in the namespace.
+            if (parts.length === 0) {
+              return (
+                <Typography sx={metadataStyles} display="inline">
+                  {t('translation|All pods in the namespace')}
+                </Typography>
+              );
             }
 
             return (
