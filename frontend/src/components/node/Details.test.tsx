@@ -15,13 +15,14 @@
  */
 
 import { ThemeProvider } from '@mui/material/styles';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KubeContainer } from '../../lib/k8s/cluster';
 import { createMuiTheme } from '../../lib/themes';
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
+import { testI18n } from '../../test/i18n';
 import NodeDetails, { NodeReadyLabel } from './Details';
 
 const {
@@ -606,5 +607,158 @@ describe('NodeDetails sections and actions', () => {
       </TestContext>
     );
     expect(screen.getByText('No')).toBeInTheDocument();
+  });
+});
+
+describe('NodeDetails drain notifications', () => {
+  let dispatchSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    renderModeRef.full = true;
+    useGet.mockReturnValue([node, null]);
+    useList.mockReturnValue({ items: [], isSuccess: true });
+    mockDrainNode.mockResolvedValue({});
+    mockDrainNodeStatus.mockResolvedValue({ id: 'success' });
+    dispatchSpy = vi.spyOn(store, 'dispatch').mockImplementation((action: any) => action);
+  });
+
+  afterEach(() => {
+    dispatchSpy.mockRestore();
+  });
+
+  function renderDetails() {
+    render(
+      <TestContext>
+        <ThemeProvider theme={createMuiTheme({ name: 'test' })}>
+          <NodeDetails name="worker" cluster="cluster-a" />
+        </ThemeProvider>
+      </TestContext>
+    );
+  }
+
+  function confirmDrain() {
+    fireEvent.click(screen.getByRole('button', { name: 'Drain' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    return dispatchSpy.mock.calls[dispatchSpy.mock.calls.length - 1][0];
+  }
+
+  it('lets a rejected drain request fail the cluster action', async () => {
+    mockDrainNode.mockRejectedValue(new Error('Forbidden'));
+    renderDetails();
+    const action = confirmDrain();
+
+    await expect(action.fn()).rejects.toThrow('Forbidden');
+    expect(action.opts.errorMessage).toBe('Failed to drain node worker.');
+    expect(mockDrainNodeStatus).not.toHaveBeenCalled();
+    expect(mockEnqueueSnackbar).not.toHaveBeenCalledWith('Drained node worker.', {
+      variant: 'success',
+    });
+  });
+
+  it('does not announce success when the drain request is only accepted', async () => {
+    mockDrainNodeStatus.mockResolvedValue({ id: 'in-progress' });
+    renderDetails();
+    const action = confirmDrain();
+    await action.fn();
+
+    expect(action.opts.successMessage).toBeUndefined();
+    await waitFor(() => expect(mockDrainNodeStatus).toHaveBeenCalled());
+    expect(mockEnqueueSnackbar).not.toHaveBeenCalledWith('Drained node worker.', {
+      variant: 'success',
+    });
+  });
+
+  it('announces success only after the drain status is success', async () => {
+    mockDrainNodeStatus
+      .mockResolvedValueOnce({ id: 'in-progress' })
+      .mockResolvedValueOnce({ id: 'success' });
+    renderDetails();
+    const action = confirmDrain();
+    await action.fn();
+
+    await waitFor(() => expect(mockDrainNodeStatus).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    await waitFor(() =>
+      expect(mockEnqueueSnackbar).toHaveBeenCalledWith('Drained node worker.', {
+        variant: 'success',
+      })
+    );
+  });
+
+  it('keeps polling when the drain status is missing', async () => {
+    mockDrainNodeStatus.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'success' });
+    renderDetails();
+    const action = confirmDrain();
+    await action.fn();
+
+    await waitFor(() => expect(mockDrainNodeStatus).toHaveBeenCalledTimes(2), { timeout: 3000 });
+  });
+
+  it('does not announce success when the drain status is an error', async () => {
+    mockDrainNodeStatus.mockResolvedValue({ id: 'error: failed to evict' });
+    renderDetails();
+    const action = confirmDrain();
+    await action.fn();
+
+    await waitFor(() =>
+      expect(mockEnqueueSnackbar).toHaveBeenCalledWith('error: failed to evict', {
+        variant: 'error',
+      })
+    );
+    expect(action.opts.successMessage).toBeUndefined();
+    expect(mockEnqueueSnackbar).not.toHaveBeenCalledWith('Drained node worker.', {
+      variant: 'success',
+    });
+  });
+
+  it('ignores a stale drain status after the polling effect reruns', async () => {
+    let resolveFirstStatus: (value: { id: string }) => void = () => {};
+    mockDrainNodeStatus.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveFirstStatus = resolve;
+        })
+    );
+
+    renderDetails();
+    const action = confirmDrain();
+    await action.fn();
+
+    await waitFor(() => expect(mockDrainNodeStatus).toHaveBeenCalledTimes(1));
+
+    const previousSupportedLngs = testI18n.options.supportedLngs;
+    testI18n.options.supportedLngs = ['en', 'fr'];
+    try {
+      await act(async () => {
+        await testI18n.changeLanguage('fr');
+      });
+
+      await waitFor(() => expect(mockDrainNodeStatus).toHaveBeenCalledTimes(2));
+      await waitFor(() =>
+        expect(mockEnqueueSnackbar).toHaveBeenCalledWith('Drained node worker.', {
+          variant: 'success',
+        })
+      );
+
+      await act(async () => {
+        resolveFirstStatus({ id: 'success' });
+      });
+
+      const successAnnouncements = mockEnqueueSnackbar.mock.calls.filter(
+        ([message, options]) => message === 'Drained node worker.' && options?.variant === 'success'
+      );
+      expect(successAnnouncements.length).toBeLessThanOrEqual(1);
+
+      const statusCalls = mockDrainNodeStatus.mock.calls.length;
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 1100));
+      });
+      expect(mockDrainNodeStatus).toHaveBeenCalledTimes(statusCalls);
+    } finally {
+      testI18n.options.supportedLngs = previousSupportedLngs;
+      await act(async () => {
+        await testI18n.changeLanguage('en');
+      });
+    }
   });
 });
