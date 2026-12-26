@@ -80,4 +80,20 @@ describe('WorkloadCircleChart legend', () => {
 
     expect(screen.getByText('2 Running')).toBeInTheDocument();
   });
+
+  it.each([
+    { name: 'a rollout has a ready surge pod', ready: 4, desired: 3 },
+    { name: 'it is scaling down', ready: 5, desired: 2 },
+    { name: 'it is scaling to zero', ready: 1, desired: 0 },
+  ])('counts a workload as running when $name', ({ ready, desired }) => {
+    renderChart([makeDeployment('web', ready, desired)]);
+
+    expect(screen.getByText('1 Running')).toBeInTheDocument();
+  });
+
+  it('counts a workload with too few ready pods as failed', () => {
+    renderChart([makeDeployment('web', 2, 3)]);
+
+    expect(screen.getByText('1 Failed / 0 Running')).toBeInTheDocument();
+  });
 });
