@@ -43,7 +43,7 @@ export function WorkloadCircleChart(props: WorkloadCircleChartProps) {
   const { workloadData, partialLabel = '', totalLabel = '', categorize, ...other } = props;
 
   // Binary path: a workload counts as "partial" (failed) when its ready replicas
-  // don't match its total replicas. Correct for Deployments, StatefulSets, etc.
+  // are fewer than its total replicas. Correct for Deployments, StatefulSets, etc.
   const [total, partial] = useMemo(() => {
     // Total as -1 means it's loading.
     const total = !workloadData ? -1 : workloadData.length;
@@ -51,7 +51,7 @@ export function WorkloadCircleChart(props: WorkloadCircleChartProps) {
     // (and the replica helpers, irrelevant for Pods) when categorize is set.
     const partial = categorize
       ? 0
-      : workloadData?.filter(item => getReadyReplicas(item) !== getTotalReplicas(item)).length || 0;
+      : workloadData?.filter(item => getReadyReplicas(item) < getTotalReplicas(item)).length || 0;
 
     return [total, partial];
   }, [workloadData, categorize]);
