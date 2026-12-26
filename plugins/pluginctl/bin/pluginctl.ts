@@ -443,6 +443,27 @@ yargs(process.argv.slice(2))
             process.exit(1); // Exit with error status
           }
         } else if (config) {
+          if (watch) {
+            // Poll the path: fs.watch stays on the original file and goes silent
+            // once it is replaced, as on every Kubernetes ConfigMap update.
+            // Start before the first install so changes made during it are seen.
+            fs.watchFile(config, { interval: 1000 }, async current => {
+              // The file is missing, for example halfway through a replacement.
+              if (current.nlink === 0) return;
+
+              console.log(`Config file changed, reinstalling plugins...`);
+              try {
+                await installFromConfig(config);
+                console.log('Plugins reinstalled successfully');
+              } catch (error) {
+                console.error('Installation failed', {
+                  error: error.message,
+                  stack: error.stack,
+                });
+              }
+            });
+          }
+
           // Bulk installation from config
           try {
             await installFromConfig(config);
@@ -456,21 +477,6 @@ yargs(process.argv.slice(2))
 
           if (watch) {
             console.log(`Watching ${config} for changes...`);
-            fs.watch(config, async (eventType: string) => {
-              if (eventType === 'change') {
-                console.log(`Config file changed, reinstalling plugins...`);
-                try {
-                  await installFromConfig(config);
-                  console.log('Plugins reinstalled successfully');
-                } catch (error) {
-                  console.error('Installation failed', {
-                    error: error.message,
-                    stack: error.stack,
-                  });
-                }
-              }
-            });
-
             // Keep the process running
             process.stdin.resume();
 
