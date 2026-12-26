@@ -58,7 +58,7 @@ import AuthVisible from '../common/Resource/AuthVisible';
 import { SectionBox } from '../common/SectionBox';
 import { NameValueTable } from '../common/SimpleTable';
 import { NodeShellAction } from './NodeShellAction';
-import { isNodeCordoned, isNodeDrained, NodeTaintsLabel } from './utils';
+import { getNodeReadyStatus, isNodeCordoned, isNodeDrained, NodeTaintsLabel } from './utils';
 
 function NodeConditionsLabel(props: { node: Node; pods?: Pod[] | null; podsLoaded?: boolean }) {
   const { node, pods, podsLoaded } = props;
@@ -769,17 +769,15 @@ interface NodeReadyLabelProps {
 
 export function NodeReadyLabel(props: NodeReadyLabelProps) {
   const { node } = props;
-  const isReady = !!node.status.conditions?.find(
-    condition => condition.type === 'Ready' && condition.status === 'True'
-  );
+  const readyStatus = getNodeReadyStatus(node);
   const { t } = useTranslation();
 
   let status: StatusLabelProps['status'] = '';
-  let label = null;
-  if (isReady) {
+  let label = t('translation|Unknown');
+  if (readyStatus === 'True') {
     status = 'success';
     label = t('translation|Yes');
-  } else {
+  } else if (readyStatus === 'False') {
     status = 'error';
     label = t('translation|No');
   }

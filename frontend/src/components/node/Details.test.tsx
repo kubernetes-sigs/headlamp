@@ -414,7 +414,7 @@ describe('NodeDetails sections and actions', () => {
 
     expect(screen.getByText('Not ready yet!')).toBeInTheDocument();
     expect(screen.getByText('Scheduling Disabled (Drained)')).toBeInTheDocument();
-    expect(screen.getByText('No')).toBeInTheDocument();
+    expect(screen.getByText('Unknown')).toBeInTheDocument();
 
     // With non-daemonset pod, shows Scheduling Disabled (not drained)
     useList.mockReturnValue({
@@ -592,19 +592,40 @@ describe('NodeDetails sections and actions', () => {
     });
   });
 
-  it('renders NodeReadyLabel directly for ready and not-ready nodes', () => {
-    const { rerender } = render(
+  it('renders NodeReadyLabel for True, False, Unknown, and missing Ready conditions', () => {
+    const lightTheme = createMuiTheme({ base: 'light', name: 'light' });
+    const renderReadyLabel = (targetNode: unknown) => (
       <TestContext>
-        <NodeReadyLabel node={node as any} />
+        <ThemeProvider theme={lightTheme}>
+          <NodeReadyLabel node={targetNode as any} />
+        </ThemeProvider>
       </TestContext>
     );
-    expect(screen.getByText('Yes')).toBeInTheDocument();
+    const successBg = (lightTheme.palette.success as any)[800] ?? lightTheme.palette.success.main;
+    const errorBg = (lightTheme.palette.error as any)[800] ?? lightTheme.palette.error.main;
+    const { rerender } = render(renderReadyLabel(node));
+    const yesLabel = screen.getByText('Yes');
+    expect(yesLabel).toBeInTheDocument();
+    expect(yesLabel).toHaveStyle({ backgroundColor: successBg });
 
-    rerender(
-      <TestContext>
-        <NodeReadyLabel node={{ status: { conditions: [] } } as any} />
-      </TestContext>
-    );
-    expect(screen.getByText('No')).toBeInTheDocument();
+    rerender(renderReadyLabel({ status: { conditions: [{ type: 'Ready', status: 'False' }] } }));
+    const noLabel = screen.getByText('No');
+    expect(noLabel).toBeInTheDocument();
+    expect(noLabel).toHaveStyle({ backgroundColor: errorBg });
+
+    for (const targetNode of [
+      { status: { conditions: [{ type: 'Ready', status: 'Unknown' }] } },
+      { status: { conditions: [] } },
+      { status: { conditions: [{ type: 'MemoryPressure', status: 'False' }] } },
+      { status: {} },
+    ]) {
+      rerender(renderReadyLabel(targetNode));
+      const unknownLabel = screen.getByText('Unknown');
+      expect(unknownLabel).toBeInTheDocument();
+      expect(unknownLabel).toHaveStyle({
+        backgroundColor: lightTheme.palette.background.muted,
+        color: lightTheme.palette.text.primary,
+      });
+    }
   });
 });

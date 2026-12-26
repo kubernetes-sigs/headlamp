@@ -14,9 +14,15 @@
  * limitations under the License.
  */
 
+import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type Node from '../../lib/k8s/node';
-import { filterNode } from './List';
+import { TestContext } from '../../test';
+import NodeList, { filterNode } from './List';
+
+const { resourceListViewProps } = vi.hoisted(() => ({
+  resourceListViewProps: { current: null as any },
+}));
 
 vi.mock('../../lib/k8s', () => ({
   useConnectApi: vi.fn(),
@@ -42,7 +48,10 @@ vi.mock('./UpgradeVisualizationPanel', () => ({
 }));
 
 vi.mock('../common/Resource/ResourceListView', () => ({
-  default: () => null,
+  default: (props: any) => {
+    resourceListViewProps.current = props;
+    return null;
+  },
 }));
 
 describe('filterNode', () => {
@@ -112,5 +121,31 @@ describe('filterNode', () => {
     expect(filterNode(readySchedulableNode, 'node-1')).toBeUndefined();
     expect(filterNode(readyCordonedNode, 'node-1')).toBeUndefined();
     expect(filterNode(notReadyCordonedNode, 'node-1')).toBeUndefined();
+  });
+});
+
+describe('NodeList ready column value', () => {
+  it('returns Unknown when the Ready condition is Unknown or absent', () => {
+    render(
+      <TestContext>
+        <NodeList />
+      </TestContext>
+    );
+    const readyCol = resourceListViewProps.current.columns.find((col: any) => col.id === 'ready');
+
+    expect(readyCol.getValue({ status: { conditions: [{ type: 'Ready', status: 'True' }] } })).toBe(
+      'Yes'
+    );
+    expect(
+      readyCol.getValue({ status: { conditions: [{ type: 'Ready', status: 'False' }] } })
+    ).toBe('No');
+    expect(
+      readyCol.getValue({ status: { conditions: [{ type: 'Ready', status: 'Unknown' }] } })
+    ).toBe('Unknown');
+    expect(readyCol.getValue({ status: { conditions: [] } })).toBe('Unknown');
+    expect(
+      readyCol.getValue({ status: { conditions: [{ type: 'MemoryPressure', status: 'False' }] } })
+    ).toBe('Unknown');
+    expect(readyCol.getValue({ status: {} })).toBe('Unknown');
   });
 });

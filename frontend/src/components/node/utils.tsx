@@ -23,6 +23,14 @@ import { useTranslation } from 'react-i18next';
 import Node from '../../lib/k8s/node';
 import Pod from '../../lib/k8s/pod';
 
+export function getNodeReadyStatus(node: Node): 'True' | 'False' | 'Unknown' {
+  const status = node.status?.conditions?.find(condition => condition.type === 'Ready')?.status;
+  if (status === 'True' || status === 'False') {
+    return status;
+  }
+  return 'Unknown';
+}
+
 export function isNodeCordoned(node: Node): boolean {
   return !!node.spec?.unschedulable;
 }
