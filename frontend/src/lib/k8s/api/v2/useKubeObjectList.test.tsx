@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -818,6 +818,249 @@ describe('useKubeObjectList', () => {
     );
 
     await waitFor(() => expect(mockClusterFetch).not.toHaveBeenCalled());
+  });
+
+  it('keeps list query idle when its endpoint cannot be resolved', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const unresolvedEndpointClass = class {
+      static apiVersion = 'v1';
+      static apiName = 'widgets';
+      static apiEndpoint = {
+        apiInfo: [],
+      };
+    } as any;
+
+    const { result } = renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: unresolvedEndpointClass,
+          requests: [{ cluster: 'default' }],
+          watch: false,
+        }),
+      { wrapper: queryClientWrapper(queryClient) }
+    );
+
+    await waitFor(() => {
+      const listQuery = queryClient
+        .getQueryCache()
+        .getAll()
+        .find(q => q.queryKey[0] === 'kubeObject' && q.queryKey[1] === 'list');
+      expect(listQuery?.state.fetchStatus).toBe('idle');
+    });
+
+    const listQuery = queryClient
+      .getQueryCache()
+      .getAll()
+      .find(q => q.queryKey[0] === 'kubeObject' && q.queryKey[1] === 'list');
+    expect(listQuery?.state.fetchStatus).toBe('idle');
+    expect(listQuery?.state.data).toBeUndefined();
+    expect(listQuery?.state.errorUpdateCount).toBe(0);
+    // Probe is disabled because there are no endpoint candidates, so isResolvingEndpoints is true.
+    expect(result.current.isLoading).toBe(true);
+    // Disabled (idle) queries must not count as initial pending requests.
+    expect(result.current.hasInitialPendingRequest).toBe(false);
+    expect(mockClusterFetch).not.toHaveBeenCalled();
+  });
+
+  it('reports running and paused initial requests in hasInitialPendingRequest without changing isLoading', async () => {
+    onTestFinished(() => {
+      onlineManager.setOnline(true);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    let releaseFetch!: () => void;
+    const fetchGate = new Promise<Response>(resolve => {
+      releaseFetch = () =>
+        resolve({
+          json: () => Promise.resolve(makeListResponse({ items: [makePod('pod-1', '1')] })),
+        } as Response);
+    });
+    mockClusterFetch.mockReturnValue(fetchGate);
+
+    const runningHook = renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: mockClass,
+          requests: [{ cluster: 'cluster-running' }],
+          watch: false,
+        }),
+      { wrapper: queryClientWrapper(queryClient) }
+    );
+
+    await waitFor(() => {
+      expect(runningHook.result.current.hasInitialPendingRequest).toBe(true);
+    });
+    expect(runningHook.result.current.isLoading).toBe(false);
+
+    onlineManager.setOnline(false);
+    const pausedHook = renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: mockClass,
+          requests: [{ cluster: 'cluster-paused' }],
+          watch: false,
+        }),
+      { wrapper: queryClientWrapper(queryClient) }
+    );
+
+    await waitFor(() => {
+      const pausedQuery = queryClient
+        .getQueryCache()
+        .getAll()
+        .find(q => q.queryKey[4] === 'cluster-paused');
+      expect(pausedQuery?.state.fetchStatus).toBe('paused');
+    });
+    expect(pausedHook.result.current.hasInitialPendingRequest).toBe(true);
+    expect(pausedHook.result.current.hasPausedRefresh).toBe(false);
+    expect(pausedHook.result.current.isLoading).toBe(false);
+
+    releaseFetch();
+    onlineManager.setOnline(true);
+    await waitFor(() => {
+      expect(runningHook.result.current.hasInitialPendingRequest).toBe(false);
+      expect(pausedHook.result.current.hasInitialPendingRequest).toBe(false);
+    });
+  });
+
+  it('reports paused refreshes of cached data in hasPausedRefresh without changing isLoading or isFetching', async () => {
+    onTestFinished(() => {
+      onlineManager.setOnline(true);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    let calls = 0;
+    mockClusterFetch.mockImplementation(() => {
+      calls += 1;
+      return Promise.resolve({
+        json: () =>
+          Promise.resolve(
+            makeListResponse({
+              items: calls === 1 ? [] : [makePod('pod-1', '2')],
+              resourceVersion: String(calls),
+            })
+          ),
+      } as Response);
+    });
+
+    const { result } = renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: mockClass,
+          requests: [{ cluster: 'cluster-a' }],
+          watch: false,
+        }),
+      { wrapper: queryClientWrapper(queryClient) }
+    );
+
+    await waitFor(() => {
+      expect(calls).toBe(1);
+      expect(result.current.hasCompleteSnapshot).toBe(true);
+      expect(result.current.hasPausedRefresh).toBe(false);
+    });
+
+    onlineManager.setOnline(false);
+    void queryClient.invalidateQueries();
+
+    await waitFor(() => {
+      expect(result.current.hasPausedRefresh).toBe(true);
+    });
+    expect(calls).toBe(1);
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.isFetching).toBe(false);
+
+    onlineManager.setOnline(true);
+    await waitFor(() => {
+      expect(calls).toBe(2);
+      expect(result.current.hasPausedRefresh).toBe(false);
+      expect(result.current.items).toHaveLength(1);
+    });
+  });
+
+  it('does not block watch on a resolved cluster when another cluster list query is disabled awaiting endpoint resolution', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const multiVersionClass = class {
+      static apiVersion = 'v1';
+      static apiName = 'ingresses';
+      static kind = 'Ingress';
+      static apiEndpoint = {
+        apiInfo: [
+          { group: 'networking.k8s.io', resource: 'ingresses', version: 'v1' },
+          { group: 'extensions', resource: 'ingresses', version: 'v1beta1' },
+        ],
+      };
+
+      constructor(public jsonData: any) {}
+    } as any;
+
+    const neverResolving = new Promise<Response>(() => {});
+    mockClusterFetch.mockImplementation((url, options) => {
+      if (options?.cluster === 'cluster-b') {
+        return neverResolving;
+      }
+      if (String(url).includes('limit=1')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({}) } as Response);
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve(
+            makeListResponse({
+              kind: 'IngressList',
+              items: [makePod('ing-1', '1')],
+              resourceVersion: '10',
+            })
+          ),
+      } as Response);
+    });
+
+    const { result } = renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: multiVersionClass,
+          requests: [{ cluster: 'cluster-a' }, { cluster: 'cluster-b' }],
+          watch: true,
+        }),
+      { wrapper: queryClientWrapper(queryClient) }
+    );
+
+    await waitFor(() => {
+      expect(result.current.items).toHaveLength(1);
+      const clusterBQuery = queryClient
+        .getQueryCache()
+        .getAll()
+        .find(
+          q =>
+            q.queryKey[0] === 'kubeObject' &&
+            q.queryKey[1] === 'list' &&
+            q.queryKey[4] === 'cluster-b'
+        );
+      expect(clusterBQuery?.state.fetchStatus).toBe('idle');
+    });
+
+    // isResolvingEndpoints keeps isLoading true while cluster-b is probing.
+    expect(result.current.isLoading).toBe(true);
+    // Disabled (idle) queries must not count as initial pending requests.
+    expect(result.current.hasInitialPendingRequest).toBe(false);
+    // query.isLoading itself must stay false for disabled queries so cluster-a can watch.
+    await waitFor(() =>
+      expect(mockUseWebSockets).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          enabled: true,
+          connections: [
+            expect.objectContaining({
+              cluster: 'cluster-a',
+              url: expect.stringContaining('ingresses'),
+            }),
+          ],
+        })
+      )
+    );
   });
 
   describe('with discovered namespaces', () => {

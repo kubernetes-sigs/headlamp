@@ -16,6 +16,7 @@
 
 import { Icon } from '@iconify/react';
 import { Box, Button, Card, CardContent, Grid, Tab, Tabs, Typography } from '@mui/material';
+import { visuallyHidden } from '@mui/utils';
 import React, {
   createContext,
   ReactNode,
@@ -34,6 +35,7 @@ import ResourceQuota from '../../lib/k8s/resourceQuota';
 import Role from '../../lib/k8s/role';
 import RoleBinding from '../../lib/k8s/roleBinding';
 import { SelectedClustersContext } from '../../lib/k8s/SelectedClustersContext';
+import { createRouteURL } from '../../lib/router/createRouteURL';
 import { HeadlampEventType, useEventCallback } from '../../redux/headlampEventSlice';
 import { useTypedSelector } from '../../redux/hooks';
 import {
@@ -45,7 +47,14 @@ import { Activity } from '../activity/Activity';
 import AllowedNamespacesSelectorGate, {
   AllowedNamespacesSelectorProvider,
 } from '../App/AllowedNamespacesSelectorGate';
-import { ButtonStyle, EditButton, EditorDialog, Loader, StatusLabel } from '../common';
+import {
+  ButtonStyle,
+  EditButton,
+  EditorDialog,
+  EmptyContent,
+  Loader,
+  StatusLabel,
+} from '../common';
 import Link from '../common/Link';
 import ResourceTable from '../common/Resource/ResourceTable';
 import SectionBox from '../common/SectionBox';
@@ -108,14 +117,68 @@ function ProjectDetailsPage() {
   const { project, isLoading: isProjectLoading } = useProject(name);
 
   const pluginApiResources = useTypedSelector(state => state.projects.apiResources);
+  const [announcedStatusMessage, setAnnouncedStatusMessage] = useState('');
+
+  let statusMessage = '';
+  let content: ReactNode;
 
   if (isProjectLoading || !project || !name) {
-    return <Loader title={t('Loading')} />;
+    content = <Loader title={t('Loading')} />;
+  } else if (project.clusters.length === 0) {
+    const isIncomplete = project.namespaceDiscoveryComplete === false;
+    statusMessage = isIncomplete
+      ? t('Namespaces could not be fully loaded for this project.')
+      : t('Project not found');
+    content = (
+      <SectionBox
+        backLink={{
+          pathname: createRouteURL('chooser') || '/',
+          search: '',
+          hash: '',
+          state: { showClusterChooser: true },
+        }}
+        title={
+          <Box display="flex" alignItems="center" gap={1} sx={{ py: 2 }}>
+            <Typography variant="h5" component="span" sx={{ mr: 'auto' }}>
+              {name}
+            </Typography>
+          </Box>
+        }
+      >
+        <EmptyContent color={isIncomplete ? 'error' : undefined}>
+          <Typography
+            color={isIncomplete ? 'error' : 'textSecondary'}
+            align="center"
+            aria-hidden="true"
+          >
+            {statusMessage}
+          </Typography>
+        </EmptyContent>
+      </SectionBox>
+    );
+  } else {
+    // Key forces remount when project name or plugin resource list changes,
+    // which is required because useProjectItems → useKubeLists calls hooks
+    // per resource in a loop (the array length must stay stable per mount).
+    content = (
+      <ProjectDetailsContent key={`${name}-${pluginApiResources.length}`} project={project} />
+    );
   }
-  // Key forces remount when project name or plugin resource list changes,
-  // which is required because useProjectItems → useKubeLists calls hooks
-  // per resource in a loop (the array length must stay stable per mount).
-  return <ProjectDetailsContent key={`${name}-${pluginApiResources.length}`} project={project} />;
+
+  useEffect(() => {
+    // Commit the live region empty on mount so screen readers announce the first message.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setAnnouncedStatusMessage(statusMessage);
+  }, [statusMessage]);
+
+  return (
+    <>
+      <Box role="status" aria-live="polite" aria-atomic="true" sx={visuallyHidden}>
+        {announcedStatusMessage}
+      </Box>
+      {content}
+    </>
+  );
 }
 
 /**

@@ -15,9 +15,9 @@
  */
 
 import { ThemeProvider } from '@mui/material/styles';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, renderHook, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 const { mockPendingClusters } = vi.hoisted(() => ({
   mockPendingClusters: vi.fn((): string[] => []),
@@ -342,6 +342,609 @@ describe('useProject', () => {
 
     // The project may only exist in cluster-b
     expect(result.current.isLoading).toBe(true);
+  });
+
+  it('keeps loading a project not found yet during a background refetch', () => {
+    vi.spyOn(Namespace, 'useList').mockReturnValue({
+      items: [],
+      isLoading: false,
+      isFetching: true,
+    } as any);
+
+    const { result } = renderHook(() => useProject('missing-project'), {
+      wrapper: ({ children }) => <TestContext>{children}</TestContext>,
+    });
+
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.project?.namespaceDiscoveryComplete).toBe(false);
+  });
+
+  it('does not mask a discovery error as loading while refetching', () => {
+    vi.spyOn(Namespace, 'useList').mockReturnValue({
+      items: [],
+      isLoading: false,
+      isFetching: true,
+      isError: true,
+    } as any);
+
+    const { result } = renderHook(() => useProject('missing-project'), {
+      wrapper: ({ children }) => <TestContext>{children}</TestContext>,
+    });
+
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.project?.namespaceDiscoveryComplete).toBe(false);
+  });
+});
+
+describe('useProject with real Namespace.useList', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    mockPendingClusters.mockReturnValue([]);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    mockPendingClusters.mockReturnValue([]);
+    defaultStore.dispatch(
+      setConfig({
+        clusters: null,
+        isDynamicClusterEnabled: false,
+      })
+    );
+    defaultStore.dispatch(setStatelessClustersUnavailable(false));
+  });
+
+  function jsonResponse(body: unknown) {
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  function makeNamespaceList(items: Array<{ name: string; project?: string }>, rv = '1') {
+    return {
+      apiVersion: 'v1',
+      kind: 'NamespaceList',
+      metadata: { resourceVersion: rv },
+      items: items.map(item => ({
+        apiVersion: 'v1',
+        kind: 'Namespace',
+        metadata: {
+          name: item.name,
+          uid: item.name,
+          resourceVersion: rv,
+          labels: item.project ? { [PROJECT_ID_LABEL]: item.project } : undefined,
+        },
+        status: { phase: 'Active' },
+      })),
+    };
+  }
+
+  function createWrapper() {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    onTestFinished(async () => {
+      await client.cancelQueries();
+      client.clear();
+    });
+    return ({ children }: { children: React.ReactNode }) => (
+      <TestContext>
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      </TestContext>
+    );
+  }
+
+  it('keeps loading when a late-joining cluster finishes discovery and holds the only match', async () => {
+    configureClusters('cluster-a', 'cluster-b');
+    mockPendingClusters.mockReturnValue(['cluster-b']);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/clusters/cluster-b/')) {
+          return jsonResponse(makeNamespaceList([{ name: 'app-b', project: 'app' }], '2'));
+        }
+        return jsonResponse(makeNamespaceList([], '1'));
+      })
+    );
+
+    const seen: Array<ReturnType<typeof useProject>> = [];
+    const { result, rerender } = renderHook(
+      () => {
+        const state = useProject('app');
+        seen.push(state);
+        return state;
+      },
+      { wrapper: createWrapper() }
+    );
+
+    // Wait for cluster-a to finish returning an empty list while cluster-b is still pending.
+    await waitFor(() => {
+      expect(seen.some(s => s.project !== undefined)).toBe(true);
+    });
+    expect(result.current.isLoading).toBe(true);
+
+    // cluster-b finishes discovery; its request has not started yet on the next render.
+    seen.length = 0;
+    mockPendingClusters.mockReturnValue([]);
+    rerender();
+
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.project?.clusters).toEqual(['cluster-b']);
+      expect(result.current.project?.namespaces).toEqual(['app-b']);
+    });
+
+    const flashesNotFound = seen.filter(
+      s => !s.isLoading && s.project !== undefined && s.project.clusters.length === 0
+    );
+    expect(flashesNotFound).toEqual([]);
+  });
+
+  it('keeps loading while a late-joining cluster has not started its request for a missing project', async () => {
+    configureClusters('cluster-a', 'cluster-b');
+    mockPendingClusters.mockReturnValue(['cluster-b']);
+    let releaseClusterB!: () => void;
+    const clusterBGate = new Promise<void>(resolve => {
+      releaseClusterB = resolve;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/clusters/cluster-b/')) {
+          await clusterBGate;
+          return jsonResponse(makeNamespaceList([], '2'));
+        }
+        return jsonResponse(makeNamespaceList([], '1'));
+      })
+    );
+
+    const seen: Array<ReturnType<typeof useProject>> = [];
+    const { result, rerender } = renderHook(
+      () => {
+        const state = useProject('missing-project');
+        seen.push(state);
+        return state;
+      },
+      { wrapper: createWrapper() }
+    );
+
+    await waitFor(() => {
+      expect(seen.some(s => s.project !== undefined)).toBe(true);
+    });
+
+    seen.length = 0;
+    mockPendingClusters.mockReturnValue([]);
+    rerender();
+
+    // Before cluster-b resolves, no render should flash an empty completed project.
+    expect(
+      seen.filter(s => !s.isLoading && s.project !== undefined && s.project.clusters.length === 0)
+    ).toEqual([]);
+
+    releaseClusterB();
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.project).toEqual({
+        id: 'missing-project',
+        clusters: [],
+        namespaces: [],
+      });
+    });
+  });
+
+  it('returns an empty project when clusterConf is loaded with no visible clusters', () => {
+    defaultStore.dispatch(setConfig({ clusters: {} }));
+
+    const { result } = renderHook(() => useProject('missing-project'), {
+      wrapper: createWrapper(),
+    });
+
+    expect(result.current).toEqual({
+      isLoading: false,
+      project: { id: 'missing-project', clusters: [], namespaces: [] },
+    });
+  });
+
+  it('marks the empty project incomplete when no visible clusters are loaded and stateless clusters are unavailable', () => {
+    defaultStore.dispatch(
+      setConfig({
+        clusters: {},
+        isDynamicClusterEnabled: true,
+      })
+    );
+    defaultStore.dispatch(setStatelessClustersUnavailable(true));
+
+    const { result } = renderHook(() => useProject('missing-project'), {
+      wrapper: createWrapper(),
+    });
+
+    expect(result.current).toEqual({
+      isLoading: false,
+      project: {
+        id: 'missing-project',
+        clusters: [],
+        namespaces: [],
+        namespaceDiscoveryComplete: false,
+      },
+    });
+  });
+
+  it('keeps loading while clusterConf is null', () => {
+    defaultStore.dispatch(setConfig({ clusters: null }));
+
+    const { result } = renderHook(() => useProject('missing-project'), {
+      wrapper: createWrapper(),
+    });
+
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.project).toBeUndefined();
+  });
+
+  it('keeps loading when one cluster list fails while another cluster first request is still running', async () => {
+    configureClusters('cluster-a', 'cluster-b');
+    let releaseClusterB!: () => void;
+    const clusterBGate = new Promise<void>(resolve => {
+      releaseClusterB = resolve;
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/clusters/cluster-a/')) {
+        return new Response(JSON.stringify({ message: 'Forbidden' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      await clusterBGate;
+      return jsonResponse(makeNamespaceList([{ name: 'app-b', project: 'app' }], '2'));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() => useProject('app'), {
+      wrapper: createWrapper(),
+    });
+
+    // Wait until cluster-a's 403 has settled and cluster-b's first request is in flight.
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(result.current.project?.namespaceDiscoveryComplete).toBe(false);
+    });
+    // Must stay loading until cluster-b's initial request finishes.
+    expect(result.current.isLoading).toBe(true);
+
+    releaseClusterB();
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.project?.clusters).toEqual(['cluster-b']);
+      expect(result.current.project?.namespaces).toEqual(['app-b']);
+      expect(result.current.project?.namespaceDiscoveryComplete).toBe(false);
+    });
+  });
+
+  it('keeps loading when one cluster returns empty while another cluster first request is paused offline', async () => {
+    configureClusters('cluster-a', 'cluster-b');
+    mockPendingClusters.mockReturnValue(['cluster-b']);
+    onTestFinished(() => {
+      onlineManager.setOnline(true);
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/clusters/cluster-b/')) {
+        return jsonResponse(makeNamespaceList([{ name: 'app-b', project: 'app' }], '2'));
+      }
+      return jsonResponse(makeNamespaceList([], '1'));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result, rerender } = renderHook(() => useProject('app'), {
+      wrapper: createWrapper(),
+    });
+
+    // Wait for cluster-a to return empty while cluster-b is still gated.
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    // Go offline before cluster-b starts its first request, so React Query pauses it.
+    onlineManager.setOnline(false);
+    mockPendingClusters.mockReturnValue([]);
+    rerender();
+
+    await waitFor(() => {
+      expect(result.current.project).toBeDefined();
+    });
+    // Must NOT report "Project not found" (isLoading: false, clusters: [], complete).
+    expect(
+      !result.current.isLoading &&
+        result.current.project?.clusters.length === 0 &&
+        result.current.project?.namespaceDiscoveryComplete !== false
+    ).toBe(false);
+    expect(result.current.isLoading).toBe(true);
+
+    // Going back online lets cluster-b complete and resolves the project.
+    onlineManager.setOnline(true);
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.project?.clusters).toEqual(['cluster-b']);
+      expect(result.current.project?.namespaces).toEqual(['app-b']);
+    });
+  });
+
+  it('does not treat a background retry of a failed request as initial loading', async () => {
+    configureClusters('cluster-a', 'cluster-b');
+    let releaseRetry!: () => void;
+    const retryGate = new Promise<void>(resolve => {
+      releaseRetry = resolve;
+    });
+    let clusterACalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/clusters/cluster-a/')) {
+        clusterACalls += 1;
+        if (clusterACalls > 1) {
+          await retryGate;
+        }
+        return new Response(JSON.stringify({ message: 'Server error' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return jsonResponse(makeNamespaceList([], '1'));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    onTestFinished(async () => {
+      await client.cancelQueries();
+      client.clear();
+    });
+
+    const { result } = renderHook(() => useProject('missing-project'), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <TestContext>
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        </TestContext>
+      ),
+    });
+
+    // Wait for initial failure of cluster-a and empty response from cluster-b.
+    await waitFor(() => {
+      const queries = client.getQueryCache().getAll();
+      expect(queries.some(q => q.state.status === 'error')).toBe(true);
+      expect(queries.some(q => q.state.status === 'success' && q.state.data)).toBe(true);
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.project?.namespaceDiscoveryComplete).toBe(false);
+    });
+
+    // Trigger a background refetch/retry of the failed cluster-a query.
+    void client.invalidateQueries();
+    await waitFor(() => {
+      expect(clusterACalls).toBe(2);
+    });
+    // Must stay out of initial loading while retrying the already-failed request.
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.project?.namespaceDiscoveryComplete).toBe(false);
+
+    releaseRetry();
+  });
+
+  it('keeps the incomplete error project defined while the only cluster retries a failed namespace list', async () => {
+    configureClusters('cluster-a');
+    let releaseRetry!: () => void;
+    const retryGate = new Promise<void>(resolve => {
+      releaseRetry = resolve;
+    });
+    let calls = 0;
+    const fetchMock = vi.fn(async () => {
+      calls += 1;
+      if (calls > 1) {
+        await retryGate;
+      }
+      return new Response(JSON.stringify({ message: 'Server error' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    onTestFinished(async () => {
+      releaseRetry();
+      await client.cancelQueries();
+      client.clear();
+    });
+
+    const { result } = renderHook(() => useProject('missing-project'), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <TestContext>
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        </TestContext>
+      ),
+    });
+
+    await waitFor(() => {
+      const queries = client.getQueryCache().getAll();
+      expect(queries.some(q => q.state.status === 'error')).toBe(true);
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.project).toEqual({
+        id: 'missing-project',
+        clusters: [],
+        namespaces: [],
+        namespaceDiscoveryComplete: false,
+      });
+    });
+
+    void client.invalidateQueries();
+    await waitFor(() => {
+      expect(calls).toBe(2);
+    });
+
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.project).toEqual({
+      id: 'missing-project',
+      clusters: [],
+      namespaces: [],
+      namespaceDiscoveryComplete: false,
+    });
+
+    releaseRetry();
+  });
+
+  it('still waits for another cluster first request while a failed cluster is retrying', async () => {
+    configureClusters('cluster-a', 'cluster-b');
+    mockPendingClusters.mockReturnValue(['cluster-b']);
+    let releaseRetry!: () => void;
+    const retryGate = new Promise<void>(resolve => {
+      releaseRetry = resolve;
+    });
+    let releaseClusterB!: () => void;
+    const clusterBGate = new Promise<void>(resolve => {
+      releaseClusterB = resolve;
+    });
+    let clusterACalls = 0;
+    let clusterBCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/clusters/cluster-b/')) {
+        clusterBCalls += 1;
+        await clusterBGate;
+        return jsonResponse(makeNamespaceList([{ name: 'app-b', project: 'app' }], '2'));
+      }
+      clusterACalls += 1;
+      if (clusterACalls > 1) {
+        await retryGate;
+      }
+      return new Response(JSON.stringify({ message: 'Server error' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    onTestFinished(async () => {
+      releaseRetry();
+      releaseClusterB();
+      await client.cancelQueries();
+      client.clear();
+    });
+
+    const { result, rerender } = renderHook(() => useProject('app'), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <TestContext>
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        </TestContext>
+      ),
+    });
+
+    await waitFor(() => {
+      expect(clusterACalls).toBe(1);
+      expect(
+        client
+          .getQueryCache()
+          .getAll()
+          .some(q => q.state.status === 'error')
+      ).toBe(true);
+    });
+
+    // Retry cluster-a while cluster-b starts its very first request.
+    void client.invalidateQueries();
+    await waitFor(() => {
+      expect(clusterACalls).toBe(2);
+    });
+    mockPendingClusters.mockReturnValue([]);
+    rerender();
+
+    await waitFor(() => {
+      expect(clusterBCalls).toBe(1);
+    });
+    expect(result.current.isLoading).toBe(true);
+
+    releaseClusterB();
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.project?.clusters).toEqual(['cluster-b']);
+      expect(result.current.project?.namespaces).toEqual(['app-b']);
+      expect(result.current.project?.namespaceDiscoveryComplete).toBe(false);
+    });
+
+    releaseRetry();
+  });
+
+  it('waits when a refresh of a cached empty namespace list pauses offline and shows the refreshed result after reconnecting', async () => {
+    configureClusters('cluster-a');
+    onTestFinished(() => {
+      onlineManager.setOnline(true);
+    });
+    let calls = 0;
+    const fetchMock = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return jsonResponse(makeNamespaceList([], '1'));
+      }
+      return jsonResponse(makeNamespaceList([{ name: 'app-a', project: 'app' }], '2'));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    onTestFinished(async () => {
+      await client.cancelQueries();
+      client.clear();
+    });
+
+    const { result } = renderHook(() => useProject('app'), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <TestContext>
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        </TestContext>
+      ),
+    });
+
+    await waitFor(() => {
+      expect(calls).toBe(1);
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.project).toEqual({
+        id: 'app',
+        clusters: [],
+        namespaces: [],
+      });
+    });
+
+    onlineManager.setOnline(false);
+    void client.invalidateQueries();
+
+    await waitFor(() => {
+      const queries = client.getQueryCache().getAll();
+      expect(queries.some(q => q.state.fetchStatus === 'paused')).toBe(true);
+    });
+
+    expect(calls).toBe(1);
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.project?.namespaceDiscoveryComplete).toBe(false);
+
+    onlineManager.setOnline(true);
+
+    await waitFor(() => {
+      expect(calls).toBe(2);
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.project).toEqual({
+        id: 'app',
+        clusters: ['cluster-a'],
+        namespaces: ['app-a'],
+        namespaceRefs: [{ name: 'app-a', cluster: 'cluster-a' }],
+      });
+    });
   });
 });
 

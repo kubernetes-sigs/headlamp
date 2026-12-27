@@ -17,7 +17,12 @@
 import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryHistory } from 'history';
 import { ReactElement, ReactNode } from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
+import { Provider } from 'react-redux';
+import { Route, Router } from 'react-router-dom';
 import { afterEach, vi } from 'vitest';
 
 const { MockKubeObject } = vi.hoisted(() => {
@@ -815,6 +820,269 @@ describe('ProjectDetails loading', () => {
 
     await waitFor(() => expect(viewEvents()).toHaveLength(1));
     expect(viewEvents()[0].data).toEqual({ project: detailsProject, resources: [] });
+  });
+});
+
+describe('ProjectDetails missing project', () => {
+  beforeEach(() => {
+    vi.mocked(useProjectItems).mockClear();
+    vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
+    defaultStore.dispatch(
+      setConfig({ clusters: { 'cluster-1': { name: 'cluster-1', auth_type: '' } } })
+    );
+  });
+
+  afterEach(() => {
+    useProjectMock.mockImplementation(defaultUseProject);
+  });
+
+  function renderDetailsPage(name = 'missing') {
+    return render(
+      <TestContext routerMap={{ name }}>
+        <QueryClientProvider
+          client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        >
+          <ProjectDetails />
+        </QueryClientProvider>
+      </TestContext>
+    );
+  }
+
+  it('shows "Project not found" and does not call useProjectItems when discovery is complete', () => {
+    useProjectMock.mockReturnValue({
+      project: { id: 'missing', clusters: [], namespaces: [] },
+      isLoading: false,
+    });
+
+    renderDetailsPage('missing');
+
+    expect(screen.getByRole('status')).toHaveTextContent('Project not found');
+    expect(screen.queryByRole('progressbar', { name: 'Loading' })).not.toBeInTheDocument();
+    expect(useProjectItems).not.toHaveBeenCalled();
+  });
+
+  it('shows a namespace loading error instead of "Project not found" when discovery is incomplete', () => {
+    useProjectMock.mockReturnValue({
+      project: {
+        id: 'missing',
+        clusters: [],
+        namespaces: [],
+        namespaceDiscoveryComplete: false,
+      },
+      isLoading: false,
+    });
+
+    renderDetailsPage('missing');
+
+    expect(screen.getByRole('status')).toHaveTextContent(/namespaces could not be fully loaded/i);
+    expect(screen.queryByText(/not found/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('progressbar', { name: 'Loading' })).not.toBeInTheDocument();
+    expect(useProjectItems).not.toHaveBeenCalled();
+  });
+
+  it('shows a loader while the project is still loading', () => {
+    useProjectMock.mockReturnValue({
+      project: undefined,
+      isLoading: true,
+    });
+
+    renderDetailsPage('missing');
+
+    expect(screen.getByRole('progressbar', { name: 'Loading' })).toBeInTheDocument();
+    expect(screen.queryByText('Project not found')).not.toBeInTheDocument();
+    expect(useProjectItems).not.toHaveBeenCalled();
+  });
+
+  it('renders an existing project as before', async () => {
+    useProjectMock.mockReturnValue({
+      project: eventProject,
+      isLoading: false,
+    });
+
+    renderDetailsPage(eventProject.id);
+
+    expect(await screen.findByText(eventProject.id)).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Overview/ })).toBeInTheDocument();
+    expect(useProjectItems).toHaveBeenCalledWith(eventProject);
+  });
+
+  it.each([
+    ['missing', { id: 'missing', clusters: [], namespaces: [] }],
+    [
+      'incomplete',
+      { id: 'missing', clusters: [], namespaces: [], namespaceDiscoveryComplete: false },
+    ],
+  ])('navigates Back to the cluster chooser from the %s project view', (_case, project) => {
+    useProjectMock.mockReturnValue({ project, isLoading: false });
+    const history = createMemoryHistory({ initialEntries: ['/projects/missing'] });
+
+    render(
+      <Provider store={defaultStore}>
+        <Router history={history}>
+          <Route path="/projects/:name">
+            <QueryClientProvider
+              client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+            >
+              <ProjectDetails />
+            </QueryClientProvider>
+          </Route>
+        </Router>
+      </Provider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+
+    expect(history.location.pathname).toBe('/');
+    expect(history.location.state).toEqual({ showClusterChooser: true });
+  });
+
+  it.each([
+    ['missing', { id: 'missing', clusters: [], namespaces: [] }, 'Project not found'],
+    [
+      'incomplete',
+      { id: 'missing', clusters: [], namespaces: [], namespaceDiscoveryComplete: false },
+      'Namespaces could not be fully loaded for this project.',
+    ],
+  ])(
+    'keeps one polite live status region mounted from loading to %s without duplicating visible text',
+    (_case, project, expectedMessage) => {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      useProjectMock.mockReturnValue({ project: undefined, isLoading: true });
+      const view = render(
+        <TestContext routerMap={{ name: 'missing' }}>
+          <QueryClientProvider client={queryClient}>
+            <ProjectDetails />
+          </QueryClientProvider>
+        </TestContext>
+      );
+
+      const statusRegion = screen.getByRole('status');
+      expect(statusRegion).toHaveAttribute('aria-live', 'polite');
+      expect(statusRegion).toHaveAttribute('aria-atomic', 'true');
+      expect(statusRegion).toHaveTextContent('');
+
+      useProjectMock.mockReturnValue({ project, isLoading: false });
+      view.rerender(
+        <TestContext routerMap={{ name: 'missing' }}>
+          <QueryClientProvider client={queryClient}>
+            <ProjectDetails />
+          </QueryClientProvider>
+        </TestContext>
+      );
+
+      expect(screen.getByRole('status')).toBe(statusRegion);
+      expect(statusRegion).toHaveTextContent(expectedMessage);
+      // Only one accessible copy exists for screen readers (the live region).
+      expect(
+        screen.getAllByText(expectedMessage).filter(el => !el.closest('[aria-hidden="true"]'))
+      ).toEqual([statusRegion]);
+      const visibleCopy = screen
+        .getAllByText(expectedMessage)
+        .find(el => el.closest('[aria-hidden="true"]'));
+      expect(visibleCopy).toBeInTheDocument();
+
+      useProjectMock.mockReturnValue({ project: eventProject, isLoading: false });
+      view.rerender(
+        <TestContext routerMap={{ name: 'missing' }}>
+          <QueryClientProvider client={queryClient}>
+            <ProjectDetails />
+          </QueryClientProvider>
+        </TestContext>
+      );
+
+      expect(screen.getByRole('status')).toBe(statusRegion);
+      expect(statusRegion).toHaveTextContent('');
+    }
+  );
+
+  it('mounts the status region empty before announcing "Project not found" when clusterConf is already {}', async () => {
+    defaultStore.dispatch(setConfig({ clusters: {} }));
+    useProjectMock.mockReturnValue({
+      project: { id: 'missing', clusters: [], namespaces: [] },
+      isLoading: false,
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    try {
+      flushSync(() => {
+        root.render(
+          <TestContext routerMap={{ name: 'missing' }}>
+            <QueryClientProvider client={queryClient}>
+              <ProjectDetails />
+            </QueryClientProvider>
+          </TestContext>
+        );
+      });
+
+      const statusRegion = within(container).getByRole('status');
+      expect(statusRegion).toBeEmptyDOMElement();
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(within(container).getByRole('status')).toBe(statusRegion);
+      expect(statusRegion).toHaveTextContent('Project not found');
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
+  it('mounts empty or stays mounted before announcing "Project not found" when clusterConf loads as {}', async () => {
+    defaultStore.dispatch(setConfig({ clusters: null }));
+    useProjectMock.mockReturnValue({
+      project: { id: 'missing', clusters: [], namespaces: [] },
+      isLoading: false,
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    try {
+      flushSync(() => {
+        root.render(
+          <TestContext routerMap={{ name: 'missing' }}>
+            <QueryClientProvider client={queryClient}>
+              <ProjectDetails />
+            </QueryClientProvider>
+          </TestContext>
+        );
+      });
+
+      const initialStatusRegion = container.querySelector('[role="status"]');
+      if (initialStatusRegion) {
+        expect(initialStatusRegion).toBeEmptyDOMElement();
+      }
+
+      flushSync(() => {
+        defaultStore.dispatch(setConfig({ clusters: {} }));
+      });
+
+      const statusRegion = within(container).getByRole('status');
+      if (initialStatusRegion) {
+        expect(statusRegion).toBe(initialStatusRegion);
+      }
+      expect(statusRegion).toBeEmptyDOMElement();
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(within(container).getByRole('status')).toBe(statusRegion);
+      expect(statusRegion).toHaveTextContent('Project not found');
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    }
   });
 });
 
