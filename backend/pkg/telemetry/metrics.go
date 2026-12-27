@@ -18,6 +18,7 @@ package telemetry
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -167,7 +168,7 @@ func (m *Metrics) RequestCounterMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m.ActiveRequestsGauge.Add(r.Context(), 1)
 
-		wrapper := newResponseWriter(w)
+		wrapper := newResponseWriter(w, r.ProtoMajor)
 
 		defer func() {
 			attrs := []attribute.KeyValue{
@@ -200,24 +201,49 @@ func (m *Metrics) RequestCounterMiddleware(next http.Handler) http.Handler {
 // captures the status code of the response for metrics collection.
 type responseWriter struct {
 	http.ResponseWriter
+	protoMajor int
 	statusCode int
+	committed  bool
 }
 
 // newResponseWriter creates a new responseWriter instance that wraps an existing http.ResponseWriter.
-// The status code defaults to http.StatusOK (200) and is updated when WriteHeader is called.
-func newResponseWriter(w http.ResponseWriter) *responseWriter {
+// A body write, flush or handler return implicitly selects http.StatusOK.
+func newResponseWriter(w http.ResponseWriter, protoMajor int) *responseWriter {
 	return &responseWriter{
 		ResponseWriter: w,
+		protoMajor:     protoMajor,
 		statusCode:     http.StatusOK,
 	}
 }
 
-// WriteHeader overrides the http.ResponseWriter WriteHeader method to
-// capture the response status code before delegating to the wrapped ResponseWriter.
-// This method updates the internal statusCode field and then calls the wrapped ResponseWriter's WriteHeader method.
+// WriteHeader records only the first final status. Like net/http, treat 101 as
+// final on HTTP/1 only. Other informational responses allow another header.
 func (rw *responseWriter) WriteHeader(code int) {
-	rw.statusCode = code
+	// Delegate first: net/http panics on an invalid code, which then isn't sent.
 	rw.ResponseWriter.WriteHeader(code)
+
+	isFinal := code >= http.StatusOK || (code == http.StatusSwitchingProtocols && rw.protoMajor == 1)
+	if !rw.committed && isFinal {
+		rw.statusCode = code
+		rw.committed = true
+	}
+}
+
+func (rw *responseWriter) Write(p []byte) (int, error) {
+	rw.committed = true
+
+	return rw.ResponseWriter.Write(p)
+}
+
+// FlushError keeps ResponseController flushes visible to metrics. A supported
+// flush commits the header even if writing to the transport subsequently fails.
+func (rw *responseWriter) FlushError() error {
+	err := http.NewResponseController(rw.ResponseWriter).Flush()
+	if !errors.Is(err, http.ErrNotSupported) {
+		rw.committed = true
+	}
+
+	return err
 }
 
 // Hijack implements the http.Hijacker interface to support WebSocket connections.
@@ -232,7 +258,7 @@ func (rw *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 }
 
 // Unwrap returns the wrapped ResponseWriter so that http.ResponseController can
-// reach its optional interfaces, such as http.Flusher.
+// reach its other optional interfaces.
 func (rw *responseWriter) Unwrap() http.ResponseWriter {
 	return rw.ResponseWriter
 }
