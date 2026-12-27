@@ -90,10 +90,8 @@ export interface ApiClient<ResourceType extends KubeObjectInterface> {
     queryParams?: QueryParameters,
     cluster?: string
   ) => Promise<ResourceType>;
-  // Note: patch uses application/merge-patch+json which expects a partial object,
-  // but the type here uses OpPatch[] for historical reasons. See jsonPatch for RFC 6902.
   patch: (
-    body: OpPatch[],
+    body: RecursivePartial<ResourceType>,
     name: string,
     queryParams?: QueryParameters,
     cluster?: string
@@ -105,7 +103,7 @@ export interface ApiClient<ResourceType extends KubeObjectInterface> {
     cluster?: string
   ) => Promise<ResourceType>;
   delete: (name: string, deleteParams?: DeleteParameters, cluster?: string) => Promise<any>;
-  isNamespaced: boolean;
+  isNamespaced: false;
   apiInfo: {
     group: string;
     version: string;
@@ -139,9 +137,8 @@ export interface ApiWithNamespaceClient<ResourceType extends KubeObjectInterface
     queryParams?: QueryParameters,
     cluster?: string
   ) => Promise<ResourceType>;
-  // See note on ApiClient.patch about the type mismatch.
   patch: (
-    body: OpPatch[],
+    body: RecursivePartial<ResourceType>,
     namespace: string,
     name: string,
     queryParams?: QueryParameters,
@@ -160,7 +157,7 @@ export interface ApiWithNamespaceClient<ResourceType extends KubeObjectInterface
     deleteParams?: DeleteParameters,
     cluster?: string
   ) => Promise<any>;
-  isNamespaced: boolean;
+  isNamespaced: true;
   apiInfo: {
     group: string;
     version: string;

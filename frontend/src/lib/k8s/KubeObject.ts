@@ -37,12 +37,7 @@ import {
 } from './allowedNamespacesContext';
 import { post } from './api/v1/clusterRequests';
 import type { DeleteParameters } from './api/v1/deleteParameters';
-import type {
-  ApiClient,
-  ApiWithNamespaceClient,
-  CancelFunction,
-  RecursivePartial,
-} from './api/v1/factories';
+import type { CancelFunction, RecursivePartial } from './api/v1/factories';
 import { apiFactory, apiFactoryWithNamespace } from './api/v1/factories';
 import { useConnectApi, useSelectedClusters } from './api/v1/hooks';
 import type { QueryParameters } from './api/v1/queryParameters';
@@ -881,10 +876,7 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
   }
 
   delete(force?: boolean) {
-    const args: string[] = [this.getName()];
-    if (this.isNamespaced) {
-      args.unshift(this.getNamespace()!);
-    }
+    const endpoint = this._class().apiEndpoint;
     const params: DeleteParameters = {};
 
     if (this._class().kind === 'Job') {
@@ -895,8 +887,10 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
       params.gracePeriodSeconds = 0;
     }
 
-    // @ts-ignore
-    return this._class().apiEndpoint.delete(...args, params, this._clusterName);
+    if (endpoint.isNamespaced) {
+      return endpoint.delete(this.getNamespace()!, this.getName(), params, this._clusterName);
+    }
+    return endpoint.delete(this.getName(), params, this._clusterName);
   }
 
   update(data: KubeObjectInterface) {
@@ -934,8 +928,8 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
     }
 
     const endpoint = this._class().apiEndpoint;
-    if (this.isNamespaced) {
-      return (endpoint as ApiWithNamespaceClient<KubeObjectInterface>).jsonPatch(
+    if (endpoint.isNamespaced) {
+      return endpoint.jsonPatch(
         filteredOps,
         this.getNamespace()!,
         this.getName(),
@@ -943,12 +937,7 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
         this._clusterName
       );
     }
-    return (endpoint as ApiClient<KubeObjectInterface>).jsonPatch(
-      filteredOps,
-      this.getName(),
-      {},
-      this._clusterName
-    );
+    return endpoint.jsonPatch(filteredOps, this.getName(), {}, this._clusterName);
   }
 
   static put(data: KubeObjectInterface) {
@@ -984,17 +973,12 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
     );
   }
 
-  patch(body: RecursivePartial<T>) {
-    const args: any[] = [body];
-
-    if (this.isNamespaced) {
-      args.push(this.getNamespace());
+  patch(body: RecursivePartial<T> & RecursivePartial<KubeObjectInterface>) {
+    const endpoint = this._class().apiEndpoint;
+    if (endpoint.isNamespaced) {
+      return endpoint.patch(body, this.getNamespace()!, this.getName(), {}, this._clusterName);
     }
-
-    args.push(this.getName());
-
-    // @ts-ignore
-    return this._class().apiEndpoint.patch(...args, {}, this._clusterName);
+    return endpoint.patch(body, this.getName(), {}, this._clusterName);
   }
 
   /** Performs a request to check if the user has the given permission.

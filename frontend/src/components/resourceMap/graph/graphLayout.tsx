@@ -29,6 +29,7 @@ type ElkNodeWithData = Omit<ElkNode, 'edges'> & {
 
 type ElkEdgeWithData = ElkExtendedEdge & {
   type: string;
+  label?: string;
   data: any;
 };
 
@@ -268,8 +269,7 @@ function convertToReactFlowGraph(elkGraph: ElkNodeWithData) {
         data: {
           data: edge.data,
           sections: edge.sections,
-          // @ts-ignore
-          label: edge?.label,
+          label: edge.label,
           labels: edge.labels,
           parentOffset: {
             x: (node?.x ?? 0) + (parent?.x ?? 0),

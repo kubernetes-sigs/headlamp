@@ -611,8 +611,8 @@ export function useKubeObject<K extends KubeObject>({
   const resourceError = endpointError ?? query.error ?? missingError;
   const error = resourceError ?? watchState.transportError ?? null;
 
-  // @ts-ignore
-  return {
+  const result: [K | null, ApiError | null] = [data, error];
+  const response: QueryResponse<K, ApiError> = {
     data,
     error,
     isError: query.isError || !!resourceError,
@@ -620,11 +620,8 @@ export function useKubeObject<K extends KubeObject>({
     isFetching: query.isFetching,
     isSuccess: query.isSuccess && !resourceError,
     status: resourceError ? 'error' : query.status,
-    *[Symbol.iterator](): ArrayIterator<ApiError | K | null> {
-      yield data;
-      yield error;
-    },
   };
+  return Object.assign(result, response);
 }
 
 /**

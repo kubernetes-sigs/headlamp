@@ -352,7 +352,7 @@ describe('KubeObject', () => {
       expect(patch).toHaveBeenCalledWith({ spec: { replicas: 3 } }, data.metadata, 'east');
     });
 
-    it('does not insert a namespace into a cluster-scoped JSON patch request', async () => {
+    it('omits the namespace for cluster-scoped delete and patch requests', async () => {
       class ClusterWidget extends Widget {
         static isNamespaced = false;
       }
@@ -372,8 +372,15 @@ describe('KubeObject', () => {
       const operations = [{ op: 'replace' as const, path: '/spec/replicas', value: 3 }];
       vi.mocked(computePatchOperations).mockReturnValue(operations);
 
-      await new ClusterWidget(data, 'east').patchUpdate(data, data);
+      const widget = new ClusterWidget(data, 'east');
+      await widget.delete(true);
+      expect(client.delete).toHaveBeenCalledWith('sample', { gracePeriodSeconds: 0 }, 'east');
 
+      const body = { spec: { replicas: 3 } };
+      await widget.patch(body);
+      expect(client.patch).toHaveBeenCalledWith(body, 'sample', {}, 'east');
+
+      await widget.patchUpdate(data, data);
       expect(jsonPatch).toHaveBeenCalledWith(operations, 'sample', {}, 'east');
     });
 
