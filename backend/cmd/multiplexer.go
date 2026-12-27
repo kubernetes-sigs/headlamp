@@ -58,6 +58,8 @@ const (
 	MaxReconnectBackoff = 10 * time.Minute
 	// HandshakeTimeout is the timeout for the handshake with the client.
 	HandshakeTimeout = 45 * time.Second
+	// maxServiceAccountTokenBytes bounds the in-cluster token file read, matching pkg/auth/helm.go.
+	maxServiceAccountTokenBytes int64 = 64 << 10
 	// CleanupRoutineInterval is the interval at which the multiplexer cleans up unused connections.
 	CleanupRoutineInterval = 5 * time.Minute
 	// SecureWebSocketScheme is the secure WebSocket scheme.
@@ -420,6 +422,10 @@ func (m *Multiplexer) readServiceAccountToken(path string) (string, error) {
 		return "", fmt.Errorf("stat service account token file: %w", err)
 	}
 
+	if !stat.Mode().IsRegular() {
+		return "", fmt.Errorf("service account token file is not a regular file")
+	}
+
 	m.saTokenMu.RLock()
 	entry, ok := m.saTokenCache[path]
 	m.saTokenMu.RUnlock()
@@ -428,7 +434,11 @@ func (m *Multiplexer) readServiceAccountToken(path string) (string, error) {
 		return entry.token, nil
 	}
 
-	tokenBytes, err := os.ReadFile(path) //nolint:gosec // Service account token file path from cluster config
+	tokenBytes, err := kubeconfig.ReadBoundedRegularFile(
+		path,
+		maxServiceAccountTokenBytes,
+		"service account token",
+	)
 	if err != nil {
 		return "", fmt.Errorf("reading service account token file: %w", err)
 	}
