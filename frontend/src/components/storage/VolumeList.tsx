@@ -21,6 +21,7 @@ import Link from '../common/Link';
 import ResourceListView from '../common/Resource/ResourceListView';
 import LightTooltip from '../common/Tooltip/TooltipLight';
 import { compareCapacity } from './sortByCapacity';
+import { getStorageStatus } from './utils';
 import { makePVStatusLabel } from './VolumeDetails';
 
 export default function VolumeList() {
@@ -114,9 +115,9 @@ export default function VolumeList() {
           id: 'status',
           label: t('translation|Status'),
           filterVariant: 'multi-select',
-          getValue: volume => volume.status?.phase,
+          getValue: volume => getStorageStatus(volume),
           render: volume => makePVStatusLabel(volume),
-          gridTemplate: 0.3,
+          gridTemplate: 'auto',
         },
         'labels',
         'age',
