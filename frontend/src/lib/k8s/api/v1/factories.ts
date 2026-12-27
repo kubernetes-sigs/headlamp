@@ -429,8 +429,11 @@ function multipleApiFactoryWithNamespace<T extends KubeObjectInterface>(
   ...args: MultipleApiFactoryWithNamespaceArguments
 ): ApiWithNamespaceClient<T> {
   const apiEndpoints = args.map(apiArgs => simpleApiFactoryWithNamespace<T>(...apiArgs));
+  const scaleEndpoints = apiEndpoints
+    .map(endpoint => endpoint.scale)
+    .filter((scale): scale is ScaleApi => scale !== undefined);
 
-  return {
+  const results: ApiWithNamespaceClient<T> = {
     list: (namespace, cb, errCb, queryParams, cluster) => {
       return repeatStreamFunc(apiEndpoints, 'list', errCb, namespace, cb, queryParams, cluster);
     },
@@ -448,6 +451,16 @@ function multipleApiFactoryWithNamespace<T extends KubeObjectInterface>(
       resource: apiArgs[2],
     })),
   };
+
+  if (scaleEndpoints.length > 0) {
+    results.scale = {
+      get: repeatFactoryMethod(scaleEndpoints, 'get'),
+      put: repeatFactoryMethod(scaleEndpoints, 'put'),
+      patch: repeatFactoryMethod(scaleEndpoints, 'patch'),
+    };
+  }
+
+  return results;
 }
 
 function simpleApiFactoryWithNamespace<T extends KubeObjectInterface>(
