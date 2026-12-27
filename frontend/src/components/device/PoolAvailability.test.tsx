@@ -143,8 +143,10 @@ describe('PoolAvailability', () => {
     );
   });
 
-  it('shows only the pool it was opened for, and all pools without asking again', async () => {
-    mockPost.mockResolvedValue(complete([pool('worker-0'), pool('worker-1')]));
+  it('asks only for the pool it was opened for, and for all pools when asked to', async () => {
+    mockPost
+      .mockResolvedValueOnce(complete([pool('worker-0')]))
+      .mockResolvedValueOnce(complete([pool('worker-0'), pool('worker-1')]));
 
     renderPage({ driver, pool: 'worker-0' });
 
@@ -152,7 +154,7 @@ describe('PoolAvailability', () => {
     expect(screen.queryByText('worker-1', { selector: 'td' })).not.toBeInTheDocument();
     expect(mockPost).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ spec: { driver } }),
+      expect.objectContaining({ spec: { driver, poolName: 'worker-0' } }),
       true,
       { cluster: 'gpu-cluster' }
     );
@@ -161,7 +163,28 @@ describe('PoolAvailability', () => {
 
     expect(await screen.findByText('worker-1', { selector: 'td' })).toBeVisible();
     expect(screen.getByText('worker-0', { selector: 'td' })).toBeVisible();
-    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(mockPost).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.objectContaining({ spec: { driver } }),
+      true,
+      { cluster: 'gpu-cluster' }
+    );
+  });
+
+  it('shows a selected pool that an answer for the whole driver would leave out', async () => {
+    // The cluster returns at most 100 pools for a driver unless asked for one by name.
+    const allPools = Array.from({ length: 150 }, (_, i) => pool(`worker-${i}`));
+    mockPost.mockImplementation(async (_url, body) =>
+      body.spec.poolName
+        ? complete(allPools.filter(p => p.poolName === body.spec.poolName))
+        : complete(allPools.slice(0, 100), allPools.length)
+    );
+
+    renderPage({ driver, pool: 'worker-120' });
+
+    expect(await screen.findByText('worker-120', { selector: 'td' })).toBeVisible();
+    expect(screen.queryByText('No results found')).not.toBeInTheDocument();
   });
 
   it('says when the driver has no pools', async () => {

@@ -154,7 +154,12 @@ function ClusterPoolAvailability({ cluster }: { cluster: string }) {
     [slices, driver]
   );
 
-  const status = usePoolStatusRequest(cluster, driver ? { driver } : undefined);
+  // A selected pool is asked for by name, because an answer for the whole driver holds at most
+  // 100 pools and can leave it out.
+  const status = usePoolStatusRequest(
+    cluster,
+    driver ? { driver, ...(pool && { poolName: pool }) } : undefined
+  );
 
   const showDriver = (name: string) => {
     const search = new URLSearchParams(location.search);
