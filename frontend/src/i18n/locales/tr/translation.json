@@ -287,6 +287,8 @@
   "Debug Image": "Hata Ayıklama Görüntüsü",
   "Debug Pod": "Podda Hata Ayıklama",
   "Debug Pod: {{ name }}": "",
+  "Debug pod is not available for pods in {{ phase }} phase": "",
+  "Debug pod is not available while the pod is terminating": "",
   "Debug: {{ itemName }}": "Hata ayıkla: {{ itemName }}",
   "Decrement": "Azalış",
   "Default": "Varsayılan",

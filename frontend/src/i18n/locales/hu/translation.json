@@ -287,6 +287,8 @@
   "Debug Image": "Hibakeresési kép",
   "Debug Pod": "Pod hibakeresése",
   "Debug Pod: {{ name }}": "",
+  "Debug pod is not available for pods in {{ phase }} phase": "",
+  "Debug pod is not available while the pod is terminating": "",
   "Debug: {{ itemName }}": "Hibakeresés: {{ itemName }}",
   "Decrement": "Csökkentés",
   "Default": "Alapértelmezett",

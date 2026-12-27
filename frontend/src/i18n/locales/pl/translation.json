@@ -287,6 +287,8 @@
   "Debug Image": "Obraz debugowania",
   "Debug Pod": "Zasobnik debugowania",
   "Debug Pod: {{ name }}": "",
+  "Debug pod is not available for pods in {{ phase }} phase": "",
+  "Debug pod is not available while the pod is terminating": "",
   "Debug: {{ itemName }}": "Debuguj: {{ itemName }}",
   "Decrement": "Redukcja",
   "Default": "Wartość domyślna",

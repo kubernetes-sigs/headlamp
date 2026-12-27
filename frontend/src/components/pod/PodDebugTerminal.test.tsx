@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { render } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Pod from '../../lib/k8s/pod';
 import { Channel } from '../../lib/k8s/useTerminalStream';
@@ -436,4 +436,132 @@ describe('PodDebugTerminal', () => {
     );
     warnSpy.mockRestore();
   });
+
+  it.each([
+    {
+      label: 'terminating',
+      overrides: {
+        metadata: { deletionTimestamp: '2026-01-01T00:00:00Z' },
+        status: { phase: 'Running' },
+      },
+      expectedMessage: 'Pod is terminating and cannot be debugged',
+    },
+    {
+      label: 'Succeeded',
+      overrides: { metadata: {}, status: { phase: 'Succeeded' } },
+      expectedMessage: 'Pod is in Succeeded phase and cannot be debugged',
+    },
+    {
+      label: 'Failed',
+      overrides: { metadata: {}, status: { phase: 'Failed' } },
+      expectedMessage: 'Pod is in Failed phase and cannot be debugged',
+    },
+    {
+      label: 'Unknown',
+      overrides: { metadata: {}, status: { phase: 'Unknown' } },
+      expectedMessage: 'Pod is in Unknown phase and cannot be debugged',
+    },
+  ])(
+    'fails immediately without patching and hides Ctrl+D notice when pod is $label',
+    async ({ overrides, expectedMessage }) => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const pod = makePod(overrides);
+
+      render(
+        <TestContext>
+          <PodDebugTerminal item={pod} />
+        </TestContext>
+      );
+
+      expect(screen.getByText(/Press Ctrl\+D/)).toBeTruthy();
+
+      let res: any;
+      await act(async () => {
+        res = await terminalHookArgsRef.current.connectStream(vi.fn());
+      });
+
+      expect(res.stream).toBeNull();
+      expect(pod.addEphemeralContainer).not.toHaveBeenCalled();
+      expect(mockEnqueueSnackbar).toHaveBeenCalledWith(expect.stringContaining(expectedMessage), {
+        variant: 'error',
+      });
+      expect(screen.queryByText(/Press Ctrl\+D/)).toBeNull();
+    }
+  );
+
+  it.each([
+    {
+      label: 'starts terminating',
+      updatedPod: {
+        metadata: { deletionTimestamp: '2026-01-01T00:00:00Z' },
+        status: { phase: 'Running', ephemeralContainerStatuses: [] },
+      },
+      expectedMessage: 'Pod is terminating and cannot be debugged',
+    },
+    {
+      label: 'enters Succeeded phase',
+      updatedPod: {
+        metadata: {},
+        status: { phase: 'Succeeded', ephemeralContainerStatuses: [] },
+      },
+      expectedMessage: 'Pod is in Succeeded phase and cannot be debugged',
+    },
+    {
+      label: 'enters Failed phase',
+      updatedPod: {
+        metadata: {},
+        status: { phase: 'Failed', ephemeralContainerStatuses: [] },
+      },
+      expectedMessage: 'Pod is in Failed phase and cannot be debugged',
+    },
+  ])(
+    'aborts polling early and hides Ctrl+D notice if pod $label mid-startup',
+    async ({ updatedPod, expectedMessage }) => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const pod = makePod({
+        metadata: {},
+        status: { phase: 'Running', ephemeralContainerStatuses: [] },
+      });
+
+      let pollCount = 0;
+      const apiGetSpy = vi.spyOn(Pod, 'apiGet').mockImplementation((cb: any) => {
+        return async () => {
+          pollCount++;
+          if (pollCount === 1) {
+            cb({
+              metadata: {},
+              status: {
+                phase: 'Running',
+                ephemeralContainerStatuses: [{ name: 'headlamp-debug', state: { waiting: {} } }],
+              },
+            });
+          } else {
+            cb(updatedPod);
+          }
+          return () => {};
+        };
+      });
+
+      render(
+        <TestContext>
+          <PodDebugTerminal item={pod} />
+        </TestContext>
+      );
+
+      let res: any;
+      await act(async () => {
+        const connectPromise = terminalHookArgsRef.current.connectStream(vi.fn());
+        await vi.advanceTimersByTimeAsync(2000);
+        res = await connectPromise;
+      });
+
+      expect(res.stream).toBeNull();
+      expect(apiGetSpy).toHaveBeenCalledTimes(2);
+      expect(mockEnqueueSnackbar).toHaveBeenCalledWith(expect.stringContaining(expectedMessage), {
+        variant: 'error',
+      });
+      expect(screen.queryByText(/Press Ctrl\+D/)).toBeNull();
+    }
+  );
 });

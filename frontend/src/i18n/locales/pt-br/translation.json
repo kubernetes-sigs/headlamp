@@ -287,6 +287,8 @@
   "Debug Image": "Depurar Imagem",
   "Debug Pod": "Depurar Pod",
   "Debug Pod: {{ name }}": "",
+  "Debug pod is not available for pods in {{ phase }} phase": "",
+  "Debug pod is not available while the pod is terminating": "",
   "Debug: {{ itemName }}": "Depurar: {{ itemName }}",
   "Decrement": "Decrementar",
   "Default": "Por defeito",
