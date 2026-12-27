@@ -2396,6 +2396,36 @@ func TestProxyURLAllowedDoesNotBypassAllowlist(t *testing.T) {
 			allowed: true,
 		},
 		{
+			name:    "uppercase request host matches lowercase pattern",
+			pattern: "https://example.com/public/*",
+			url:     "https://EXAMPLE.COM/public/ok",
+			allowed: true,
+		},
+		{
+			name:    "mixedcase request host matches lowercase pattern",
+			pattern: "https://example.com/public/*",
+			url:     "https://Example.Com/public/ok",
+			allowed: true,
+		},
+		{
+			name:    "uppercase pattern host matches lowercase request host",
+			pattern: "https://EXAMPLE.COM/public/*",
+			url:     "https://example.com/public/ok",
+			allowed: true,
+		},
+		{
+			name:    "wildcard uppercase pattern host matches mixedcase request host",
+			pattern: "https://*.EXAMPLE.COM/public/*",
+			url:     "https://Api.Example.Com/public/ok",
+			allowed: true,
+		},
+		{
+			name:    "character class host preserves case sensitivity",
+			pattern: "https://[a-z].example.com/public/*",
+			url:     "https://A.example.com/public/ok",
+			allowed: false,
+		},
+		{
 			name:    "literal Unicode hostname matches encoded request host",
 			pattern: "https://bücher.example/*",
 			url:     "https://bücher.example/api",

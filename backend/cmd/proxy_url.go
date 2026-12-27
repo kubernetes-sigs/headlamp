@@ -44,6 +44,9 @@ type proxyURLMatcher struct {
 	userinfo glob.Glob
 	host     glob.Glob
 	hostPort glob.Glob
+	// hostCaseInsensitive is true when the host pattern has no character classes
+	// or escapes, allowing RFC 3986 case-insensitive hostname matching.
+	hostCaseInsensitive bool
 	// hostHasPort separates an explicit port glob from a portless host;
 	// hostAllowsPort preserves trailing-host-wildcard service-port behavior.
 	hostHasPort    bool
@@ -1022,7 +1025,7 @@ func compileProxyURLHostMatcher(
 
 	hostPattern = normalizedHostPattern
 
-	hostGlob, hostPort, matchHostPattern, err := compileProxyURLHostGlobs(hostPattern)
+	hostGlob, hostPort, matchHostPattern, hostCaseInsensitive, err := compileProxyURLHostGlobs(hostPattern)
 	if err != nil {
 		return proxyURLMatcher{}, err
 	}
@@ -1037,7 +1040,8 @@ func compileProxyURLHostMatcher(
 
 	return proxyURLMatcher{
 		scheme: schemeGlob, userinfo: userinfoGlob, host: hostGlob, hostPort: hostPort,
-		hostHasPort:    hostHasPort,
+		hostCaseInsensitive: hostCaseInsensitive,
+		hostHasPort:         hostHasPort,
 		hostAllowsPort: hostAllowsPort,
 		path:           pathGlob, pathPattern: pathPattern,
 		pathGlobCache: pathGlobCache,
@@ -1158,7 +1162,7 @@ func proxyURLHostColonClassPortPatterns(hostPattern string) []string {
 
 func compileProxyURLHostGlobs(
 	hostPattern string,
-) (hostGlob, hostPort glob.Glob, matchHostPattern string, err error) {
+) (hostGlob, hostPort glob.Glob, matchHostPattern string, hostCaseInsensitive bool, err error) {
 	matchHostPattern = hostPattern
 	portPattern := ""
 	hasPort := false
@@ -1166,8 +1170,13 @@ func compileProxyURLHostGlobs(
 	if proxyURLBracketedHostOpening(hostPattern) == 0 {
 		hostPattern, portPattern, hasPort = splitProxyURLHostPort(hostPattern)
 		if hostPattern == "" {
-			return nil, nil, "", fmt.Errorf("pattern has no host")
+			return nil, nil, "", false, fmt.Errorf("pattern has no host")
 		}
+	}
+
+	if !strings.ContainsAny(hostPattern, `[]\`) {
+		hostPattern = strings.ToLower(hostPattern)
+		hostCaseInsensitive = true
 	}
 
 	// Separators are intentionally not passed to glob. `*` historically
@@ -1175,17 +1184,17 @@ func compileProxyURLHostGlobs(
 	// are enforced by compiling each component independently.
 	hostGlob, err = glob.Compile(hostPattern)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, "", false, err
 	}
 
 	if hasPort {
 		hostPort, err = glob.Compile(portPattern)
 		if err != nil {
-			return nil, nil, "", err
+			return nil, nil, "", false, err
 		}
 	}
 
-	return hostGlob, hostPort, matchHostPattern, nil
+	return hostGlob, hostPort, matchHostPattern, hostCaseInsensitive, nil
 }
 
 // splitProxyURLHostPort isolates a pattern port only at an unescaped top-level
@@ -1694,7 +1703,11 @@ func (c *HeadlampConfig) proxyURLAllowed(proxyURL string) (bool, error) {
 	}
 
 	for _, m := range compiledProxyURLs {
-		hostMatches := m.host.Match(requestHostname)
+		hostname := requestHostname
+		if m.hostCaseInsensitive {
+			hostname = strings.ToLower(hostname)
+		}
+		hostMatches := m.host.Match(hostname)
 
 		if requestHostIsBracketed {
 			address, addressErr := netip.ParseAddr(requestHostname)
