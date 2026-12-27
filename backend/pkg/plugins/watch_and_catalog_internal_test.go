@@ -18,9 +18,11 @@ package plugins
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -179,4 +181,127 @@ func TestIsNewFolder(t *testing.T) {
 	assert.False(t, isNewFolder(fsnotify.Event{Name: folder, Op: fsnotify.Chmod}))
 	assert.False(t, isNewFolder(fsnotify.Event{Name: file, Op: fsnotify.Create}))
 	assert.False(t, isNewFolder(fsnotify.Event{Name: filepath.Join(folder, "gone"), Op: fsnotify.Create}))
+}
+
+// pluginListSetCounter counts how often the plugin list is written to the cache.
+type pluginListSetCounter struct {
+	cache.Cache[interface{}]
+	listSets atomic.Int32
+}
+
+func (c *pluginListSetCounter) Set(ctx context.Context, key string, value interface{}) error {
+	if key == PluginListKey {
+		c.listSets.Add(1)
+	}
+
+	return c.Cache.Set(ctx, key, value)
+}
+
+func TestHandlePluginEventsRescansOncePerBurst(t *testing.T) {
+	c := &pluginListSetCounter{Cache: cache.New[interface{}]()}
+	userDir := t.TempDir()
+	notify := make(chan string)
+	done := make(chan struct{})
+
+	go func() {
+		HandlePluginEvents("", userDir, "", notify, c)
+		close(done)
+	}()
+
+	// The watcher reports every file of every plugin when it starts.
+	for i := range 20 {
+		notify <- fmt.Sprintf("plugin/file-%d:CREATE", i)
+	}
+
+	require.Eventually(t, func() bool { return c.listSets.Load() == 1 }, 2*time.Second, 10*time.Millisecond)
+	time.Sleep(3 * pluginEventSettleDelay)
+	assert.Equal(t, int32(1), c.listSets.Load(), "a burst of events should cost one rescan")
+
+	// A later change still regenerates the list.
+	notify <- "plugin/main.js:WRITE"
+
+	require.Eventually(t, func() bool { return c.listSets.Load() == 2 }, 2*time.Second, 10*time.Millisecond)
+
+	close(notify)
+	<-done
+}
+
+// startPluginEventHandler runs HandlePluginEvents on userDir, with the cache
+// populated as it is at startup. The returned function stops it.
+func startPluginEventHandler(t *testing.T, userDir string) (*pluginListSetCounter, chan<- string, func()) {
+	t.Helper()
+
+	c := &pluginListSetCounter{Cache: cache.New[interface{}]()}
+	PopulatePluginsCache("", userDir, "", c.Cache)
+
+	notify := make(chan string)
+	done := make(chan struct{})
+
+	go func() {
+		HandlePluginEvents("", userDir, "", notify, c)
+		close(done)
+	}()
+
+	return c, notify, func() {
+		close(notify)
+		<-done
+	}
+}
+
+// allowRefreshDuringBurst simulates the first plugin list request completing
+// while the burst that event starts is settling.
+func allowRefreshDuringBurst(t *testing.T, c *pluginListSetCounter, notify chan<- string, event string) {
+	t.Helper()
+
+	notify <- event
+	// The handler checks whether it can refresh before it reads the next event,
+	// so receiving this ignored event means that check is done.
+	notify <- "plugin:CHMOD"
+
+	require.NoError(t, c.Set(context.Background(), PluginCanSendRefreshKey, true))
+}
+
+func pluginRefreshKey(t *testing.T, c *pluginListSetCounter) interface{} {
+	t.Helper()
+
+	value, err := c.Get(context.Background(), PluginRefreshKey)
+	require.NoError(t, err)
+
+	return value
+}
+
+func TestHandlePluginEventsRefreshesOnlyForEventsAfterRefreshIsAllowed(t *testing.T) {
+	c, notify, stop := startPluginEventHandler(t, t.TempDir())
+	defer stop()
+
+	// A startup event that does not change the plugin list.
+	allowRefreshDuringBurst(t, c, notify, "plugin/main.js:CREATE")
+
+	require.Eventually(t, func() bool { return c.listSets.Load() == 1 }, 2*time.Second, 10*time.Millisecond)
+	assert.Equal(t, false, pluginRefreshKey(t, c), "an event from before the refresh was allowed should not refresh")
+
+	// An event that arrives once the refresh is allowed does refresh.
+	notify <- "plugin/main.js:WRITE"
+
+	require.Eventually(t, func() bool { return c.listSets.Load() == 2 }, 2*time.Second, 10*time.Millisecond)
+	assert.Equal(t, true, pluginRefreshKey(t, c))
+}
+
+func TestHandlePluginEventsRefreshesWhenThePluginListChangesDuringTheBurst(t *testing.T) {
+	userDir := t.TempDir()
+
+	c, notify, stop := startPluginEventHandler(t, userDir)
+	defer stop()
+
+	// A plugin is added, and the first plugin list request completes while the
+	// burst is settling: the client gets the list without the new plugin.
+	pDir := filepath.Join(userDir, "p1")
+	require.NoError(t, os.MkdirAll(pDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(pDir, "main.js"), []byte("1"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(pDir, "package.json"), []byte(`{"name":"p1"}`), 0o600))
+
+	allowRefreshDuringBurst(t, c, notify, "p1:CREATE")
+
+	require.Eventually(t, func() bool { return c.listSets.Load() == 1 }, 2*time.Second, 10*time.Millisecond)
+	assert.Equal(t, true, pluginRefreshKey(t, c), "a client holding the list from before the burst should refresh")
 }

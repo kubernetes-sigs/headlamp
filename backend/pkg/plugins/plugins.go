@@ -41,6 +41,10 @@ const (
 	PluginListKey           = "PLUGIN_LIST"
 	PluginCanSendRefreshKey = "PLUGIN_CAN_SEND_REFRESH"
 	subFolderWatchInterval  = 5 * time.Second
+	// pluginEventSettleDelay is how long HandlePluginEvents waits for further
+	// events before it regenerates the plugin list, so that a burst of events
+	// (the watcher reports every file of every plugin at startup) costs one rescan.
+	pluginEventSettleDelay = 100 * time.Millisecond
 )
 
 // Errors returned by Delete. Callers can use errors.Is to tell a missing plugin and
@@ -545,13 +549,11 @@ func HandlePluginEvents(staticPluginDir, userPluginDir, pluginDir string,
 			continue
 		}
 
-		// Set the refresh signal only if we cannot send it. We prevent it here
-		// because we only want to send refresh signals that *happen after* we are
-		// allowed to send them.
-		err := cache.Set(context.Background(), PluginRefreshKey, canSendRefresh(cache))
-		if err != nil {
-			logger.Log(logger.LevelError, nil, err, "setting plugin refresh key")
-		}
+		// We only want to send refresh signals for events that *happen after* we
+		// are allowed to send them, so this is checked as each event arrives, not
+		// once the burst has settled.
+		refresh := canSendRefresh(cache)
+		open, refreshLater := waitForPluginEventsToSettle(notify, cache)
 
 		// generate the plugin list
 		pluginList, err := GeneratePluginPaths(staticPluginDir, userPluginDir, pluginDir)
@@ -559,9 +561,64 @@ func HandlePluginEvents(staticPluginDir, userPluginDir, pluginDir string,
 			logger.Log(logger.LevelError, nil, err, "generating plugins path")
 		}
 
+		// A client may have fetched the plugin list while the burst was settling,
+		// after the events were checked. It then holds the list from before the
+		// burst, so refresh it if the list has changed since.
+		if !refresh && !refreshLater && canSendRefresh(cache) {
+			refreshLater = pluginListChanged(cache, pluginList)
+		}
+
+		err = cache.Set(context.Background(), PluginRefreshKey, refresh || refreshLater)
+		if err != nil {
+			logger.Log(logger.LevelError, nil, err, "setting plugin refresh key")
+		}
+
 		err = cache.Set(context.Background(), PluginListKey, pluginList)
 		if err != nil {
 			logger.Log(logger.LevelError, nil, err, "setting plugin list key")
+		}
+
+		if !open {
+			return
+		}
+	}
+}
+
+// pluginListChanged reports whether pluginList differs from the plugin list in
+// the cache.
+func pluginListChanged(c cache.Cache[interface{}], pluginList []PluginMetadata) bool {
+	value, err := c.Get(context.Background(), PluginListKey)
+	if err != nil {
+		return true
+	}
+
+	cached, ok := value.([]PluginMetadata)
+
+	return !ok || !slices.Equal(cached, pluginList)
+}
+
+// waitForPluginEventsToSettle reads events from notify until none but CHMOD
+// events has arrived for pluginEventSettleDelay. It returns whether notify is
+// still open, and whether a refresh could be sent when one of the events it
+// read arrived.
+func waitForPluginEventsToSettle(notify <-chan string, c cache.Cache[interface{}]) (open, refresh bool) {
+	timer := time.NewTimer(pluginEventSettleDelay)
+	defer timer.Stop()
+
+	for {
+		select {
+		case event, ok := <-notify:
+			if !ok {
+				return false, refresh
+			}
+
+			if !strings.HasSuffix(event, "CHMOD") {
+				refresh = refresh || canSendRefresh(c)
+
+				timer.Reset(pluginEventSettleDelay)
+			}
+		case <-timer.C:
+			return true, refresh
 		}
 	}
 }
