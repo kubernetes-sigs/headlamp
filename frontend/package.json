@@ -123,6 +123,9 @@
     "jsdom": {
       "parse5": "^8.1.1"
     },
+    "svgo": {
+      "css-select": "^7.0.0"
+    },
     "storybook": {
       "@vitest/mocker": "4.1.12"
     }
