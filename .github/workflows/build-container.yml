@@ -8,6 +8,7 @@ on:
     paths:
     - 'backend/**'
     - 'frontend/**'
+    - 'container/**'
     - Makefile
     - '.github/**'
     - Dockerfile
@@ -40,6 +41,8 @@ jobs:
           plugins/examples/pod-counter/package-lock.json
           plugins/headlamp-plugin/package-lock.json
           e2e-tests/package-lock.json
+    - name: Test static plugin fetching
+      run: node --test container/fetch-plugins.test.mjs
     - name: Free disk space in the background
       # Deleting these preinstalled toolchains takes minutes, so it runs while the clusters
       # start and the plugin is built. "Wait for disk space cleanup" joins it before the
