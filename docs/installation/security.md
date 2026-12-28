@@ -217,11 +217,15 @@ Headlamp has two primary deployment models with different trust boundaries:
   are rejected so a typo or copied `/0` cannot disable the default network
   boundary. Prefer the smallest possible prefixes; each resolved IP is checked
   and the validated IP, not the hostname, is dialed to prevent DNS rebinding.
-  Responses from shared dynamic upstreams are forced to use `Content-Security-Policy:
-sandbox` and `X-Content-Type-Options: nosniff`; browser state-changing
-  `Set-Cookie` and `Clear-Site-Data` headers are stripped. This policy does not
-  constrain desktop dynamic connections, which retain the destination and
-  credential behavior of the locally managed kubeconfig.
+  This policy does not constrain desktop dynamic connections, which retain the
+  destination and credential behavior of the locally managed kubeconfig.
+- **Content returned through cluster proxies:** For every cluster, in every
+  deployment mode, responses that the cluster proxy forwards get
+  `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`, and
+  lose any upstream `Set-Cookie` and `Clear-Site-Data` headers. A page that a
+  workload serves therefore cannot run scripts as Headlamp or set its cookies.
+  The Kubernetes service proxy applies the same sandbox. See
+  [Service proxy content isolation](../development/backend.md#service-proxy-content-isolation).
 - **Helm repositories and charts:** When `-enable-helm` is enabled, Headlamp
   restricts repository URLs to `http://` and `https://` and install/upgrade
   requests to `<repository>/<chart>` from the caller's registered repositories,
