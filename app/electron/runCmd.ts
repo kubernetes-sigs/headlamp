@@ -1217,14 +1217,17 @@ export async function handleRunCommand(
       return;
     }
   }
+  // Preparing a command can take seconds, so its window may have closed or its
+  // capability may have been revoked since the request.
   if (
-    commandData.capability &&
-    (capabilityRegistry.get(commandData.capability) !== registeredCapability ||
-      registeredCapability?.webContentsId !== event.sender.id ||
-      !isFromTrustedMainFrame())
+    mainWindow.isDestroyed?.() ||
+    (commandData.capability &&
+      (capabilityRegistry.get(commandData.capability) !== registeredCapability ||
+        registeredCapability?.webContentsId !== event.sender.id ||
+        !isFromTrustedMainFrame()))
   ) {
     removePreparedFiles();
-    console.error('Command capability was revoked before process creation');
+    console.error('Command was revoked before process creation');
     sendRejectedExit(-2);
     return;
   }

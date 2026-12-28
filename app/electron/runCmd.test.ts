@@ -1171,6 +1171,31 @@ describe('handleRunCommand', () => {
     consoleError.mockRestore();
   });
 
+  it('does not start a command whose window closes while it is prepared', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let closed = false;
+    getShellEnvironmentMock.mockImplementationOnce(async () => {
+      closed = true;
+      return shellEnvironment;
+    });
+
+    await handleRunCommand(
+      fakeEvent,
+      {
+        id: 'test-id',
+        command: 'gh',
+        args: ['auth', 'token'],
+        options: {},
+        permissionSecrets: { 'runCmd-gh': 99 },
+      },
+      { isDestroyed: () => closed } as any,
+      { 'runCmd-gh': 99 }
+    );
+
+    expect(spawnMock).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
   it.each([
     ['missing window', { id: 'test-id' }, null, { 'runCmd-gh': 99 }, -1],
     [
