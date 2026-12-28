@@ -2293,6 +2293,34 @@ function validatePluginName(pluginName: string): boolean {
 }
 
 /**
+ * Resolves the installation directory from an Artifact Hub package URL,
+ * independently of fetched metadata.
+ */
+export function getPluginDestinationName(source: string): string {
+  if (!source.startsWith('https://artifacthub.io/packages/headlamp/')) {
+    throw new Error('Invalid URL. Please provide a valid URL from ArtifactHub.');
+  }
+  const url = new URL(source);
+  const parts = url.pathname.split('/').filter(Boolean);
+  if (
+    url.origin !== 'https://artifacthub.io' ||
+    url.username ||
+    url.password ||
+    parts[0] !== 'packages' ||
+    parts[1] !== 'headlamp' ||
+    !parts[2] ||
+    !parts[3]
+  ) {
+    throw new Error('Invalid URL. Please provide a valid URL from ArtifactHub.');
+  }
+  const name = decodeURIComponent(parts[3]);
+  if (!name || name !== name.trim() || name.endsWith('.') || !validatePluginName(name)) {
+    throw new Error('Invalid ArtifactHub plugin destination name');
+  }
+  return name;
+}
+
+/**
  * Normalizes and validates a SHA-256 checksum annotation.
  *
  * @param checksum - Lowercase, uppercase, or prefixed SHA-256 digest.
@@ -2941,9 +2969,7 @@ async function fetchPluginInfo(
   reportErrors: boolean
 ): Promise<ArtifactHubHeadlampPkg> {
   try {
-    if (!URL.startsWith('https://artifacthub.io/packages/headlamp/')) {
-      throw new Error('Invalid URL. Please provide a valid URL from ArtifactHub.');
-    }
+    const expectedName = getPluginDestinationName(URL);
 
     const apiURL = URL.replace(
       'https://artifacthub.io/packages/headlamp/',
@@ -3001,6 +3027,12 @@ async function fetchPluginInfo(
       }
       pkgResponse = await versionResponse.json();
     }
+    if (pkgResponse.name !== expectedName) {
+      throw new Error(
+        `Plugin name "${pkgResponse.name}" does not match source package "${expectedName}"`
+      );
+    }
+
     const pkg: ArtifactHubHeadlampPkg = {
       packageId: pkgResponse.package_id || '',
       name: pkgResponse.name,

@@ -2372,13 +2372,13 @@ describe('installation receipts', () => {
           name: bundleName,
           title: bundleName,
           version: '1.0.0',
-          url: pluginURL,
+          url: `https://artifacthub.io/packages/headlamp/example/${bundleName}`,
           repoName: 'example',
         },
       })
     );
     global.fetch = vi.fn(async url => {
-      if (url === apiURL) {
+      if (url === `https://artifacthub.io/api/v1/packages/headlamp/example/${bundleName}`) {
         return new Response(
           JSON.stringify({
             package_id: packageId,
