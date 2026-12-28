@@ -42,7 +42,7 @@
     "@types/react-router-dom": "^5.3.1",
     "@types/react-window": "^1.8.8",
     "@types/semver": "^7.3.8",
-    "@typescript-eslint/eslint-plugin": "^8.3.0",
+    "@typescript-eslint/eslint-plugin": "^8.77.0",
     "@typescript/native-preview": "^7.0.0-dev.20260519.1",
     "@vitejs/plugin-react": "^4.3.4",
     "@xterm/addon-fit": "^0.10.0",
