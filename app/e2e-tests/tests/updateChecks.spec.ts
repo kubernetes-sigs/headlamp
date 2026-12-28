@@ -23,6 +23,8 @@ import { _electron, ElectronApplication, Page } from 'playwright';
 interface AppConfig {
   /** Whether the renderer should check for application updates. */
   checkForUpdates: boolean;
+  /** GitHub repository whose releases the renderer compares against. */
+  releaseRepository?: string;
 }
 
 /** Electron IPC methods exposed to the renderer by the preload script. */
@@ -47,7 +49,15 @@ test.describe('update check configuration', () => {
     originalManifest = fs.readFileSync(manifestPath, 'utf8');
     fs.writeFileSync(
       manifestPath,
-      JSON.stringify({ ...JSON.parse(originalManifest), checkForUpdates: false }, null, 2) + '\n'
+      JSON.stringify(
+        {
+          ...JSON.parse(originalManifest),
+          checkForUpdates: false,
+          product: { releaseRepository: 'example/desktop' },
+        },
+        null,
+        2
+      ) + '\n'
     );
 
     const electronEnvironment = { ...process.env };
@@ -75,7 +85,7 @@ test.describe('update check configuration', () => {
     fs.writeFileSync(manifestPath, originalManifest);
   });
 
-  test('sends disabled update checks to the renderer', async () => {
+  test('sends product update settings to the renderer', async () => {
     const appConfig = await electronPage.evaluate(() => {
       const desktopApi = (window as Window & { desktopApi: DesktopApi }).desktopApi;
 
@@ -89,5 +99,6 @@ test.describe('update check configuration', () => {
     });
 
     expect(appConfig.checkForUpdates).toBe(false);
+    expect(appConfig.releaseRepository).toBe('example/desktop');
   });
 });

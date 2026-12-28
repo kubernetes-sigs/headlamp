@@ -14,6 +14,11 @@
           class="MuiSnackbarContent-message css-1exqwzz-MuiSnackbarContent-message"
         >
           An update is available
+          <div
+            class="MuiBox-root css-0"
+          >
+            You have 1.0.0. The latest version is 1.1.0.
+          </div>
         </div>
         <div
           class="MuiSnackbarContent-action css-1kr9x0n-MuiSnackbarContent-action"

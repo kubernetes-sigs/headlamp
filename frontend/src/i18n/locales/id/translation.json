@@ -1324,6 +1324,7 @@
   "You don't have permissions to view this resource": "Anda tidak memiliki izin untuk melihat sumber daya ini",
   "You have unread notifications": "Anda memiliki pemberitahuan yang belum dibaca",
   "You have unsaved changes in the editor. Closing will discard them. Do you want to proceed?": "",
+  "You have {{ currentVersion }}. The latest version is {{ latestVersion }}.": "",
   "Your clusters are ready. Open one to start exploring its workloads, services, and configuration.": "",
   "Your home page": "",
   "Your selection includes system namespaces. Deleting them may break your cluster.": "",

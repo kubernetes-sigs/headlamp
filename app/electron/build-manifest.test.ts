@@ -588,6 +588,21 @@ describe('platform metadata', () => {
 });
 
 describe('product metadata', () => {
+  const invalidReleaseRepositories = [
+    '',
+    'example',
+    'example/',
+    '/desktop',
+    'example/desktop/releases',
+    'https://github.com/example/desktop',
+    'example/..',
+    '../desktop',
+    '-example/desktop',
+    'example/desktop?per_page=1',
+    'example/desktop.git',
+    'example/desktop\n',
+  ];
+
   it.each([null, [], 'manifest'])('rejects an invalid manifest value: %j', manifest => {
     expect(() => applyProductMetadata({}, manifest)).toThrow('Build manifest must be an object');
   });
@@ -702,6 +717,23 @@ describe('product metadata', () => {
     );
   });
 
+  it('keeps the release repository out of Electron Builder identity', () => {
+    const defaults = { productName: 'Example Desktop', appId: 'io.example.desktop' };
+    expect(
+      applyProductMetadata(defaults, { product: { releaseRepository: 'Example-Org/desktop.app' } })
+    ).toEqual({ ...defaults, extraMetadata: {} });
+  });
+
+  // Falling back to Headlamp's releases here would send users to another product.
+  it.each(invalidReleaseRepositories)(
+    'rejects an invalid release repository during packaging: %j',
+    releaseRepository => {
+      expect(() => applyProductMetadata({}, { product: { releaseRepository } })).toThrow(
+        'Build manifest product.releaseRepository must be a GitHub owner/name pair'
+      );
+    }
+  );
+
   it('validates backend names when Electron Builder loads its configuration', () => {
     const manifestFile = temporaryFile(JSON.stringify({ product: { backendAppName: '' } }));
     // A separate process avoids Electron Builder's configuration module cache.
@@ -742,6 +774,7 @@ describe('product metadata', () => {
     'companyName',
     'productName',
     'backendAppName',
+    'releaseRepository',
     'version',
     'appId',
     'artifactName',
@@ -750,6 +783,18 @@ describe('product metadata', () => {
     expect(() => applyProductMetadata({}, { product: { [field]: 1 } })).toThrow(
       `Build manifest product.${field} must be a string`
     );
+  });
+
+  it('declares release repository constraints in the build manifest schema', () => {
+    const schema = JSON.parse(
+      fs.readFileSync(path.join(appPath, 'app-build-manifest.schema.json'), 'utf8')
+    );
+    const validate = addFormats(new Ajv()).compile(schema);
+
+    expect(validate({ product: { releaseRepository: 'Example-Org/desktop.app' } })).toBe(true);
+    for (const releaseRepository of [1, null, ...invalidReleaseRepositories]) {
+      expect(validate({ product: { releaseRepository } })).toBe(false);
+    }
   });
 
   it('declares product company metadata in the build manifest schema', () => {

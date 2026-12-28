@@ -1331,6 +1331,7 @@
   "You don't have permissions to view this resource": "آپ کو یہ وسیلہ دیکھنے کی اجازت نہیں ہے",
   "You have unread notifications": "آپ کے پاس غیر پڑھی اطلاعات موجود ہیں",
   "You have unsaved changes in the editor. Closing will discard them. Do you want to proceed?": "",
+  "You have {{ currentVersion }}. The latest version is {{ latestVersion }}.": "",
   "Your clusters are ready. Open one to start exploring its workloads, services, and configuration.": "",
   "Your home page": "",
   "Your selection includes system namespaces. Deleting them may break your cluster.": "",

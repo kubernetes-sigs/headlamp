@@ -32,6 +32,10 @@ const ColoredSnackbar = styled(Snackbar)({
 export interface UpdatePopupProps {
   /** URL for the release */
   releaseDownloadURL?: string | null;
+  /** Installed version, shown when `latestVersion` is also set */
+  currentVersion?: string;
+  /** Version available at `releaseDownloadURL` */
+  latestVersion?: string;
   /** Whether the release is being fetched */
   fetchingRelease?: boolean;
   /** If release fetch failed */
@@ -42,6 +46,8 @@ export interface UpdatePopupProps {
 
 function UpdatePopup({
   releaseDownloadURL,
+  currentVersion,
+  latestVersion,
   fetchingRelease,
   releaseFetchFailed,
   skipUpdateHandler,
@@ -117,7 +123,19 @@ function UpdatePopup({
       // politely rather than interrupting whatever a screen reader is
       // currently reading (SnackbarContent defaults to role="alert").
       ContentProps={{ role: 'status' }}
-      message={t('translation|An update is available')}
+      message={
+        <>
+          {t('translation|An update is available')}
+          {currentVersion && latestVersion && (
+            <Box>
+              {t(
+                'translation|You have {{ currentVersion }}. The latest version is {{ latestVersion }}.',
+                { currentVersion, latestVersion }
+              )}
+            </Box>
+          )}
+        </>
+      }
       action={
         <React.Fragment>
           <Box display={'flex'} alignItems="center">

@@ -1503,6 +1503,7 @@ function startElectron() {
         checkForUpdates: shouldCheckForUpdates,
         appVersion,
         protocolScheme,
+        releaseRepository: productMetadata?.releaseRepository,
       });
     });
 

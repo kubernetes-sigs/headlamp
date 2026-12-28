@@ -1338,6 +1338,7 @@
   "You don't have permissions to view this resource": "No tiene permisos para ver este recurso",
   "You have unread notifications": "Tienes notificaciones sin leer",
   "You have unsaved changes in the editor. Closing will discard them. Do you want to proceed?": "",
+  "You have {{ currentVersion }}. The latest version is {{ latestVersion }}.": "",
   "Your clusters are ready. Open one to start exploring its workloads, services, and configuration.": "",
   "Your home page": "",
   "Your selection includes system namespaces. Deleting them may break your cluster.": "",

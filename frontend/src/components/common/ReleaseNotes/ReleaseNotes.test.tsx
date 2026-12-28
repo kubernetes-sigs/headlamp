@@ -17,7 +17,11 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import ReleaseNotes from './ReleaseNotes';
 
-function mockDesktopApi(config: { appVersion: string; checkForUpdates: boolean }) {
+function mockDesktopApi(config: {
+  appVersion: string;
+  checkForUpdates: boolean;
+  releaseRepository?: string;
+}) {
   (window as any).desktopApi = {
     receive: (_channel: string, cb: (cfg: typeof config) => void) => cb(config),
     send: vi.fn(),
@@ -119,6 +123,9 @@ describe('ReleaseNotes', () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(await screen.findByRole('status')).toHaveTextContent(/update is available/i);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'You have 1.9.0. The latest version is 1.9.9.'
+    );
     act(() => screen.getByRole('button', { name: /read more/i }).click());
     expect(open).toHaveBeenCalledWith(
       'https://example.com/stable',
@@ -126,6 +133,40 @@ describe('ReleaseNotes', () => {
       'noopener,noreferrer'
     );
   });
+
+  it.each([
+    { releaseRepository: undefined, repository: 'kinvolk/headlamp' },
+    { releaseRepository: 'example/desktop', repository: 'example/desktop' },
+  ])(
+    'reads updates and release notes from $repository when releaseRepository is $releaseRepository',
+    async ({ releaseRepository, repository }) => {
+      localStorage.setItem('app_version', '1.0.0');
+      const fetchMock = vi.fn().mockImplementation(async (url: string) => ({
+        ok: true,
+        json: async () =>
+          url.endsWith('/releases')
+            ? [{ name: 'v2.0.0', tag_name: 'v2.0.0', html_url: 'https://example.com', body: '' }]
+            : { body: 'Fixes #1234.' },
+      }));
+      vi.stubGlobal('fetch', fetchMock);
+      mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: true, releaseRepository });
+
+      render(<ReleaseNotes />);
+
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+        `https://api.github.com/repos/${repository}/releases`,
+        `https://api.github.com/repos/${repository}/releases/tags/v1.9.9`,
+      ]);
+      expect(
+        await screen.findByRole('link', { name: '#1234' }, { timeout: 10_000 })
+      ).toHaveAttribute(
+        'href',
+        `https://github.com/${releaseRepository ?? 'kubernetes-sigs/headlamp'}/issues/1234`
+      );
+    },
+    15_000
+  );
 
   // Complements app/e2e-tests/tests/releaseNotes.spec.ts, which only covers
   // the dismissed side end-to-end: mocking the GitHub API from an Electron

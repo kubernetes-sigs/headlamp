@@ -1331,6 +1331,7 @@
   "You don't have permissions to view this resource": "Bu kaynağı görüntüleme izniniz yok",
   "You have unread notifications": "Okunmamış bildirimleriniz var",
   "You have unsaved changes in the editor. Closing will discard them. Do you want to proceed?": "Düzenleyicide kaydedilmemiş değişiklikler var. Kapatırsanız bu değişiklikler silinir. Devam etmek istiyor musunuz?",
+  "You have {{ currentVersion }}. The latest version is {{ latestVersion }}.": "",
   "Your clusters are ready. Open one to start exploring its workloads, services, and configuration.": "",
   "Your home page": "",
   "Your selection includes system namespaces. Deleting them may break your cluster.": "Seçiminiz sistem ad alanları içeriyor. Bunları silmek kümenizi bozabilir.",
