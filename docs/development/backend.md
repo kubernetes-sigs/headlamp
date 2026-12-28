@@ -99,6 +99,10 @@ backend-token subprotocol instead. In-cluster mode does not use this desktop
 token boundary and continues to rely on its configured authentication and
 authorization mechanisms.
 
+Only the desktop app and development builds give the browser UI this token. In
+the UI that a standalone server serves, requests to protected routes return
+`403`, so the UI cannot load clusters while the token is set.
+
 ## Multiplexed WebSocket ownership
 
 Each `/wsMultiplexer` client socket owns its upstream subscriptions. Routing

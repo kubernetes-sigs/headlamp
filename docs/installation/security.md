@@ -32,9 +32,12 @@ Headlamp has two primary deployment models with different trust boundaries:
   desktop app generates a random `HEADLAMP_BACKEND_TOKEN` on launch and passes
   it to the backend (`X-HEADLAMP_BACKEND-TOKEN` header or WebSocket subprotocol).
   When running `headlamp-server` standalone, bind to loopback
-  (`-listen-addr=127.0.0.1`) and set `HEADLAMP_BACKEND_TOKEN` if protected
-  cluster, plugin, Helm, or proxy routes could be reached by other local users
-  or processes. See [Backend token protection](../development/backend.md#backend-token-protection).
+  (`-listen-addr=127.0.0.1`). If other local users or processes could still
+  reach its cluster, Helm, proxy, or plugin-deletion routes, use the desktop app
+  instead. `HEADLAMP_BACKEND_TOKEN` protects those routes too, but only for
+  clients that send the token themselves. Outside the desktop app, the browser
+  UI does not, so it cannot load clusters when the token is set. See
+  [Backend token protection](../development/backend.md#backend-token-protection).
 
 ## Authentication and RBAC
 
