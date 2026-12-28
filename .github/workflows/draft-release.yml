@@ -30,6 +30,14 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup-releaser
 
+      # Rejects an invalid releaseName, so keep it before the steps that use the input.
+      - name: Select release display name
+        id: release_name
+        env:
+          RELEASE_NAME: ${{ github.event.inputs.releaseName }}
+        run: |
+          node tools/releaser/dist/workflows/distribution.js draft-name
+
       - name: Get previous release tag
         id: get_prev_tag
         run: |
@@ -55,13 +63,6 @@ jobs:
           echo "template<<EOF" >> $GITHUB_OUTPUT
           echo "$RELEASE_NOTES" >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT
-
-      - name: Select release display name
-        id: release_name
-        env:
-          RELEASE_NAME: ${{ github.event.inputs.releaseName }}
-        run: |
-          node tools/releaser/dist/workflows/distribution.js draft-name
 
       - name: Refuse to overwrite an existing release
         env:

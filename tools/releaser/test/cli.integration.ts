@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from 'node:assert/strict';
-import { existsSync, realpathSync, unlinkSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { parse } from 'yaml';
 import { dist, root, workflow, Workspace } from './workspace.js';
 
 const upstream = 'kubernetes-sigs/headlamp';
@@ -407,6 +408,8 @@ interface Job {
     uses?: string;
     /** Step-level eligibility expression. */
     if?: string;
+    /** Shell script, absent on action-only steps. */
+    run?: string;
     /** Inputs passed to the action. */
     with?: Record<string, string>;
     /** Environment passed to the step's shell or action. */
@@ -535,6 +538,56 @@ test('desktop workflows keep signing credentials upstream and check out the sele
   assert.ok(checkout?.with);
   assert.equal(checkout.with.repository, undefined);
   assert.equal(checkout.with.ref, '${{ github.event.inputs.buildBranch }}');
+});
+
+test('workflow scripts read expressions from env instead of pasting them into code', () => {
+  const directory = join(root, '.github');
+  const files = readdirSync(directory, { recursive: true, encoding: 'utf8' }).filter(file =>
+    /^(workflows|actions)\/.+\.ya?ml$/.test(file)
+  );
+  assert.ok(files.includes('actions/setup-releaser/action.yml'));
+  const unsafe = files.flatMap(file => {
+    const source: {
+      /** Jobs in a workflow. */
+      jobs?: Record<string, Job>;
+      /** Steps in a composite action. */
+      runs?: Job;
+    } = parse(readFileSync(join(directory, file), 'utf8'));
+    return [...Object.values(source.jobs ?? {}), source.runs ?? {}]
+      .flatMap(job => job.steps ?? [])
+      .filter(step => `${step.run} ${step.with?.script}`.includes('${{'))
+      .map(step => `${file}: ${step.name}`);
+  });
+  assert.deepEqual(unsafe, []);
+});
+
+test('embedded builds accept only versions that make can expand safely', t => {
+  const w = new Workspace(t);
+  const GITHUB_OUTPUT = w.path('output');
+  w.write('app/package.json', '{"version":"1.2.3-rc.1"}');
+  /**
+   * @param INPUT_VERSION Manual version, or empty to use the app's version.
+   * @param success Whether the version should be accepted.
+   * @returns The output that the build step reads.
+   */
+  const select = (INPUT_VERSION: string, success = true) => {
+    w.write('output', '');
+    w.step('app-artifacts-embedded', 'Get version', { INPUT_VERSION, GITHUB_OUTPUT }, success);
+    return w.read('output');
+  };
+  assert.equal(select(''), 'version=1.2.3-rc.1\n');
+  assert.equal(select('1.2.3+build_1'), 'version=1.2.3+build_1\n');
+  for (const invalid of [
+    '$(shell id)',
+    '`id`',
+    '1.2.3;id',
+    '1.2.3 x',
+    '1.2.3\nx=y',
+    '../x',
+    '-n',
+  ]) {
+    assert.equal(select(invalid, false), '', invalid);
+  }
 });
 
 test('rendered drafts link to the published image and advertise Flatpak only for stable upstream releases', t => {
