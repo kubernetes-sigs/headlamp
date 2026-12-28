@@ -30,6 +30,19 @@ npm run backend:start
 The development launcher forwards `SIGINT`, `SIGTERM`, `SIGHUP`, and `SIGBREAK`
 to the backend, matching cross-env's signal handling.
 
+### Shutdown on standard input close
+
+When starting `headlamp-server` as a child process, pass
+`--shutdown-on-stdin-close` or set `HEADLAMP_CONFIG_SHUTDOWN_ON_STDIN_CLOSE=true`
+to start a graceful shutdown when the parent closes the child's stdin pipe.
+This option defaults to `false`. Keep the pipe open while the server should
+continue running.
+
+Headlamp Desktop sets the flag for its bundled backend. On Windows it closes
+the pipe when quitting, giving the backend time to clean up its temporary
+frontend files. On macOS and Linux, the desktop app shuts down the backend
+with a signal.
+
 ### Compiler flags and debugging information
 
 The npm and Makefile backend builds use a shared Go driver with no external
