@@ -42,7 +42,7 @@
     "@types/react-router-dom": "^5.3.1",
     "@types/react-window": "^1.8.8",
     "@types/semver": "^7.3.8",
-    "@typescript-eslint/eslint-plugin": "^8.3.0",
+    "@typescript-eslint/eslint-plugin": "^8.77.0",
     "@typescript/native-preview": "^7.0.0-dev.20260519.1",
     "@vitejs/plugin-react": "^4.3.4",
     "@xterm/addon-fit": "^0.10.0",
@@ -113,6 +113,8 @@
     },
     "mocha": {
       "diff": "8.0.3",
+      "glob": "^15.0.9",
+      "minimatch": "^11.0.20",
       "serialize-javascript": "7.1.3"
     },
     "i18next": "$i18next",
@@ -120,6 +122,15 @@
       "i18next": "^27.0.1"
     },
     "css-what": "^8.1.0",
+    "jsdom": {
+      "parse5": "^8.1.1"
+    },
+    "svgo": {
+      "css-select": "^7.0.0"
+    },
+    "@joshwooding/vite-plugin-react-docgen-typescript": {
+      "glob": "^15.0.9"
+    },
     "storybook": {
       "@vitest/mocker": "4.1.12"
     }

@@ -223,4 +223,12 @@ describe('ReleaseNotesModal', () => {
       'https://example.com/ok.png'
     );
   });
+
+  it('renders notes with invalid Unicode instead of crashing', () => {
+    render(
+      <ReleaseNotesModal releaseNotes={'<p>Before \udc00\udc00 after</p>'} appVersion="0.45.0" />
+    );
+
+    expect(screen.getByText(/^Before .* after$/)).toBeInTheDocument();
+  });
 });

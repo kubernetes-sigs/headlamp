@@ -44,6 +44,14 @@
       "i18next": "^27.0.1"
     },
     "css-what": "^8.1.0",
+    "jsdom": {
+      "parse5": "^8.1.1"
+    },
+    "renderkid": {
+      "css-select": "^7.0.0",
+      "htmlparser2": "^12.0.0"
+    },
+    "fork-ts-checker-webpack-plugin": "~9.1.0",
     "@joshwooding/vite-plugin-react-docgen-typescript": "^0.9.1"
   },
   "devDependencies": {
