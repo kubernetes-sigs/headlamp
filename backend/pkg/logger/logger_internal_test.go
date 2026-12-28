@@ -61,6 +61,41 @@ func TestDefaultLogAllLevelsAndErrorTypes(t *testing.T) {
 	assertLogEntries(t, buf.String())
 }
 
+func TestDebugLogIsEmittedOnlyAtDebugLevel(t *testing.T) {
+	prev := SetLogFunc(nil)
+	prevLogger := zlog.Logger
+	prevLevel := zerolog.GlobalLevel()
+
+	var buf bytes.Buffer
+
+	zlog.Logger = zlog.Output(&buf)
+
+	t.Cleanup(func() {
+		SetLogFunc(prev)
+
+		zlog.Logger = prevLogger
+
+		zerolog.SetGlobalLevel(prevLevel)
+	})
+
+	zerolog.SetGlobalLevel(zerolog.InfoLevel)
+
+	Log(LevelDebug, map[string]string{"k": "v"}, nil, "debug msg")
+	require.Empty(t, buf.String(), "debug logs should be filtered at the info level")
+
+	zerolog.SetGlobalLevel(zerolog.DebugLevel)
+
+	Log(LevelDebug, map[string]string{"k": "v"}, nil, "debug msg")
+
+	var entry map[string]any
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &entry))
+
+	assert.Equal(t, "debug", entry["level"])
+	assert.Equal(t, "debug msg", entry["message"])
+	assert.Equal(t, "v", entry["k"])
+	assert.Contains(t, entry["source"], "logger_internal_test.go")
+}
+
 func assertLogEntries(t *testing.T, raw string) {
 	t.Helper()
 
