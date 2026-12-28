@@ -467,6 +467,67 @@ describe('PluginSettingsPure', () => {
     expect(screen.queryByRole('button', { name: 'Save & Apply' })).not.toBeInTheDocument();
   });
 
+  it('clears pending toggles and deletions when props.plugins changes away and back (A -> B -> A)', async () => {
+    const onSave = vi.fn();
+    const listA = createPlugins(2);
+    const listB: PluginInfo[] = [
+      {
+        ...createPlugins(1)[0],
+        name: 'other-plugin',
+        description: 'Different plugin list',
+      },
+    ];
+
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      const { rerender } = render(
+        <TestContext>
+          <ThemeProvider theme={theme}>
+            <PluginSettingsPure plugins={listA} onSave={onSave} />
+          </ThemeProvider>
+        </TestContext>
+      );
+
+      // Toggle the first plugin and delete the second plugin while viewing list A.
+      const switches = screen.getAllByRole('checkbox');
+      await userEvent.click(switches[0]);
+      expect(switches[0]).not.toBeChecked();
+      expect(screen.getByRole('button', { name: 'Save & Apply' })).toBeInTheDocument();
+
+      const deleteButtons = screen.getAllByLabelText('Delete Plugin');
+      await userEvent.click(deleteButtons[1]);
+      expect(screen.getAllByLabelText('Delete Plugin')).toHaveLength(1);
+
+      // Switch to list B, then back to list A.
+      rerender(
+        <TestContext>
+          <ThemeProvider theme={theme}>
+            <PluginSettingsPure plugins={listB} onSave={onSave} />
+          </ThemeProvider>
+        </TestContext>
+      );
+      expect(screen.getByText('other-plugin')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Save & Apply' })).not.toBeInTheDocument();
+
+      rerender(
+        <TestContext>
+          <ThemeProvider theme={theme}>
+            <PluginSettingsPure plugins={listA} onSave={onSave} />
+          </ThemeProvider>
+        </TestContext>
+      );
+
+      await waitFor(() => {
+        expect(screen.getAllByLabelText('Delete Plugin')).toHaveLength(2);
+      });
+      const restoredSwitches = screen.getAllByRole('checkbox');
+      expect(restoredSwitches[0]).toBeChecked();
+      expect(screen.queryByRole('button', { name: 'Save & Apply' })).not.toBeInTheDocument();
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
+
   it('renders a fallback chip label when plugin.type is unrecognized', () => {
     renderPluginSettings({
       plugins: [

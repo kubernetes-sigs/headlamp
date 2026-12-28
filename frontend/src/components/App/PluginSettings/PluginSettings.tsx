@@ -231,6 +231,13 @@ export function PluginSettingsPure(props: PluginSettingsPureProps) {
   }));
 
   const hasCurrentBase = arePluginListsEqual(pendingEdits.basePlugins, pluginArr);
+  if (!hasCurrentBase) {
+    setPendingEdits({
+      basePlugins: pluginArr,
+      enabledByKey: {},
+      deletedKeys: [],
+    });
+  }
   const activeEnabledByKey = useMemo(
     () => (hasCurrentBase ? pendingEdits.enabledByKey : {}),
     [hasCurrentBase, pendingEdits.enabledByKey]
