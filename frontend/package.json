@@ -113,6 +113,8 @@
     },
     "mocha": {
       "diff": "8.0.3",
+      "glob": "^15.0.9",
+      "minimatch": "^11.0.20",
       "serialize-javascript": "7.1.3"
     },
     "i18next": "$i18next",
@@ -125,6 +127,9 @@
     },
     "svgo": {
       "css-select": "^7.0.0"
+    },
+    "@joshwooding/vite-plugin-react-docgen-typescript": {
+      "glob": "^15.0.9"
     },
     "storybook": {
       "@vitest/mocker": "4.1.12"
