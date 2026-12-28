@@ -96,6 +96,11 @@
           "minLength": 1,
           "description": "Resource-relative icon used by the packaged desktop system tray."
         },
+        "releaseRepository": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/(?!\\.{1,2}$|.*\\.git$)[A-Za-z0-9._-]+$",
+          "description": "GitHub owner/name repository used for update checks and release notes. Defaults to Headlamp's releases."
+        },
         "protocols": {
           "type": "object",
           "properties": {

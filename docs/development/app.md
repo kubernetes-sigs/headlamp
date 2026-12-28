@@ -181,6 +181,14 @@ packaging and runtime manifest loading.
 to the packaged resources directory. Declare the same file in `resources` so
 Electron Builder copies it into the package.
 
+`product.releaseRepository` sets the public GitHub repository, in `owner/name`
+form, whose releases are used for update checks and release notes. Omitting it
+uses Headlamp's releases, so a product with its own version numbers must either
+set it or turn update checks off with a top-level `"checkForUpdates": false`. Tag
+each release `v<version>` to match `product.version`; prereleases are never
+offered as updates. Invalid values stop Electron packaging and runtime manifest
+loading.
+
 `product.errorReporting` optionally configures the generic error page's crash
 report action. Set `githubIssueUrl` to the full GitHub issue creation URL;
 existing query parameters such as `labels` or `template` are preserved when
@@ -197,6 +205,7 @@ For example:
     "companyName": "Example Company",
     "version": "1.2.3",
     "trayIcon": "assets/example-tray.png",
+    "releaseRepository": "example/product",
     "errorReporting": {
       "githubIssueUrl": "https://github.com/example/product/issues/new?labels=bug",
       "buttonLabel": "Contact support"

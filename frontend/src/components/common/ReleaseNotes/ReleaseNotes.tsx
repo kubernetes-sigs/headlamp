@@ -21,6 +21,9 @@ import UpdatePopup from './UpdatePopup';
 // Keep the markdown renderer and its dependency graph out of memory until the modal opens.
 const ReleaseNotesModal = React.lazy(() => import('./ReleaseNotesModal'));
 
+/** Releases used when the desktop build does not name its own repository. */
+const defaultReleaseRepository = 'kinvolk/headlamp';
+
 function getAppVersion() {
   return localStorage.getItem('app_version');
 }
@@ -35,6 +38,7 @@ function setAppVersion(value: string) {
  */
 export default function ReleaseNotes() {
   const [releaseNotes, setReleaseNotes] = React.useState<string>('');
+  const [releaseNotesRepository, setReleaseNotesRepository] = React.useState<string>();
   const [releaseDownloadURL, setReleaseDownloadURL] = React.useState<string | null>(null);
   const [fetchingRelease, setFetchingRelease] = React.useState<boolean>(false);
   const [releaseFetchFailed, setReleaseFetchFailed] = React.useState<boolean>(false);
@@ -55,8 +59,12 @@ export default function ReleaseNotes() {
     if (desktopApi) {
       desktopApi.receive(
         'appConfig',
-        (config: { appVersion: string; checkForUpdates: boolean }) => {
-          const { appVersion: currentBuildAppVersion, checkForUpdates = true } = config;
+        (config: { appVersion: string; checkForUpdates: boolean; releaseRepository?: string }) => {
+          const {
+            appVersion: currentBuildAppVersion,
+            checkForUpdates = true,
+            releaseRepository = defaultReleaseRepository,
+          } = config;
           if (!checkForUpdates) {
             console.debug("Skipping update check because config's checkForUpdates is false");
             return;
@@ -79,7 +87,7 @@ export default function ReleaseNotes() {
             controllerRef.current = controller;
             const signal = controller.signal;
 
-            const githubReleaseURL = `https://api.github.com/repos/kinvolk/headlamp/releases`;
+            const githubReleaseURL = `https://api.github.com/repos/${releaseRepository}/releases`;
 
             try {
               // get all the releases -> default decreasing order of releases
@@ -142,7 +150,7 @@ export default function ReleaseNotes() {
 
               if (storedAppVersion && semver.lt(storedAppVersion, currentBuildAppVersion)) {
                 // get the release notes for the version with which the app was built
-                const tagReleaseURL = `https://api.github.com/repos/kinvolk/headlamp/releases/tags/v${currentBuildAppVersion}`;
+                const tagReleaseURL = `${githubReleaseURL}/tags/v${currentBuildAppVersion}`;
 
                 try {
                   const tagResponse = await fetch(tagReleaseURL, {
@@ -185,6 +193,7 @@ export default function ReleaseNotes() {
               // Calling this after setting the version above, so the release notes have the right version
               // set when they show it.
               if (releaseNotes) {
+                setReleaseNotesRepository(config.releaseRepository);
                 setReleaseNotes(releaseNotes);
               }
             } catch (error) {
@@ -236,6 +245,7 @@ export default function ReleaseNotes() {
         <React.Suspense fallback={null}>
           <ReleaseNotesModal
             releaseNotes={releaseNotes}
+            releaseRepository={releaseNotesRepository}
             appVersion={getAppVersion()}
             onClose={() => setReleaseNotes('')}
           />

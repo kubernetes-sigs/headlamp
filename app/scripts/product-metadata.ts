@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+/** A GitHub `owner/name` pair, excluding the reserved names `.`, `..`, and `*.git`. */
+const githubRepositoryPattern = /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.{1,2}$|.*\.git$)[A-Za-z0-9._-]+$/;
+
 /** Product identity fields consumed by Electron Builder and the app runtime. */
 export type ProductMetadata = {
   name?: string;
@@ -24,6 +27,8 @@ export type ProductMetadata = {
   appId?: string;
   artifactName?: string;
   trayIcon?: string;
+  /** GitHub `owner/name` repository used for update checks and release notes. */
+  releaseRepository?: string;
   protocols?: Record<string, unknown>;
 };
 
@@ -64,6 +69,7 @@ export function readProductMetadata(manifest: unknown): ProductMetadata | undefi
     'appId',
     'artifactName',
     'trayIcon',
+    'releaseRepository',
   ] as const;
   for (const field of scalarFields) {
     if (metadata[field] !== undefined && typeof metadata[field] !== 'string') {
@@ -75,6 +81,12 @@ export function readProductMetadata(manifest: unknown): ProductMetadata | undefi
     (metadata.backendAppName.trim() === '' || /[^\x20-\x7e]/.test(metadata.backendAppName))
   ) {
     throw new Error('Build manifest product.backendAppName must be non-blank printable ASCII');
+  }
+  if (
+    metadata.releaseRepository !== undefined &&
+    !githubRepositoryPattern.test(metadata.releaseRepository)
+  ) {
+    throw new Error('Build manifest product.releaseRepository must be a GitHub owner/name pair');
   }
   if (
     metadata.protocols !== undefined &&

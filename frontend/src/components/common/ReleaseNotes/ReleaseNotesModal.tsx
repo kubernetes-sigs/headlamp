@@ -37,7 +37,7 @@ interface HastNode {
   children?: HastNode[];
 }
 
-function splitGitHubReferences(value: string): HastNode[] {
+function splitGitHubReferences(value: string, repository: string): HastNode[] {
   const nodes: HastNode[] = [];
   // Require a text boundary so identifiers such as item#1234 are left unchanged.
   const referencePattern = /(^|[^\w#])#(\d+)\b/g;
@@ -54,7 +54,7 @@ function splitGitHubReferences(value: string): HastNode[] {
       type: 'element',
       tagName: 'a',
       properties: {
-        href: `https://github.com/kubernetes-sigs/headlamp/issues/${match[2]}`,
+        href: `https://github.com/${repository}/issues/${match[2]}`,
       },
       children: [{ type: 'text', value: reference }],
     });
@@ -69,7 +69,7 @@ function splitGitHubReferences(value: string): HastNode[] {
 }
 
 // Run after rehype-raw so Markdown and inline HTML links share the same tree shape.
-function rehypeLinkGitHubReferences() {
+function rehypeLinkGitHubReferences(repository: string) {
   return (tree: HastNode) => {
     const visit = (parent: HastNode) => {
       if (!parent.children || ['a', 'code', 'pre'].includes(parent.tagName ?? '')) {
@@ -78,7 +78,7 @@ function rehypeLinkGitHubReferences() {
 
       parent.children = parent.children.flatMap(child => {
         if (child.type === 'text' && child.value) {
-          return splitGitHubReferences(child.value);
+          return splitGitHubReferences(child.value, repository);
         }
 
         visit(child);
@@ -92,6 +92,8 @@ function rehypeLinkGitHubReferences() {
 
 export interface ReleaseNotesModalProps {
   releaseNotes: string;
+  /** GitHub `owner/name` repository that references such as `#123` link to. */
+  releaseRepository?: string;
   appVersion: string | null;
   /**
    * Called when the dialog is dismissed (Escape, backdrop, or the close
@@ -126,7 +128,12 @@ function rehypeStripBlankRootText() {
 }
 
 export default function ReleaseNotesModal(props: ReleaseNotesModalProps) {
-  const { releaseNotes, appVersion, onClose } = props;
+  const {
+    releaseNotes,
+    releaseRepository = 'kubernetes-sigs/headlamp',
+    appVersion,
+    onClose,
+  } = props;
   const [showReleaseNotes, setShowReleaseNotes] = React.useState(Boolean(releaseNotes));
   const { t } = useTranslation();
 
@@ -210,7 +217,7 @@ export default function ReleaseNotesModal(props: ReleaseNotesModalProps) {
             remarkPlugins={[remarkGfm]}
             rehypePlugins={[
               rehypeRaw,
-              rehypeLinkGitHubReferences,
+              [rehypeLinkGitHubReferences, releaseRepository],
               rehypeStripBlankRootText,
               [rehypeSanitize, releaseNotesSanitizeSchema],
             ]}
