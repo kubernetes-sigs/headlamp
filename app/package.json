@@ -242,7 +242,7 @@
     "typescript": "5.5.4",
     "js-yaml": "^4.1.1",
     "langsmith": "0.8.10",
-    "hono": "4.13.16",
+    "hono": "4.13.27",
     "@peculiar/asn1-schema": "2.8.0",
     "@langchain/langgraph-sdk": "1.9.29",
     "@langchain/langgraph-checkpoint": "1.1.3",
