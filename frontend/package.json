@@ -120,6 +120,9 @@
       "i18next": "^27.0.1"
     },
     "css-what": "^8.1.0",
+    "jsdom": {
+      "parse5": "^8.1.1"
+    },
     "storybook": {
       "@vitest/mocker": "4.1.12"
     }
