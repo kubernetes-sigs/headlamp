@@ -14,12 +14,69 @@
  * limitations under the License.
  */
 
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import StorageClass from '../../lib/k8s/storageClass';
 import ResourceListView from '../common/Resource/ResourceListView';
 
+function getCreationTimeMs(storageClass: StorageClass): number {
+  const timestamp = storageClass.metadata?.creationTimestamp;
+  if (!timestamp) {
+    return -Infinity;
+  }
+  const parsed = Date.parse(timestamp);
+  return Number.isNaN(parsed) ? -Infinity : parsed;
+}
+
+// Matches Kubernetes/kubectl: newest creationTimestamp wins, then alphabetically first name.
+function getEffectiveDefaultStorageClasses(items: StorageClass[]): Map<string, string> {
+  const winners = new Map<string, { name: string; createdAt: number }>();
+
+  for (const item of items) {
+    if (!item?.isDefault) {
+      continue;
+    }
+    const name = item.metadata?.name;
+    if (!name) {
+      continue;
+    }
+    const cluster = item.cluster ?? '';
+    const createdAt = getCreationTimeMs(item);
+    const current = winners.get(cluster);
+
+    if (
+      !current ||
+      createdAt > current.createdAt ||
+      (createdAt === current.createdAt && name < current.name)
+    ) {
+      winners.set(cluster, { name, createdAt });
+    }
+  }
+
+  return new Map(Array.from(winners, ([cluster, winner]) => [cluster, winner.name]));
+}
+
 export default function ClassList() {
   const { t } = useTranslation('glossary');
+  const { items } = StorageClass.useList();
+  const effectiveDefaults = useMemo(
+    () => (items ? getEffectiveDefaultStorageClasses(items) : null),
+    [items]
+  );
+
+  function isEffectiveDefault(resource: StorageClass | undefined | null): boolean {
+    if (!resource?.isDefault) {
+      return false;
+    }
+    if (effectiveDefaults === null) {
+      return true;
+    }
+    const name = resource.metadata?.name;
+    if (!name) {
+      return false;
+    }
+    return effectiveDefaults.get(resource.cluster ?? '') === name;
+  }
 
   return (
     <ResourceListView
@@ -40,8 +97,8 @@ export default function ClassList() {
           id: 'default',
           label: t('Default'),
           filterVariant: 'checkbox',
-          getValue: resource => String(resource?.isDefault ?? false),
-          render: (resource: StorageClass) => (resource && resource.isDefault ? t('Yes') : null),
+          getValue: resource => String(isEffectiveDefault(resource)),
+          render: (resource: StorageClass) => (isEffectiveDefault(resource) ? t('Yes') : null),
           gridTemplate: 'auto',
         },
         {
