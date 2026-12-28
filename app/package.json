@@ -256,9 +256,7 @@
     "app-builder-lib": {
       "semver@7": "^7.8.6",
       "tar": "8.0.4",
-      "node-gyp": {
-        "tar": "^7.5.4"
-      }
+      "node-gyp": "^13.2.0"
     }
   },
   "optionalDependencies": {
