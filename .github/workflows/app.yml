@@ -64,6 +64,10 @@ jobs:
           go-version: '1.26.*'
           cache-dependency-path: |
             backend/go.sum
+      # make app-test runs npm install, which rewrites a lockfile that does not
+      # match package.json. Release builds run npm ci, so check that it works.
+      - name: Install app dependencies
+        run: npm --prefix app ci
       - name: Run tests
         run: make app-test
       - name: Verify native backend build flags
@@ -143,6 +147,8 @@ jobs:
         uses: crazy-max/ghaction-chocolatey@dfdcf5bba9c0a16358a21c13a06ec5c89024b3ac # v4.1.0
         with:
           args: install make
+      - name: Install app dependencies
+        run: npm --prefix app ci
       - name: Run tests
         run: make app-test
       - name: Verify native backend build flags
@@ -190,6 +196,8 @@ jobs:
             backend/go.sum
       - name: Dependencies
         run: brew install make
+      - name: Install app dependencies
+        run: npm --prefix app ci
       - name: Run tests
         run: make app-test
       - name: Verify native backend build flags
