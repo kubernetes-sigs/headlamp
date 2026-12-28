@@ -62,6 +62,11 @@ jobs:
 
         echo "Checking only Dockerfile and Dockerfile.plugins for sha256 changes"
 
+        if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || ! git check-ref-format --branch "$BASE_REF" >/dev/null; then
+          echo "::error::Invalid PR base commit or branch"
+          exit 1
+        fi
+
         # Prefer the base SHA from the PR event, which works for both forks and same-repo branches.
         echo "Initial diff target from PR base SHA: $BASE_SHA"
 

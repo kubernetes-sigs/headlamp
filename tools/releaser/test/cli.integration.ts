@@ -537,6 +537,35 @@ test('desktop workflows keep signing credentials upstream and check out the sele
   assert.equal(checkout.with.ref, '${{ github.event.inputs.buildBranch }}');
 });
 
+test('embedded builds accept only versions that make can expand safely', t => {
+  const w = new Workspace(t);
+  const GITHUB_OUTPUT = w.path('output');
+  w.write('app/package.json', '{"version":"1.2.3-rc.1"}');
+  /**
+   * @param INPUT_VERSION Manual version, or empty to use the app's version.
+   * @param success Whether the version should be accepted.
+   * @returns The output that the build step reads.
+   */
+  const select = (INPUT_VERSION: string, success = true) => {
+    w.write('output', '');
+    w.step('app-artifacts-embedded', 'Get version', { INPUT_VERSION, GITHUB_OUTPUT }, success);
+    return w.read('output');
+  };
+  assert.equal(select(''), 'version=1.2.3-rc.1\n');
+  assert.equal(select('1.2.3+build_1'), 'version=1.2.3+build_1\n');
+  for (const invalid of [
+    '$(shell id)',
+    '`id`',
+    '1.2.3;id',
+    '1.2.3 x',
+    '1.2.3\nx=y',
+    '../x',
+    '-n',
+  ]) {
+    assert.equal(select(invalid, false), '', invalid);
+  }
+});
+
 test('rendered drafts link to the published image and advertise Flatpak only for stable upstream releases', t => {
   const w = new Workspace(t);
   const publisher = readWorkflow(w, 'container-publish').env;
