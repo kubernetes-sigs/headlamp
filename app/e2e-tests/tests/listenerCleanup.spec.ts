@@ -63,10 +63,17 @@ test.describe('desktop listener cleanup', () => {
     userDataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-listener-e2e-'));
     commandDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-listener-command-'));
     if (process.platform === 'win32') {
-      fs.writeFileSync(path.join(commandDirectory, 'gh.cmd'), '@echo gh version fixture\r\n');
+      fs.writeFileSync(
+        path.join(commandDirectory, 'gh.cmd'),
+        '@echo gh version fixture\r\n@echo gh stderr fixture 1>&2\r\n'
+      );
     } else {
       const commandPath = path.join(commandDirectory, 'gh');
-      fs.writeFileSync(commandPath, '#!/bin/sh\nprintf "gh version fixture\\n"\n', { mode: 0o755 });
+      fs.writeFileSync(
+        commandPath,
+        '#!/bin/sh\nprintf "gh stderr fixture\\n" >&2\nprintf "gh version fixture\\n"\n',
+        { mode: 0o755 }
+      );
     }
     backend = createServer((request, response) => {
       if (request.url === '/config') {
@@ -103,7 +110,7 @@ test.describe('desktop listener cleanup', () => {
     await electronPage.addInitScript(() => {
       (window as any).desktopApi.receive(
         'plugin-permission-secrets',
-        (secrets: Record<string, number>) => {
+        (secrets: Record<string, unknown>) => {
           (window as any).listenerCleanupPermissionSecrets = secrets;
         }
       );
@@ -119,15 +126,30 @@ test.describe('desktop listener cleanup', () => {
       .toBe(true);
     await electronPage.addScriptTag({ content: bundle.outputFiles[0].text });
     await electronPage.evaluate(() => {
-      (window as any).runE2ECommand = async () => {
+      (window as any).listenerCleanupInvocations = {};
+      (window as any).runE2ECommand = async (label = 'last') => {
         const desktopApi = (window as any).desktopApi;
         const permissionSecrets = (window as any).listenerCleanupPermissionSecrets;
+        const commandPermissionSecrets = { ...permissionSecrets };
+        delete commandPermissionSecrets.startClusterProxy;
         const removedChannels: string[] = [];
+        const invocations: Record<string, number> = {
+          'command-stdout': 0,
+          'command-stderr': 0,
+          'command-exit': 0,
+        };
+        (window as any).listenerCleanupInvocations[label] = invocations;
         const receive = (
           channel: string,
           listener: (commandId: string, data: string | number) => void
         ) => {
-          const unsubscribe = desktopApi.receive(channel, listener);
+          const unsubscribe = desktopApi.receive(
+            channel,
+            (commandId: string, data: string | number) => {
+              invocations[channel]++;
+              listener(commandId, data);
+            }
+          );
           return () => {
             removedChannels.push(channel);
             unsubscribe?.();
@@ -137,7 +159,7 @@ test.describe('desktop listener cleanup', () => {
           'gh',
           ['--version'],
           {},
-          permissionSecrets,
+          commandPermissionSecrets,
           desktopApi.send,
           receive
         );
@@ -178,8 +200,37 @@ test.describe('desktop listener cleanup', () => {
 
     expect(result.code).toBe(0);
     expect(result.stdout.join('')).toContain('gh version');
-    expect(result.stderr).toEqual([]);
+    expect(result.stderr.join('')).toContain('gh stderr fixture');
     expect(result.removedChannels).toEqual(['command-stdout', 'command-stderr', 'command-exit']);
+  });
+
+  test('keeps repeated command invocations isolated after listener cleanup', async () => {
+    await setCommandConsent(true);
+
+    const first = await electronPage.evaluate(() => (window as any).runE2ECommand('first'));
+    const firstInvocations = await electronPage.evaluate(
+      () => (window as any).listenerCleanupInvocations.first
+    );
+    expect(firstInvocations['command-stdout']).toBeGreaterThan(0);
+    expect(firstInvocations['command-stderr']).toBeGreaterThan(0);
+    expect(firstInvocations['command-exit']).toBe(1);
+
+    const second = await electronPage.evaluate(() => (window as any).runE2ECommand('second'));
+    const { firstAfterSecond, secondInvocations } = await electronPage.evaluate(() => ({
+      firstAfterSecond: (window as any).listenerCleanupInvocations.first,
+      secondInvocations: (window as any).listenerCleanupInvocations.second,
+    }));
+
+    expect(first.stdout.join('')).toContain('gh version');
+    expect(second.stdout.join('')).toContain('gh version');
+    expect(first.stderr.join('')).toContain('gh stderr fixture');
+    expect(second.stderr.join('')).toContain('gh stderr fixture');
+    expect(first.removedChannels).toEqual(['command-stdout', 'command-stderr', 'command-exit']);
+    expect(second.removedChannels).toEqual(['command-stdout', 'command-stderr', 'command-exit']);
+    expect(firstAfterSecond).toEqual(firstInvocations);
+    expect(secondInvocations['command-stdout']).toBeGreaterThan(0);
+    expect(secondInvocations['command-stderr']).toBeGreaterThan(0);
+    expect(secondInvocations['command-exit']).toBe(1);
   });
 
   test('cleans up listeners when command consent is denied', async () => {

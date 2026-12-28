@@ -28,6 +28,7 @@ import {
 import { isElectron } from '../../../helpers/isElectron';
 import { parseKubeConfig, updateClusterTags } from '../../../lib/k8s/api/v1/clusterApi';
 import type { Cluster } from '../../../lib/k8s/cluster';
+import { replaceAcceptedStoredKubeconfig } from '../../../lib/preparedClusterConnection';
 import { setConfig, setStatelessConfig } from '../../../redux/configSlice';
 import { useTypedSelector } from '../../../redux/hooks';
 import store from '../../../redux/stores/store';
@@ -136,6 +137,11 @@ export function useClusterTagStorage(name: string, cluster?: Cluster | null) {
             if (currentSelection.current !== selection || currentConfig !== updated) {
               throw new Error('Browser kubeconfig changed while saving cluster tags');
             }
+            replaceAcceptedStoredKubeconfig(
+              store.getState().config.statelessConfigRevision ?? 0,
+              name,
+              updated
+            );
             const targets = parsed?.clusters?.filter((entry: Cluster) => entry.name === name);
             if (targets?.length !== 1) {
               throw new Error('Updated kubeconfig did not contain the cluster');

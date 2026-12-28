@@ -21,8 +21,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -34,9 +38,11 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/clusterdiscovery"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -585,6 +591,84 @@ func TestHandleMultiplexerAuthAllowsUserScopedBackendCredentials(t *testing.T) {
 	require.NoError(t, err)
 }
 
+//nolint:funlen // Covers stateless bootstrap, trusted transition, cookie jar, and later bootstrap.
+func TestHandleMultiplexerAuthRequestsReconnectForStatelessOwnerCookie(t *testing.T) {
+	const cluster = "stateless"
+
+	cfg := newCmdTestConfig(t)
+	cfg.UseInCluster = true
+	cfg.EnableDynamicClusters = true
+	cfg.KubeConfigStore = kubeconfig.NewContextStore()
+	addTrustedOwnerReviewer(t, cfg.KubeConfigStore)
+	userKubeconfig := userKubeconfigFor(t, cluster, "https://user-scoped.example")
+
+	req := httptest.NewRequestWithContext(
+		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil)
+	req.Header.Set("Authorization", "Bearer alice-token")
+	req.Header.Set("KUBECONFIG", base64.StdEncoding.EncodeToString(userKubeconfig))
+	addOwnerSessionCookie(req, establishOwnerSession(t, cfg, "alice-token"))
+
+	rr := httptest.NewRecorder()
+	router := mux.NewRouter()
+	router.Handle("/clusters/{clusterName}/multiplexer-auth",
+		cfg.authenticatedHandler(http.HandlerFunc(cfg.handleMultiplexerAuth)))
+	router.ServeHTTP(rr, req)
+
+	require.Equal(t, http.StatusNoContent, rr.Code)
+	require.Equal(t, "cookie", rr.Header().Get("X-Headlamp-Multiplexer-Auth"))
+	require.NotEmpty(t, rr.Result().Cookies())
+
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	authURL, err := url.Parse(
+		"http://headlamp.local/clusters/" + cluster + "/multiplexer-auth")
+	require.NoError(t, err)
+	stateURL, err := url.Parse(
+		"http://headlamp.local/clusters/" + cluster + "/state")
+	require.NoError(t, err)
+	jar.SetCookies(authURL, rr.Result().Cookies())
+
+	require.NoError(t, cfg.KubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:        cluster,
+		Source:      kubeconfig.KubeConfig,
+		Cluster:     &api.Cluster{Server: "https://trusted.example"},
+		KubeContext: &api.Context{Cluster: cluster},
+	}))
+
+	router.Handle("/clusters/{clusterName}/state", cfg.authenticatedHandler(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		})))
+
+	globalRequest := httptest.NewRequestWithContext(
+		t.Context(), http.MethodGet, "/clusters/"+cluster+"/state", nil)
+	for _, cookie := range jar.Cookies(stateURL) {
+		globalRequest.AddCookie(cookie)
+	}
+
+	globalResponse := httptest.NewRecorder()
+	router.ServeHTTP(globalResponse, globalRequest)
+	require.Equal(t, http.StatusNoContent, globalResponse.Code)
+	require.Equal(t, "1", globalResponse.Header().Get("X-Headlamp-Auth-Changed"))
+	jar.SetCookies(stateURL, globalResponse.Result().Cookies())
+
+	bootstrapRequest := httptest.NewRequestWithContext(
+		t.Context(), http.MethodPost, "/clusters/"+cluster+"/multiplexer-auth", nil)
+
+	for _, cookie := range jar.Cookies(authURL) {
+		if strings.HasPrefix(cookie.Name, "headlamp-multiplexer-reconnect-") &&
+			cookie.Value == "true" {
+			bootstrapRequest.AddCookie(cookie)
+		}
+	}
+
+	bootstrapResponse := httptest.NewRecorder()
+	router.ServeHTTP(bootstrapResponse, bootstrapRequest)
+	require.Equal(t, http.StatusNoContent, bootstrapResponse.Code)
+	require.Equal(t, "true", bootstrapResponse.Header().Get("X-Headlamp-Multiplexer-Reconnect"))
+	require.NotEmpty(t, bootstrapResponse.Header().Values("Set-Cookie"))
+}
+
 func TestHandleSetTokenEdgeCases(t *testing.T) {
 	cfg := newCmdTestConfig(t)
 
@@ -605,6 +689,31 @@ func TestHandleSetTokenEdgeCases(t *testing.T) {
 
 		cfg.handleSetToken(rr, req)
 		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.NotEmpty(t, rr.Result().Cookies())
+	})
+
+	t.Run("unchanged token avoids invalidating owner identity", func(t *testing.T) {
+		const token = "same-token"
+
+		initial := httptest.NewRecorder()
+		seed := httptest.NewRequestWithContext(
+			t.Context(), http.MethodPost, "/clusters/dev/set-token", nil)
+		require.NoError(t, auth.SetTokenCookie(initial, seed, "dev", token, "", 60))
+
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/clusters/dev/set-token",
+			strings.NewReader(`{"token":"same-token"}`))
+
+		req = mux.SetURLVars(req, map[string]string{"clusterName": "dev"})
+
+		for _, cookie := range initial.Result().Cookies() {
+			req.AddCookie(cookie)
+		}
+
+		rr := httptest.NewRecorder()
+
+		cfg.handleSetToken(rr, req)
+		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.Equal(t, "1", rr.Header().Get("X-Headlamp-Identity-Unchanged"))
 		assert.NotEmpty(t, rr.Result().Cookies())
 	})
 
@@ -737,41 +846,9 @@ users:
 	assert.Equal(t, "https://cluster.example.com", got.Cluster.Server)
 }
 
-func TestGetPathAndLoadKubeconfigAndRenameErrors(t *testing.T) {
+func TestHandleClusterRenameErrors(t *testing.T) {
 	cfg := newCmdTestConfig(t)
-	tempDir := t.TempDir()
-	cfg.KubeConfigDir = tempDir
-
-	// Invalid source returns error.
-	_, _, err := cfg.getPathAndLoadKubeconfig("unknown_source", "c1")
-	require.Error(t, err)
-
-	// Missing kubeconfig file returns error.
-	_, _, err = cfg.getPathAndLoadKubeconfig("dynamic_cluster", "c1")
-	require.Error(t, err)
-
-	// Valid kubeconfig file loads successfully.
-	kcPath := filepath.Join(tempDir, "config")
-	require.NoError(t, os.WriteFile(kcPath, []byte(`apiVersion: v1
-kind: Config
-clusters:
-- cluster:
-    server: https://example.com
-  name: c1
-contexts:
-- context:
-    cluster: c1
-    user: u1
-  name: c1
-users:
-- name: u1
-  user: {}
-`), 0o600))
-
-	gotPath, apiCfg, err := cfg.getPathAndLoadKubeconfig("dynamic_cluster", "c1")
-	require.NoError(t, err)
-	assert.Equal(t, kcPath, gotPath)
-	assert.Contains(t, apiCfg.Contexts, "c1")
+	cfg.AllowKubeconfigChanges = true
 
 	// handleClusterRename rejects non-renamable context.
 	require.NoError(t, cfg.KubeConfigStore.AddContext(&kubeconfig.Context{
@@ -788,21 +865,19 @@ users:
 
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(ctx, http.MethodPut, "/cluster/in-cluster", nil)
-	err = cfg.handleClusterRename(rr, req, "in-cluster", RenameClusterRequest{
+	err := cfg.handleClusterRename(rr, req, "in-cluster", RenameClusterRequest{
 		NewClusterName: "renamed",
 		Source:         "dynamic_cluster",
 	}, ctx, span)
 	require.Error(t, err)
 	assert.Equal(t, http.StatusBadRequest, rr.Code)
 
-	// handleClusterRename returns 500 when kubeconfig source cannot be loaded.
-	require.NoError(t, os.Remove(kcPath))
-
+	// handleClusterRename rejects contexts that are not registered.
 	rr2 := httptest.NewRecorder()
 	err = cfg.handleClusterRename(rr2, req, "missing-ctx",
 		RenameClusterRequest{NewClusterName: "renamed", Source: "unknown_source"}, ctx, span)
-	require.ErrorIs(t, err, os.ErrNotExist)
-	assert.Equal(t, http.StatusInternalServerError, rr2.Code)
+	require.Error(t, err)
+	assert.Equal(t, http.StatusNotFound, rr2.Code)
 }
 
 func TestHandleNodeDrainAndStatusValidation(t *testing.T) {
@@ -986,4 +1061,490 @@ func TestClusterRequestHandlerErrorsAndHelmNilCache(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotNil(t, hh)
 	})
+}
+
+func TestAddClusterRollsBackContextsWhenPersistenceConflicts(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
+	cfg := newCmdTestConfig(t)
+	cfg.KubeConfigDir = t.TempDir()
+
+	persisted := `apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: https://persisted.example.com
+  name: persisted-cluster
+contexts:
+- context:
+    cluster: persisted-cluster
+    user: persisted-user
+  name: test-ctx
+users:
+- name: persisted-user
+  user:
+    token: persisted
+`
+	configPath := filepath.Join(cfg.KubeConfigDir, "config")
+	require.NoError(t, os.WriteFile(configPath, []byte(persisted), 0o600))
+
+	incoming := strings.NewReplacer(
+		"persisted.example.com", "incoming.example.com", "token: persisted", "token: incoming",
+	).Replace(persisted)
+	body, err := json.Marshal(map[string]string{
+		"kubeconfig": base64.StdEncoding.EncodeToString([]byte(incoming)),
+	})
+	require.NoError(t, err)
+
+	rr := httptest.NewRecorder()
+	cfg.addCluster(rr, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/cluster", bytes.NewReader(body)))
+
+	assert.Equal(t, http.StatusConflict, rr.Code)
+
+	_, err = cfg.KubeConfigStore.GetContext("test-ctx")
+	require.Error(t, err, "a context whose persistence failed must not stay registered")
+
+	onDisk, err := os.ReadFile(configPath) //nolint:gosec // Test path is controlled by t.TempDir.
+	require.NoError(t, err)
+	assert.Equal(t, persisted, string(onDisk), "a conflicting import must not overwrite the persisted entry")
+}
+
+func TestAddClusterRejectsManagedPersistenceAlias(t *testing.T) {
+	c, configPath, _, _ := newClusterDeletionTestConfig(t, "selected", "", true)
+	c.KubeConfigDir = filepath.Dir(configPath)
+	original := readClusterDeletionConfig(t, configPath)
+
+	imported := api.NewConfig()
+	imported.Clusters["cluster"] = &api.Cluster{Server: "https://cluster.example.com"}
+	imported.AuthInfos["user"] = &api.AuthInfo{Token: "test-token"}
+	imported.Contexts["imported"] = &api.Context{Cluster: "cluster", AuthInfo: "user"}
+	data, err := clientcmd.Write(*imported)
+	require.NoError(t, err)
+
+	encoded := base64.StdEncoding.EncodeToString(data)
+	req, err := makeJSONReq(http.MethodPost, "/cluster", ClusterReq{KubeConfig: &encoded})
+	require.NoError(t, err)
+	req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "test-backend-token")
+
+	w := httptest.NewRecorder()
+	c.addCluster(w, req)
+	require.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "setting up contexts from kubeconfig")
+
+	_, err = c.KubeConfigStore.GetContext("imported")
+	require.Error(t, err)
+	require.Equal(t, original, readClusterDeletionConfig(t, configPath))
+}
+
+func TestImportedRelativeReferencesKeepWorkingDirectory(t *testing.T) {
+	cfg := api.NewConfig()
+	cfg.Clusters["cluster"] = &api.Cluster{Server: "https://example.test", CertificateAuthority: "./ca.crt"}
+	cfg.AuthInfos["user"] = &api.AuthInfo{ClientCertificate: "./client.crt", ClientKey: "./client.key"}
+	require.NoError(t, setImportedReferenceOrigin(cfg))
+
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(cwd, "kubeconfig"), cfg.Clusters["cluster"].LocationOfOrigin)
+	require.Equal(t, filepath.Join(cwd, "kubeconfig"), cfg.AuthInfos["user"].LocationOfOrigin)
+}
+
+//nolint:funlen // Exercises import, committed identity, and tag persistence end to end.
+func TestAddClusterPublishesOnlyCommittedImportedIdentitiesAndSavesTags(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
+	cfg := newCmdTestConfig(t)
+	cfg.KubeConfigDir = t.TempDir()
+	path := filepath.Join(cfg.KubeConfigDir, "config")
+
+	prior := api.NewConfig()
+	prior.Clusters["shared"] = &api.Cluster{Server: "https://prior.example.com"}
+	prior.AuthInfos["shared"] = &api.AuthInfo{Token: "prior-token"}
+	prior.Contexts["prior"] = &api.Context{Cluster: "shared", AuthInfo: "shared"}
+	prior.Contexts["unregistered"] = &api.Context{Cluster: "shared", AuthInfo: "shared"}
+	prior.Contexts["unrelated-broken"] = &api.Context{Cluster: "missing", AuthInfo: "missing"}
+	require.NoError(t, clientcmd.WriteToFile(*prior, path))
+
+	priorContext := &kubeconfig.Context{Name: "prior", Source: kubeconfig.KubeConfig}
+	require.NoError(t, cfg.KubeConfigStore.AddContext(priorContext))
+
+	incoming := api.NewConfig()
+	incoming.Clusters["shared"] = &api.Cluster{Server: "https://incoming.example.com"}
+	incoming.AuthInfos["shared"] = &api.AuthInfo{Token: "incoming-token"}
+	incoming.Contexts["team/imported + dev"] = &api.Context{Cluster: "shared", AuthInfo: "shared"}
+	require.NoError(t, updateHeadlampInfo(incoming.Contexts["team/imported + dev"],
+		map[string]interface{}{"customName": "display-name"}))
+	data, err := clientcmd.Write(*incoming)
+	require.NoError(t, err)
+
+	encoded := base64.StdEncoding.EncodeToString(data)
+	request, err := makeJSONReq(http.MethodPost, "/cluster", ClusterReq{KubeConfig: &encoded})
+	require.NoError(t, err)
+
+	response := httptest.NewRecorder()
+	cfg.addCluster(response, request)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+
+	stored, err := cfg.KubeConfigStore.GetContext("display-name")
+	require.NoError(t, err)
+	fresh, loadErrors, err := kubeconfig.LoadContextsFromFile(path, kubeconfig.DynamicCluster)
+	require.NoError(t, err)
+	require.Len(t, loadErrors, 1)
+	require.Equal(t, "unrelated-broken", loadErrors[0].ContextName)
+
+	var fromFile *kubeconfig.Context
+
+	for i := range fresh {
+		if fresh[i].KubeConfigContextName == "team/imported + dev" {
+			fromFile = &fresh[i]
+		}
+	}
+
+	require.NotNil(t, fromFile)
+	require.Equal(t, path+"+"+kubeconfig.MakeDNSFriendly("team/imported + dev"), stored.ClusterID)
+	require.Equal(t, fromFile.ClusterID, stored.ClusterID)
+	require.Equal(t, fromFile.KubeContext, stored.KubeContext)
+	require.Equal(t, fromFile.Cluster, stored.Cluster)
+	require.Equal(t, fromFile.AuthInfo, stored.AuthInfo)
+	require.Equal(t, "shared-headlamp-1", stored.KubeContext.Cluster)
+	require.Equal(t, "shared-headlamp-1", stored.KubeContext.AuthInfo)
+	require.Equal(t, path, stored.KubeConfigPath)
+	require.Equal(t, kubeconfig.DynamicCluster, stored.Source)
+
+	unchanged, err := cfg.KubeConfigStore.GetContext("prior")
+	require.NoError(t, err)
+	require.Same(t, priorContext, unchanged)
+
+	_, err = cfg.KubeConfigStore.GetContext("unregistered")
+	require.Error(t, err)
+	_, err = cfg.KubeConfigStore.GetContext("unrelated-broken")
+	require.Error(t, err)
+
+	body, err := json.Marshal(map[string]interface{}{
+		"clusterID": stored.ClusterID, "tags": map[string]string{"env": "prod"},
+	})
+	require.NoError(t, err)
+	tagRequest := httptest.NewRequestWithContext(
+		t.Context(), http.MethodPut, "/cluster/display-name/tags", bytes.NewReader(body),
+	)
+	tagRequest = mux.SetURLVars(tagRequest, map[string]string{"name": "display-name"})
+	tagResponse := httptest.NewRecorder()
+	cfg.updateClusterTags(tagResponse, tagRequest)
+	require.Equal(t, http.StatusOK, tagResponse.Code, tagResponse.Body.String())
+
+	persisted, err := clientcmd.LoadFromFile(path)
+	require.NoError(t, err)
+	info, err := json.Marshal(persisted.Contexts["team/imported + dev"].Extensions["headlamp_info"])
+	require.NoError(t, err)
+	require.JSONEq(t, `{"customName":"display-name","tags":{"env":"prod"}}`, string(info))
+	require.Equal(t, "https://prior.example.com", persisted.Clusters["shared"].Server)
+	require.Equal(t, "prior-token", persisted.AuthInfos["shared"].Token)
+}
+
+func TestAddClusterRollsBackPersistenceWhenStoreBatchConflicts(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
+	cfg := newCmdTestConfig(t)
+	cfg.KubeConfigDir = t.TempDir()
+
+	existing := &kubeconfig.Context{
+		Name:   "test-ctx",
+		Source: kubeconfig.KubeConfig,
+		Cluster: &api.Cluster{
+			Server: "https://existing.example.com",
+		},
+	}
+	require.NoError(t, cfg.KubeConfigStore.AddContext(existing))
+
+	incoming := `apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: https://incoming.example.com
+  name: incoming-cluster
+contexts:
+- context:
+    cluster: incoming-cluster
+    user: incoming-user
+  name: test-ctx
+users:
+- name: incoming-user
+  user:
+    token: incoming
+`
+	body, err := json.Marshal(map[string]string{
+		"kubeconfig": base64.StdEncoding.EncodeToString([]byte(incoming)),
+	})
+	require.NoError(t, err)
+
+	response := httptest.NewRecorder()
+	cfg.addCluster(
+		response,
+		httptest.NewRequestWithContext(
+			t.Context(), http.MethodPost, "/cluster", bytes.NewReader(body),
+		),
+	)
+	require.Equal(t, http.StatusConflict, response.Code)
+
+	stored, err := cfg.KubeConfigStore.GetContext("test-ctx")
+	require.NoError(t, err)
+	require.Same(t, existing, stored)
+
+	_, err = os.Stat(filepath.Join(cfg.KubeConfigDir, "config"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+type raceImportStore struct {
+	kubeconfig.ContextStore
+	name      string
+	collision *kubeconfig.Context
+	fired     bool
+}
+
+func (s *raceImportStore) GetContext(name string) (*kubeconfig.Context, error) {
+	if name == s.name && !s.fired {
+		s.fired = true
+		if err := s.AddContext(s.collision); err != nil {
+			return nil, err
+		}
+
+		return s.ContextStore.GetContext("missing")
+	}
+
+	return s.ContextStore.GetContext(name)
+}
+
+func TestAddClusterRetainsAtomicStoreCheckAfterPreflight(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
+	cfg := newCmdTestConfig(t)
+	cfg.KubeConfigDir = t.TempDir()
+	collision := &kubeconfig.Context{Name: "late", Source: kubeconfig.KubeConfig}
+	cfg.KubeConfigStore = &raceImportStore{ContextStore: cfg.KubeConfigStore, name: "late", collision: collision}
+	encoded := base64.StdEncoding.EncodeToString([]byte(`apiVersion: v1
+kind: Config
+clusters:
+- name: cluster
+  cluster:
+    server: https://cluster.example.test
+contexts:
+- name: late
+  context:
+    cluster: cluster
+`))
+	request, err := makeJSONReq(http.MethodPost, "/cluster", ClusterReq{KubeConfig: &encoded})
+	require.NoError(t, err)
+
+	response := httptest.NewRecorder()
+	cfg.addCluster(response, request)
+	require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+
+	stored, err := cfg.KubeConfigStore.GetContext("late")
+	require.NoError(t, err)
+	require.Same(t, collision, stored)
+
+	_, err = os.Stat(filepath.Join(cfg.KubeConfigDir, "config"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func importPreflightFixture(scenario string) string {
+	config := `apiVersion: v1
+kind: Config
+clusters:
+- name: cluster
+  cluster:
+    server: https://cluster.example.test
+contexts:
+- name: first
+  context:
+    cluster: cluster
+`
+
+	switch scenario {
+	case "duplicate context":
+		config += `- name: first
+  context:
+    cluster: cluster
+`
+	case "duplicate custom name":
+		config = strings.Replace(config, "    cluster: cluster", `    cluster: cluster
+    extensions:
+    - name: headlamp_info
+      extension:
+        customName: same`, 1)
+		config += `- name: second
+  context:
+    cluster: cluster
+    extensions:
+    - name: headlamp_info
+      extension:
+        customName: same
+`
+	case "malformed custom name":
+		config += `    extensions:
+    - name: headlamp_info
+      extension:
+        customName: 123
+`
+	}
+
+	return config
+}
+
+func TestAddClusterPreflightsStoreAndBatchConflictsBeforeInstall(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
+
+	for _, scenario := range []string{
+		"store collision", "duplicate context", "duplicate custom name", "malformed custom name",
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			cfg := newCmdTestConfig(t)
+
+			cfg.KubeConfigDir = filepath.Join(t.TempDir(), "missing")
+			if scenario == "store collision" {
+				require.NoError(t, cfg.KubeConfigStore.AddContext(&kubeconfig.Context{Name: "first"}))
+			}
+
+			encoded := base64.StdEncoding.EncodeToString([]byte(importPreflightFixture(scenario)))
+			request, err := makeJSONReq(http.MethodPost, "/cluster", ClusterReq{KubeConfig: &encoded})
+			require.NoError(t, err)
+
+			response := httptest.NewRecorder()
+			cfg.addCluster(response, request)
+
+			if scenario == "malformed custom name" {
+				require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+			} else {
+				require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+			}
+
+			require.NoDirExists(t, cfg.KubeConfigDir)
+		})
+	}
+}
+
+func TestHandleKubeconfigPersistenceErrorRejectsCommittedPublicationFailure(t *testing.T) {
+	cfg := newCmdTestConfig(t)
+	response := httptest.NewRecorder()
+	err := errors.Join(
+		kubeconfig.ErrKubeconfigCommitted,
+		fmt.Errorf("%w: collision", kubeconfig.ErrKubeconfigEntryExists),
+		kubeconfig.ErrKubeconfigPublicationFailed,
+	)
+
+	require.True(t, cfg.handleKubeconfigPersistenceError(response, err))
+	require.Equal(t, http.StatusConflict, response.Code)
+
+	response = httptest.NewRecorder()
+	require.True(t, cfg.handleKubeconfigPersistenceError(response,
+		errors.Join(err, kubeconfig.ErrKubeconfigRollbackFailed)))
+	require.Equal(t, http.StatusInternalServerError, response.Code)
+	require.Contains(t, response.Body.String(), "disk state unresolved")
+}
+
+func TestCommittedKubeconfigDurabilityErrorIsSuccessful(t *testing.T) {
+	durability := errors.Join(
+		kubeconfig.ErrKubeconfigCommitted,
+		errors.New("directory sync failed"),
+	)
+	require.True(t, isCommittedKubeconfigDurabilityError(durability))
+	require.False(t, isCommittedKubeconfigDurabilityError(errors.Join(
+		durability,
+		kubeconfig.ErrKubeconfigPublicationFailed,
+	)))
+
+	var loggedMessages []string
+
+	var loggedErrors []interface{}
+
+	origLog := logger.SetLogFunc(func(_ uint, _ map[string]string, err interface{}, msg string) {
+		loggedMessages = append(loggedMessages, msg)
+		loggedErrors = append(loggedErrors, err)
+	})
+
+	t.Cleanup(func() { logger.SetLogFunc(origLog) })
+
+	var cfg HeadlampConfig
+
+	require.NoError(t, cfg.suppressCommittedKubeconfigDurabilityError(nil, "demo", "rename", durability))
+	require.Equal(t, []string{"kubeconfig rename committed before durability failure"}, loggedMessages)
+	require.Len(t, loggedErrors, 1)
+	require.ErrorIs(t, loggedErrors[0].(error), kubeconfig.ErrKubeconfigCommitted)
+}
+
+func TestProcessKubeConfigDoesNotCreatePersistenceDirectory(t *testing.T) {
+	cfg := newCmdTestConfig(t)
+	cfg.KubeConfigDir = filepath.Join(t.TempDir(), "missing")
+	encoded := base64.StdEncoding.EncodeToString([]byte(`apiVersion: v1
+kind: Config
+clusters:
+- name: cluster
+  cluster:
+    server: https://cluster.example.test
+users:
+- name: user
+  user:
+    token: token
+contexts:
+- name: context
+  context:
+    cluster: cluster
+    user: user
+current-context: context
+`))
+
+	contexts, errs := cfg.processKubeConfig(ClusterReq{KubeConfig: &encoded})
+	require.NotEmpty(t, contexts)
+	require.Empty(t, errs)
+	require.NoDirExists(t, cfg.KubeConfigDir)
+}
+
+func TestDefaultKubeConfigPathDoesNotCreatePersistenceDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing")
+
+	path, err := defaultHeadlampKubeConfigFile(dir)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(dir, "config"), path)
+	require.NoDirExists(t, dir)
+}
+
+func TestClusterRequestHandlerMapsDynamicOwnerFailures(t *testing.T) {
+	review := dynamicOwnerReviewServer(t)
+	t.Cleanup(review.Close)
+
+	serve := func(c *HeadlampConfig, token string) *httptest.ResponseRecorder {
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/shared/version", nil)
+		request = mux.SetURLVars(request, map[string]string{"clusterName": "shared", "api": "version"})
+		request.Header.Set("KUBECONFIG", dynamicKubeconfig())
+
+		if token != "" {
+			request.Header.Set("Authorization", "Bearer "+token)
+		}
+
+		rr := httptest.NewRecorder()
+		clusterRequestHandler(c).ServeHTTP(rr, request)
+
+		return rr
+	}
+
+	c := dynamicOwnerConfig(t, review.URL)
+
+	rr := serve(c, "")
+	assert.Equal(t, http.StatusUnauthorized, rr.Code)
+	assert.Equal(t, "required", rr.Header().Get(dynamicOwnerSessionHeader))
+
+	rr = serve(c, "invalid-token")
+	assert.Equal(t, http.StatusUnauthorized, rr.Code)
+	assert.Empty(t, rr.Header().Get(dynamicOwnerSessionHeader), "a rejected login must not prompt for a new session")
+
+	for i := range maxStatelessContexts {
+		key := statelessContextKey("filler", "connection-"+strconv.Itoa(i))
+		require.NoError(t, c.KubeConfigStore.AddContextWithKeyAndTTL(&kubeconfig.Context{
+			Name: key, Source: kubeconfig.DynamicCluster, Internal: true,
+			SharedDynamicCluster: true, OwnerID: "auth-filler",
+		}, key, time.Minute))
+	}
+
+	assert.Equal(t, http.StatusTooManyRequests, serve(c, "alice-token").Code)
+
+	unavailable := httptest.NewServer(http.NotFoundHandler())
+	unavailableURL := unavailable.URL
+	unavailable.Close()
+
+	assert.Equal(t, http.StatusServiceUnavailable, serve(dynamicOwnerConfig(t, unavailableURL), "alice-token").Code)
 }

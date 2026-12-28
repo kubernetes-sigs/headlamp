@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -175,4 +176,54 @@ func TestListChartReturnsEmptyArrayWhenNoRepositoriesAreConfigured(t *testing.T)
 
 	assert.Equal(t, http.StatusOK, rr.Code)
 	assert.JSONEq(t, `{"charts":[]}`, rr.Body.String())
+}
+
+func TestListChartReturnsReferenceForUnexpectedErrors(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, settings *cli.EnvSettings)
+	}{
+		{
+			name: "invalid repositories.yaml",
+			setup: func(t *testing.T, settings *cli.EnvSettings) {
+				t.Helper()
+				require.NoError(t, os.WriteFile(settings.RepositoryConfig, []byte(":::invalid-yaml"), 0o600))
+			},
+		},
+		{
+			name: "missing repository cache",
+			setup: func(t *testing.T, settings *cli.EnvSettings) {
+				t.Helper()
+
+				repoYAML := "apiVersion: \"\"\nrepositories:\n- name: missing_cache\n  url: https://example.com/charts\n"
+				require.NoError(t, os.WriteFile(settings.RepositoryConfig, []byte(repoYAML), 0o600))
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tempDir := t.TempDir()
+			customSettings := cli.New()
+			customSettings.RepositoryConfig = filepath.Join(tempDir, "repositories.yaml")
+			customSettings.RepositoryCache = filepath.Join(tempDir, "cache")
+			tc.setup(t, customSettings)
+
+			helmHandler, err := helm.NewHandlerWithSettings(cache.New[interface{}](), customSettings)
+			require.NoError(t, err)
+
+			req, err := http.NewRequestWithContext(context.Background(),
+				"GET", "/clusters/minikube/helm/repositories/charts", nil)
+			require.NoError(t, err)
+
+			rr := httptest.NewRecorder()
+			helmHandler.ListCharts(rr, req)
+
+			assert.Equal(t, http.StatusInternalServerError, rr.Code)
+			assert.Regexp(t,
+				regexp.MustCompile(`^repository operation failed \(reference: [0-9a-f]{16}\)\n$`),
+				rr.Body.String())
+			assert.NotContains(t, rr.Body.String(), tempDir)
+		})
+	}
 }

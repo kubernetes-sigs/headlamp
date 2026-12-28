@@ -17,8 +17,18 @@
 import nock from 'nock';
 import { afterEach, beforeEach, describe, expect, it, Mock, vi } from 'vitest';
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
+import { setConfig, setStatelessConfig } from '../../../../redux/configSlice';
+import store from '../../../../redux/stores/store';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import {
+  beginClusterConnectionPreparation,
+  completeClusterConnectionPreparation,
+  failClusterConnectionPreparation,
+  getClusterConnectionCapability,
+  resetPreparedClusterConnections,
+} from '../../../preparedClusterConnection';
+import { resetAccessibleNamespaces } from '../../../queryClient';
 import { getClusterAuthType } from '../../clusterAuthType';
 import { backendFetch, BASE_HTTP_URL, clusterFetch } from './fetch';
 
@@ -51,6 +61,7 @@ describe('clusterFetch', () => {
   const userID = 'mock-user-id';
 
   beforeEach(() => {
+    resetPreparedClusterConnections();
     vi.resetAllMocks();
     setBackendToken('desktop-token');
     (findKubeconfigByClusterName as Mock).mockResolvedValue(kubeconfig);
@@ -64,12 +75,103 @@ describe('clusterFetch', () => {
   });
 
   it('Successfully makes a request', async () => {
-    nock(BASE_HTTP_URL).get(`/clusters/${clusterName}${testUrl}`).reply(200, mockResponse);
+    nock(BASE_HTTP_URL)
+      .get(`/clusters/${clusterName}${testUrl}`)
+      .reply(200, mockResponse, { 'X-Headlamp-Connection-Capability': 'connection-accepted' });
 
     const response = await clusterFetch(testUrl, { cluster: clusterName });
     const responseBody = await response.json();
 
     expect(responseBody).toEqual(mockResponse);
+    expect(getClusterConnectionCapability(clusterName, kubeconfig)).toBe('connection-accepted');
+  });
+
+  it.each(['%41', '50%off'])('encodes the cluster path segment %s', async cluster => {
+    const scope = nock(BASE_HTTP_URL)
+      .get(`/clusters/${encodeURIComponent(cluster)}${testUrl}`)
+      .reply(200, mockResponse);
+
+    await clusterFetch(testUrl, { cluster });
+
+    expect(scope.isDone()).toBe(true);
+  });
+
+  it('discards a capability response from an obsolete identity', async () => {
+    let resolveResponse!: (response: Response) => void;
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockReturnValueOnce(
+        new Promise(resolve => (resolveResponse = resolve)) as Promise<Response>
+      );
+    const pending = clusterFetch(testUrl, { cluster: clusterName });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+
+    resetAccessibleNamespaces(clusterName);
+    resolveResponse(
+      new Response(JSON.stringify(mockResponse), {
+        headers: { 'X-Headlamp-Connection-Capability': 'obsolete-capability' },
+      })
+    );
+    await pending;
+
+    expect(getClusterConnectionCapability(clusterName, kubeconfig)).toBeUndefined();
+    fetchMock.mockRestore();
+  });
+
+  it('establishes a dynamic owner session once and retries a stateless request', async () => {
+    const scope = nock(BASE_HTTP_URL)
+      .get(`/clusters/${clusterName}${testUrl}`)
+      .reply(401, 'authentication required', { 'X-Headlamp-Dynamic-Owner': 'required' })
+      .get('/config')
+      .reply(200, {
+        clusters: [
+          { name: 'stateless', meta_data: { isStateless: true } },
+          { name: 'main', meta_data: {} },
+        ],
+      })
+      .post('/clusters/main/dynamic-owner-session')
+      .reply(204)
+      .get(`/clusters/${clusterName}${testUrl}`)
+      .matchHeader('KUBECONFIG', kubeconfig)
+      .reply(200, mockResponse);
+
+    const response = await clusterFetch(testUrl, { cluster: clusterName });
+
+    expect(await response.json()).toEqual(mockResponse);
+    expect(scope.isDone()).toBe(true);
+  });
+
+  it('does not retry when no owner session can be established', async () => {
+    const scope = nock(BASE_HTTP_URL)
+      .get(`/clusters/${clusterName}${testUrl}`)
+      .reply(401, 'authentication required', { 'X-Headlamp-Dynamic-Owner': 'required' })
+      .get('/config')
+      .reply(200, { clusters: [{ name: 'main', meta_data: {} }] })
+      .post('/clusters/main/dynamic-owner-session')
+      .reply(401);
+
+    await expect(clusterFetch(testUrl, { cluster: clusterName })).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(scope.isDone()).toBe(true);
+  });
+
+  it('establishes an owner session for proxy-authenticated bootstrap requests', async () => {
+    (findKubeconfigByClusterName as Mock).mockResolvedValue(null);
+    const scope = nock(BASE_HTTP_URL)
+      .get(`/clusters/${clusterName}${testUrl}`)
+      .reply(401, 'authentication required', { 'X-Headlamp-Dynamic-Owner': 'required' })
+      .get('/config')
+      .reply(200, { clusters: [{ name: 'main', meta_data: {} }] })
+      .post('/clusters/main/dynamic-owner-session')
+      .reply(204)
+      .get(`/clusters/${clusterName}${testUrl}`)
+      .reply(200, mockResponse);
+
+    const response = await clusterFetch(testUrl, { cluster: clusterName });
+
+    expect(await response.json()).toEqual(mockResponse);
+    expect(scope.isDone()).toBe(true);
   });
 
   it('signals a successful OIDC refresh before returning the response', async () => {
@@ -163,6 +265,39 @@ describe('clusterFetch', () => {
     });
   });
 
+  it.each(['pending', 'failed'])(
+    'pins v2 stored requests to the last prepared kubeconfig while replacement is %s',
+    async state => {
+      completeClusterConnectionPreparation(clusterName, {
+        stored: true,
+        kubeconfig: 'prepared-kubeconfig',
+      });
+      beginClusterConnectionPreparation(clusterName);
+      if (state === 'failed') failClusterConnectionPreparation(clusterName);
+      vi.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
+      nock(BASE_HTTP_URL)
+        .get(`/clusters/${clusterName}${testUrl}`)
+        .matchHeader('KUBECONFIG', 'prepared-kubeconfig')
+        .reply(200, mockResponse);
+
+      await clusterFetch(testUrl, { cluster: clusterName });
+
+      expect(findKubeconfigByClusterName).not.toHaveBeenCalled();
+    }
+  );
+
+  it('does not resolve mutable stored config when backend replacement is pending', async () => {
+    beginClusterConnectionPreparation(clusterName);
+    vi.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
+    const requestScope = nock(BASE_HTTP_URL).get(`/clusters/${clusterName}${testUrl}`).reply(200);
+    await expect(clusterFetch(testUrl, { cluster: clusterName })).rejects.toThrow(
+      `Cluster ${clusterName} is still being prepared.`
+    );
+
+    expect(findKubeconfigByClusterName).not.toHaveBeenCalled();
+    expect(requestScope.isDone()).toBe(false);
+  });
+
   it('Throws an error if response is not ok', async () => {
     nock(BASE_HTTP_URL).get(`/clusters/${clusterName}${testUrl}`).reply(500);
 
@@ -195,5 +330,60 @@ describe('clusterFetch', () => {
     await expect(clusterFetch(testUrl, { cluster: clusterName })).rejects.toThrow(
       'Code parameter is missing'
     );
+  });
+
+  it('omits stateless kubeconfig headers for discovery-pinned clusters', async () => {
+    const previous = store.getState().config;
+    store.dispatch(
+      setConfig({
+        clusters: {
+          [clusterName]: { name: clusterName, auth_type: '' },
+          spoke: {
+            name: 'spoke',
+            auth_type: '',
+            meta_data: {
+              discoveryOrigin: {
+                cluster: clusterName,
+                resource: {
+                  apiVersion: 'multicluster.x-k8s.io/v1alpha1',
+                  plural: 'clusterprofiles',
+                  namespace: 'fleet',
+                  name: 'spoke',
+                  uid: 'uid-1',
+                },
+                entryKey: 'provider',
+              },
+            },
+          },
+        },
+        isDynamicClusterEnabled: true,
+      })
+    );
+    store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+    (findKubeconfigByClusterName as Mock).mockResolvedValue(kubeconfig);
+    (getUserIdFromLocalStorage as Mock).mockReturnValue(userID);
+
+    let capturedHeaders: Record<string, unknown> = {};
+    nock(BASE_HTTP_URL)
+      .get(`/clusters/${clusterName}${testUrl}`)
+      .reply(function () {
+        capturedHeaders = this.req.headers;
+        return [200, mockResponse];
+      });
+
+    try {
+      await clusterFetch(testUrl, { cluster: clusterName });
+      expect(capturedHeaders.kubeconfig).toBeUndefined();
+      expect(capturedHeaders['x-headlamp-user-id']).toBeUndefined();
+      expect(findKubeconfigByClusterName).not.toHaveBeenCalled();
+    } finally {
+      store.dispatch(
+        setConfig({
+          clusters: previous.clusters,
+          isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+        })
+      );
+      store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
+    }
   });
 });

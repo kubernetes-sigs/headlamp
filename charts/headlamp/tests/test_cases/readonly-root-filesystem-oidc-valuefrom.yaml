@@ -1,0 +1,54 @@
+config:
+  oidc:
+    clientID: my-client
+env:
+  - name: OIDC_CLIENT_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: oidc
+        key: secret
+  - name: OIDC_ISSUER_URL
+    valueFrom:
+      configMapKeyRef:
+        name: oidc
+        key: issuer
+  - name: OIDC_SCOPES
+    valueFrom:
+      configMapKeyRef:
+        name: oidc
+        key: scopes
+  - name: OIDC_CALLBACK_URL
+    valueFrom:
+      configMapKeyRef:
+        name: oidc
+        key: callback
+  - name: OIDC_VALIDATOR_CLIENT_ID
+    valueFrom:
+      secretKeyRef:
+        name: oidc
+        key: validator-client
+  - name: OIDC_VALIDATOR_ISSUER_URL
+    valueFrom:
+      configMapKeyRef:
+        name: oidc
+        key: validator-issuer
+  - name: OIDC_USE_ACCESS_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: oidc
+        key: use-access-token
+  - name: OIDC_USE_PKCE
+    valueFrom:
+      secretKeyRef:
+        name: oidc
+        key: use-pkce
+  - name: ME_USER_INFO_URL
+    valueFrom:
+      configMapKeyRef:
+        name: oidc
+        key: user-info-url
+  - name: OIDC_AUTO_LOGIN
+    valueFrom:
+      secretKeyRef:
+        name: oidc
+        key: auto-login

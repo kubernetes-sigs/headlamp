@@ -229,7 +229,7 @@ func prepareHelmVerificationContext(
 	kContext *kubeconfig.Context,
 	requestToken string,
 ) (*kubeconfig.Context, string, error) {
-	if err := rejectCredentialedHelmEndpoints(kContext); err != nil {
+	if err := ValidateHelmEndpoints(kContext); err != nil {
 		return nil, "", err
 	}
 
@@ -280,10 +280,10 @@ func prepareHelmVerificationContext(
 	return clientContext, identityToken, nil
 }
 
-// rejectCredentialedHelmEndpoints requires the effective Kubernetes and OIDC
+// ValidateHelmEndpoints requires the effective Kubernetes and OIDC
 // gateway endpoints to be absolute HTTPS URLs without userinfo. Operators must
 // configure credentials separately instead of embedding them in endpoint URLs.
-func rejectCredentialedHelmEndpoints(kContext *kubeconfig.Context) error {
+func ValidateHelmEndpoints(kContext *kubeconfig.Context) error {
 	endpoints := make([]string, 0, 3)
 
 	originalEndpoint := ""

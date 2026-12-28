@@ -17,10 +17,17 @@
 import chalk from 'chalk';
 import { getCurrentVersion, createReleaseTag } from '../utils/git.js';
 
+/** Local tag creation options. */
 interface TagOptions {
+  /** Sign the annotation by default; unsigned annotations are for practice forks. */
   sign?: boolean;
 }
 
+/**
+ * Create a local annotation only. Publication pushes and verifies the tag on GitHub.
+ *
+ * @param options Whether to sign the local tag.
+ */
 export function tagRelease(options: TagOptions = {}): void {
   const currentVersion = getCurrentVersion();
   const sign = options.sign !== false;
@@ -32,10 +39,17 @@ export function tagRelease(options: TagOptions = {}): void {
     createReleaseTag(currentVersion, sign);
     console.log(
       chalk.green(
-        `✅ Created ${sign ? 'signed ' : ''}tag v${currentVersion} with message "Release ${currentVersion}"`
+        `✅ Created ${
+          sign ? 'signed ' : ''
+        }tag v${currentVersion} with message "Release ${currentVersion}"`
       )
     );
-    console.log(chalk.green('\nTag created successfully!'));
+    console.log(
+      chalk.blue(
+        `This tag is local only. Do not publish in the GitHub UI. ` +
+          `Use 'releaser publish ${currentVersion} --repo <owner/name>' to push and verify the tag.`
+      )
+    );
   } catch (error) {
     console.error(chalk.red('Error creating tag:'));
     console.error(error);

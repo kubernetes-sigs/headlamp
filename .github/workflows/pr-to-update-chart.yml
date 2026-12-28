@@ -1,23 +1,38 @@
 name: PR to update Charts
 
-# This action will run automatically after the workflow "Publish container" is completed
+# Recheck on either signed image completion or release publication.
 on:
   workflow_run:
     workflows: ["Publish container"]
     types:
       - completed
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Expected GitHub Latest tag (optional)'
+        required: false
 
 permissions:
   contents: read
 
-env:
-  LATEST_HEADLAMP_TAG: latest
 jobs:
   create_pr_to_upgrade_chart:
+    concurrency:
+      group: headlamp-stable-chart-pr
+      queue: max
+    if: >-
+      github.repository == 'kubernetes-sigs/headlamp' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'release' && !github.event.release.prerelease && startsWith(github.event.release.tag_name, 'v')) ||
+      (github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      !contains(github.event.workflow_run.head_branch, '-')))
     name: Create PR to update Headlamp's version in the Helm Chart
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write # needed to push a branch
       pull-requests: write # needed to open a pull request
     steps:
@@ -25,55 +40,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Configure Git
-        run: |
-          user=${{github.actor}}
-          if [ -z $user ]; then
-            user=joaquimrocha
-          fi
-          git config --global user.name "$user"
-          git config --global user.email "$user@users.noreply.github.com"
+          ref: main
+      - uses: ./.github/actions/setup-releaser
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
       - name: Get headlamp latest tag
-        run: |
-          latestTag=$(git tag --list --sort=version:refname 'v*' | tail -1)
-          echo "LATEST_HEADLAMP_TAG=$latestTag" >> $GITHUB_ENV
-          echo $latestTag
-      - name: Update Headlamp version in charts
+        id: stable
         env:
           GH_TOKEN: ${{ github.token }}
+          TRIGGERED_TAG: ${{ github.event.workflow_run.head_branch || github.event.release.tag_name || inputs.release_tag }}
         run: |
-          if [ -z $user ]; then
-            user=joaquimrocha
-          fi
-          # Extract current version
-          CURRENT_CHART_VERSION=$(grep '^version:' ./charts/headlamp/Chart.yaml | cut -d' ' -f2)
-          CURRENT_CHART_VERSION=$(echo $CURRENT_CHART_VERSION | awk -F. -v OFS=. '{$(NF - 1) += 1 ; print}')
-          # Create branch
-          BRANCH=hl-ci-update_chart_headlamp_$LATEST_HEADLAMP_TAG
-          if git branch -l | grep -q $BRANCH; then
-            echo "deleting old branch from local to avoid conflict"
-            git branch -D $BRANCH
-          fi
-          if git branch -a | grep -q "origin/$BRANCH"; then
-            echo "deleting old branch from remote to avoid conflict"
-            git push origin --delete "$BRANCH"
-          fi
-          # Move to new branch
-          git checkout -b $BRANCH
-          sed -i "s/^version:\ .*/version: $CURRENT_CHART_VERSION/g" ./charts/headlamp/Chart.yaml
-          # Replace the app version by the headlamp tag but discarding the first char (v)
-          sed -i "s/^appVersion:\ .*/appVersion: ${LATEST_HEADLAMP_TAG:1}/g" ./charts/headlamp/Chart.yaml
-          git diff
-          git status
-          # Update Chart.yaml and test templates
-          make helm-update-template-version
-          git add ./charts/headlamp
-          git commit --signoff -m "charts: Bump Headlamp version to $LATEST_HEADLAMP_TAG"
-          git status
-          git log -1
-          git push origin $BRANCH -f
-          gh pr create \
-          --title "chart: Bump Headlamp version to $LATEST_HEADLAMP_TAG" \
-          --base "main"  \
-          --assignee "$user" \
-          --body "Automatically opened by CI."
+          node tools/releaser/dist/workflows/distribution.js select-image
+
+      - name: Update Headlamp version in charts
+        if: steps.stable.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST_HEADLAMP_TAG: ${{ steps.stable.outputs.tag }}
+        run: |
+          node tools/releaser/dist/workflows/charts.js update

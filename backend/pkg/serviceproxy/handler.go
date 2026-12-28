@@ -37,6 +37,21 @@ func RequestHandler(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
+	RequestHandlerWithContext(
+		kubeConfigStore, nil, unsafeUseServiceAccountToken, w, r)
+}
+
+// RequestHandlerWithContext handles a request using a context already resolved
+// by the route authentication boundary, avoiding a second global-name lookup.
+//
+//nolint:funlen // The ordering of trust checks and response headers is security-sensitive.
+func RequestHandlerWithContext(
+	kubeConfigStore kubeconfig.ContextStore,
+	resolved *kubeconfig.Context,
+	unsafeUseServiceAccountToken bool,
+	w http.ResponseWriter,
+	r *http.Request,
+) {
 	clusterName, namespace, name, requestURI := parseInfoFromRequest(r)
 
 	// Must run before anything writes to w: changing the header map after
@@ -45,10 +60,22 @@ func RequestHandler(
 	setResponseSecurityHeaders(w)
 
 	// Get the context
-	ctx, err := kubeConfigStore.GetContext(clusterName)
-	if err != nil {
-		logger.Log(logger.LevelError, nil, err, "failed to get context")
-		w.WriteHeader(http.StatusNotFound)
+	ctx := resolved
+	if ctx == nil {
+		var err error
+
+		ctx, err = kubeConfigStore.GetContext(clusterName)
+		if err != nil {
+			logger.Log(logger.LevelError, nil, err, "failed to get context")
+			w.WriteHeader(http.StatusNotFound)
+
+			return
+		}
+	}
+
+	if ctx.SharedDynamicCluster && !ctx.ForwardRequestCredentials {
+		http.Error(w, "service proxy is unavailable for an untrusted dynamic destination",
+			http.StatusForbidden)
 
 		return
 	}
@@ -57,7 +84,7 @@ func RequestHandler(
 
 	if !shouldUseUnsafeServiceAccountToken(ctx, unsafeUseServiceAccountToken) {
 		token, err := getAuthToken(r, clusterName)
-		if err != nil {
+		if err != nil && ctx.Source != kubeconfig.DynamicCluster {
 			logger.Log(logger.LevelError, nil, err, "failed to get auth token")
 			w.WriteHeader(http.StatusUnauthorized)
 

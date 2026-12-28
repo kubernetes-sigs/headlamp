@@ -29,8 +29,13 @@ type ManifestEnvironment = {
 };
 
 export type BuildManifest = {
+  /** Trusted app-owned CommonJS resource that configures the command environment. */
+  commandEnvironment?: string;
   /** URL glob patterns the packaged backend may proxy. */
   'proxy-urls'?: string[];
+
+  /** Optional GitHub App public-client identity for browser sign-in. */
+  githubOAuth?: { clientId: string; clientSecret: string };
 
   /** Reusable command grant arrays referenced by command policies. */
   commandSets?: Record<string, RunCommandGrant[]>;
@@ -128,6 +133,8 @@ export interface ProductPluginRunCommands {
   commandSets?: string[];
   /** Native cluster registration providers granted to these exact plugin identities. */
   clusterRegistrationProviders?: ProductClusterRegistrationProvider[];
+  /** Grants these exact plugin identities the product's GitHub OAuth client. */
+  githubOAuth?: boolean;
 }
 
 /** Validated command policy for one plugin identity and inventory. */
@@ -155,6 +162,8 @@ export interface ProductPluginCommandPolicy {
   grants: RunCommandGrant[];
   /** Native cluster registration providers granted to this verified plugin identity. */
   clusterRegistrationProviders: ProductClusterRegistrationProvider[];
+  /** Present and true when this verified plugin identity may use GitHub OAuth. */
+  githubOAuth?: boolean;
 }
 
 const COMMAND_POLICY_DOCS_FILE = 'docs/development/plugins/command-capabilities.md';
@@ -378,6 +387,22 @@ export function validateBuildManifest(value: unknown): BuildManifest {
   }
 
   const manifest = value as BuildManifest;
+  const githubOAuth = manifest.githubOAuth as unknown;
+  if (githubOAuth !== undefined) {
+    const credential = /^[A-Za-z0-9._-]{1,256}$/;
+    if (
+      typeof githubOAuth !== 'object' ||
+      githubOAuth === null ||
+      Array.isArray(githubOAuth) ||
+      Object.keys(githubOAuth).some(key => !['clientId', 'clientSecret'].includes(key)) ||
+      ['clientId', 'clientSecret'].some(key => {
+        const value = (githubOAuth as Record<string, unknown>)[key];
+        return typeof value !== 'string' || !credential.test(value);
+      })
+    ) {
+      throw new Error('Build manifest githubOAuth must contain clientId and clientSecret strings');
+    }
+  }
   const externalTools = manifest['external-tools'];
   if (externalTools !== undefined) {
     if (
@@ -421,6 +446,26 @@ export function validateBuildManifest(value: unknown): BuildManifest {
     ) {
       throw new Error('Invalid build manifest external-tools');
     }
+  }
+
+  if (
+    manifest.commandEnvironment !== undefined &&
+    (typeof manifest.commandEnvironment !== 'string' ||
+      !manifest.commandEnvironment.endsWith('.cjs') ||
+      manifest.commandEnvironment === '.cjs' ||
+      manifest.commandEnvironment.includes('\0') ||
+      manifest.commandEnvironment
+        .replaceAll('\\', '/')
+        .split('/')
+        .some(segment => segment === '..') ||
+      manifest.commandEnvironment.replaceAll('\\', '/').split('/').includes('.plugins') ||
+      /^[A-Za-z]:/.test(manifest.commandEnvironment) ||
+      path.posix.isAbsolute(manifest.commandEnvironment) ||
+      path.win32.isAbsolute(manifest.commandEnvironment))
+  ) {
+    throw new Error(
+      'Build manifest commandEnvironment must reference a resource-relative CommonJS module'
+    );
   }
   const proxyUrls = manifest['proxy-urls'];
   if (proxyUrls !== undefined) {
@@ -553,6 +598,7 @@ export function productPluginCommandPolicies(
             'commands',
             'commandSets',
             'clusterRegistrationProviders',
+            'githubOAuth',
           ].includes(key)
       )
     ) {
@@ -676,6 +722,14 @@ export function productPluginCommandPolicies(
         `Build manifest runCommands[${index}] cannot grant cluster registration to user plugins`
       );
     }
+    if (policy.githubOAuth !== undefined && typeof policy.githubOAuth !== 'boolean') {
+      throw new Error(`Invalid build manifest runCommands[${index}].githubOAuth`);
+    }
+    if (policy.pluginLocation === 'user' && policy.githubOAuth === true) {
+      throw new Error(
+        `Build manifest runCommands[${index}] cannot grant GitHub OAuth to user plugins`
+      );
+    }
     for (const tool of pluginExecutables) {
       if (!parsedGrants.some(grant => grant.tool === tool)) {
         throw new Error(`Unused build manifest runCommands[${index}] plugin executable ${tool}`);
@@ -770,11 +824,78 @@ export function productPluginCommandPolicies(
           }),
           grants,
           clusterRegistrationProviders,
+          ...(policy.githubOAuth === true && { githubOAuth: true }),
         });
       }
     }
   }
   return policies;
+}
+
+/**
+ * Native installer metadata needs numeric versions even when the application
+ * package version is a SemVer prerelease. Keep the prerelease in package
+ * metadata and artifact names, but use its numeric core for platform versions.
+ *
+ * @typeParam T - Electron Builder configuration after applying the product manifest.
+ * @param config - Platform settings, including any explicit bundle version overrides.
+ * @param version - Effective application version, including the prerelease suffix.
+ * @returns The original stable configuration or a copy with numeric native
+ * versions and the full version in the Linux desktop entry.
+ */
+export function applyNativeBuildVersion<T extends object>(config: T, version: string): T {
+  const buildVersion = version.split(/[+-]/, 1)[0];
+  if (buildVersion === version) {
+    return config;
+  }
+
+  const configRecord = config as Record<string, unknown>;
+  const currentMac =
+    configRecord.mac && typeof configRecord.mac === 'object' && !Array.isArray(configRecord.mac)
+      ? (configRecord.mac as Record<string, unknown>)
+      : {};
+  const currentLinux =
+    configRecord.linux &&
+    typeof configRecord.linux === 'object' &&
+    !Array.isArray(configRecord.linux)
+      ? (configRecord.linux as Record<string, unknown>)
+      : {};
+  const currentDesktop =
+    currentLinux.desktop &&
+    typeof currentLinux.desktop === 'object' &&
+    !Array.isArray(currentLinux.desktop)
+      ? (currentLinux.desktop as Record<string, unknown>)
+      : {};
+  const currentDesktopEntry =
+    currentDesktop.entry &&
+    typeof currentDesktop.entry === 'object' &&
+    !Array.isArray(currentDesktop.entry)
+      ? (currentDesktop.entry as Record<string, unknown>)
+      : {};
+  const configuredBuildVersion =
+    typeof configRecord.buildVersion === 'string' && !/[+-]/.test(configRecord.buildVersion)
+      ? configRecord.buildVersion
+      : buildVersion;
+
+  return {
+    ...config,
+    buildVersion: configuredBuildVersion,
+    mac: {
+      ...currentMac,
+      bundleShortVersion: currentMac.bundleShortVersion ?? buildVersion,
+      bundleVersion: currentMac.bundleVersion ?? buildVersion,
+    },
+    linux: {
+      ...currentLinux,
+      desktop: {
+        ...currentDesktop,
+        entry: {
+          ...currentDesktopEntry,
+          'X-AppImage-Version': version,
+        },
+      },
+    },
+  } as T;
 }
 
 /**

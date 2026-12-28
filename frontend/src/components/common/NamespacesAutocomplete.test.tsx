@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setDiscoveredNamespaces, storeClusterSettings } from '../../helpers/clusterSettings';
 import { AllowedNamespacesResolutionContext } from '../../lib/k8s/allowedNamespacesContext';
 import Namespace from '../../lib/k8s/namespace';
+import { addQuery } from '../../lib/router/addQuery';
 import { setConfig } from '../../redux/configSlice';
 import { setNamespaceFilter } from '../../redux/filterSlice';
 import store from '../../redux/stores/store';
@@ -55,6 +56,18 @@ describe('NamespacesAutocomplete', () => {
     localStorage.clear();
     vi.restoreAllMocks();
   });
+
+  it.each(['east+west', 'team+prod', 'team%2Bprod'])(
+    'preserves the cluster pathname %s while updating the query',
+    cluster => {
+      const history = { push: vi.fn() };
+      const pathname = `/c/${cluster}/pods`;
+
+      addQuery({ namespace: 'default' }, {}, history, { pathname, search: '' });
+
+      expect(history.push).toHaveBeenCalledWith('?namespace=default');
+    }
+  );
 
   it('offers the allowed namespaces of a cluster that has them', () => {
     storeClusterSettings('cluster-a', { allowedNamespaces: ['team-a', 'default'] });

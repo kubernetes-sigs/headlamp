@@ -1,0 +1,16 @@
+podAnnotations:
+  checksum/settings: caller-value
+  example.com/owner: test
+config:
+  settings:
+    defaults:
+      plugins:
+        example-plugin: {}
+pluginsManager:
+  enabled: true
+  config:
+    plugins:
+    - name: example-plugin
+      source: https://artifacthub.io/packages/headlamp/example/example-plugin
+      settings:
+        endpoint: https://manager.example.com

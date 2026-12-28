@@ -20,6 +20,15 @@ import {
   getHeadlampWebSocketProtocol,
 } from '../../../../helpers/getHeadlampAPIHeaders';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
+import {
+  isCredentialOnlyKubeconfigReplacement,
+  resolveClusterRequestKubeconfig,
+} from '../../../preparedClusterConnection';
+import { usesDiscoveryServerContext } from '../../discoveryOrigin';
+import {
+  BACKEND_CONNECTION_PROTOCOL,
+  ensureClusterConnectionCapability,
+} from './connectionCapability';
 import { clusterFetch } from './fetch';
 import { getBaseWsUrl } from './webSocket';
 
@@ -30,6 +39,14 @@ const WATCH_ACK_TIMEOUT_CLOSE_CODE = 4000;
 const MAX_WATCH_RECOVERIES = 3;
 const multiplexerAuthBootstraps = new Map<string, Promise<boolean>>();
 const multiplexerCookieBootstraps = new Set<string>();
+/**
+ * Per-cluster count of reconnect hints from the backend. The backend sends
+ * `X-Headlamp-Multiplexer-Reconnect: true` after clearing a multiplexer owner
+ * cookie that named an expired stateless connection. A socket whose handshake
+ * saw a lower count authenticated with that stale cookie, so subscribe()
+ * reconnects it before subscribing again.
+ */
+const multiplexerAuthGenerations = new Map<string, number>();
 const multiplexerCredentialVersions = new Map<string, number>();
 let allMultiplexerCredentialVersion = 0;
 
@@ -37,6 +54,47 @@ function multiplexerCredentialVersion(cluster: string): string {
   return `${allMultiplexerCredentialVersion}:${multiplexerCredentialVersions.get(cluster) ?? 0}`;
 }
 
+function matchesSubscriptionRoute(
+  frame: { userId?: string; serverContext?: boolean },
+  subscription: { userId: string; serverContext?: boolean }
+): boolean {
+  // Older frames can omit routing fields; never apply a supplied identity to a different route.
+  if (typeof frame.userId === 'string' && frame.userId !== subscription.userId) return false;
+  if (
+    typeof frame.serverContext === 'boolean' &&
+    frame.serverContext !== !!subscription.serverContext
+  )
+    return false;
+  return true;
+}
+
+async function multiplexerSubscriptionUserID(
+  cluster: string,
+  sharedConnection: boolean
+): Promise<{ userId: string; kubeconfig: string | null }> {
+  if (usesDiscoveryServerContext(cluster)) return { userId: '', kubeconfig: null };
+  const kubeconfig = await resolveClusterRequestKubeconfig(cluster);
+  if (usesDiscoveryServerContext(cluster)) return { userId: '', kubeconfig: null };
+  if (kubeconfig !== null) {
+    const capability = await ensureClusterConnectionCapability(cluster, kubeconfig);
+    if (usesDiscoveryServerContext(cluster)) return { userId: '', kubeconfig: null };
+    return { userId: capability || getUserIdFromLocalStorage() || '', kubeconfig };
+  }
+  return {
+    userId: sharedConnection ? BACKEND_CONNECTION_PROTOCOL : getUserIdFromLocalStorage() || '',
+    kubeconfig,
+  };
+}
+
+/**
+ * Asks the backend how the multiplexer socket for a cluster authenticates,
+ * sharing one request per cluster. A reconnect hint bumps the cluster's auth
+ * generation (see multiplexerAuthGenerations), and a credential change during
+ * the request restarts it.
+ *
+ * @param cluster - The cluster whose multiplexer auth to bootstrap.
+ * @returns Whether the socket must carry the stateless owner cookie.
+ */
 function bootstrapMultiplexerAuth(cluster: string): Promise<boolean> {
   const existing = multiplexerAuthBootstraps.get(cluster);
   if (existing) return existing;
@@ -49,6 +107,15 @@ function bootstrapMultiplexerAuth(cluster: string): Promise<boolean> {
   }).then(
     response => {
       if (credentialVersion === multiplexerCredentialVersion(cluster)) {
+        // The backend cleared a stale owner cookie. Bump the generation so
+        // sockets that handshook with that cookie reconnect without it.
+        if (response.headers?.get('X-Headlamp-Multiplexer-Reconnect') === 'true') {
+          multiplexerAuthGenerations.set(
+            cluster,
+            (multiplexerAuthGenerations.get(cluster) ?? 0) + 1
+          );
+        }
+
         const usesCookie = response.headers?.get('X-Headlamp-Multiplexer-Auth') === 'cookie';
         if (usesCookie) multiplexerCookieBootstraps.add(cluster);
         else multiplexerCookieBootstraps.delete(cluster);
@@ -79,9 +146,11 @@ async function refreshMultiplexerAuth(clusters: Iterable<string>): Promise<void>
   );
 }
 
+/** Clears all cached multiplexer auth state. For tests only. */
 export function resetMultiplexerAuthForTesting(): void {
   multiplexerAuthBootstraps.clear();
   multiplexerCookieBootstraps.clear();
+  multiplexerAuthGenerations.clear();
   multiplexerCredentialVersions.clear();
   allMultiplexerCredentialVersion = 0;
 }
@@ -91,6 +160,14 @@ export function resetMultiplexerAuthForTesting(): void {
  * Provides a singleton-like interface for managing WebSocket connections,
  * subscriptions, and message handling. Implements connection multiplexing
  * to optimize network usage.
+ *
+ * @param isolated - Whether the manager serves a single owner and closes its
+ *   socket once its last subscription ends.
+ * @param budget - Overload recovery budget, shared with earlier managers of
+ *   the same owner.
+ * @param isCurrent - Reports whether this manager is still the owner's
+ *   current one; stale managers neither recover watches nor spend the budget.
+ * @returns A new manager.
  */
 const createWebSocketManager = (
   isolated = false,
@@ -125,8 +202,13 @@ const createWebSocketManager = (
       path: string;
       query: string;
       userId: string;
+      serverContext?: boolean;
+      connectionGeneration?: number;
       generation: number;
       resourceVersion?: string;
+      kubeconfig?: string | null;
+      endpointChanged?: boolean;
+      snapshotRouteChanged?: boolean;
       needsSnapshot?: boolean;
       missedUpdate?: boolean;
       readyListeners: Set<() => void>;
@@ -135,6 +217,10 @@ const createWebSocketManager = (
   staleCredentialClusters: new Set<string>(),
   socketCookieClusters: new Set<string>(),
   connectionCookieClusters: new Set<string>(),
+  /** Auth generations per cluster when the open socket's handshake started. */
+  socketAuthGenerations: new Map<string, number>(),
+  /** Auth generations per cluster for the connection attempt in progress. */
+  connectionAuthGenerations: new Map<string, number>(),
 
   /** Only known watch callers opt in; arbitrary/exec subscriptions never retry here. */
   retryableWatches: new Set<string>(),
@@ -199,6 +285,7 @@ const createWebSocketManager = (
     }
     const generation = ++this.connectionGeneration;
     this.connectionCookieClusters = new Set(multiplexerCookieBootstraps);
+    this.connectionAuthGenerations = new Map(multiplexerAuthGenerations);
     this.connecting = true;
     const wsUrl = `${getBaseWsUrl()}${MULTIPLEXER_ENDPOINT}`;
 
@@ -226,6 +313,7 @@ const createWebSocketManager = (
         this.cancelWatchRecovery();
         this.socketMultiplexer = socket;
         this.socketCookieClusters = new Set(this.connectionCookieClusters);
+        this.socketAuthGenerations = new Map(this.connectionAuthGenerations);
         this.connecting = false;
         this.staleCredentialClusters.clear();
         const pendingCredentialReconnect = this.pendingCredentialReconnect;
@@ -275,10 +363,12 @@ const createWebSocketManager = (
   resubscribeAll(socket: WebSocket): void {
     this.activeSubscriptions.forEach((subscription, key) => {
       if (!this.retryableWatches.has(key) || !this.listeners.has(key)) return;
-      const { clusterId, path, query, userId } = subscription;
+      const { clusterId, path, query, userId, serverContext } = subscription;
       if (
-        subscription.resourceVersion &&
-        subscription.resourceVersion !== new URLSearchParams(query).get('resourceVersion')
+        !!serverContext !== usesDiscoveryServerContext(clusterId) ||
+        subscription.endpointChanged ||
+        (subscription.resourceVersion &&
+          subscription.resourceVersion !== new URLSearchParams(query).get('resourceVersion'))
       ) {
         // The new backend session cannot resume its previous cursor.
         this.requestWatchSnapshot(key, subscription);
@@ -288,16 +378,94 @@ const createWebSocketManager = (
         clusterId,
         path,
         query,
-        userId: userId || '',
+        userId,
+        serverContext,
         type: 'REQUEST',
       };
       this.sendSubscriptionRequest(key, socket, requestMsg);
     });
   },
 
+  /** Reopen a suspended watch on a new socket after a LIST confirms its opening cursor. */
+  resumeWatchAfterSnapshot(clusterId: string, path: string, query: string): void {
+    const key = this.createKey(clusterId, path, query);
+    const subscription = this.activeSubscriptions.get(key);
+    if (
+      !subscription?.needsSnapshot ||
+      subscription.connectionGeneration === this.connectionGeneration ||
+      !this.retryableWatches.has(key)
+    ) {
+      return;
+    }
+    subscription.needsSnapshot = false;
+    subscription.missedUpdate = false;
+    subscription.endpointChanged = false;
+    subscription.snapshotRouteChanged = false;
+    subscription.resourceVersion = undefined;
+    subscription.serverContext = usesDiscoveryServerContext(clusterId) || undefined;
+    if (subscription.serverContext) subscription.userId = '';
+    const socket = this.socketMultiplexer;
+    if (socket?.readyState === WebSocket.OPEN) {
+      this.sendSubscriptionRequest(key, socket, {
+        clusterId,
+        path,
+        query,
+        userId: subscription.userId,
+        serverContext: subscription.serverContext,
+        type: 'REQUEST',
+      });
+    }
+  },
+
+  async refreshSubscriptionUserIDs(): Promise<void> {
+    const clusters = [
+      ...new Set([...this.activeSubscriptions.values()].map(value => value.clusterId)),
+    ];
+    const userIDs = new Map(
+      await Promise.all(
+        clusters.map(
+          async cluster =>
+            [
+              cluster,
+              await multiplexerSubscriptionUserID(
+                cluster,
+                multiplexerCookieBootstraps.has(cluster)
+              ),
+            ] as const
+        )
+      )
+    );
+    for (const subscription of this.activeSubscriptions.values()) {
+      const route = userIDs.get(subscription.clusterId);
+      if (!route) continue;
+      const serverContext = usesDiscoveryServerContext(subscription.clusterId) || undefined;
+      if (!!subscription.serverContext !== !!serverContext) {
+        subscription.endpointChanged = true;
+        subscription.snapshotRouteChanged = true;
+      }
+      if (
+        subscription.kubeconfig !== undefined &&
+        subscription.kubeconfig !== route.kubeconfig &&
+        (subscription.kubeconfig === null ||
+          route.kubeconfig === null ||
+          !isCredentialOnlyKubeconfigReplacement(subscription.kubeconfig, route.kubeconfig))
+      ) {
+        subscription.endpointChanged = true;
+      }
+      subscription.kubeconfig = route.kubeconfig;
+      subscription.userId = route.userId;
+      subscription.serverContext = serverContext;
+    }
+  },
+
   requestWatchSnapshot(
     key: string,
-    subscription: { clusterId: string; path: string; query: string; needsSnapshot?: boolean }
+    subscription: {
+      clusterId: string;
+      path: string;
+      query: string;
+      needsSnapshot?: boolean;
+    }
   ): void {
     subscription.needsSnapshot = true;
     this.connectedRoutes.delete(key);
@@ -311,7 +479,12 @@ const createWebSocketManager = (
           type: 'DATA',
           data: JSON.stringify({
             type: 'ERROR',
-            object: { kind: 'Status', apiVersion: 'v1', metadata: {}, code: 410 },
+            object: {
+              kind: 'Status',
+              apiVersion: 'v1',
+              metadata: {},
+              code: 410,
+            },
           }),
         }),
       }),
@@ -335,16 +508,33 @@ const createWebSocketManager = (
     query: string,
     onMessage: (data: any) => void,
     onError?: (err: Error) => void,
-    options: { retryWatch?: boolean; onReady?: () => void } = {}
+    options: { retryWatch?: boolean; onReady?: () => void; signal?: AbortSignal } = {}
   ): Promise<() => void> {
+    const { signal } = options;
+    if (signal?.aborted) return () => {};
     const usesCookie = await bootstrapMultiplexerAuth(clusterId);
+    if (signal?.aborted) return () => {};
+    const { userId, kubeconfig } = await multiplexerSubscriptionUserID(clusterId, usesCookie);
+    if (signal?.aborted) return () => {};
+    const listener = (data: any) => onMessage(data);
+    const errorListener = onError ? (error: Error) => onError(error) : undefined;
+    const readyListener = options.onReady ? () => options.onReady?.() : undefined;
+    const authGeneration = multiplexerAuthGenerations.get(clusterId) ?? 0;
+    const handshakeAuthGeneration =
+      this.socketMultiplexer?.readyState === WebSocket.OPEN
+        ? this.socketAuthGenerations.get(clusterId) ?? 0
+        : this.connectionAuthGenerations.get(clusterId) ?? 0;
+    const reconnectRequired = authGeneration > handshakeAuthGeneration;
     const handshakeHasCookie =
       this.socketMultiplexer?.readyState === WebSocket.OPEN
         ? this.socketCookieClusters.has(clusterId)
         : this.connectionPromise
         ? this.connectionCookieClusters.has(clusterId)
         : true;
-    if (usesCookie && !handshakeHasCookie && (this.socketMultiplexer || this.connectionPromise)) {
+    if (
+      (reconnectRequired || (usesCookie && !handshakeHasCookie)) &&
+      (this.socketMultiplexer || this.connectionPromise)
+    ) {
       this.reconnectForCredentials(clusterId);
     }
     if (
@@ -354,15 +544,69 @@ const createWebSocketManager = (
       this.reconnectForCredentials(clusterId);
     }
     const key = this.createKey(clusterId, path, query);
-    const subscription = this.activeSubscriptions.get(key) ?? {
-      clusterId,
-      path,
-      query,
-      userId: getUserIdFromLocalStorage() || '',
-      generation: ++this.subscriptionSequence,
-      missedUpdate: false,
-      readyListeners: new Set<() => void>(),
-    };
+    const serverContext = usesDiscoveryServerContext(clusterId) || undefined;
+    const previous = this.activeSubscriptions.get(key);
+    if (
+      previous?.kubeconfig !== undefined &&
+      previous.kubeconfig !== kubeconfig &&
+      (previous.kubeconfig === null ||
+        kubeconfig === null ||
+        !isCredentialOnlyKubeconfigReplacement(previous.kubeconfig, kubeconfig))
+    ) {
+      previous.endpointChanged = true;
+    }
+    // Keep a live transport's routing fields until CLOSE, and preserve a pending
+    // reconnect snapshot fence while active listeners are still waiting on it.
+    const reuse =
+      previous &&
+      (previous.snapshotRouteChanged && previous.needsSnapshot && !this.listeners.has(key)
+        ? false
+        : previous.serverContext === serverContext ||
+          previous.connectionGeneration === this.connectionGeneration ||
+          (previous.needsSnapshot && this.listeners.has(key)));
+    const subscription = reuse
+      ? previous
+      : {
+          clusterId,
+          path,
+          query,
+          userId: serverContext ? '' : userId,
+          serverContext,
+          kubeconfig,
+          generation: ++this.subscriptionSequence,
+          missedUpdate: false,
+          readyListeners: previous?.readyListeners ?? new Set<() => void>(),
+        };
+    if (
+      previous &&
+      (previous.userId !== (serverContext ? '' : userId) ||
+        previous.serverContext !== serverContext) &&
+      previous.connectionGeneration === this.connectionGeneration &&
+      this.socketMultiplexer?.readyState === WebSocket.OPEN
+    ) {
+      this.socketMultiplexer.send(
+        JSON.stringify({
+          clusterId,
+          path,
+          query,
+          userId: previous.userId,
+          serverContext: previous.serverContext,
+          type: 'CLOSE',
+        })
+      );
+      this.connectedRoutes.delete(key);
+      this.completedPaths.delete(key);
+      this.pendingWatchRequests.delete(key);
+      if (this.inFlightWatchRequest?.key === key) {
+        if (this.watchRequestTimeout) clearTimeout(this.watchRequestTimeout);
+        this.watchRequestTimeout = null;
+        this.inFlightWatchRequest = null;
+      }
+      previous.generation = ++this.subscriptionSequence;
+    }
+    subscription.userId = serverContext ? '' : userId;
+    subscription.serverContext = serverContext;
+    subscription.kubeconfig = kubeconfig;
     const pendingUnsubscribe = this.pendingUnsubscribes.get(key);
     if (pendingUnsubscribe) {
       clearTimeout(pendingUnsubscribe);
@@ -378,22 +622,26 @@ const createWebSocketManager = (
 
     // Add message listener
     const listeners = this.listeners.get(key) || new Set();
-    listeners.add(onMessage);
+    listeners.add(listener);
     this.listeners.set(key, listeners);
 
     // Add error listener if provided
-    if (onError) {
+    if (errorListener) {
       const errListeners = this.errorListeners.get(key) || new Set();
-      errListeners.add(onError);
+      errListeners.add(errorListener);
       this.errorListeners.set(key, errListeners);
     }
 
-    const { onReady } = options;
-    if (onReady) subscription.readyListeners.add(onReady);
+    if (readyListener) subscription.readyListeners.add(readyListener);
+    let cleaned = false;
     const cleanup = () => {
-      if (onReady) subscription.readyListeners.delete(onReady);
-      this.unsubscribe(key, clusterId, path, query, onMessage, onError);
+      if (cleaned) return;
+      cleaned = true;
+      signal?.removeEventListener('abort', cleanup);
+      if (readyListener) subscription.readyListeners.delete(readyListener);
+      this.unsubscribe(key, clusterId, path, query, listener, errorListener);
     };
+    signal?.addEventListener('abort', cleanup, { once: true });
 
     if (
       (subscription.missedUpdate || subscription.needsSnapshot) &&
@@ -409,8 +657,13 @@ const createWebSocketManager = (
       cleanup();
       throw error;
     });
+    if (signal?.aborted) {
+      cleanup();
+      return cleanup;
+    }
+    if (this.activeSubscriptions.get(key) !== subscription) return cleanup;
     if (this.retryableWatches.has(key) && this.connectedRoutes.has(key)) {
-      onReady?.();
+      readyListener?.();
       return cleanup;
     }
     const requestMsg: WebSocketMessage = {
@@ -418,6 +671,7 @@ const createWebSocketManager = (
       path,
       query,
       userId: subscription.userId,
+      serverContext: subscription.serverContext,
       type: 'REQUEST',
     };
     this.sendSubscriptionRequest(key, socket, requestMsg);
@@ -496,6 +750,7 @@ const createWebSocketManager = (
                 path,
                 query,
                 userId: subscription.userId,
+                serverContext: subscription.serverContext,
                 type: 'CLOSE',
               };
               this.socketMultiplexer.send(JSON.stringify(closeMsg));
@@ -659,17 +914,32 @@ const createWebSocketManager = (
 
     const attempt = async () => {
       this.watchRecoveryTimer = null;
-      if (!this.retryableWatches.size || this.socketMultiplexer?.readyState === WebSocket.OPEN) {
+      if (
+        !isCurrent() ||
+        !this.retryableWatches.size ||
+        this.socketMultiplexer?.readyState === WebSocket.OPEN
+      ) {
         return;
       }
+      const generation = this.connectionGeneration;
+      const stillNeeded = () => {
+        if (isCurrent() && this.retryableWatches.size && generation === this.connectionGeneration)
+          return true;
+        if (generation === this.connectionGeneration) this.connecting = false;
+        return false;
+      };
       const attemptNumber = credentialRotation ? 0 : ++this.overloadRecoveries;
       this.connecting = true;
       try {
         await refreshMultiplexerAuth(
           [...this.activeSubscriptions.values()].map(subscription => subscription.clusterId)
         );
+        if (!stillNeeded()) return;
+        await this.refreshSubscriptionUserIDs();
+        if (!stillNeeded()) return;
         await this.connect();
       } catch (error) {
+        if (!stillNeeded()) return;
         this.connecting = false;
         this.recoverWatches(
           error instanceof Error ? error : new Error(String(error)),
@@ -706,6 +976,8 @@ const createWebSocketManager = (
       }
 
       const key = this.createKey(data.clusterId, data.path, data.query || '');
+      const subscription = this.activeSubscriptions.get(key);
+      if (subscription && !matchesSubscriptionRoute(data, subscription)) return;
 
       if (data.type === 'STATUS') {
         const status = data.data ? JSON.parse(data.data) : {};
@@ -716,6 +988,7 @@ const createWebSocketManager = (
         const keys = this.statusKeys(data.clusterId, data.path, query);
         for (const route of keys) {
           const subscription = this.activeSubscriptions.get(route);
+          if (subscription && !matchesSubscriptionRoute(data, subscription)) continue;
           if (status.state === 'connected' && subscription && !subscription.needsSnapshot) {
             this.markLegacyWatchHealthy(route);
             this.connectedRoutes.add(route);
@@ -769,7 +1042,6 @@ const createWebSocketManager = (
           errorMessage = data.data || errorMessage;
         }
 
-        const subscription = this.activeSubscriptions.get(key);
         if (subscription) subscription.generation = ++this.subscriptionSequence;
         const errListeners = this.errorListeners.get(key);
         if (errListeners && errListeners.size > 0) {
@@ -822,7 +1094,6 @@ const createWebSocketManager = (
       // Notify listeners if update is valid
       if (update && typeof update === 'object') {
         const listeners = this.listeners.get(key);
-        const subscription = this.activeSubscriptions.get(key);
         if (subscription?.needsSnapshot && !snapshotRequested) return;
         if (!listeners && subscription && this.pendingUnsubscribes.has(key)) {
           subscription.missedUpdate = true;
@@ -880,12 +1151,13 @@ const createWebSocketManager = (
     if (subscription && this.retryableWatches.has(key) && this.listeners.has(key)) {
       this.pendingWatchRetries.delete(key);
       this.completedPaths.delete(key);
-      const { clusterId, path, query, userId } = subscription;
+      const { clusterId, path, query, userId, serverContext } = subscription;
       this.sendSubscriptionRequest(key, socket, {
         clusterId,
         path,
         query,
         userId,
+        serverContext,
         type: 'REQUEST',
         reopen: true,
       });
@@ -905,7 +1177,9 @@ const createWebSocketManager = (
   },
 
   sendSubscriptionRequest(key: string, socket: WebSocket, request: WebSocketMessage): void {
-    if (this.activeSubscriptions.get(key)?.needsSnapshot) return;
+    const subscription = this.activeSubscriptions.get(key);
+    if (socket !== this.socketMultiplexer || !subscription || subscription.needsSnapshot) return;
+    subscription.connectionGeneration = this.connectionGeneration;
     if (!this.retryableWatches.has(key) || socket.protocol !== MULTIPLEXER_WATCH_PROTOCOL) {
       socket.send(JSON.stringify(request));
       return;
@@ -938,7 +1212,13 @@ const createWebSocketManager = (
       if (!subscription || !this.retryableWatches.has(key) || !this.listeners.has(key)) continue;
       const requestId = String(++this.requestSequence);
       const generation = subscription.generation;
-      this.inFlightWatchRequest = { key, requestId, socket, generation, message: request };
+      this.inFlightWatchRequest = {
+        key,
+        requestId,
+        socket,
+        generation,
+        message: request,
+      };
       const pacedRequest = { ...request, requestId };
       this.watchRequestTimeout = setTimeout(() => {
         if (this.inFlightWatchRequest?.requestId !== requestId) return;
@@ -957,11 +1237,15 @@ const createWebSocketManager = (
 });
 
 export const WebSocketManager = createWebSocketManager();
+export const createWebSocketManagerForTesting = createWebSocketManager;
 
 if (typeof window !== 'undefined') {
   window.addEventListener('headlamp-credentials-changed', event => {
     const detail = (event as CustomEvent<{ cluster?: string; changeId?: number }>).detail;
     WebSocketManager.credentialsChanged(detail?.cluster, detail?.changeId);
+  });
+  window.addEventListener('headlamp-dynamic-owner-changed', () => {
+    WebSocketManager.credentialsChanged();
   });
 }
 
@@ -977,7 +1261,9 @@ const scopedManagers = new WeakMap<
 function watchManager(owner: object, generation: number) {
   const previous = scopedManagers.get(owner);
   if (previous?.generation === generation) return previous.manager;
-  const budget = previous?.budget ?? { recoveries: WebSocketManager.overloadRecoveries };
+  const budget = previous?.budget ?? {
+    recoveries: WebSocketManager.overloadRecoveries,
+  };
   const manager = createWebSocketManager(
     true,
     budget,
@@ -1060,6 +1346,7 @@ export function useWebSocket<T>({
 
     let cleanup: (() => void) | undefined;
     let isCancelled = false;
+    const controller = new AbortController();
 
     const connectWebSocket = async () => {
       try {
@@ -1076,7 +1363,7 @@ export function useWebSocket<T>({
           subscriptionQuery,
           stableOnMessage,
           stableOnError,
-          onReady ? { retryWatch, onReady } : { retryWatch }
+          { retryWatch, onReady, signal: controller.signal }
         );
         if (isCancelled) {
           unsubscribe();
@@ -1099,14 +1386,20 @@ export function useWebSocket<T>({
       if (manager !== WebSocketManager && (!changedCluster || changedCluster === cluster))
         manager.credentialsChanged(cluster, detail?.changeId);
     };
+    const handleDynamicOwnerChange = () => {
+      if (manager !== WebSocketManager) manager.credentialsChanged(cluster);
+    };
     if (manager !== WebSocketManager) {
       window.addEventListener('headlamp-credentials-changed', handleCredentialChange);
+      window.addEventListener('headlamp-dynamic-owner-changed', handleDynamicOwnerChange);
     }
 
     return () => {
       isCancelled = true;
+      controller.abort();
       if (manager !== WebSocketManager) {
         window.removeEventListener('headlamp-credentials-changed', handleCredentialChange);
+        window.removeEventListener('headlamp-dynamic-owner-changed', handleDynamicOwnerChange);
       }
       if (cleanup) {
         cleanup();
@@ -1149,6 +1442,8 @@ export interface WebSocketMessage {
    * The socket handshake credentials authorize upstream requests.
    */
   userId: string;
+  /** Select the registered server context even if a browser context was cached for this name. */
+  serverContext?: boolean;
   /** Explicitly replace a watch transport using this request's query. */
   reopen?: boolean;
   /** Opt into a processing ACK, used to pace list-watch requests. */

@@ -54,6 +54,18 @@ The name of the cluster (has to be unique, or it will override an existing clust
 
 ___
 
+### preparationRunId
+
+• `Optional` **preparationRunId**: `number`
+
+The active pre-open run publishing this document, when called from a hook.
+
+#### Defined in
+
+[lib/k8s/api/v1/clusterRequests.ts:73](https://github.com/kubernetes-sigs/headlamp/blob/260c4be08/frontend/src/lib/k8s/api/v1/clusterRequests.ts#L73)
+
+___
+
 ### server
 
 • `Optional` **server**: `string`

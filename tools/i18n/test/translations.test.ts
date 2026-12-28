@@ -14,133 +14,137 @@
  * limitations under the License.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
-import * as fs from 'fs';
-import * as path from 'path';
-import { loadTranslationFile, saveTranslationFile, extractEmptyTranslations, copyTranslations } from '../src/lib/translations';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import {
+  copyTranslations,
+  extractEmptyTranslations,
+  loadTranslationFile,
+  saveTranslationFile,
+} from '../src/lib/translations';
 import { Translations } from '../src/lib/types';
 
-const TEST_DIR = path.join(__dirname, '../temp-translations');
+let testDir = '';
 
 describe('translations module integration tests', () => {
   beforeEach(() => {
-    if (fs.existsSync(TEST_DIR)) {
-      fs.rmSync(TEST_DIR, { recursive: true, force: true });
-    }
-    fs.mkdirSync(TEST_DIR, { recursive: true });
-    fs.mkdirSync(path.join(TEST_DIR, 'en'), { recursive: true });
-    fs.mkdirSync(path.join(TEST_DIR, 'fr'), { recursive: true });
+    testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-i18n-test-'));
+    fs.mkdirSync(path.join(testDir, 'en'), { recursive: true });
+    fs.mkdirSync(path.join(testDir, 'fr'), { recursive: true });
   });
 
   afterEach(() => {
-    if (fs.existsSync(TEST_DIR)) {
-      fs.rmSync(TEST_DIR, { recursive: true, force: true });
+    if (testDir && fs.existsSync(testDir)) {
+      fs.rmSync(testDir, { recursive: true, force: true });
     }
   });
 
   describe('saveTranslationFile and loadTranslationFile', () => {
     it('should save and load translation files', () => {
       const translations: Translations = {
-        'hello': 'Hello',
-        'world': 'World',
-        'missing': '',
+        hello: 'Hello',
+        world: 'World',
+        missing: '',
       };
-      
-      const filePath = path.join(TEST_DIR, 'test.json');
+
+      const filePath = path.join(testDir, 'test.json');
       saveTranslationFile(filePath, translations);
-      
-      expect(fs.existsSync(filePath)).toBe(true);
-      
+
+      assert.equal(fs.existsSync(filePath), true);
+
       const loaded = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-      expect(loaded).toEqual(translations);
+      assert.deepEqual(loaded, translations);
     });
 
     it('should load translation file by namespace', () => {
       const translations: Translations = {
-        'key1': 'value1',
-        'key2': '',
+        key1: 'value1',
+        key2: '',
       };
-      
-      const filePath = path.join(TEST_DIR, 'en', 'translation.json');
+
+      const filePath = path.join(testDir, 'en', 'translation.json');
       saveTranslationFile(filePath, translations);
-      
-      const loaded = loadTranslationFile(TEST_DIR, 'en', 'translation');
-      expect(loaded).toEqual(translations);
+
+      const loaded = loadTranslationFile(testDir, 'en', 'translation');
+      assert.deepEqual(loaded, translations);
     });
 
     it('should return null for non-existent files', () => {
-      const loaded = loadTranslationFile(TEST_DIR, 'de', 'translation');
-      expect(loaded).toBeNull();
+      const loaded = loadTranslationFile(testDir, 'de', 'translation');
+      assert.equal(loaded, null);
     });
   });
 
   describe('extractEmptyTranslations', () => {
     it('should extract empty translations to new file', () => {
       const translations: Translations = {
-        'key1': 'translated',
-        'key2': '',
-        'key3': 'translated too',
-        'key4': '',
+        key1: 'translated',
+        key2: '',
+        key3: 'translated too',
+        key4: '',
       };
-      
+
       const empty = extractEmptyTranslations(translations);
-      
-      expect(empty).toEqual({
-        'key2': '',
-        'key4': '',
+
+      assert.deepEqual(empty, {
+        key2: '',
+        key4: '',
       });
-      expect(Object.keys(empty).length).toBe(2);
+      assert.equal(Object.keys(empty).length, 2);
     });
   });
 
   describe('copyTranslations', () => {
     it('should copy missing translations between files', () => {
       const source: Translations = {
-        'key1': 'source1',
-        'key2': 'source2',
-        'key3': 'source3',
+        key1: 'source1',
+        key2: 'source2',
+        key3: 'source3',
       };
       const dest: Translations = {
-        'key1': 'existing',
-        'key2': '',
-        'key3': '',
+        key1: 'existing',
+        key2: '',
+        key3: '',
       };
-      
+
       const result = copyTranslations(source, dest);
-      
-      expect(result.copiedCount).toBe(2);
-      expect(result.updatedTranslations['key1']).toBe('existing');
-      expect(result.updatedTranslations['key2']).toBe('source2');
-      expect(result.updatedTranslations['key3']).toBe('source3');
+
+      assert.equal(result.copiedCount, 2);
+      assert.equal(result.updatedTranslations.key1, 'existing');
+      assert.equal(result.updatedTranslations.key2, 'source2');
+      assert.equal(result.updatedTranslations.key3, 'source3');
     });
 
     it('should overwrite with force option', () => {
       const source: Translations = {
-        'key1': 'new value',
+        key1: 'new value',
       };
       const dest: Translations = {
-        'key1': 'old value',
+        key1: 'old value',
       };
-      
+
       const result = copyTranslations(source, dest, { force: true });
-      
-      expect(result.copiedCount).toBe(1);
-      expect(result.updatedTranslations['key1']).toBe('new value');
+
+      assert.equal(result.copiedCount, 1);
+      assert.equal(result.updatedTranslations.key1, 'new value');
     });
 
     it('should add new keys with all option', () => {
       const source: Translations = {
-        'key1': 'value1',
-        'key2': 'value2',
+        key1: 'value1',
+        key2: 'value2',
       };
       const dest: Translations = {
-        'key1': 'existing',
+        key1: 'existing',
       };
-      
+
       const result = copyTranslations(source, dest, { all: true });
-      
-      expect(result.copiedCount).toBe(1);
-      expect(result.updatedTranslations['key2']).toBe('value2');
+
+      assert.equal(result.copiedCount, 1);
+      assert.equal(result.updatedTranslations.key2, 'value2');
     });
   });
 });

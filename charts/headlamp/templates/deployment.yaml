@@ -34,9 +34,13 @@
 {{- end }}
 {{- end }}
 {{- $readOnlyRootFs := eq (include "headlamp.readOnlyRootFilesystem" .Values) "true" }}
+{{- $adminSettings := include "headlamp.adminSettings" . | fromJson }}
 {{- $pluginManagerSecurityContext := dict }}
 {{- if .Values.pluginsManager.securityContext }}
-{{- $pluginManagerSecurityContext = .Values.pluginsManager.securityContext }}
+{{- $pluginManagerSecurityContext = deepCopy .Values.pluginsManager.securityContext }}
+{{- if and (hasKey (.Values.securityContext | default dict) "readOnlyRootFilesystem") (not (hasKey $pluginManagerSecurityContext "readOnlyRootFilesystem")) }}
+{{- $_ := set $pluginManagerSecurityContext "readOnlyRootFilesystem" .Values.securityContext.readOnlyRootFilesystem }}
+{{- end }}
 {{- else if .Values.securityContext }}
 {{- $pluginManagerSecurityContext = .Values.securityContext }}
 {{- end }}
@@ -52,7 +56,11 @@
   {{- if hasKey . "value" }}
     {{- $value = .value | toString }}
   {{- end }}
-  {{- $entry := include "headlamp.literalEnvValue" (dict "state" (dict "known" (hasKey . "value") "value" $value) "environment" $environment) | fromJson }}
+  {{- $presence := $value }}
+  {{- if hasKey . "valueFrom" }}
+    {{- $presence = "__VALUE_FROM__" }}
+  {{- end }}
+  {{- $entry := include "headlamp.literalEnvValue" (dict "state" (dict "known" (not (hasKey . "valueFrom")) "value" $value) "environment" $environment) | fromJson }}
   {{- $_ := set $environment .name $entry }}
   {{- if or (not $entry.known) (ne $entry.value "") }}
     {{- if eq .name "HEADLAMP_CONFIG_ENABLE_CLUSTER_INVENTORY" }}
@@ -63,55 +71,338 @@
     {{- end }}
   {{- end }}
   {{- if eq .name "OIDC_CLIENT_ID" }}
-    {{- $clientID = .value }}
+    {{- $clientID = $presence }}
   {{- end }}
   {{- if eq .name "HEADLAMP_CONFIG_OIDC_CLIENT_ID" }}
-    {{- $backendEnvClientID = .value }}
+    {{- $backendEnvClientID = $presence }}
   {{- end }}
   {{- if eq .name "HEADLAMP_CONFIG_OIDC_CLIENT_ID_FILE" }}
     {{- $oidcClientFileConfigured = or (not (empty .value)) (not (empty .valueFrom)) }}
   {{- end }}
   {{- if eq .name "HEADLAMP_CONFIG_OIDC_IDP_ISSUER_URL" }}
-    {{- $backendEnvIssuerURL = .value }}
+    {{- $backendEnvIssuerURL = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_CLIENT_SECRET" }}
-    {{- $clientSecret = .value }}
+    {{- $clientSecret = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_ISSUER_URL" }}
-    {{- $issuerURL = .value }}
+    {{- $issuerURL = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_SCOPES" }}
-    {{- $scopes = .value }}
+    {{- $scopes = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_CALLBACK_URL" }}
-    {{- $callbackURL = .value }}
+    {{- $callbackURL = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_VALIDATOR_CLIENT_ID" }}
-    {{- $validatorClientID = .value }}
+    {{- $validatorClientID = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_VALIDATOR_ISSUER_URL" }}
-    {{- $validatorIssuerURL = .value }}
+    {{- $validatorIssuerURL = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_USE_ACCESS_TOKEN" }}
-    {{- $useAccessToken = .value | toString }}
+    {{- $useAccessToken = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_USE_PKCE" }}
-    {{- $usePKCE = .value | toString }}
+    {{- $usePKCE = $presence }}
   {{- end }}
   {{- if eq .name "ME_USER_INFO_URL" }}
-    {{- $meUserInfoURL = .value | toString }}
+    {{- $meUserInfoURL = $presence }}
   {{- end }}
   {{- if eq .name "OIDC_AUTO_LOGIN" }}
-    {{- $oidcAutoLogin = .value | toString }}
+    {{- $oidcAutoLogin = $presence }}
   {{- end }}
 {{- end }}
 
+{{- $booleanFlags := list
+    "version" "in-cluster" "dev" "cache-enabled" "no-browser" "insecure-ssl"
+    "enable-dynamic-clusters" "allow-kubeconfig-changes" "watch-plugins-changes"
+    "enable-namespace-discovery"
+    "enable-helm" "enable-service-proxy" "unsafe-use-service-account-token" "oidc-auto-login"
+    "oidc-skip-tls-verify" "oidc-skip-logout" "oidc-api-proxy-skip-tls-verify"
+    "oidc-use-access-token" "oidc-use-cookie" "oidc-use-token-broadcast"
+    "oidc-use-pkce" "proxy-auth" "tracing-enabled" "metrics-enabled"
+    "use-otlp-http" "stdout-trace-enabled" "enable-cluster-inventory" "enable-cluster-api" }}
+{{- $writableRootEnv := list }}
+{{- $writablePathDefaults := dict
+      "XDG_CONFIG_HOME" "/tmp/.config"
+      "XDG_CACHE_HOME" "/tmp/.cache"
+      "XDG_DATA_HOME" "/tmp/.local/share" }}
+{{- $writablePathEntries := list
+      (dict "name" "XDG_CONFIG_HOME" "value" "/tmp/.config")
+      (dict "name" "XDG_CACHE_HOME" "value" "/tmp/.cache")
+      (dict "name" "XDG_DATA_HOME" "value" "/tmp/.local/share") }}
+{{- $managedWritablePaths := list "XDG_CONFIG_HOME" "XDG_CACHE_HOME" "XDG_DATA_HOME" }}
+{{- $renderedEnv := $env }}
+{{- $renderedEnvironment := dict }}
+{{- $needsHomeFallback := false }}
+{{- $sourceDependentEnvironment := dict }}
+{{- if $readOnlyRootFs }}
+  {{- range $entry := $writablePathEntries }}
+    {{- if not (hasKey $environment $entry.name) }}
+      {{- $writableRootEnv = append $writableRootEnv (dict "name" $entry.name "value" $entry.value) }}
+    {{- end }}
+  {{- end }}
+  {{- $renderedEnv = list }}
+  {{- range $envEntry := $writableRootEnv }}
+    {{- $_ := set $renderedEnvironment $envEntry.name (dict "known" true "value" $envEntry.value "expanded" true) }}
+  {{- end }}
+  {{- range $envEntry := $env }}
+    {{- $value := "" }}
+    {{- if hasKey $envEntry "value" }}
+      {{- $value = $envEntry.value | toString }}
+    {{- end }}
+    {{- $sourceDependent := hasKey $envEntry "valueFrom" }}
+    {{- if not $sourceDependent }}
+      {{- $tokenPattern := "\\$\\$|\\$\\([^)]*\\)" }}
+      {{- $canBeEmpty := true }}
+      {{- range $part := regexSplit $tokenPattern $value -1 }}
+        {{- if ne $part "" }}
+          {{- $canBeEmpty = false }}
+        {{- end }}
+      {{- end }}
+      {{- $hasSourceRef := false }}
+      {{- if $canBeEmpty }}
+        {{- range $token := regexFindAll $tokenPattern $value -1 }}
+          {{- if eq $token "$$" }}
+            {{- $canBeEmpty = false }}
+          {{- else }}
+            {{- $referencedName := trimPrefix "$(" (trimSuffix ")" $token) }}
+            {{- if and (ne $referencedName "HOME") (hasKey $sourceDependentEnvironment $referencedName) (get $sourceDependentEnvironment $referencedName) }}
+              {{- $hasSourceRef = true }}
+            {{- else if hasKey $renderedEnvironment $referencedName }}
+              {{- $refState := get $renderedEnvironment $referencedName }}
+              {{- if and $refState.known (ne $refState.value "") }}
+                {{- $canBeEmpty = false }}
+              {{- else if and (not $refState.known) (ne $referencedName "HOME") }}
+                {{- $hasSourceRef = true }}
+              {{- end }}
+            {{- else if and $oidc.externalSecret.enabled (ne $referencedName "HOME") }}
+              {{- $hasSourceRef = true }}
+            {{- else }}
+              {{- $canBeEmpty = false }}
+            {{- end }}
+          {{- end }}
+        {{- end }}
+      {{- end }}
+      {{- $sourceDependent = and $canBeEmpty $hasSourceRef }}
+    {{- end }}
+    {{- $_ := set $sourceDependentEnvironment $envEntry.name $sourceDependent }}
+    {{- $resolved := include "headlamp.literalEnvValue" (dict "state" (dict "known" (not (hasKey $envEntry "valueFrom")) "value" $value) "environment" $renderedEnvironment) | fromJson }}
+    {{- $renderedValue := $resolved }}
+    {{- if and (has $envEntry.name $managedWritablePaths) (not (hasKey $envEntry "valueFrom")) $resolved.known (eq $resolved.value "") }}
+      {{- $envEntry = deepCopy $envEntry }}
+      {{- $defaultValue := get $writablePathDefaults $envEntry.name }}
+      {{- $_ := set $envEntry "value" $defaultValue }}
+      {{- $renderedValue = dict "known" true "value" $defaultValue "expanded" true }}
+    {{- end }}
+    {{- $renderedEnv = append $renderedEnv $envEntry }}
+    {{- $_ := set $renderedEnvironment $envEntry.name $renderedValue }}
+  {{- end }}
+  {{- range $xdgName := $managedWritablePaths }}
+    {{- if and (hasKey $sourceDependentEnvironment $xdgName) (get $sourceDependentEnvironment $xdgName) }}
+      {{- $needsHomeFallback = true }}
+    {{- end }}
+  {{- end }}
+{{- end }}
 {{- $extraArgs := .Values.config.extraArgs }}
 {{- $argumentStates := list }}
 {{- range $extraArgs }}
   {{- $state := include "headlamp.literalEnvValue" (dict "state" (dict "known" true "value" .) "environment" $environment) | fromJson }}
   {{- $argumentStates = append $argumentStates $state }}
 {{- end }}
+{{- if $readOnlyRootFs }}
+  {{- $pathArgumentStates := list }}
+  {{- range $extraArgs }}
+    {{- $state := include "headlamp.literalEnvValue" (dict "state" (dict "known" true "value" .) "environment" $renderedEnvironment) | fromJson }}
+    {{- $pathArgumentStates = append $pathArgumentStates $state }}
+  {{- end }}
+  {{- $inClusterState := dict "known" true "enabled" false }}
+  {{- if hasKey $renderedEnvironment "HEADLAMP_CONFIG_IN_CLUSTER" }}
+    {{- $inClusterState = include "headlamp.discoveryFlagState" (dict "state" (get $renderedEnvironment "HEADLAMP_CONFIG_IN_CLUSTER") "environment" $renderedEnvironment) | fromJson }}
+  {{- end }}
+  {{- if .Values.config.inCluster }}
+    {{- $inClusterState = dict "known" true "enabled" true }}
+  {{- end }}
+  {{- $pathSettingDefs := list
+        (dict "flag" "kubeconfig" "env" "HEADLAMP_CONFIG_KUBECONFIG")
+        (dict "flag" "kubeconfig-dir" "env" "HEADLAMP_CONFIG_KUBECONFIG_DIR")
+        (dict "flag" "plugins-dir" "env" "HEADLAMP_CONFIG_PLUGINS_DIR")
+        (dict "flag" "user-plugins-dir" "env" "HEADLAMP_CONFIG_USER_PLUGINS_DIR")
+        (dict "flag" "settings" "env" "HEADLAMP_CONFIG_SETTINGS")
+        (dict "flag" "oidc-ca-file" "env" "HEADLAMP_CONFIG_OIDC_CA_FILE")
+        (dict "flag" "oidc-api-proxy-ca-file" "env" "HEADLAMP_CONFIG_OIDC_API_PROXY_CA_FILE")
+        (dict "flag" "oidc-client-id-file" "env" "HEADLAMP_CONFIG_OIDC_CLIENT_ID_FILE")
+        (dict "flag" "oidc-client-secret-file" "env" "HEADLAMP_CONFIG_OIDC_CLIENT_SECRET_FILE")
+        (dict "flag" "tls-cert-path" "env" "HEADLAMP_CONFIG_TLS_CERT_PATH")
+        (dict "flag" "tls-key-path" "env" "HEADLAMP_CONFIG_TLS_KEY_PATH")
+        (dict "flag" "service-account-token-path" "env" "HEADLAMP_CONFIG_SERVICE_ACCOUNT_TOKEN_PATH")
+        (dict "flag" "html-static-dir" "env" "HEADLAMP_CONFIG_HTML_STATIC_DIR") }}
+  {{- $pathFlagNames := list }}
+  {{- $effectivePathSettings := dict }}
+  {{- range $item := $pathSettingDefs }}
+    {{- $pathFlagNames = append $pathFlagNames $item.flag }}
+    {{- if hasKey $renderedEnvironment $item.env }}
+      {{- $setting := get $renderedEnvironment $item.env }}
+      {{- if or (not (eq $item.flag "kubeconfig")) (not $setting.known) (ne $setting.value "") }}
+        {{- $_ := set $effectivePathSettings $item.flag $setting }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+  {{- /* Chart-generated path flags are emitted before extraArgs. Apply
+         extraArgs last because explicit CLI flags override environment values
+         and the last occurrence wins in Go's flag parser. */}}
+  {{- with .Values.config.pluginsDir }}
+    {{- $state := include "headlamp.literalEnvValue" (dict "state" (dict "known" true "value" .) "environment" $renderedEnvironment) | fromJson }}
+    {{- $_ := set $effectivePathSettings "plugins-dir" $state }}
+  {{- end }}
+  {{- if and .Values.config.inCluster .Values.config.unsafeUseServiceAccountToken .Values.config.serviceAccountTokenPath }}
+    {{- $state := include "headlamp.literalEnvValue" (dict "state" (dict "known" true "value" .Values.config.serviceAccountTokenPath) "environment" $renderedEnvironment) | fromJson }}
+    {{- $_ := set $effectivePathSettings "service-account-token-path" $state }}
+  {{- end }}
+  {{- with .Values.config.tlsCertPath }}
+    {{- $state := include "headlamp.literalEnvValue" (dict "state" (dict "known" true "value" .) "environment" $renderedEnvironment) | fromJson }}
+    {{- $_ := set $effectivePathSettings "tls-cert-path" $state }}
+  {{- end }}
+  {{- with .Values.config.tlsKeyPath }}
+    {{- $state := include "headlamp.literalEnvValue" (dict "state" (dict "known" true "value" .) "environment" $renderedEnvironment) | fromJson }}
+    {{- $_ := set $effectivePathSettings "tls-key-path" $state }}
+  {{- end }}
+  {{- $parsePathArgs := true }}
+  {{- $pathArgumentScanKnown := true }}
+  {{- $skipPathNext := false }}
+  {{- range $index, $argument := $pathArgumentStates }}
+    {{- if $parsePathArgs }}
+      {{- $arg := $argument.value }}
+      {{- if $skipPathNext }}
+        {{- $skipPathNext = false }}
+      {{- else if and (not $argument.known) (or (not (hasPrefix "-" $arg)) (contains "$(" (first (splitList "=" $arg)))) }}
+        {{- $pathArgumentScanKnown = false }}
+        {{- $parsePathArgs = false }}
+      {{- else if or (eq $arg "--") (eq $arg "-") (not (hasPrefix "-" $arg)) }}
+        {{- $parsePathArgs = false }}
+      {{- else }}
+        {{- $flagToken := first (splitList "=" $arg) }}
+        {{- $flagName := trimPrefix "-" (trimPrefix "-" $flagToken) }}
+        {{- if eq $flagName "in-cluster" }}
+          {{- $value := "true" }}
+          {{- if contains "=" $arg }}
+            {{- $value = trimPrefix (printf "%s=" $flagToken) $arg }}
+          {{- end }}
+          {{- $inClusterState = include "headlamp.discoveryFlagState" (dict "state" (dict "known" $argument.known "value" $value "expanded" true) "environment" $renderedEnvironment) | fromJson }}
+        {{- end }}
+        {{- if has $flagName $pathFlagNames }}
+          {{- $state := dict "known" $argument.known "value" "" "expanded" true }}
+          {{- if contains "=" $arg }}
+            {{- $state = dict "known" $argument.known "value" (trimPrefix (printf "%s=" $flagToken) $arg) "expanded" true }}
+          {{- else if lt (add1 $index) (len $pathArgumentStates) }}
+            {{- $state = deepCopy (index $pathArgumentStates (add1 $index)) }}
+          {{- end }}
+          {{- $_ := set $effectivePathSettings $flagName $state }}
+        {{- end }}
+        {{- $skipPathNext = and (not (contains "=" $arg)) (not (has $flagName $booleanFlags)) }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+  {{- if and
+        (hasKey $effectivePathSettings "kubeconfig")
+        (get $effectivePathSettings "kubeconfig").known
+        (eq (get $effectivePathSettings "kubeconfig").value "") }}
+    {{- $_ := unset $effectivePathSettings "kubeconfig" }}
+  {{- end }}
+  {{- if and
+        (not (hasKey $effectivePathSettings "kubeconfig"))
+        (not (and $inClusterState.known $inClusterState.enabled))
+        (hasKey $renderedEnvironment "KUBECONFIG") }}
+    {{- $kubeconfigEnv := get $renderedEnvironment "KUBECONFIG" }}
+    {{- if or (not $kubeconfigEnv.known) (ne $kubeconfigEnv.value "") }}
+      {{- $_ := set $effectivePathSettings "kubeconfig" $kubeconfigEnv }}
+    {{- end }}
+  {{- end }}
+  {{- range .Values.volumeMounts }}
+    {{- $mountPath := .mountPath }}
+    {{- $isHeadlampLegacy := eq (include "headlamp.pathsOverlap" (dict "a" $mountPath "b" "/home/headlamp/.config/Headlamp")) "true" }}
+    {{- $isHelmLegacy := eq (include "headlamp.pathsOverlap" (dict "a" $mountPath "b" "/home/headlamp/.config/helm")) "true" }}
+    {{- if or $isHeadlampLegacy $isHelmLegacy }}
+      {{- $mountCovered := not $pathArgumentScanKnown }}
+      {{- if and $isHeadlampLegacy (hasKey $renderedEnvironment "XDG_CONFIG_HOME") }}
+        {{- $override := get $renderedEnvironment "XDG_CONFIG_HOME" }}
+        {{- if not $override.known }}
+          {{- $mountCovered = true }}
+        {{- else if and (ne $override.value "") (eq (include "headlamp.pathsOverlap" (dict "a" $mountPath "b" (printf "%s/Headlamp" $override.value))) "true") }}
+          {{- $mountCovered = true }}
+        {{- end }}
+      {{- end }}
+      {{- if $isHelmLegacy }}
+        {{- range $xdgName := list "XDG_CONFIG_HOME" "XDG_CACHE_HOME" "XDG_DATA_HOME" }}
+          {{- if hasKey $renderedEnvironment $xdgName }}
+            {{- $override := get $renderedEnvironment $xdgName }}
+            {{- if not $override.known }}
+              {{- $mountCovered = true }}
+            {{- else if and (ne $override.value "") (eq (include "headlamp.pathsOverlap" (dict "a" $mountPath "b" (printf "%s/helm" $override.value))) "true") }}
+              {{- $mountCovered = true }}
+            {{- end }}
+          {{- end }}
+        {{- end }}
+        {{- range $overrideName := list
+              "HELM_CONFIG_HOME"
+              "HELM_CACHE_HOME"
+              "HELM_DATA_HOME"
+              "HELM_REPOSITORY_CONFIG"
+              "HELM_REPOSITORY_CACHE"
+              "HELM_REGISTRY_CONFIG"
+              "HELM_PLUGINS"
+              "HEADLAMP_HELM_REPOSITORY_TEMPLATE_CONFIG"
+              "HEADLAMP_HELM_REPOSITORY_TEMPLATE_CACHE" }}
+          {{- if hasKey $renderedEnvironment $overrideName }}
+            {{- $override := get $renderedEnvironment $overrideName }}
+            {{- if not $override.known }}
+              {{- $mountCovered = true }}
+            {{- else if eq (include "headlamp.pathsOverlap" (dict "a" $mountPath "b" $override.value)) "true" }}
+              {{- $mountCovered = true }}
+            {{- end }}
+          {{- end }}
+        {{- end }}
+      {{- end }}
+      {{- range $settingName, $setting := $effectivePathSettings }}
+        {{- $settingPaths := list }}
+        {{- if not $setting.known }}
+          {{- $mountCovered = true }}
+        {{- else if eq $settingName "kubeconfig" }}
+          {{- $settingPaths = splitList ":" $setting.value }}
+        {{- else }}
+          {{- $settingPaths = append $settingPaths $setting.value }}
+        {{- end }}
+        {{- range $settingPath := $settingPaths }}
+          {{- if eq (include "headlamp.pathsOverlap" (dict "a" $mountPath "b" $settingPath)) "true" }}
+            {{- $mountCovered = true }}
+          {{- end }}
+        {{- end }}
+      {{- end }}
+      {{- if not $mountCovered }}
+        {{- fail (printf "volumeMount %q uses the previous Headlamp config path; with readOnlyRootFilesystem=true Headlamp reads XDG_CONFIG_HOME=/tmp/.config. Move the mount below /tmp/.config, set the matching XDG/Helm/kubeconfig/plugin path explicitly, or set readOnlyRootFilesystem=false" $mountPath) }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+  {{- if and $needsHomeFallback (not (hasKey $environment "HOME")) }}
+    {{- $hasHomeMount := false }}
+    {{- range .Values.volumeMounts }}
+      {{- if eq (include "headlamp.pathsOverlap" (dict "a" .mountPath "b" "/home/headlamp")) "true" }}
+        {{- $hasHomeMount = true }}
+      {{- end }}
+    {{- end }}
+    {{- $usesDefaultHomeKubeconfig := and
+          $pathArgumentScanKnown
+          $inClusterState.known
+          (not $inClusterState.enabled)
+          (not (hasKey $effectivePathSettings "kubeconfig")) }}
+    {{- if or $hasHomeMount $usesDefaultHomeKubeconfig }}
+      {{- fail "XDG_* uses valueFrom or an external secret, which would inject HOME=/tmp and redirect default ~/.kube/config or /home/headlamp mounts. Set HOME explicitly in env (with writable XDG mounts) or configure kubeconfig explicitly" }}
+    {{- end }}
+    {{- $writableRootEnv = append $writableRootEnv (dict "name" "HOME" "value" "/tmp") }}
+  {{- end }}
+{{- end }}
+
 {{- if $clusterInventoryEnabled }}
   {{- $_ := set $discoveryFlags "enable-cluster-inventory" (dict "known" true "value" "true") }}
 {{- end }}
@@ -121,14 +412,6 @@
 {{- $oidcArgs := dict }}
 {{- /* Keep boolean flag names in sync with backend/pkg/config. Other bare
        flags consume the next argument, even when that value looks like a flag. */}}
-{{- $booleanFlags := list
-    "version" "in-cluster" "dev" "cache-enabled" "no-browser" "insecure-ssl"
-    "enable-dynamic-clusters" "allow-kubeconfig-changes" "watch-plugins-changes"
-    "enable-helm" "unsafe-use-service-account-token" "oidc-auto-login"
-    "oidc-skip-tls-verify" "oidc-skip-logout" "oidc-api-proxy-skip-tls-verify"
-    "oidc-use-access-token" "oidc-use-cookie" "oidc-use-token-broadcast"
-    "oidc-use-pkce" "proxy-auth" "tracing-enabled" "metrics-enabled"
-    "use-otlp-http" "stdout-trace-enabled" "enable-cluster-inventory" "enable-cluster-api" }}
 {{- $skipNext := false }}
 {{- $parseArgs := true }}
 {{- $argumentScanKnown := true }}
@@ -226,6 +509,12 @@
 {{-   fail "Cluster discovery requires the OIDC client ID and issuer URL; set config.oidc (or OIDC / HEADLAMP_CONFIG_OIDC env vars / externalSecret)" }}
 {{- end }}
 
+{{- $clusterRoleBindingState := include "headlamp.clusterRoleBinding.state" . | fromJson -}}
+{{- $deploymentAnnotations := deepCopy (default (dict) .Values.deploymentAnnotations) -}}
+{{- /* Persist the next automatic upgrade's ownership decision on the
+       Deployment so a later render can read the live release state. */}}
+{{- $_ := set $deploymentAnnotations "headlamp.dev/cluster-role-binding-managed" (ternary "true" "false" $clusterRoleBindingState.enabled) }}
+
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -236,7 +525,7 @@ metadata:
     {{- with .Values.deploymentLabels }}
       {{- tpl (toYaml .) $ | nindent 4 }}
     {{- end }}
-  {{- with .Values.deploymentAnnotations }}
+  {{- with $deploymentAnnotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
@@ -247,7 +536,11 @@ spec:
       {{- include "headlamp.selectorLabels" . | nindent 6 }}
   template:
     metadata:
-      {{- with .Values.podAnnotations }}
+      {{- $podAnnotations := deepCopy (default (dict) .Values.podAnnotations) }}
+      {{- with $adminSettings }}
+      {{- $_ := set $podAnnotations "checksum/settings" (toJson . | sha256sum) }}
+      {{- end }}
+      {{- with $podAnnotations }}
       annotations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -281,15 +574,18 @@ spec:
             {{- end }}
           image: "{{ .Values.image.registry}}/{{ .Values.image.repository }}:{{ .Values.image.tag | default (printf "v%s" .Chart.AppVersion) }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          {{ if or $oidc .Values.env $staticPluginsDisabled }}
+          {{- if or $oidc $renderedEnv $staticPluginsDisabled $writableRootEnv }}
           {{- if $oidc.externalSecret.enabled }}
           # Check if externalSecret is enabled
           envFrom:
           - secretRef:
               name: {{ $oidc.externalSecret.name }}
-          {{- if or .Values.env $staticPluginsDisabled }}
+          {{- if or $renderedEnv $staticPluginsDisabled $writableRootEnv }}
           env:
-            {{- with .Values.env }}
+            {{- with $writableRootEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- with $renderedEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
             {{- if $staticPluginsDisabled }}
@@ -299,6 +595,9 @@ spec:
           {{- end }}
           {{- else }}
           env:
+            {{- with $writableRootEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
             {{- if $oidc.secret.create }}
             {{- if $oidc.clientID }}
             - name: OIDC_CLIENT_ID
@@ -420,8 +719,8 @@ spec:
               value: {{ $oidc.autoLogin | quote }}
             {{- end }}
             {{- end }}
-            {{- if .Values.env }}
-            {{- toYaml .Values.env | nindent 12 }}
+            {{- if $renderedEnv }}
+            {{- toYaml $renderedEnv | nindent 12 }}
             {{- end }}
             {{- if $staticPluginsDisabled }}
             - name: HEADLAMP_STATIC_PLUGINS_DIR
@@ -438,6 +737,9 @@ spec:
             {{- end }}
             {{- with .Values.config.enableHelm }}
             - "-enable-helm"
+            {{- end }}
+            {{- if kindIs "bool" .Values.config.enableServiceProxy }}
+            - "-enable-service-proxy={{ .Values.config.enableServiceProxy }}"
             {{- end }}
             {{- if .Values.config.watchPlugins }}
             - "-watch-plugins-changes"
@@ -459,6 +761,15 @@ spec:
             {{- end }}
             {{- with .Values.config.nodeShellNamespace }}
             - "-node-shell-namespace={{ . }}"
+            {{- end }}
+            {{- with .Values.config.dynamicClusterAllowedNetworks }}
+            - "-dynamic-cluster-allowed-networks={{ . }}"
+            {{- end }}
+            {{- with .Values.config.dynamicClusterAllowedPorts }}
+            - "-dynamic-cluster-allowed-ports={{ . }}"
+            {{- end }}
+            {{- with $adminSettings }}
+            - "-settings=/etc/headlamp/settings.json"
             {{- end }}
             {{- if and .Values.config.inCluster .Values.config.unsafeUseServiceAccountToken }}
             - "-unsafe-use-service-account-token"
@@ -524,13 +835,13 @@ spec:
             # Check if useAccessToken is non false either from env or oidc.config
             - "-oidc-use-access-token=$(OIDC_USE_ACCESS_TOKEN)"
             {{- end }}
-            {{- if or (eq ($oidc.usePKCE | toString) "true") (eq $usePKCE "true") }}
+            {{- if or (eq ($oidc.usePKCE | toString) "true") (has $usePKCE (list "true" "__VALUE_FROM__")) }}
             - "-oidc-use-pkce=$(OIDC_USE_PKCE)"
             {{- end }}
             {{- if or (ne $oidc.meUserInfoURL "") (ne $meUserInfoURL "") }}
             - "-me-user-info-url=$(ME_USER_INFO_URL)"
             {{- end }}
-            {{- if or (eq ($oidc.autoLogin | toString) "true") (eq $oidcAutoLogin "true") }}
+            {{- if or (eq ($oidc.autoLogin | toString) "true") (has $oidcAutoLogin (list "true" "__VALUE_FROM__")) }}
             - "-oidc-auto-login=$(OIDC_AUTO_LOGIN)"
             {{- end }}
             {{- else }}
@@ -544,7 +855,7 @@ spec:
             # Check if callbackURL is non empty either from env or oidc.config
             - "-oidc-callback-url=$(OIDC_CALLBACK_URL)"
             {{- end }}
-            {{- if or (eq ($oidc.usePKCE | toString) "true") (eq $usePKCE "true") }}
+            {{- if or (eq ($oidc.usePKCE | toString) "true") (has $usePKCE (list "true" "__VALUE_FROM__")) }}
             - "-oidc-use-pkce=$(OIDC_USE_PKCE)"
             {{- end }}
             {{- if or (ne $oidc.validatorClientID "") (ne $validatorClientID "") }}
@@ -555,17 +866,17 @@ spec:
             # Check if validatorIssuerURL is non empty either from env or oidc.config
             - "-oidc-validator-idp-issuer-url=$(OIDC_VALIDATOR_ISSUER_URL)"
             {{- end }}
-            {{- if or (eq ($oidc.useAccessToken | toString) "true") (eq $useAccessToken "true") }}
+            {{- if or (eq ($oidc.useAccessToken | toString) "true") (has $useAccessToken (list "true" "__VALUE_FROM__")) }}
             # Check if useAccessToken is non false either from env or oidc.config
             - "-oidc-use-access-token=$(OIDC_USE_ACCESS_TOKEN)"
             {{- end }}
             {{- if or (ne $oidc.meUserInfoURL "") (ne $meUserInfoURL "") }}
             - "-me-user-info-url=$(ME_USER_INFO_URL)"
             {{- end }}
-            {{- if or (eq ($oidc.autoLogin | toString) "true") (eq $oidcAutoLogin "true") }}
+            {{- if or (eq ($oidc.autoLogin | toString) "true") (has $oidcAutoLogin (list "true" "__VALUE_FROM__")) }}
             {{- if eq ($oidc.autoLogin | toString) "true" }}
             - "-oidc-auto-login=true"
-            {{- else if eq $oidcAutoLogin "true" }}
+            {{- else if has $oidcAutoLogin (list "true" "__VALUE_FROM__") }}
             - "-oidc-auto-login=$(OIDC_AUTO_LOGIN)"
             {{- end }}
             {{- end }}
@@ -619,8 +930,14 @@ spec:
             {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-          {{- if or .Values.pluginsManager.enabled .Values.volumeMounts $tmpCtx.addMount }}
+          {{- if or .Values.pluginsManager.enabled $adminSettings .Values.volumeMounts $tmpCtx.addMount }}
           volumeMounts:
+            {{- with $adminSettings }}
+            - name: headlamp-admin-settings
+              mountPath: /etc/headlamp/settings.json
+              subPath: settings.json
+              readOnly: true
+            {{- end }}
             {{- if .Values.pluginsManager.enabled }}
             - name: plugins-dir
               mountPath: {{ .Values.config.pluginsDir }}
@@ -668,10 +985,8 @@ spec:
           resources:
             {{- toYaml .Values.pluginsManager.resources | nindent 12 }}
           securityContext:
-            {{- if .Values.pluginsManager.securityContext }}
-              {{- toYaml .Values.pluginsManager.securityContext | nindent 12 }}
-            {{- else if $.Values.securityContext }}
-              {{- toYaml $.Values.securityContext | nindent 12 }}
+            {{- if $pluginManagerSecurityContext }}
+              {{- toYaml $pluginManagerSecurityContext | nindent 12 }}
             {{- else }}
               {{- $defaultSC := dict "allowPrivilegeEscalation" false "runAsNonRoot" true "seccompProfile" (dict "type" "RuntimeDefault") "capabilities" (dict "drop" (list "ALL")) }}
               {{- toYaml $defaultSC | nindent 12 }}
@@ -710,8 +1025,13 @@ spec:
       {{- with .Values.priorityClassName }}
       priorityClassName: {{ . | quote }}
       {{- end }}
-      {{- if or .Values.pluginsManager.enabled .Values.volumes $tmpCtx.addVolume $pluginsTmpCtx.addVolume }}
+      {{- if or .Values.pluginsManager.enabled $adminSettings .Values.volumes $tmpCtx.addVolume $pluginsTmpCtx.addVolume }}
       volumes:
+        {{- with $adminSettings }}
+        - name: headlamp-admin-settings
+          configMap:
+            name: {{ include "headlamp.adminSettingsName" $ }}
+        {{- end }}
         {{- if .Values.pluginsManager.enabled }}
         - name: plugins-dir
           emptyDir: {}

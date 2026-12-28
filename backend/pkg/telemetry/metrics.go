@@ -47,6 +47,12 @@ type Metrics struct {
 	ErrorCounter metric.Int64Counter
 	// KubeconfigRefreshCounter tracks the number of kubeconfig refresh operations
 	KubeconfigRefreshCounter metric.Int64Counter
+	// DynamicDestinationDenials counts dynamic cluster upstreams rejected by
+	// the destination policy, by reason.
+	DynamicDestinationDenials metric.Int64Counter
+	// DynamicOwnerAuthFailures counts shared stateless requests whose owner
+	// could not be authenticated, by reason.
+	DynamicOwnerAuthFailures metric.Int64Counter
 }
 
 // NewMetrics creates and registers a set of common application metrics.
@@ -132,6 +138,22 @@ func initApplicationMetrics(meter metric.Meter, metrics *Metrics) error {
 	metrics.ErrorCounter, err = meter.Int64Counter(
 		"headlamp.errors",
 		metric.WithDescription("Count of errors"),
+	)
+	if err != nil {
+		return err
+	}
+
+	metrics.DynamicDestinationDenials, err = meter.Int64Counter(
+		"headlamp.dynamic_cluster.destination_denials",
+		metric.WithDescription("Dynamic cluster upstreams rejected by the destination policy"),
+	)
+	if err != nil {
+		return err
+	}
+
+	metrics.DynamicOwnerAuthFailures, err = meter.Int64Counter(
+		"headlamp.dynamic_cluster.owner_auth_failures",
+		metric.WithDescription("Shared stateless requests whose owner could not be authenticated"),
 	)
 	if err != nil {
 		return err

@@ -18,7 +18,7 @@ import './i18n/config';
 import './components/App/icons';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import { Provider } from 'react-redux';
 import AppContainer from './components/App/AppContainer';
@@ -29,7 +29,8 @@ import { SystemAppearanceSync } from './components/Sidebar/ThemeToggleButton/Sys
 import i18n from './i18n/config';
 import { useElectronI18n } from './i18n/electronI18n';
 import ThemeProviderNexti18n from './i18n/ThemeProviderNexti18n';
-import { queryClient } from './lib/queryClient';
+import { observeDiscoveryRouteChanges } from './lib/k8s/discoveryOrigin';
+import { queryClient, resetAccessibleNamespacesLocally } from './lib/queryClient';
 import { setStore } from './lib/router/createRouteURL';
 import { createMuiTheme, usePrefersColorScheme } from './lib/themes';
 import store from './redux/stores/store';
@@ -57,6 +58,8 @@ function AppWithRedux(props: React.PropsWithChildren<{}>) {
 const queryDevtoolsEnabled = import.meta.env.REACT_APP_ENABLE_REACT_QUERY_DEVTOOLS === 'true';
 
 function App() {
+  useEffect(() => observeDiscoveryRouteChanges(resetAccessibleNamespacesLocally), []);
+
   return (
     <ErrorBoundary fallback={<ErrorComponent />}>
       <Provider store={store}>

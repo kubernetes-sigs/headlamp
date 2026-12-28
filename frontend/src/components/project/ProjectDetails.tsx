@@ -27,6 +27,8 @@ import React, {
 } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
+import { formatClusterPathParam } from '../../lib/cluster';
+import { useClustersConf } from '../../lib/k8s';
 import { KubeObject } from '../../lib/k8s/KubeObject';
 import ResourceQuota from '../../lib/k8s/resourceQuota';
 import Role from '../../lib/k8s/role';
@@ -40,6 +42,9 @@ import {
   ProjectOverviewSection,
 } from '../../redux/projectsSlice';
 import { Activity } from '../activity/Activity';
+import AllowedNamespacesSelectorGate, {
+  AllowedNamespacesSelectorProvider,
+} from '../App/AllowedNamespacesSelectorGate';
 import { ButtonStyle, EditButton, EditorDialog, Loader, StatusLabel } from '../common';
 import Link from '../common/Link';
 import ResourceTable from '../common/Resource/ResourceTable';
@@ -97,7 +102,7 @@ const DEFAULT_TABS: Record<string, ProjectDetailsTab> = {
   },
 };
 
-export default function ProjectDetails() {
+function ProjectDetailsPage() {
   const { t } = useTranslation();
   const { name } = useParams<ProjectDetailsParams>();
   const { project, isLoading: isProjectLoading } = useProject(name);
@@ -111,6 +116,30 @@ export default function ProjectDetails() {
   // which is required because useProjectItems → useKubeLists calls hooks
   // per resource in a loop (the array length must stay stable per mount).
   return <ProjectDetailsContent key={`${name}-${pluginApiResources.length}`} project={project} />;
+}
+
+/**
+ * Resolves configured namespace selectors before querying the project details.
+ *
+ * @returns The gated project details page.
+ */
+export default function ProjectDetails() {
+  const { t } = useTranslation();
+  const clusterConf = useClustersConf();
+
+  if (clusterConf === null) {
+    return <Loader title={t('Loading')} />;
+  }
+
+  const clusters = Object.values(clusterConf).map(cluster => cluster.name);
+
+  return (
+    <AllowedNamespacesSelectorProvider clusters={clusters}>
+      <AllowedNamespacesSelectorGate>
+        <ProjectDetailsPage />
+      </AllowedNamespacesSelectorGate>
+    </AllowedNamespacesSelectorProvider>
+  );
 }
 
 function ProjectOverview({
@@ -237,7 +266,11 @@ function ProjectOverview({
               </Typography>
               <Box display="flex" flexWrap="wrap" gap={1} sx={{ mt: 0.5 }}>
                 {project.clusters.map(cluster => (
-                  <Link key={cluster} routeName="cluster" params={{ cluster }}>
+                  <Link
+                    key={cluster}
+                    routeName="cluster"
+                    params={{ clusterPathParam: formatClusterPathParam([cluster]) }}
+                  >
                     {cluster}
                   </Link>
                 ))}

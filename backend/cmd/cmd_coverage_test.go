@@ -193,10 +193,14 @@ func TestDispatchHelmRoute(t *testing.T) {
 	h, err := helm.NewHandlerWithSettings(cfg.Cache, helmSettings)
 	require.NoError(t, err)
 
+	helmContext := &kubeconfig.Context{
+		Name: "c1", Source: kubeconfig.KubeConfig, KubeContext: &api.Context{Cluster: "c1"},
+	}
+	require.NoError(t, cfg.KubeConfigStore.AddContext(helmContext))
 	require.Empty(t, cfg.updateCustomContextToCache(&api.Config{
 		Clusters: map[string]*api.Cluster{"c1": {Server: "http://127.0.0.1:1"}},
 		Contexts: map[string]*api.Context{"c1": {Cluster: "c1"}},
-	}, "c1", "c1", kubeConfigSource))
+	}, "c1", "c1", helmContext))
 
 	routes := []struct {
 		method      string
@@ -289,14 +293,22 @@ func TestClusterSetupAndCacheHelpers(t *testing.T) {
 	assert.Len(t, cfg.handleSetupErrors([]error{errors.New("boom")}, ctx, rr, span), 1)
 	assert.Equal(t, http.StatusBadRequest, rr.Code)
 
-	emptyErrs := cfg.updateCustomContextToCache(&api.Config{}, "missing", "missing", kubeConfigSource)
+	emptyErrs := cfg.updateCustomContextToCache(
+		&api.Config{}, "missing", "missing", nil,
+	)
 	require.NotEmpty(t, emptyErrs)
 
 	validAPIConfig := &api.Config{
 		Clusters: map[string]*api.Cluster{"c1": {Server: "https://c1.example.com"}},
 		Contexts: map[string]*api.Context{"c1": {Cluster: "c1"}},
 	}
-	updateErrs := cfg.updateCustomContextToCache(validAPIConfig, "c1", "c1", kubeConfigSource)
+	registered := &kubeconfig.Context{
+		Name: "c1", Source: kubeconfig.KubeConfig, KubeContext: validAPIConfig.Contexts["c1"],
+	}
+	require.NoError(t, cfg.KubeConfigStore.AddContext(registered))
+	updateErrs := cfg.updateCustomContextToCache(
+		validAPIConfig, "c1", "c1", registered,
+	)
 	assert.Empty(t, updateErrs)
 
 	gotCtx, getErr := cfg.KubeConfigStore.GetContext("c1")

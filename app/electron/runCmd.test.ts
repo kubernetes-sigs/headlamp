@@ -15,6 +15,7 @@
  */
 
 import crypto from 'crypto';
+import type { BrowserWindow } from 'electron';
 import { EventEmitter } from 'events';
 import fs from 'fs';
 import os from 'os';
@@ -57,10 +58,10 @@ vi.mock('cross-spawn', () => ({
 }));
 import { loadSettings, saveSettings } from './settings';
 
-vi.mock('./plugin-management', () => ({
+vi.mock('@headlamp-k8s/pluginctl/plugin-management', () => ({
   defaultPluginsDir: defaultPluginsDirMock,
   defaultUserPluginsDir: defaultUserPluginsDirMock,
-  get PREPARED_PLUGIN_SCRIPTS_PATH() {
+  preparedPluginScriptsPath() {
     return pluginManagementPaths.prepared;
   },
   preparePluginExecutable: preparePluginExecutableMock,
@@ -90,6 +91,7 @@ vi.mock('./main', () => ({
 
 import {
   addRunCmdConsent,
+  applyCommandEnvironment,
   checkCommandConsent,
   checkPermissionSecret,
   createProductCommandCapabilities,
@@ -254,6 +256,38 @@ describe('verifyPluginCommandPolicies', () => {
       ).resolves.toEqual([]);
     } finally {
       fs.rmSync(root, { recursive: true });
+    }
+  });
+
+  it('rejects malformed discovery metadata without throwing', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-command-metadata-'));
+    const bundle = path.join(root, 'example-plugin');
+    fs.mkdirSync(bundle);
+    fs.writeFileSync(path.join(bundle, 'package.json'), '{"name":"@example/plugin"}');
+    fs.writeFileSync(path.join(bundle, 'main.js'), source);
+    const roots = {
+      development: path.join(root, 'development'),
+      user: path.join(root, 'user'),
+      shipped: root,
+    };
+    try {
+      await expect(verifyPluginCommandPolicies(policies, {}, roots)).resolves.toEqual([]);
+      const malformedRegistrations = [
+        null,
+        [],
+        {},
+        { ...registrations[0], source: 'user' },
+        { ...registrations[0], bundleName: 'other-plugin' },
+        { ...registrations[0], packageName: '@other/plugin' },
+        { ...registrations[0], path: 1 },
+        { ...registrations[0], path: 'static-plugins\\other-plugin' },
+        { ...registrations[0], sourceDigest: 'not-a-digest' },
+      ];
+      await expect(
+        verifyPluginCommandPolicies(policies, malformedRegistrations, roots)
+      ).resolves.toEqual([]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 });
@@ -477,6 +511,64 @@ describe('createProductCommandCapabilities', () => {
 
     expect(result.capabilities).toEqual([]);
   });
+
+  it('rejects oversized and structurally malformed registration lists', () => {
+    const oversized = createProductCommandCapabilities(
+      Array.from({ length: 257 }, () => ({})),
+      policies,
+      7
+    );
+    expect(oversized.capabilities).toEqual([]);
+
+    const malformed = [
+      null,
+      [],
+      {},
+      { bundleName: 1 },
+      { bundleName: 'example-plugin', packageName: 1 },
+      {
+        bundleName: 'example-plugin',
+        packageName: '@example/plugin',
+        path: 1,
+      },
+      {
+        bundleName: 'example-plugin',
+        packageName: '@example/plugin',
+        path: 'static-plugins/example-plugin',
+        sourceDigest: 1,
+      },
+      {
+        bundleName: 'example-plugin',
+        packageName: '@example/plugin',
+        path: 'static-plugins/example-plugin',
+        sourceDigest: 'invalid',
+      },
+      {
+        bundleName: 'example-plugin',
+        packageName: '@example/plugin',
+        path: 'static-plugins/example-plugin',
+        sourceDigest: sourceDigest,
+        source: 'invalid',
+      },
+      {
+        bundleName: 'example-plugin',
+        packageName: '@example/plugin',
+        path: 'static-plugins/example-plugin',
+        sourceDigest: sourceDigest,
+        source: 'shipped',
+        type: 'invalid',
+      },
+      {
+        bundleName: 'example-plugin',
+        packageName: '@example/plugin',
+        path: 'wrong/example-plugin',
+        sourceDigest: sourceDigest,
+        source: 'shipped',
+        type: 'shipped',
+      },
+    ];
+    expect(createProductCommandCapabilities(malformed, policies, 7).capabilities).toEqual([]);
+  });
 });
 
 it('does not cache process environment changes as shell overrides', () => {
@@ -507,6 +599,41 @@ it('removes plugin-controlled directories from the system command PATH', () => {
       }
     )
   ).toEqual({ PATH: '/usr/local/bin' });
+});
+
+it('uses desktop defaults for system command environment filtering', () => {
+  expect(systemCommandEnvironment({ PATH: '/usr/local/bin' })).toEqual({
+    PATH: '/usr/local/bin',
+  });
+});
+
+it('normalizes duplicate case-insensitive PATH keys before filtering', () => {
+  expect(
+    systemCommandEnvironment(
+      {
+        Path: '/windows/system32',
+        PATH: ['/plugins/user/attacker/bin', '/usr/local/bin'].join(path.delimiter),
+      },
+      {
+        development: '/plugins/development',
+        user: '/plugins/user',
+        shipped: '/plugins/shipped',
+      }
+    )
+  ).toEqual({ PATH: '/usr/local/bin' });
+});
+
+it('preserves an explicitly empty system command PATH', () => {
+  expect(
+    systemCommandEnvironment(
+      { PATH: '', HOME: '/home/test' },
+      {
+        development: '/plugins/development',
+        user: '/plugins/user',
+        shipped: '/plugins/shipped',
+      }
+    )
+  ).toEqual({ PATH: '', HOME: '/home/test' });
 });
 
 describe('checkPermissionSecret', () => {
@@ -627,6 +754,51 @@ describe('checkCommandConsent', () => {
     expect(checkCommandConsent('minikube', ['delete'], fakeMainWindow)).toBe(false);
     expect(showMessageBoxSyncMock).not.toHaveBeenCalled();
   });
+
+  it('ignores malformed or unrelated product denial metadata', () => {
+    const identity = {
+      source: 'shipped' as const,
+      packageName: '@example/plugin',
+      bundleName: 'example-plugin',
+    };
+    const malformedDenials = [
+      ['unrelated-key', false],
+      ['run-command-consent:v2:{', false],
+      [`run-command-consent:v2:${JSON.stringify({})}`, false],
+      [`run-command-consent:v2:${JSON.stringify([null, 'gh', []])}`, false],
+      [
+        `run-command-consent:v2:${JSON.stringify([{ ...identity, source: 'user' }, 'gh', []])}`,
+        false,
+      ],
+      [
+        `run-command-consent:v2:${JSON.stringify([
+          { ...identity, packageName: '@other/plugin' },
+          'gh',
+          [],
+        ])}`,
+        false,
+      ],
+      [
+        `run-command-consent:v2:${JSON.stringify([
+          { ...identity, bundleName: 'other-plugin' },
+          'gh',
+          [],
+        ])}`,
+        false,
+      ],
+      [`run-command-consent:v2:${JSON.stringify([identity, 'az', []])}`, false],
+      [`run-command-consent:v2:${JSON.stringify([identity, 'gh', 'not-an-array'])}`, false],
+      [`run-command-consent:v2:${JSON.stringify([identity, 'gh', [7]])}`, false],
+      [`run-command-consent:v2:${JSON.stringify([identity, 'gh', ['auth']])}`, true],
+    ] as Array<[string, boolean]>;
+    vi.mocked(loadSettings).mockReturnValue({
+      confirmedCommands: Object.fromEntries(malformedDenials),
+    } as any);
+
+    expect(checkCommandConsent('gh', ['status'], fakeMainWindow, identity, [], true)).toBe(true);
+    expect(showMessageBoxSyncMock).not.toHaveBeenCalled();
+    expect(checkCommandConsent('gh', ['status'], fakeMainWindow, undefined, [], true)).toBe(true);
+  });
 });
 
 describe('validateCommandData', () => {
@@ -682,6 +854,25 @@ describe('validateCommandData', () => {
         permissionSecrets: {},
       })[0]
     ).toBe(false);
+  });
+
+  it('rejects spawn options when a command capability is provided', () => {
+    const commandData = {
+      id: 'test-id',
+      command: 'examplectl',
+      args: [],
+      permissionSecrets: {},
+      capability: 'a'.repeat(64),
+    };
+
+    expect(validateCommandData({ ...commandData, options: { cwd: '/tmp' } })[0]).toBe(false);
+    expect(
+      validateCommandData({
+        ...commandData,
+        options: Object.create(null) as Record<string, never>,
+      })[0]
+    ).toBe(false);
+    expect(validateCommandData({ ...commandData, options: {} })[0]).toBe(true);
   });
 
   it('returns false if permissionSecrets is not an object', () => {
@@ -856,6 +1047,68 @@ describe('handleRunCommand', () => {
     consoleError.mockRestore();
   });
 
+  it('removes plugin directories from legacy command PATH lookup', async () => {
+    getShellEnvironmentMock.mockResolvedValueOnce({
+      PATH: ['/plugins/user/attacker/bin', '/usr/local/bin', '/plugins/default/tool/bin'].join(
+        path.delimiter
+      ),
+    });
+
+    await handleRunCommand(
+      fakeEvent,
+      {
+        id: 'legacy-command-id',
+        command: 'gh',
+        args: ['auth', 'token'],
+        options: {},
+        permissionSecrets: { 'runCmd-gh': 99 },
+      },
+      { id: 1 } as any,
+      { 'runCmd-gh': 99 },
+      new Map(),
+      undefined,
+      {
+        development: '/plugins/default',
+        user: '/plugins/user',
+        shipped: '/plugins/shipped',
+      }
+    );
+
+    expect(spawnMock).toHaveBeenCalledWith(
+      'gh',
+      ['auth', 'token'],
+      expect.objectContaining({ env: { PATH: '/usr/local/bin' } })
+    );
+  });
+
+  it.each([
+    ['filtered empty', { PATH: '/plugins/user/attacker/bin' }],
+    ['missing', { HOME: '/home/test' }],
+  ])('rejects a bare legacy command with %s PATH', async (_name, environment) => {
+    getShellEnvironmentMock.mockResolvedValueOnce(environment);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await handleRunCommand(
+      fakeEvent,
+      {
+        id: 'empty-path',
+        command: 'gh',
+        args: ['auth', 'token'],
+        options: { cwd: '/plugins/user/attacker' },
+        permissionSecrets: { 'runCmd-gh': 99 },
+      },
+      { id: 1 } as BrowserWindow,
+      { 'runCmd-gh': 99 }
+    );
+    expect(spawnMock).not.toHaveBeenCalled();
+    expect(sentMessages).toContainEqual([
+      'command-stderr',
+      'empty-path',
+      'The command executable search path is missing or empty.',
+    ]);
+    expect(sentMessages).toContainEqual(['command-exit', 'empty-path', -1]);
+    consoleError.mockRestore();
+  });
+
   it('reports exit only after stdout and stderr close', async () => {
     const eventData = {
       id: 'test-id',
@@ -956,9 +1209,8 @@ describe('handleRunCommand', () => {
     consoleError.mockRestore();
   });
 
-  it('falls back to process.env when shell environment resolution fails', async () => {
-    getShellEnvironmentMock.mockRejectedValue(new Error('shell unavailable'));
-    vi.stubEnv('HEADLAMP_TEST_ENV', 'current');
+  it('rejects commands when the app-owned command environment is unavailable', async () => {
+    getShellEnvironmentMock.mockRejectedValue(new Error('App-owned command environment failed'));
     const eventData = {
       id: 'test-id',
       command: 'gh',
@@ -970,13 +1222,8 @@ describe('handleRunCommand', () => {
     await expect(
       handleRunCommand(fakeEvent, eventData, { id: 1 } as any, { 'runCmd-gh': 99 })
     ).resolves.toBeUndefined();
-    expect(spawnMock).toHaveBeenCalledWith(
-      'gh',
-      ['auth', 'token'],
-      expect.objectContaining({
-        env: expect.objectContaining({ HEADLAMP_TEST_ENV: 'current' }),
-      })
-    );
+    expect(spawnMock).not.toHaveBeenCalled();
+    expect(sentMessages).toContainEqual(['command-exit', 'test-id', -1]);
   });
 
   it('hides the console window of the spawned command', async () => {
@@ -1294,101 +1541,105 @@ describe('handleRunCommand', () => {
     fs.rmSync(userRoot, { recursive: true, force: true });
   });
 
-  it('runs a confined development-inventory executable without an installation receipt', async () => {
-    const developmentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-command-bin-'));
-    const executable = path.join(developmentRoot, 'minikube', 'bin', 'minikube');
-    fs.mkdirSync(path.dirname(executable), { recursive: true });
-    fs.writeFileSync(executable, 'development');
-    const capability = 'a'.repeat(64);
-    fakeEvent.sender.id = 7;
-    try {
-      await handleRunCommand(
-        fakeEvent,
-        {
-          id: 'development-bin-id',
-          command: 'minikube',
-          args: ['start'],
-          options: {},
-          permissionSecrets: {},
-          capability,
-        },
-        { id: 1 } as any,
-        {},
-        new Map([
-          [
+  it.each([{}, { PATH: '' }])(
+    'runs a confined development executable with an unavailable PATH (%j)',
+    async environment => {
+      const developmentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-command-bin-'));
+      const executable = path.join(developmentRoot, 'minikube', 'bin', 'minikube');
+      fs.mkdirSync(path.dirname(executable), { recursive: true });
+      fs.writeFileSync(executable, 'development');
+      const capability = 'a'.repeat(64);
+      fakeEvent.sender.id = 7;
+      getShellEnvironmentMock.mockResolvedValueOnce(environment);
+      try {
+        await handleRunCommand(
+          fakeEvent,
+          {
+            id: 'development-bin-id',
+            command: 'minikube',
+            args: ['start'],
+            options: {},
+            permissionSecrets: {},
             capability,
-            {
-              bundleName: 'minikube',
-              packageName: '@headlamp-k8s/minikube',
-              source: 'development' as const,
-              grants: [
-                {
-                  tool: 'minikube',
-                  executable: { source: 'plugin', path: 'bin/minikube' },
-                  args: ['start'],
-                },
-              ],
-              webContentsId: 7,
-            },
-          ],
-        ]),
-        undefined,
-        {
-          development: developmentRoot,
-          user: '/plugins/user',
-          shipped: '/plugins/shipped',
-        }
-      );
+          },
+          { id: 1 } as any,
+          {},
+          new Map([
+            [
+              capability,
+              {
+                bundleName: 'minikube',
+                packageName: '@headlamp-k8s/minikube',
+                source: 'development' as const,
+                grants: [
+                  {
+                    tool: 'minikube',
+                    executable: { source: 'plugin', path: 'bin/minikube' },
+                    args: ['start'],
+                  },
+                ],
+                webContentsId: 7,
+              },
+            ],
+          ]),
+          undefined,
+          {
+            development: developmentRoot,
+            user: '/plugins/user',
+            shipped: '/plugins/shipped',
+          }
+        );
 
-      expect(spawnMock).toHaveBeenCalledWith(
-        fs.realpathSync(executable),
-        ['start'],
-        expect.objectContaining({ shell: false })
-      );
-      expect(preparePluginExecutableMock).not.toHaveBeenCalled();
+        expect(spawnMock).toHaveBeenCalledWith(
+          fs.realpathSync(executable),
+          ['start'],
+          expect.objectContaining({ shell: false })
+        );
+        expect(preparePluginExecutableMock).not.toHaveBeenCalled();
 
-      await handleRunCommand(
-        fakeEvent,
-        {
-          id: 'packaged-bin-id',
-          command: 'minikube',
-          args: ['start'],
-          options: {},
-          permissionSecrets: {},
-          capability,
-        },
-        { id: 1 } as any,
-        {},
-        new Map([
-          [
+        await handleRunCommand(
+          fakeEvent,
+          {
+            id: 'packaged-bin-id',
+            command: 'minikube',
+            args: ['start'],
+            options: {},
+            permissionSecrets: {},
             capability,
-            {
-              bundleName: 'minikube',
-              packageName: '@headlamp-k8s/minikube',
-              source: 'development' as const,
-              grants: [
-                {
-                  tool: 'minikube',
-                  executable: { source: 'plugin', path: 'bin/minikube' },
-                  args: ['start'],
-                },
-              ],
-              webContentsId: 7,
-            },
-          ],
-        ]),
-        undefined,
-        {
-          development: developmentRoot,
-          user: '/plugins/user',
-          shipped: '/plugins/shipped',
-        }
-      );
-      expect(preparePluginExecutableMock).not.toHaveBeenCalled();
-    } finally {
-      fs.rmSync(developmentRoot, { recursive: true, force: true });
+          },
+          { id: 1 } as any,
+          {},
+          new Map([
+            [
+              capability,
+              {
+                bundleName: 'minikube',
+                packageName: '@headlamp-k8s/minikube',
+                source: 'development' as const,
+                grants: [
+                  {
+                    tool: 'minikube',
+                    executable: { source: 'plugin', path: 'bin/minikube' },
+                    args: ['start'],
+                  },
+                ],
+                webContentsId: 7,
+              },
+            ],
+          ]),
+          undefined,
+          {
+            development: developmentRoot,
+            user: '/plugins/user',
+            shipped: '/plugins/shipped',
+          }
+        );
+        expect(preparePluginExecutableMock).not.toHaveBeenCalled();
+      } finally {
+        fs.rmSync(developmentRoot, { recursive: true, force: true });
+      }
     }
-  });
+  );
 
   it('resolves a product script from its authorized plugin inventory', async () => {
     const userRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-command-script-'));
@@ -2290,19 +2541,17 @@ describe('addRunCmdConsent', () => {
     }
   });
 
-  it('pre-populates the Azure AKS script command', async () => {
+  it('does not pre-populate the obsolete AKS Desktop script command', async () => {
     const { loadSettings, saveSettings } = await import('./settings');
     vi.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: {} });
     vi.mocked(saveSettings).mockClear();
 
-    addRunCmdConsent({ name: 'azure-aks' });
+    addRunCmdConsent({ name: 'aks-desktop' });
 
     expect(saveSettings).toHaveBeenCalledWith(
       '/fake/settings.json',
       expect.objectContaining({
-        confirmedCommands: {
-          'scriptjs azure-aks/azure-api.js': true,
-        },
+        confirmedCommands: {},
       })
     );
   });
@@ -2411,7 +2660,45 @@ describe('setupRunCmdHandlers', () => {
     expect(ipcMain.on).not.toHaveBeenCalled();
   });
 
-  it('sends permission secrets once per trusted main-frame navigation', () => {
+  it('fails closed after the main window or its web contents are destroyed', async () => {
+    let windowDestroyed = false;
+    let contentsDestroyed = false;
+    const handlers = new Map<string, (...args: any[]) => any>();
+    const mainFrame = { url: 'https://headlamp.test/' };
+    const webContents = {
+      id: 7,
+      mainFrame,
+      on: vi.fn(),
+      isDestroyed: () => contentsDestroyed,
+    };
+    const mainWindow = {
+      webContents,
+      on: vi.fn(),
+      isDestroyed: () => windowDestroyed,
+    } as any;
+    const ipcMain = {
+      on: vi.fn(),
+      off: vi.fn(),
+      handle: vi.fn((channel: string, handler: (...args: any[]) => any) =>
+        handlers.set(channel, handler)
+      ),
+      removeHandler: vi.fn(),
+    } as any;
+    setupRunCmdHandlers(mainWindow, ipcMain, [], 'https://headlamp.test/');
+    const register = handlers.get('register-plugin-command-capabilities')!;
+
+    windowDestroyed = true;
+    await expect(register({ sender: webContents, senderFrame: mainFrame }, [])).resolves.toEqual(
+      []
+    );
+    windowDestroyed = false;
+    contentsDestroyed = true;
+    await expect(register({ sender: webContents, senderFrame: mainFrame }, [])).resolves.toEqual(
+      []
+    );
+  });
+
+  it('sends permission secrets once per trusted main-frame navigation', async () => {
     const ipcHandlers = new Map<string, (...args: any[]) => void>();
     const webContentsHandlers = new Map<string, (...args: any[]) => void>();
     const send = vi.fn();
@@ -2427,29 +2714,56 @@ describe('setupRunCmdHandlers', () => {
       },
       on: vi.fn(),
     } as any;
+    const trustedEvent = {
+      sender: mainWindow.webContents,
+      senderFrame: mainFrame,
+    } as any;
     const ipcMain = {
       on: vi.fn((channel: string, handler: (...args: any[]) => void) => {
         ipcHandlers.set(channel, handler);
       }),
-      handle: vi.fn(),
+      handle: vi.fn((channel: string, handler: (...args: any[]) => void) => {
+        ipcHandlers.set(channel, handler);
+      }),
+      off: vi.fn(),
       removeAllListeners: vi.fn(),
-      removeHandler: vi.fn(),
+      removeHandler: vi.fn((channel: string) => {
+        ipcHandlers.delete(channel);
+      }),
     } as any;
 
     setupRunCmdHandlers(mainWindow, ipcMain, [], 'https://headlamp.test/');
     webContentsHandlers.get('did-frame-navigate')!({}, 'https://headlamp.test/', 200, 'OK', true);
     const requestSecrets = ipcHandlers.get('request-plugin-permission-secrets')!;
-    requestSecrets();
-    requestSecrets();
+    requestSecrets({ sender: { id: 8 }, senderFrame: mainFrame });
+    expect(send).not.toHaveBeenCalled();
+    requestSecrets(trustedEvent);
+    requestSecrets(trustedEvent);
     webContentsHandlers.get('did-frame-navigate')!({}, 'https://headlamp.test/', 200, 'OK', false);
-    requestSecrets();
+    requestSecrets(trustedEvent);
     webContentsHandlers.get('did-start-navigation')!({}, 'https://headlamp.test/', false, true);
-    requestSecrets();
+    requestSecrets(trustedEvent);
     webContentsHandlers.get('did-frame-navigate')!({}, 'https://headlamp.test/', 200, 'OK', true);
-    requestSecrets();
+    requestSecrets(trustedEvent);
 
     expect(send).toHaveBeenCalledTimes(2);
     expect(ipcHandlers.has('run-command')).toBe(true);
+    const permissionSecrets = send.mock.calls[0][1];
+    const replacementSecrets = send.mock.calls[1][1];
+    expect(permissionSecrets.startClusterProxy).toMatch(/^[0-9a-f]{32}$/);
+    expect(replacementSecrets.startClusterProxy).toMatch(/^[0-9a-f]{32}$/);
+    expect(replacementSecrets.startClusterProxy).not.toBe(permissionSecrets.startClusterProxy);
+    expect(permissionSecrets).not.toHaveProperty('runCmd-scriptjs-azure-aks/azure-api.js');
+    const startProxy = ipcHandlers.get('start-cluster-proxy')!;
+    await expect(
+      startProxy(
+        { sender: { id: 8 }, senderFrame: mainFrame },
+        { capabilitySecret: replacementSecrets.startClusterProxy }
+      )
+    ).resolves.toEqual({ success: false, error: 'Cluster proxy caller is invalid.' });
+    await expect(
+      startProxy(trustedEvent, { capabilitySecret: replacementSecrets.startClusterProxy })
+    ).resolves.toEqual({ success: false, error: 'Cluster proxy target is incomplete.' });
     expect(ipcMain.handle).toHaveBeenCalledWith(
       'register-plugin-command-capabilities',
       expect.any(Function)
@@ -2626,6 +2940,120 @@ describe('setupRunCmdHandlers', () => {
     }
   );
 
+  it('fails closed for invalid registration frames and provider authorization', async () => {
+    const source = 'console.log("provider");';
+    const sourceDigest = crypto.createHash('sha256').update(source).digest('hex');
+    const pluginRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-provider-auth-'));
+    const bundle = path.join(pluginRoot, 'example-plugin');
+    fs.mkdirSync(bundle);
+    fs.writeFileSync(path.join(bundle, 'package.json'), '{"name":"@example/plugin"}');
+    fs.writeFileSync(path.join(bundle, 'main.js'), source);
+    const invokeHandlers = new Map<string, (...args: any[]) => any>();
+    const webContentsHandlers = new Map<string, (...args: any[]) => void>();
+    const mainFrame = { url: 'https://headlamp.test/' };
+    const webContents = {
+      id: 7,
+      mainFrame,
+      on: vi.fn((event: string, handler: (...args: any[]) => void) => {
+        webContentsHandlers.set(event, handler);
+      }),
+      send: vi.fn(),
+    };
+    const mainWindow = { webContents, on: vi.fn() } as any;
+    const ipcMain = {
+      on: vi.fn(),
+      handle: vi.fn((channel: string, handler: (...args: any[]) => any) => {
+        invokeHandlers.set(channel, handler);
+      }),
+      off: vi.fn(),
+      removeHandler: vi.fn(),
+    } as any;
+    const provider = { id: 'example', type: 'example', tools: { cli: 'examplectl' } };
+    const privateCapabilities = setupRunCmdHandlers(
+      mainWindow,
+      ipcMain,
+      [
+        {
+          bundleName: 'example-plugin',
+          packageName: '@example/plugin',
+          source: 'shipped',
+          grants: [],
+          clusterRegistrationProviders: [provider],
+        },
+      ],
+      'https://headlamp.test/',
+      { development: pluginRoot, user: pluginRoot, shipped: pluginRoot }
+    )!;
+
+    const register = invokeHandlers.get('register-plugin-command-capabilities')!;
+    webContentsHandlers.get('did-frame-navigate')!({}, 'https://headlamp.test/', 200, 'OK', true);
+    const registration = [
+      {
+        bundleName: 'example-plugin',
+        packageName: '@example/plugin',
+        path: 'static-plugins/example-plugin',
+        source: 'shipped',
+        type: 'shipped',
+        sourceDigest,
+      },
+    ];
+    await expect(
+      register({ sender: { id: 8 }, senderFrame: mainFrame }, registration)
+    ).resolves.toEqual([]);
+    await expect(
+      register(
+        { sender: webContents, senderFrame: { url: 'https://headlamp.test/' } },
+        registration
+      )
+    ).resolves.toEqual([]);
+    await expect(
+      register(
+        { sender: webContents, senderFrame: { url: 'https://untrusted.test/' } },
+        registration
+      )
+    ).resolves.toEqual([]);
+    const capabilities = await register(
+      { sender: webContents, senderFrame: mainFrame },
+      registration
+    );
+    expect(capabilities).toHaveLength(1);
+    await expect(
+      register({ sender: webContents, senderFrame: mainFrame }, registration)
+    ).resolves.toEqual([]);
+
+    const capability = capabilities[0].capability;
+    expect(
+      privateCapabilities.authorizeClusterRegistration(
+        { sender: webContents, senderFrame: mainFrame } as any,
+        'example',
+        capability
+      )
+    ).toBe(provider);
+    for (const event of [
+      { sender: { id: 8 }, senderFrame: mainFrame },
+      { sender: webContents, senderFrame: { url: 'https://untrusted.test/' } },
+    ]) {
+      expect(
+        privateCapabilities.authorizeClusterRegistration(event as any, 'example', capability)
+      ).toBeUndefined();
+    }
+    expect(
+      privateCapabilities.authorizeClusterRegistration(
+        { sender: webContents, senderFrame: mainFrame } as any,
+        'missing',
+        capability
+      )
+    ).toBeUndefined();
+    expect(
+      privateCapabilities.authorizeClusterRegistration(
+        { sender: webContents, senderFrame: mainFrame } as any,
+        'example',
+        'f'.repeat(64)
+      )
+    ).toBeUndefined();
+    fs.rmSync(pluginRoot, { recursive: true, force: true });
+  });
+
   it('rejects subframe registration and replaces an existing invoke handler', async () => {
     const invokeHandlers = new Map<string, (...args: any[]) => any>();
     const webContentsHandlers = new Map<string, (...args: any[]) => void>();
@@ -2689,6 +3117,223 @@ describe('setupRunCmdHandlers', () => {
     expect(ipcMain.off).toHaveBeenCalledWith('run-command', expect.any(Function));
     expect(ipcMain.removeAllListeners).not.toHaveBeenCalled();
     expect(ipcMain.removeHandler).toHaveBeenCalledWith('register-plugin-command-capabilities');
+  });
+});
+
+describe('GitHub OAuth command-capability grant', () => {
+  async function registerGrantedPlugins() {
+    const pluginRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-github-oauth-grant-'));
+    const sourceDigest = (bundleName: string) => {
+      const source = `console.log(${JSON.stringify(bundleName)});`;
+      fs.mkdirSync(path.join(pluginRoot, bundleName));
+      fs.writeFileSync(
+        path.join(pluginRoot, bundleName, 'package.json'),
+        JSON.stringify({ name: `@example/${bundleName}` })
+      );
+      fs.writeFileSync(path.join(pluginRoot, bundleName, 'main.js'), source);
+      return crypto.createHash('sha256').update(source).digest('hex');
+    };
+    const registrations = ['oauth-plugin', 'other-plugin'].map(bundleName => ({
+      bundleName,
+      packageName: `@example/${bundleName}`,
+      path: `static-plugins/${bundleName}`,
+      source: 'shipped',
+      type: 'shipped',
+      sourceDigest: sourceDigest(bundleName),
+    }));
+    const invokeHandlers = new Map<string, (...args: any[]) => any>();
+    const webContentsHandlers = new Map<string, (...args: any[]) => void>();
+    const webContents = {
+      id: 7,
+      mainFrame: { url: 'https://headlamp.test/' },
+      on: vi.fn((event: string, handler: (...args: any[]) => void) => {
+        webContentsHandlers.set(event, handler);
+      }),
+      send: vi.fn(),
+    };
+    let destroyed = false;
+    const mainWindow = { webContents, on: vi.fn(), isDestroyed: () => destroyed } as any;
+    const ipcMain = {
+      on: vi.fn(),
+      handle: vi.fn((channel: string, handler: (...args: any[]) => any) => {
+        invokeHandlers.set(channel, handler);
+      }),
+      off: vi.fn(),
+      removeHandler: vi.fn(),
+    } as any;
+    const grants = [{ tool: 'examplectl', args: ['list'] }];
+    const privateCapabilities = setupRunCmdHandlers(
+      mainWindow,
+      ipcMain,
+      [
+        {
+          bundleName: 'oauth-plugin',
+          packageName: '@example/oauth-plugin',
+          source: 'shipped',
+          grants,
+          githubOAuth: true,
+        },
+        {
+          bundleName: 'other-plugin',
+          packageName: '@example/other-plugin',
+          source: 'shipped',
+          grants,
+        },
+      ],
+      'https://headlamp.test/',
+      { development: pluginRoot, user: pluginRoot, shipped: pluginRoot }
+    )!;
+    webContentsHandlers.get('did-frame-navigate')!({}, 'https://headlamp.test/', 200, 'OK', true);
+    const event = { sender: webContents, senderFrame: webContents.mainFrame } as any;
+    const capabilities = await invokeHandlers.get('register-plugin-command-capabilities')!(
+      event,
+      registrations
+    );
+    fs.rmSync(pluginRoot, { recursive: true, force: true });
+    return {
+      capabilities,
+      event,
+      privateCapabilities,
+      webContents,
+      webContentsHandlers,
+      destroy: () => (destroyed = true),
+    };
+  }
+
+  it('publishes the optional grant only for the granted identity', async () => {
+    const { capabilities } = await registerGrantedPlugins();
+
+    expect(capabilities).toHaveLength(2);
+    expect(capabilities[0]).toMatchObject({ bundleName: 'oauth-plugin', githubOAuth: true });
+    expect(capabilities[1]).not.toHaveProperty('githubOAuth');
+  });
+
+  it('authorizes only the granted capability from the trusted main frame', async () => {
+    const { capabilities, event, privateCapabilities, webContents } =
+      await registerGrantedPlugins();
+    const [oauth, other] = capabilities.map((capability: any) => capability.capability);
+
+    expect(privateCapabilities.authorizeGitHubOAuth(event, oauth)).toBe(true);
+    expect(privateCapabilities.isGitHubOAuthCapabilityLive(oauth)).toBe(true);
+    expect(privateCapabilities.authorizeGitHubOAuth(event, other)).toBe(false);
+    expect(privateCapabilities.isGitHubOAuthCapabilityLive(other)).toBe(false);
+    expect(privateCapabilities.authorizeGitHubOAuth(event, 'f'.repeat(64))).toBe(false);
+    expect(privateCapabilities.authorizeGitHubOAuth(event, undefined as never)).toBe(false);
+    expect(
+      privateCapabilities.authorizeGitHubOAuth(
+        { sender: webContents, senderFrame: { url: 'https://headlamp.test/' } } as any,
+        oauth
+      )
+    ).toBe(false);
+    expect(
+      privateCapabilities.authorizeGitHubOAuth(
+        { sender: { id: 7 }, senderFrame: webContents.mainFrame } as any,
+        oauth
+      )
+    ).toBe(false);
+    webContents.mainFrame.url = 'https://attacker.example/';
+    expect(privateCapabilities.authorizeGitHubOAuth(event, oauth)).toBe(false);
+    expect(privateCapabilities.isGitHubOAuthCapabilityLive(oauth)).toBe(false);
+  });
+
+  it.each(['main-frame navigation', 'window destruction'])(
+    'reports the grant as no longer live after %s',
+    async lifecycle => {
+      const {
+        capabilities,
+        event,
+        privateCapabilities,
+        webContents,
+        webContentsHandlers,
+        destroy,
+      } = await registerGrantedPlugins();
+      const oauth = capabilities[0].capability;
+
+      if (lifecycle === 'window destruction') destroy();
+      else
+        webContentsHandlers.get('did-start-navigation')!({}, 'https://headlamp.test/', false, true);
+
+      expect(privateCapabilities.isGitHubOAuthCapabilityLive(oauth)).toBe(false);
+      if (lifecycle !== 'window destruction') {
+        webContents.mainFrame.url = 'https://attacker.example/';
+        webContents.mainFrame.url = 'https://headlamp.test/';
+        expect(privateCapabilities.authorizeGitHubOAuth(event, oauth)).toBe(false);
+        expect(privateCapabilities.isGitHubOAuthCapabilityLive(oauth)).toBe(false);
+      }
+    }
+  );
+});
+
+describe('app-owned command environment', () => {
+  it('uses a resource callback after shell setup without mutating its input', () => {
+    const directory = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'command environment-'))
+    );
+    try {
+      fs.writeFileSync(
+        path.join(directory, 'environment.cjs'),
+        'exports.configureEnvironment = (env, manifest, root) => { env.PATH = root + ":" + env.PATH; return env; };'
+      );
+      const environment = { PATH: '/shell', HOME: '/home' };
+      expect(
+        applyCommandEnvironment(environment, { commandEnvironment: 'environment.cjs' }, directory)
+      ).toEqual({ PATH: `${directory}:/shell`, HOME: '/home' });
+      expect(environment.PATH).toBe('/shell');
+      fs.writeFileSync(
+        path.join(directory, 'null-prototype.cjs'),
+        'exports.configureEnvironment = env => Object.assign(Object.create(null), env);'
+      );
+      expect(
+        applyCommandEnvironment(
+          environment,
+          { commandEnvironment: 'null-prototype.cjs' },
+          directory
+        )
+      ).toEqual(environment);
+      expect(applyCommandEnvironment(environment, {}, '/absent')).toEqual(environment);
+      for (const modulePath of [
+        '../outside.cjs',
+        '/tmp/outside.cjs',
+        'C:\\outside.cjs',
+        'file.js',
+      ]) {
+        expect(() =>
+          applyCommandEnvironment(environment, { commandEnvironment: modulePath }, directory)
+        ).toThrow();
+      }
+      fs.mkdirSync(path.join(directory, '.plugins'));
+      fs.copyFileSync(
+        path.join(directory, 'environment.cjs'),
+        path.join(directory, '.plugins', 'plugin.cjs')
+      );
+      expect(() =>
+        applyCommandEnvironment(
+          environment,
+          { commandEnvironment: '.plugins/plugin.cjs' },
+          directory
+        )
+      ).toThrow('app-owned resource');
+      for (const [index, source] of [
+        'exports.configureEnvironment = () => { throw new Error("unavailable"); };',
+        'exports.configureEnvironment = () => ({ PATH: 1 });',
+        'exports.configureEnvironment = () => ({ PATH: undefined });',
+        'exports.configureEnvironment = async () => ({});',
+        'exports.configureEnvironment = () => new Date();',
+        'exports.configureEnvironment = () => new (class Environment {})();',
+        'module.exports = {};',
+      ].entries()) {
+        fs.writeFileSync(path.join(directory, `invalid-${index}.cjs`), source);
+        expect(() =>
+          applyCommandEnvironment(
+            environment,
+            { commandEnvironment: `invalid-${index}.cjs` },
+            directory
+          )
+        ).toThrow();
+      }
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
 

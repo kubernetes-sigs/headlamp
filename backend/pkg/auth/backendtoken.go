@@ -31,13 +31,22 @@ const (
 	backendTokenProtocolPrefix = "base64url.headlamp.backend.authorization.k8s.io." // #nosec G101
 )
 
-type backendTokenProtocolContextKey struct{}
+// The value is present only after verification and records whether the
+// credential was supplied through the WebSocket subprotocol.
+type backendTokenContextKey struct{}
+
+// IsBackendTokenAuthenticated reports whether the middleware verified a
+// configured desktop backend token for this request.
+func IsBackendTokenAuthenticated(r *http.Request) bool {
+	_, verified := r.Context().Value(backendTokenContextKey{}).(bool)
+	return verified
+}
 
 // IsBackendTokenProtocolAuthenticated reports whether the desktop backend token
 // in the WebSocket subprotocol was verified by NewBackendTokenMiddleware.
 func IsBackendTokenProtocolAuthenticated(r *http.Request) bool {
-	authenticated, _ := r.Context().Value(backendTokenProtocolContextKey{}).(bool)
-	return authenticated
+	viaProtocol, _ := r.Context().Value(backendTokenContextKey{}).(bool)
+	return viaProtocol
 }
 
 // VerifyBackendToken validates an optional desktop credential without writing
@@ -119,12 +128,8 @@ func NewBackendTokenMiddleware(useInCluster bool) func(http.Handler) http.Handle
 
 			r.Header.Del(backendTokenHeader)
 
-			if usedProtocol {
-				r = r.WithContext(context.WithValue(
-					r.Context(), backendTokenProtocolContextKey{}, true))
-			}
-
-			next.ServeHTTP(w, r)
+			ctx := context.WithValue(r.Context(), backendTokenContextKey{}, usedProtocol)
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }

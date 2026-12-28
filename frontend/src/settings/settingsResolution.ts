@@ -15,6 +15,7 @@
  */
 
 import type { AdminSettingsState, DisplayMode, SettingSource } from './adminSettingsSlice';
+import { joinSettingsPath, splitSettingsPath } from './settingsPath';
 
 /**
  * Retrieves a value from a nested object using a dotted path.
@@ -24,11 +25,16 @@ export function getNestedValue(obj: Record<string, any> | null | undefined, path
     return undefined;
   }
 
-  const parts = path.split('.');
+  const parts = splitSettingsPath(path);
   let current: any = obj;
 
   for (const part of parts) {
-    if (current === null || current === undefined || typeof current !== 'object') {
+    if (
+      current === null ||
+      current === undefined ||
+      (typeof current !== 'object' && typeof current !== 'function') ||
+      !Object.prototype.hasOwnProperty.call(current, part)
+    ) {
       return undefined;
     }
     current = current[part];
@@ -39,16 +45,24 @@ export function getNestedValue(obj: Record<string, any> | null | undefined, path
 
 /**
  * Checks if a cluster is allowed to define a given setting path.
+ * Walks ancestor prefixes from most specific to least specific before falling
+ * back to global clusterDefinedSettings so parent $clusterDefined rules apply
+ * to nested settings unless a deeper path overrides them.
  */
-function isSettingClusterDefined(
+export function isSettingClusterDefined(
   adminSettings: AdminSettingsState,
   path: string,
   clusterName: string
 ): boolean {
-  // Check per-setting override first
-  const perSetting = adminSettings.clusterDefined[path];
-  if (perSetting !== undefined) {
-    return matchesClusterList(perSetting, clusterName);
+  const parts = splitSettingsPath(path);
+  for (let i = parts.length; i >= 1; i--) {
+    const prefix = joinSettingsPath(...parts.slice(0, i));
+    if (Object.hasOwn(adminSettings.clusterDefined, prefix)) {
+      const perSetting = adminSettings.clusterDefined[prefix];
+      if (Array.isArray(perSetting)) {
+        return matchesClusterList(perSetting, clusterName);
+      }
+    }
   }
 
   // Fall back to global clusterDefinedSettings
@@ -71,10 +85,10 @@ function isClusterInGlobalAllowList(clusterDefinedSettings: any, clusterName: st
 
   // Long form: object with cluster names as keys
   if (typeof clusterDefinedSettings === 'object') {
-    if ('*' in clusterDefinedSettings) {
+    if (Object.hasOwn(clusterDefinedSettings, '*')) {
       return true;
     }
-    return clusterName in clusterDefinedSettings;
+    return Object.hasOwn(clusterDefinedSettings, clusterName);
   }
 
   return false;
@@ -90,7 +104,7 @@ function stripClusterPrefix(path: string, clusterName: string): string {
     return path.slice(wildcardPrefix.length);
   }
 
-  const namedPrefix = `clusters.${clusterName}.`;
+  const namedPrefix = `${joinSettingsPath('clusters', clusterName)}.`;
   if (path.startsWith(namedPrefix)) {
     return path.slice(namedPrefix.length);
   }
@@ -99,7 +113,9 @@ function stripClusterPrefix(path: string, clusterName: string): string {
 }
 
 /**
- * Gets the display mode for a setting path.
+ * Gets the effective display mode for a setting path, inheriting restrictive
+ * ancestor locks (hidden > disabled > normal) so locking a parent object or
+ * plugin root applies across all nested settings.
  */
 export function getDisplayMode(
   adminSettings: AdminSettingsState | null,
@@ -108,7 +124,24 @@ export function getDisplayMode(
   if (!adminSettings) {
     return undefined;
   }
-  return adminSettings.display[path];
+  const parts = splitSettingsPath(path);
+  let effective: DisplayMode | undefined;
+  for (let i = 1; i <= parts.length; i++) {
+    const prefix = joinSettingsPath(...parts.slice(0, i));
+    if (!Object.hasOwn(adminSettings.display, prefix)) {
+      continue;
+    }
+    const mode = adminSettings.display[prefix];
+    if (mode === 'hidden') {
+      return 'hidden';
+    }
+    if (mode === 'disabled') {
+      effective = 'disabled';
+    } else if (effective === undefined) {
+      effective = mode;
+    }
+  }
+  return effective;
 }
 
 /**
@@ -133,7 +166,7 @@ export function resolveSettingValue<T>(
     return { value: builtInDefault, source: 'built-in' };
   }
 
-  const displayMode = adminSettings.display[path];
+  const displayMode = getDisplayMode(adminSettings, path);
   const adminDefault = getNestedValue(adminSettings.defaults, path);
   const isHiddenOrDisabled = displayMode === 'hidden' || displayMode === 'disabled';
 
@@ -142,7 +175,9 @@ export function resolveSettingValue<T>(
   // in admin defaults, but ConfigMap data is already per-cluster, so we strip that prefix.
   let clusterValue: T | undefined;
   if (clusterName && isSettingClusterDefined(adminSettings, path, clusterName)) {
-    const clusterData = adminSettings.clusterSettings[clusterName];
+    const clusterData = Object.hasOwn(adminSettings.clusterSettings, clusterName)
+      ? adminSettings.clusterSettings[clusterName]
+      : undefined;
     if (clusterData) {
       const clusterPath = stripClusterPrefix(path, clusterName);
       const val = getNestedValue(clusterData, clusterPath);

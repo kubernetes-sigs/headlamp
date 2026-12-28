@@ -53,9 +53,7 @@ export async function securityCheck(): Promise<void> {
   console.log('');
 
   if (skipped.length > 0) {
-    console.log(
-      chalk.yellow(`ℹ️  ${skipped.length} check(s) skipped (see warnings above)`)
-    );
+    console.log(chalk.yellow(`ℹ️  ${skipped.length} check(s) skipped (see warnings above)`));
   }
 
   if (failed.length > 0) {
@@ -64,7 +62,9 @@ export async function securityCheck(): Promise<void> {
   }
 
   if (skipped.length === results.length) {
-    console.log(chalk.yellow('⚠️  All security checks were skipped; nothing was actually verified'));
+    console.log(
+      chalk.yellow('⚠️  All security checks were skipped; nothing was actually verified')
+    );
     return;
   }
 

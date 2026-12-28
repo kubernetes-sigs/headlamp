@@ -1,0 +1,76 @@
+name: Publish Headlamp release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_name:
+        description: 'Release version without v (dispatch through releaser publish)'
+        required: true
+      release_id:
+        description: 'Verified GitHub draft ID'
+        required: true
+      tag_object:
+        description: 'Verified Git tag object SHA'
+        required: true
+      asset_fingerprint:
+        description: 'SHA-256 of the verified draft asset metadata'
+        required: true
+      allow_unsigned:
+        description: 'Allow unsigned tags, never unsigned assets'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Share the upload workflow's lock until the final release update completes.
+concurrency:
+  group: release-assets-${{ inputs.release_name }}
+  queue: max
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    # Read the published versions and update Latest under one repository-wide lock.
+    concurrency:
+      group: headlamp-release-publication
+      queue: max
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - name: Require publication from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Publish releases only from this repository's main branch."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Build releaser
+        working-directory: tools/releaser
+        run: npm ci --ignore-scripts && npm run build
+      - name: Reverify and publish the pinned draft
+        id: publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_NAME: ${{ inputs.release_name }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          TAG_OBJECT: ${{ inputs.tag_object }}
+          ASSET_FINGERPRINT: ${{ inputs.asset_fingerprint }}
+          ALLOW_UNSIGNED: ${{ inputs.allow_unsigned }}
+        run: node tools/releaser/dist/index.js ci publish-draft
+
+      # Releases made with GITHUB_TOKEN do not trigger release.published workflows.
+      - name: Dispatch stable distribution updates
+        if: github.repository == 'kubernetes-sigs/headlamp' && !contains(inputs.release_name, '-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: v${{ inputs.release_name }}
+          LATEST: ${{ steps.publish.outputs.latest }}
+        run: |
+          node tools/releaser/dist/workflows/distribution.js dispatch

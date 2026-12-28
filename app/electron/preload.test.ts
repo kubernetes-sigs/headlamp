@@ -86,6 +86,23 @@ describe('desktop preload API', () => {
     });
   });
 
+  it('requires the renderer to provide the scoped cluster proxy capability', async () => {
+    electronMocks.invoke.mockResolvedValue({ success: true });
+    const target = {
+      cluster: 'cluster-a',
+      subscriptionId: '00000000-0000-0000-0000-000000000000',
+      resourceGroup: 'valid-rg',
+    };
+
+    await expect(
+      desktopApi.startClusterProxy(target, '0123456789abcdef0123456789abcdef')
+    ).resolves.toEqual({ success: true });
+    expect(electronMocks.invoke).toHaveBeenCalledWith('start-cluster-proxy', {
+      ...target,
+      capabilitySecret: '0123456789abcdef0123456789abcdef',
+    });
+  });
+
   it('exposes Electron development mode to a built renderer', () => {
     expect(desktopApi.isDevelopment).toBe(true);
   });
@@ -119,6 +136,24 @@ describe('desktop preload API', () => {
     desktopApi.removeListener('locale', listener);
 
     expect(electronMocks.removeListener).toHaveBeenCalledWith('locale', wrappedListener);
+  });
+
+  it('exposes only capability-bound GitHub OAuth requests', async () => {
+    electronMocks.invoke.mockResolvedValue({ success: true });
+    const capability = 'a'.repeat(64);
+
+    await expect(desktopApi.githubOAuth.start(capability)).resolves.toEqual({ success: true });
+    await desktopApi.githubOAuth.refresh(capability, 'ghr_token');
+
+    expect(electronMocks.invoke).toHaveBeenNthCalledWith(1, 'github-oauth-start', capability);
+    expect(electronMocks.invoke).toHaveBeenNthCalledWith(2, 'github-oauth-refresh', {
+      capability,
+      refreshToken: 'ghr_token',
+    });
+    expect(desktopApi).not.toHaveProperty('startGitHubOAuth');
+    expect(desktopApi).not.toHaveProperty('onGitHubOAuthCallback');
+    expect(desktopApi).not.toHaveProperty('refreshGitHubOAuth');
+    expect(electronMocks.on).not.toHaveBeenCalled();
   });
 
   it('falls back to removing the provided listener', () => {

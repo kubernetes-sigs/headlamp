@@ -29,6 +29,10 @@ function setAppVersion(value: string) {
   localStorage.setItem('app_version', value);
 }
 
+/**
+ * Show notes for the installed desktop version and offer only stable app updates.
+ * @returns The release notes modal or update prompt, depending on the installed version.
+ */
 export default function ReleaseNotes() {
   const [releaseNotes, setReleaseNotes] = React.useState<string>('');
   const [releaseDownloadURL, setReleaseDownloadURL] = React.useState<string | null>(null);
@@ -59,12 +63,10 @@ export default function ReleaseNotes() {
           }
 
           /**
-           * Fetches latest github release and sets the releaseNotes plus releaseDownloadURL.
-           *
-           * Also sets the following state whilst running:
-           * - fetchingRelease
-           * - releaseFetchFailed
-           * - skipFetch
+           * Find the highest stable application version, ignoring package releases
+           * and prereleases even if GitHub's prerelease flag is missing. Fetch
+           * the installed version's notes separately after an upgrade.
+           * @returns A promise that settles after the lookup updates the component state.
            */
           async function fetchRelease() {
             // attach a timeout which checks after 5 seconds of fetching release
@@ -93,24 +95,43 @@ export default function ReleaseNotes() {
                 throw new Error('Network response was not ok');
               }
 
+              /** Fields used to separate app releases from packages in the shared feed. */
               type GithubRelease = {
+                /** Display name used only when no tag is available. */
                 name: string;
+                /** Canonical tag, including the leading `v` for application releases. */
+                tag_name?: string;
+                /** Explicit opt-out from stable updates, independent of the tag suffix. */
+                prerelease?: boolean;
+                /** Release page offered as the download destination. */
                 html_url: string;
+                /** Markdown notes for the installed version. */
                 body: string;
               };
 
               const releases: GithubRelease[] = await response.json();
 
-              // Get the latest release that is not headlamp-plugin or headlamp-helm.
-              const latestRelease = releases.find(
-                release => !release.name?.startsWith('headlamp-')
-              );
+              // Only stable application releases are update targets. The tag
+              // is authoritative; prerelease display names are also hidden
+              // from older clients by a "headlamp-" prefix.
+              let latestRelease: GithubRelease | undefined;
+              let latestVersion = currentBuildAppVersion;
+              for (const release of releases) {
+                if (release.prerelease) {
+                  continue;
+                }
+                const version = (release.tag_name || release.name)?.replace(/^v/, '');
+                if (
+                  semver.valid(version) &&
+                  semver.prerelease(version) === null &&
+                  semver.gt(version, latestVersion)
+                ) {
+                  latestRelease = release;
+                  latestVersion = version;
+                }
+              }
 
-              if (
-                latestRelease &&
-                semver.gt(latestRelease.name, currentBuildAppVersion) &&
-                !import.meta.env.FLATPAK_ID
-              ) {
+              if (latestRelease && !import.meta.env.FLATPAK_ID) {
                 setReleaseDownloadURL(latestRelease.html_url);
               }
 

@@ -35,7 +35,7 @@ import {
 } from 'material-react-table';
 import { useCallback, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { generatePath, useHistory } from 'react-router-dom';
+import { useHistory } from 'react-router-dom';
 import { getClusterAppearanceFromMeta } from '../../../helpers/clusterAppearance';
 import {
   ClusterSourceView,
@@ -61,7 +61,7 @@ import { formatClusterPathParam } from '../../../lib/cluster';
 import { useClustersConf, useClustersVersion } from '../../../lib/k8s';
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import { Cluster } from '../../../lib/k8s/cluster';
-import { createRouteURL } from '../../../lib/router/createRouteURL';
+import { createRouteURL, generateClusterPath } from '../../../lib/router/createRouteURL';
 import { getClusterPrefixedPath } from '../../../lib/util';
 import { ClusterStatusComponent } from '../../../redux/clusterProviderSlice';
 import { useTypedSelector } from '../../../redux/hooks';
@@ -298,6 +298,8 @@ export interface ClusterTableProps {
   connectedClusterNames?: Set<string>;
   /** Connect to a cluster on demand (adds it to the auto-connect set). */
   onConnectCluster?: (clusterName: string) => void;
+  /** Registers an implicit connection to commit only when navigation succeeds. */
+  onOpenCluster?: (clusterName: string) => void;
 }
 
 /**
@@ -372,6 +374,7 @@ export default function ClusterTable({
   warningLabels,
   connectedClusterNames,
   onConnectCluster,
+  onOpenCluster,
   source,
   sourceViews = EMPTY_SOURCE_VIEWS,
 }: ClusterTableProps) {
@@ -593,7 +596,7 @@ export default function ClusterTable({
           icon="mdi:hexagon-multiple-outline"
           style={{ fontSize: 64, color: '#ccc', marginBottom: 16 }}
         />
-        <Typography variant="h6" gutterBottom>
+        <Typography variant="h6" component="h2" gutterBottom>
           {source
             ? t('No clusters found in {{source}}', {
                 source: translateClusterLabel(source.label, t),
@@ -640,19 +643,20 @@ export default function ClusterTable({
             const appearance = getClusterAppearanceFromMeta(original.name);
             return (
               <LightTooltip title={original.name}>
-                {/* Record as recently-used on open so it auto-connects on return.
-                    onClickCapture on the wrapper keeps the Link's native
-                    navigation (and works for keyboard activation) while the Link
-                    would disable navigation if given an onClick. */}
+                {/* Register before the Link navigates, but do not connect until it commits. */}
                 <span
                   onClickCapture={() => {
-                    setRecentCluster(original.name);
-                    if (CONNECT_ON_CLUSTER_LINK) {
-                      onConnectCluster?.(original.name);
+                    if (onOpenCluster) onOpenCluster(original.name);
+                    else {
+                      setRecentCluster(original.name);
+                      if (CONNECT_ON_CLUSTER_LINK) onConnectCluster?.(original.name);
                     }
                   }}
                 >
-                  <Link routeName="cluster" params={{ cluster: original.name }}>
+                  <Link
+                    routeName="cluster"
+                    params={{ clusterPathParam: formatClusterPathParam([original.name]) }}
+                  >
                     <ClusterBadge
                       name={getClusterDisplayName(original)}
                       secondary={getNameSecondary(original)}
@@ -882,9 +886,10 @@ export default function ClusterTable({
             // Opening clusters counts as using them; record as recently-used.
             selectedClusterNames.forEach(name => setRecentCluster(name));
             history.push({
-              pathname: generatePath(getClusterPrefixedPath(), {
-                cluster: formatClusterPathParam(selectedClusterNames),
-              }),
+              pathname: generateClusterPath(
+                getClusterPrefixedPath(),
+                formatClusterPathParam(selectedClusterNames)
+              ),
             });
           }}
         >

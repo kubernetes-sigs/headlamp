@@ -19,6 +19,7 @@ on:
   push:
     branches:
       - main
+      - hl-rc-*
       - rc-*
       - testing-rc-*
     paths:
@@ -89,7 +90,7 @@ jobs:
       - name: Install browser test dependencies
         run: |
           npm --prefix e2e-tests ci
-          npm --prefix e2e-tests exec -- playwright install --with-deps chromium
+          ./e2e-tests/node_modules/.bin/playwright install --with-deps chromium
 
       - name: Build embeded backend binary
         run: |

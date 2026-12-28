@@ -42,14 +42,17 @@ vi.mock('../../common/SectionBox', () => ({
 
 import { useClustersConf, useClustersVersion } from '../../../lib/k8s';
 import { useEventWarningList } from '../../../lib/k8s/event';
+import { ClusterNavigationPendingContext } from '../ClusterRouter';
 import Home from './index';
 
-function renderHome() {
+function renderHome(navigationPending = false, pathname = '/') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <TestContext>
-        <Home />
+      <TestContext urlPrefix={pathname}>
+        <ClusterNavigationPendingContext.Provider value={navigationPending}>
+          <Home />
+        </ClusterNavigationPendingContext.Provider>
       </TestContext>
     </QueryClientProvider>
   );
@@ -87,5 +90,18 @@ describe('Home auto-connect gating', () => {
 
     const polledWarnings = (useEventWarningList as Mock).mock.calls[0][0] as string[];
     expect(polledWarnings).toEqual(['c2']);
+  });
+
+  it('defers Home polling while a destination is pending but keeps an already-open cluster', () => {
+    localStorage.setItem('recent_clusters', JSON.stringify(['c1', 'c2']));
+    const first = renderHome(true);
+    expect((useClustersVersion as Mock).mock.calls[0][0]).toEqual([]);
+    expect((useEventWarningList as Mock).mock.calls[0][0]).toEqual([]);
+    first.unmount();
+    vi.clearAllMocks();
+
+    renderHome(true, '/c/c1/pods');
+    expect((useClustersVersion as Mock).mock.calls[0][0]).toEqual([{ name: 'c1' }]);
+    expect((useEventWarningList as Mock).mock.calls[0][0]).toEqual(['c1']);
   });
 });

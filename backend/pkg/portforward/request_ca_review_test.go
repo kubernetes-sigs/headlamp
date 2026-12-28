@@ -48,6 +48,30 @@ func portForwardTestAuthority(t *testing.T) (tls.Certificate, []byte) {
 		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
+func TestPinPortForwardAuthorityPreservesMatchedDynamicProxy(t *testing.T) {
+	_, caData := portForwardTestAuthority(t)
+	context := &kubeconfig.Context{
+		Name:                 "dynamic",
+		Source:               kubeconfig.DynamicCluster,
+		SharedDynamicCluster: true,
+		Cluster:              &api.Cluster{Server: "https://cluster.example"},
+		KubeContext:          &api.Context{Cluster: "dynamic", AuthInfo: "user"},
+		AuthInfo:             &api.AuthInfo{Token: "connection-token"},
+		TrustedDynamicAPIProxy: &kubeconfig.APIProxySettings{
+			URL:    "https://proxy.example/gateway",
+			CACert: string(caData),
+		},
+	}
+
+	authority, err := pinPortForwardAuthority(context)
+	require.NoError(t, err)
+	require.Nil(t, context.OidcConf,
+		"matched proxy routing must not become caller-supplied OIDC configuration")
+	require.Equal(t, context.TrustedDynamicAPIProxy.URL, authority.Server)
+	_, err = context.RESTConfig()
+	require.NoError(t, err)
+}
+
 //nolint:funlen // Verifies same-endpoint CA rotation, every session operation, and original-trust restoration.
 func TestPortForwardCAReplacementPinsAuthority(t *testing.T) {
 	first, firstCA := portForwardTestAuthority(t)

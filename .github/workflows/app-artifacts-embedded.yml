@@ -20,7 +20,10 @@ jobs:
     permissions:
       actions: write # needed to upload artifacts
       contents: read
-    runs-on: ubuntu-latest
+    # Darwin ACL preservation and the native macOS DNS resolver require CGO and
+    # the macOS SDK, so build all embedded targets on macOS rather than via
+    # unsupported Darwin cross-compilation.
+    runs-on: macos-latest
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -39,13 +42,21 @@ jobs:
           backend/go.sum
     - name: Get version
       id: get-version
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
       run: |
-        if [ -n "${{ github.event.inputs.version }}" ]; then
-          VERSION="${{ github.event.inputs.version }}"
+        if [ -n "$INPUT_VERSION" ]; then
+          VERSION="$INPUT_VERSION"
         else
           VERSION=$(node -p "require('./app/package.json').version")
         fi
-        echo "version=$VERSION" >> $GITHUB_OUTPUT
+        # make pastes VERSION into shell commands and file names, so quoting it
+        # in this workflow is not enough.
+        if [[ ! "$VERSION" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]*$ ]]; then
+          echo "::error::The version may contain only letters, digits, '.', '_', '+' and '-'."
+          exit 1
+        fi
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
         echo "Building embedded binaries with version: $VERSION"
     - name: Build frontend
       run: |
@@ -54,8 +65,10 @@ jobs:
       run: |
         make backend-embed-prepare
     - name: Build embedded binaries
+      env:
+        VERSION: ${{ steps.get-version.outputs.version }}
       run: |
-        make backend-embed-all-compressed VERSION=${{ steps.get-version.outputs.version }}
+        make backend-embed-all-compressed VERSION="$VERSION"
     - name: Upload embedded binaries
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:

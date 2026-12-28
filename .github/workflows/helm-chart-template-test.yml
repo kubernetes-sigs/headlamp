@@ -8,9 +8,11 @@ on:
       - Makefile
       - .github/workflows/helm-chart-template-test.yml
       - charts/headlamp/tests/**
+      - plugins/examples/*/package.json
   push:
     branches:
       - main
+      - hl-rc-*
       - rc-*
       - testing-rc-*
     

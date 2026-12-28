@@ -23,8 +23,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
-
 	"helm.sh/helm/v3/cmd/helm/search"
 	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/helmpath"
@@ -118,9 +116,7 @@ func (h *Handler) ListCharts(w http.ResponseWriter, r *http.Request) {
 
 	chartInfos, err := listCharts(filterTerm, h.EnvSettings)
 	if err != nil {
-		logger.Log(logger.LevelError, nil, err, "listing charts")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-
+		writeRepositoryError(w, err)
 		return
 	}
 

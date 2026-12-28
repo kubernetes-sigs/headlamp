@@ -1,0 +1,29 @@
+env:
+  - name: CONFIG_ROOT
+    valueFrom:
+      secretKeyRef:
+        name: custom-paths
+        key: config-root
+  - name: POD_NAME
+    valueFrom:
+      fieldRef:
+        fieldPath: metadata.name
+  - name: XDG_CONFIG_HOME
+    value: "/var/lib/$$(CONFIG_ROOT)"
+  - name: XDG_CACHE_HOME
+    valueFrom:
+      configMapKeyRef:
+        name: custom-paths
+        key: cache
+  - name: XDG_CACHE_HOME
+    value: "/tmp/custom-cache/$(POD_NAME)"
+config:
+  inCluster: false
+volumeMounts:
+  - name: kubeconfig
+    mountPath: /home/headlamp/.kube
+    readOnly: true
+volumes:
+  - name: kubeconfig
+    secret:
+      secretName: headlamp-kubeconfig

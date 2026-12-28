@@ -74,6 +74,17 @@ export default function ResourceClaimAllocatedDevices({ claim }: { claim: Resour
   const { t } = useTranslation(['glossary', 'translation']);
   const results = claim.allocatedDevices;
   const hasAlternative = results.some(result => !!splitAllocatedRequest(result.request).subrequest);
+  const hasBindingConditions = results.some(result => !!result.bindingConditions?.length);
+  const hasBindingFailureConditions = results.some(
+    result => !!result.bindingFailureConditions?.length
+  );
+  const hasConsumedCapacity = results.some(
+    result => !!Object.keys(result.consumedCapacity ?? {}).length
+  );
+  const hasSkippedOperations = results.some(result => !!result.skipNodeOperations?.length);
+  const hasDeviceConditions = results.some(
+    result => !!claim.getDeviceStatus(result)?.conditions?.length
+  );
   const podConsumers = results.length ? claim.consumers.filter(isPod) : [];
   const [loadedPods, setLoadedPods] = useState<Record<string, Pod | null>>({});
   const onLoad = useCallback(
@@ -126,6 +137,61 @@ export default function ResourceClaimAllocatedDevices({ claim }: { claim: Resour
             label: t('glossary|Driver'),
             getter: (result: DeviceRequestAllocationResult) => result.driver,
           },
+          ...(hasBindingConditions
+            ? [
+                {
+                  label: t('translation|Binding Conditions'),
+                  getter: (result: DeviceRequestAllocationResult) =>
+                    result.bindingConditions?.join(', '),
+                },
+              ]
+            : []),
+          ...(hasBindingFailureConditions
+            ? [
+                {
+                  label: t('translation|Binding Failure Conditions'),
+                  getter: (result: DeviceRequestAllocationResult) =>
+                    result.bindingFailureConditions?.join(', '),
+                },
+              ]
+            : []),
+          ...(hasConsumedCapacity
+            ? [
+                {
+                  label: t('translation|Consumed Capacity'),
+                  getter: (result: DeviceRequestAllocationResult) =>
+                    Object.entries(result.consumedCapacity ?? {}).map(([name, value]) => (
+                      <div key={name}>
+                        {name}: {value}
+                      </div>
+                    )),
+                },
+              ]
+            : []),
+          ...(hasSkippedOperations
+            ? [
+                {
+                  label: t('translation|Skipped Node Operations'),
+                  getter: (result: DeviceRequestAllocationResult) =>
+                    result.skipNodeOperations?.join(', '),
+                },
+              ]
+            : []),
+          ...(hasDeviceConditions
+            ? [
+                {
+                  label: t('translation|Device Conditions'),
+                  getter: (result: DeviceRequestAllocationResult) =>
+                    claim.getDeviceStatus(result)?.conditions?.map(condition => (
+                      <div key={condition.type}>
+                        {condition.type}: {condition.status}
+                        {condition.reason && `: ${condition.reason}`}
+                        {condition.message && `: ${condition.message}`}
+                      </div>
+                    )),
+                },
+              ]
+            : []),
           {
             label: t('translation|Health'),
             getter: (result: DeviceRequestAllocationResult) =>

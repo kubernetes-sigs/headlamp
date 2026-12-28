@@ -37,12 +37,13 @@ import {
 } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
-import { generatePath, useHistory, useLocation, useRouteMatch } from 'react-router';
+import { useHistory, useLocation, useRouteMatch } from 'react-router';
 import { FixedSizeList } from 'react-window';
 import {
   getCombinedAllowedNamespaces,
   subscribeDiscoveredNamespaces,
 } from '../../helpers/clusterSettings';
+import { formatClusterPathParam } from '../../lib/cluster';
 import { useClustersConf, useSelectedClusters } from '../../lib/k8s';
 import ConfigMap from '../../lib/k8s/configMap';
 import CronJob from '../../lib/k8s/cronJob';
@@ -62,7 +63,7 @@ import ReplicaSet from '../../lib/k8s/replicaSet';
 import Service from '../../lib/k8s/service';
 import ServiceAccount from '../../lib/k8s/serviceAccount';
 import StatefulSet from '../../lib/k8s/statefulSet';
-import { createRouteURL } from '../../lib/router/createRouteURL';
+import { createRouteURL, generateClusterPath } from '../../lib/router/createRouteURL';
 import { getDefaultRoutes } from '../../lib/router/getDefaultRoutes';
 import { getClusterPrefixedPath } from '../../lib/util';
 import { setNamespaceFilter } from '../../redux/filterSlice';
@@ -339,9 +340,10 @@ export function GlobalSearchContent(props: GlobalSearchContentProps) {
         icon: <Icon icon="mdi:hexagon-multiple-outline" />,
         onClick: () =>
           history.push({
-            pathname: generatePath(getClusterPrefixedPath(), {
-              cluster: cluster,
-            }),
+            pathname: generateClusterPath(
+              getClusterPrefixedPath(),
+              formatClusterPathParam([cluster])
+            ),
           }),
       })),
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -59,7 +59,8 @@ export function checkBackendVulnerabilities(): SecurityCheckResult {
     };
   }
 
-  const govulncheckModule = process.env.GOVULNCHECK_MODULE || 'golang.org/x/vuln/cmd/govulncheck@latest';
+  const govulncheckModule =
+    process.env.GOVULNCHECK_MODULE || 'golang.org/x/vuln/cmd/govulncheck@latest';
 
   const result = spawnSync('go', ['run', govulncheckModule, './...'], {
     cwd: backendDir,

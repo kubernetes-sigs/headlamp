@@ -46,12 +46,13 @@ jobs:
       run: |
         make backend app-prepare
     - name: Add MacOS certs
+      if: github.repository == 'kubernetes-sigs/headlamp' && inputs.signBinaries
       run: cd ./app/mac/scripts/ && sh ./setup-certificate.sh
       env:
         APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
         APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
     - name: Build Signed and Notarized App Mac
-      if: ${{ inputs.signBinaries }}
+      if: github.repository == 'kubernetes-sigs/headlamp' && inputs.signBinaries
       env:
         APPLE_ID: ${{ secrets.APPLEID }}
         APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLEIDPASS }}
@@ -63,7 +64,7 @@ jobs:
           exit 1
         fi
     - name: Build Unsigned App Mac
-      if: ${{ ! inputs.signBinaries }}
+      if: github.repository != 'kubernetes-sigs/headlamp' || !inputs.signBinaries
       run: |
         (cd app && npm run package -- --mac)
     - name: Upload artifact
@@ -111,7 +112,7 @@ jobs:
     permissions:
       actions: write # for downloading artifacts
       contents: read
-    if: ${{ inputs.signBinaries }}
+    if: github.repository == 'kubernetes-sigs/headlamp' && inputs.signBinaries
     strategy:
       matrix:
         arch: [x86, arm64]
@@ -122,17 +123,18 @@ jobs:
         name: dmgs
         path: ./dmgs
     - name: Verify Notarization
+      env:
+        ARCH: ${{ matrix.arch }}
       run: |
         cd ./dmgs
 
         # Map x86 to x64
-        ARCH=${{ matrix.arch }}
         if [ "$ARCH" = "x86" ]; then
           ARCH="x64"
         fi
 
-        echo "Verifying notarization of the app: $(ls ./Headlamp*${ARCH}*.dmg)"
-        MOUNT_OUTPUT="$(hdiutil attach ./Headlamp*${ARCH}*.dmg)"
+        echo "Verifying notarization of the app: $(ls ./Headlamp*"$ARCH"*.dmg)"
+        MOUNT_OUTPUT="$(hdiutil attach ./Headlamp*"$ARCH"*.dmg)"
         VOLUME_NAME="$(echo "$MOUNT_OUTPUT" | grep -o '/Volumes/[^\s]*')"
 
         # Check if the app is notarized

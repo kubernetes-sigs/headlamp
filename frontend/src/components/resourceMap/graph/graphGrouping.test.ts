@@ -204,6 +204,20 @@ describe('groupGraph', () => {
     expect(namespaceGroup?.id).toBe('ns1-uid');
   });
 
+  it('keeps the synthetic group id for a namespace placeholder without a uid', () => {
+    const placeholder = { kind: 'Namespace', metadata: { name: 'ns1' } } as any;
+
+    const groupedGraph = groupGraph(nodes, edges, {
+      groupBy: 'namespace',
+      namespaces: [placeholder],
+      k8sNodes: [],
+    });
+
+    const namespaceGroup = groupedGraph.nodes?.find(node => node.label === 'ns1');
+    expect(namespaceGroup?.kubeObject).toBe(placeholder);
+    expect(namespaceGroup?.id).toBe('Namespace-ns1');
+  });
+
   it('groups nodes by node', () => {
     const groupedGraph = groupGraph(nodes, edges, {
       groupBy: 'node',

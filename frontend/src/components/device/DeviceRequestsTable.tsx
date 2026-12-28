@@ -19,6 +19,16 @@ import type { DeviceRequest } from '../../lib/k8s/resourceClaim';
 import { getRequestedDeviceClasses } from '../../lib/k8s/resourceClaim';
 import Link from '../common/Link';
 import SimpleTable from '../common/SimpleTable';
+import { NameValueLines } from './ResourceSliceDevices';
+
+function capacityRequests(request: DeviceRequest) {
+  return [
+    request.exactly?.capacity?.requests,
+    ...(request.firstAvailable?.map(alternative => alternative.capacity?.requests) ?? []),
+  ].filter(
+    (entries): entries is Record<string, string> => !!entries && Object.keys(entries).length > 0
+  );
+}
 
 export interface DeviceRequestsTableProps {
   requests: DeviceRequest[];
@@ -32,6 +42,7 @@ export default function DeviceRequestsTable({
   emptyMessage,
 }: DeviceRequestsTableProps) {
   const { t } = useTranslation(['glossary', 'translation']);
+  const hasCapacityRequests = requests.some(request => capacityRequests(request).length > 0);
 
   return (
     <SimpleTable
@@ -67,6 +78,37 @@ export default function DeviceRequestsTable({
                   </div>
                 )),
         },
+        ...(hasCapacityRequests
+          ? [
+              {
+                label: t('translation|Capacity Requests'),
+                getter: (request: DeviceRequest) => {
+                  if (request.exactly) {
+                    return (
+                      <NameValueLines
+                        values={Object.entries(request.exactly.capacity?.requests ?? {})}
+                      />
+                    );
+                  }
+
+                  // One line per alternative, with its capacities sorted like NameValueLines.
+                  return request.firstAvailable?.map(alternative => {
+                    const capacities = Object.entries(alternative.capacity?.requests ?? {}).sort(
+                      ([a], [b]) => a.localeCompare(b)
+                    );
+                    return (
+                      <div key={alternative.name}>
+                        {alternative.name}:{' '}
+                        {capacities.length
+                          ? capacities.map(([name, value]) => `${name}: ${value}`).join(', ')
+                          : '—'}
+                      </div>
+                    );
+                  });
+                },
+              },
+            ]
+          : []),
       ]}
       data={requests}
       emptyMessage={emptyMessage}

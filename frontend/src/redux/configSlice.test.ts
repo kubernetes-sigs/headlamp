@@ -20,8 +20,10 @@ import configReducer, {
   defaultTableRowsPerPageOptions,
   initialState,
   setAppSettings,
+  setClusterUseToken,
   setConfig,
   setStatelessConfig,
+  setStatelessConfigError,
 } from './configSlice';
 
 describe('configSlice', () => {
@@ -38,6 +40,22 @@ describe('configSlice', () => {
     expect(nextState.clusters).toEqual(clusters);
   });
 
+  it('stores the auth result on the browser connection that shadows a registered connection', () => {
+    const server = { name: 'shared', server: 'https://server.example', auth_type: '' };
+    const browser = { ...server, server: 'https://browser.example' };
+    const state = {
+      ...initialState,
+      clusters: { shared: server },
+      statelessClusters: { shared: browser },
+    };
+    const result = configReducer(state, setClusterUseToken({ cluster: browser, useToken: true }));
+    expect(result.statelessClusters?.shared.useToken).toBe(true);
+    expect(result.clusters?.shared).toEqual(server);
+    expect(configReducer(result, setClusterUseToken({ cluster: server, useToken: false }))).toBe(
+      result
+    );
+  });
+
   it('updates source definitions independently and keeps them on partial config updates', () => {
     const clusterSources = [
       { id: 'fleet', label: 'Fleet', nameLabel: 'Cluster', configured: true },
@@ -52,6 +70,20 @@ describe('configSlice', () => {
     expect(
       configReducer(partial, setConfig({ clusters: {}, clusterSources: [] })).clusterSources
     ).toEqual([]);
+  });
+
+  it('invalidates stored readiness when dynamic mode is disabled and re-enabled', () => {
+    let state = configReducer(
+      initialState,
+      setConfig({ clusters: {}, isDynamicClusterEnabled: true })
+    );
+    state = configReducer(state, setStatelessConfig({ statelessClusters: {} }));
+    expect(state.statelessConfigLoaded).toBe(true);
+    state = configReducer(state, setConfig({ clusters: {}, isDynamicClusterEnabled: false }));
+    expect(state.statelessConfigLoaded).toBe(false);
+    state = configReducer(state, setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+    expect(state.statelessClusters).toBeNull();
+    expect(state.statelessConfigLoaded).toBe(false);
   });
 
   it('should handle setConfig with isDynamicClusterEnabled', () => {
@@ -208,6 +240,21 @@ describe('configSlice', () => {
     };
     const nextState = configReducer(initialState, setStatelessConfig({ statelessClusters }));
     expect(nextState.statelessClusters).toEqual(statelessClusters);
+  });
+
+  it('preserves full-load errors when a partial kubeconfig import updates the map', () => {
+    const failed = configReducer(
+      initialState,
+      setStatelessConfigError('other stored contexts could not load')
+    );
+    const partial = configReducer(
+      failed,
+      setStatelessConfig({
+        statelessClusters: { imported: { name: 'imported', auth_type: '' } },
+      })
+    );
+    expect(partial.statelessClusters).toHaveProperty('imported');
+    expect(partial.statelessConfigError).toBe('other stored contexts could not load');
   });
 
   describe('setAppSettings', () => {

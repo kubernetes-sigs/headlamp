@@ -29,6 +29,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestKubeConfigsDirDoesNotCreateDirectories(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing", "persistence")
+	resolved, err := config.KubeConfigsDir(path)
+	require.NoError(t, err)
+	require.Equal(t, path, resolved)
+	require.NoDirExists(t, filepath.Dir(path))
+	created, err := config.MakeKubeConfigsDir(path)
+	require.NoError(t, err)
+	require.Equal(t, resolved, created)
+	require.DirExists(t, path)
+}
+
 func TestMain(m *testing.M) {
 	clusterInventoryEnv := []string{
 		"HEADLAMP_CONFIG_ENABLE_CLUSTER_INVENTORY",
@@ -157,6 +169,54 @@ func TestParseOidcAutoLogin(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, conf)
 	assert.True(t, conf.OidcAutoLogin)
+}
+
+func TestParseEnableServiceProxy(t *testing.T) {
+	const key = "HEADLAMP_CONFIG_ENABLE_SERVICE_PROXY"
+
+	t.Setenv(key, "")
+	require.NoError(t, os.Unsetenv(key))
+
+	for _, tc := range []struct {
+		name string
+		flag string
+		env  *string
+		want *bool
+	}{
+		{name: "unset"},
+		{name: "empty environment", env: new("")},
+		{name: "bare flag", flag: "--enable-service-proxy", want: new(true)},
+		{name: "explicit true", flag: "--enable-service-proxy=true", want: new(true)},
+		{name: "explicit false", flag: "--enable-service-proxy=false", want: new(false)},
+		{name: "single dash true", flag: "-enable-service-proxy=true", want: new(true)},
+		{name: "single dash false", flag: "-enable-service-proxy=false", want: new(false)},
+		{name: "environment true", env: new("true"), want: new(true)},
+		{name: "environment false", env: new("false"), want: new(false)},
+		{name: "flag enables", flag: "--enable-service-proxy=true", env: new("false"), want: new(true)},
+		{name: "flag disables", flag: "--enable-service-proxy=false", env: new("true"), want: new(false)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.env != nil {
+				t.Setenv(key, *tc.env)
+			}
+
+			args := []string{"headlamp-server"}
+			if tc.flag != "" {
+				args = append(args, tc.flag)
+			}
+
+			conf, err := config.Parse(args)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, conf.EnableServiceProxy)
+		})
+	}
+
+	for _, value := range []string{" ", "notabool"} {
+		t.Setenv(key, value)
+
+		_, err := config.Parse(nil)
+		require.ErrorContains(t, err, "enable-service-proxy")
+	}
 }
 
 func TestParseCacheMaxClientsets(t *testing.T) {
@@ -511,6 +571,26 @@ var parseFlagTests = []parseFlagTest{
 		args: []string{"go run ./cmd", "--enable-dynamic-clusters"},
 		verify: func(t *testing.T, conf *config.Config) {
 			assert.Equal(t, true, conf.EnableDynamicClusters)
+		},
+	},
+	{
+		name: "dynamic_cluster_allowed_networks",
+		args: []string{
+			"go run ./cmd",
+			"--dynamic-cluster-allowed-networks=10.0.0.0/8,fd00::/8",
+		},
+		verify: func(t *testing.T, conf *config.Config) {
+			assert.Equal(t, "10.0.0.0/8,fd00::/8", conf.DynamicClusterAllowedNetworks)
+		},
+	},
+	{
+		name: "dynamic_cluster_allowed_ports",
+		args: []string{
+			"go run ./cmd",
+			"--dynamic-cluster-allowed-ports=8443,30000-32767",
+		},
+		verify: func(t *testing.T, conf *config.Config) {
+			assert.Equal(t, "8443,30000-32767", conf.DynamicClusterAllowedPorts)
 		},
 	},
 	{
@@ -1532,6 +1612,22 @@ func TestValidateLogLevel(t *testing.T) {
 	}
 }
 
+func TestValidateDynamicClusterAllowedNetworks(t *testing.T) {
+	_, err := config.Parse([]string{
+		"go run ./cmd",
+		"--dynamic-cluster-allowed-networks=10.0.0.0/99",
+	})
+	require.ErrorContains(t, err, "dynamic-cluster-allowed-networks")
+}
+
+func TestValidateDynamicClusterAllowedPorts(t *testing.T) {
+	_, err := config.Parse([]string{
+		"go run ./cmd",
+		"--dynamic-cluster-allowed-ports=30000-29999",
+	})
+	require.ErrorContains(t, err, "dynamic-cluster-allowed-ports")
+}
+
 func TestValidateTLSPaths(t *testing.T) {
 	tlsTestDataPath := filepath.Join("..", "..", "cmd", "headlamp_testdata")
 	validCertPath := filepath.Join(tlsTestDataPath, "headlamp.crt")
@@ -1702,7 +1798,13 @@ func TestMakeKubeConfigsDir(t *testing.T) {
 
 		dir, err := config.MakeKubeConfigsDir("")
 		require.NoError(t, err)
-		assert.Contains(t, dir, filepath.Join("Headlamp", "kubeconfigs"))
+
+		expected := filepath.Join("Headlamp", "kubeconfigs")
+		if runtime.GOOS == "windows" {
+			expected = filepath.Join("Headlamp", "Config", "kubeconfigs")
+		}
+
+		assert.Contains(t, dir, expected)
 	})
 
 	t.Run("falls back to the executable directory", func(t *testing.T) {
@@ -1728,6 +1830,39 @@ func TestMakeKubeConfigsDir(t *testing.T) {
 		_, err := config.MakeKubeConfigsDir(filepath.Join(parentFile, "kubeconfigs"))
 		require.Error(t, err)
 	})
+}
+
+func TestKubeConfigsDirFallsBackWhenDefaultCannotBeCreated(t *testing.T) {
+	root := t.TempDir()
+	setUserConfigDir(t, root)
+
+	userConfigDir, err := os.UserConfigDir()
+	require.NoError(t, err)
+
+	blocker := filepath.Join(userConfigDir, "Headlamp")
+	require.NoError(t, os.MkdirAll(filepath.Dir(blocker), 0o700))
+	require.NoError(t, os.WriteFile(blocker, []byte("not a directory"), 0o600))
+
+	executable, err := os.Executable()
+	require.NoError(t, err)
+
+	fallback := filepath.Dir(executable)
+
+	selected, err := config.KubeConfigsDir("")
+	require.NoError(t, err)
+	require.Equal(t, fallback, selected)
+
+	created, err := config.MakeKubeConfigsDir("")
+	require.NoError(t, err)
+	require.Equal(t, selected, created)
+
+	path, err := config.DefaultKubeConfigFile("")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(selected, "config"), path)
+
+	defaultPath, err := config.DefaultHeadlampKubeConfigFile()
+	require.NoError(t, err)
+	require.Equal(t, path, defaultPath)
 }
 
 func TestDefaultHeadlampKubeConfigFile(t *testing.T) {
@@ -2028,4 +2163,67 @@ func TestParseNamespaceDiscoveryLimits(t *testing.T) {
 		"go run ./cmd", "--in-cluster", "--enable-namespace-discovery", "--namespace-discovery-qps=0",
 	})
 	require.ErrorContains(t, err, "must be greater than zero")
+}
+
+func TestParseHelmRepositoryFailureLimits(t *testing.T) {
+	conf, err := config.Parse([]string{"go run ./cmd"})
+	require.NoError(t, err)
+	assert.Equal(t, "10/m", conf.HelmRepositoryFailureRate)
+	assert.Equal(t, 5, conf.HelmRepositoryFailureBurst)
+	assert.Equal(t, time.Second, conf.HelmRepositoryFailureDelay)
+
+	conf, err = config.Parse([]string{
+		"go run ./cmd", "--helm-repository-failure-rate=3/h",
+		"--helm-repository-failure-burst=2", "--helm-repository-failure-delay=0",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "3/h", conf.HelmRepositoryFailureRate)
+	assert.Equal(t, 2, conf.HelmRepositoryFailureBurst)
+	assert.Zero(t, conf.HelmRepositoryFailureDelay)
+
+	t.Setenv("HEADLAMP_CONFIG_HELM_REPOSITORY_FAILURE_RATE", "1/s")
+	t.Setenv("HEADLAMP_CONFIG_HELM_REPOSITORY_FAILURE_BURST", "7")
+	t.Setenv("HEADLAMP_CONFIG_HELM_REPOSITORY_FAILURE_DELAY", "500ms")
+
+	conf, err = config.Parse([]string{"go run ./cmd"})
+	require.NoError(t, err)
+	assert.Equal(t, "1/s", conf.HelmRepositoryFailureRate)
+	assert.Equal(t, 7, conf.HelmRepositoryFailureBurst)
+	assert.Equal(t, 500*time.Millisecond, conf.HelmRepositoryFailureDelay)
+}
+
+func TestParseHelmRepositoryFailureLimitsRejectsInvalidValues(t *testing.T) {
+	tests := []struct {
+		arg     string
+		wantErr string
+	}{
+		{"--helm-repository-failure-rate=abc", "helm-repository-failure-rate must be N/s, N/m or N/h"},
+		{"--helm-repository-failure-rate=0/m", "helm-repository-failure-rate must be N/s, N/m or N/h"},
+		{"--helm-repository-failure-rate=-1/m", "helm-repository-failure-rate must be N/s, N/m or N/h"},
+		{"--helm-repository-failure-rate=10/d", "helm-repository-failure-rate must be N/s, N/m or N/h"},
+		{"--helm-repository-failure-burst=0", "helm-repository-failure-burst must be at least 1"},
+		{"--helm-repository-failure-delay=-1s", "helm-repository-failure-delay must be between 0 and 10s"},
+		{"--helm-repository-failure-delay=1m", "helm-repository-failure-delay must be between 0 and 10s"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.arg, func(t *testing.T) {
+			_, err := config.Parse([]string{"go run ./cmd", "--enable-helm", tc.arg})
+			require.ErrorContains(t, err, tc.wantErr)
+
+			// The limits apply only to Helm, so they aren't checked without it.
+			_, err = config.Parse([]string{"go run ./cmd", tc.arg})
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestParseHelmRepositoryFailureRate(t *testing.T) {
+	tests := map[string]float64{"10/m": 10.0 / 60, "2/s": 2, "36/h": 0.01}
+
+	for value, want := range tests {
+		limit, err := config.ParseHelmRepositoryFailureRate(value)
+		require.NoError(t, err)
+		assert.InDelta(t, want, float64(limit), 1e-9, value)
+	}
 }

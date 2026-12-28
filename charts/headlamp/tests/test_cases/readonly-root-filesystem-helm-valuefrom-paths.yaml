@@ -1,0 +1,15 @@
+config:
+  enableHelm: true
+env:
+  - name: HELM_CACHE_HOME
+    valueFrom:
+      configMapKeyRef:
+        name: custom-paths
+        key: cache
+        optional: true
+  - name: HELM_DATA_HOME
+    valueFrom:
+      secretKeyRef:
+        name: custom-paths
+        key: data
+        optional: true

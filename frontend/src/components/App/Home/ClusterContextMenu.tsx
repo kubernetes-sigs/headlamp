@@ -43,6 +43,7 @@ import {
   translateClusterLabel,
 } from '../../../helpers/clusterPresentation';
 import { useClusterPresentation } from '../../../helpers/useClusterPresentation';
+import { formatClusterPathParam } from '../../../lib/cluster';
 import { deleteCluster } from '../../../lib/k8s/api/v1/clusterApi';
 import { Cluster } from '../../../lib/k8s/cluster';
 import { createRouteURL } from '../../../lib/router/createRouteURL';
@@ -141,10 +142,13 @@ export default function ClusterContextMenu({
 
   function removeClusterDescription(cluster: Cluster) {
     const description = deleteFromKubeconfig
-      ? t('translation|This action will delete cluster "{{ clusterName }}" from "{{ source }}"', {
-          clusterName: cluster.name,
-          source: kubeconfigOrigin,
-        })
+      ? t(
+          'translation|This action will remove context "{{ clusterName }}" from "{{ source }}". It will not delete the cluster.',
+          {
+            clusterName: cluster.name,
+            source: kubeconfigOrigin,
+          }
+        )
       : t('translation|This action will remove cluster "{{ clusterName }}".', {
           clusterName: cluster.name,
         });
@@ -203,7 +207,11 @@ export default function ClusterContextMenu({
       >
         <MenuItem
           onClick={() => {
-            history.push(createRouteURL('cluster', { cluster: cluster.name }));
+            history.push(
+              createRouteURL('cluster', {
+                clusterPathParam: formatClusterPathParam([cluster.name]),
+              })
+            );
             handleMenuClose();
           }}
         >
@@ -234,18 +242,23 @@ export default function ClusterContextMenu({
           <ListItemText>{t('translation|Edit tags')}</ListItemText>
         </MenuItem>
         {(pluginDeleteDialog !== null ||
-          ((!menuItems || menuItems.length === 0) &&
-            ((cluster.meta_data?.source === 'dynamic_cluster' &&
-              (helpers.isElectron() || isDynamicClusterEnabled)) ||
-              (cluster.meta_data?.source === 'kubeconfig' &&
-                (helpers.isElectron() || allowKubeconfigChanges))))) && (
+          (cluster.meta_data?.source === 'dynamic_cluster' &&
+            (helpers.isElectron() || isDynamicClusterEnabled)) ||
+          (cluster.meta_data?.source === 'kubeconfig' &&
+            (helpers.isElectron() || allowKubeconfigChanges))) && (
           <MenuItem
             onClick={() => {
               setOpenConfirmDialog(pluginDeleteDialog ?? BUILT_IN_DELETE_DIALOG);
               handleMenuClose();
             }}
           >
-            <ListItemText>{t('translation|Delete')}</ListItemText>
+            <ListItemText>
+              {pluginDeleteDialog !== null
+                ? t('translation|Delete')
+                : deleteFromKubeconfig
+                ? t('translation|Remove Context')
+                : t('translation|Remove Cluster')}
+            </ListItemText>
           </MenuItem>
         )}
         {menuItems.map((Item, index) => {
@@ -306,12 +319,14 @@ export default function ClusterContextMenu({
       <ConfirmDialog
         open={openConfirmDialog === BUILT_IN_DELETE_DIALOG}
         handleClose={() => setOpenConfirmDialog('')}
-        confirmLabel={t('translation|Delete')}
+        confirmLabel={t('translation|Remove')}
         onConfirm={() => {
           setOpenConfirmDialog('');
           removeCluster(cluster);
         }}
-        title={t('translation|Delete Cluster')}
+        title={
+          deleteFromKubeconfig ? t('translation|Remove Context') : t('translation|Remove Cluster')
+        }
         description={removeClusterDescription(cluster)}
       />
       <ClusterTagsDialog

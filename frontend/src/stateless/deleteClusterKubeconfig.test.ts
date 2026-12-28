@@ -36,6 +36,69 @@ function document(names: string[]) {
   );
 }
 
+it.each([
+  ['prod', 'second'],
+  ['second', 'prod'],
+])(
+  'deletes the exact effective context without removing the renamed raw context (%s first)',
+  async (first, second) => {
+    const names = [first, second];
+    const original = encodeBase64(
+      jsyaml.dump({
+        contexts: names.map(name => ({
+          name,
+          context: {
+            cluster: name,
+            user: name,
+            extensions: [
+              {
+                name: 'headlamp_info',
+                extension: { customName: name === 'prod' ? 'renamed' : 'prod' },
+              },
+            ],
+          },
+        })),
+        clusters: names.map(name => ({ name, cluster: {} })),
+        users: names.map(name => ({ name, user: {} })),
+        'current-context': 'prod',
+      })
+    );
+    await storeStatelessClusterKubeconfig(original);
+    await expect(deleteClusterKubeconfig('prod', undefined, true)).resolves.toBe(original);
+    const stored = await getStatelessClusterKubeConfigs();
+    expect(stored).toHaveLength(1);
+    const remaining = jsyaml.load(decodeBase64(stored[0])) as KubeconfigObject;
+    expect(remaining.contexts.map(context => context.name)).toEqual(['prod']);
+    expect(remaining.contexts[0].context.extensions?.[0].extension.customName).toBe('renamed');
+    expect(remaining.clusters.map(cluster => cluster.name)).toEqual(['prod']);
+    expect(remaining.users.map(user => user.name)).toEqual(['prod']);
+  }
+);
+
+it('guards a replacement and commits it with deletion in one transaction', async () => {
+  const original = document(['first']);
+  const replacement = document(['replacement']);
+  await storeStatelessClusterKubeconfig(original);
+  const controller = new AbortController();
+  controller.abort();
+  const guarded = {
+    kubeconfig: replacement,
+    assertActive: () => controller.signal.throwIfAborted(),
+    signal: controller.signal,
+  };
+  await expect(
+    deleteClusterKubeconfig('first', undefined, false, original, undefined, guarded)
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  await expect(getStatelessClusterKubeConfigs()).resolves.toEqual([original]);
+  await expect(
+    deleteClusterKubeconfig('first', undefined, false, original, undefined, {
+      kubeconfig: replacement,
+      assertActive: () => {},
+    })
+  ).resolves.toBe(original);
+  await expect(getStatelessClusterKubeConfigs()).resolves.toEqual([replacement]);
+});
+
 it('returns null when no rows match', async () => {
   await expect(deleteClusterKubeconfig('missing')).resolves.toBeNull();
 });
