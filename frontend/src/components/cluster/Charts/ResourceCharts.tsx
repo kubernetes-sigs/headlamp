@@ -17,7 +17,10 @@
 import '../../../i18n/config';
 import { useTranslation } from 'react-i18next';
 import type { ApiError } from '../../../lib/k8s/api/v2/ApiError';
-import type { KubeNodeSummaryStats } from '../../../lib/k8s/api/v2/nodeSummaryApi';
+import {
+  getPodEphemeralStorageUsedBytes,
+  type KubeNodeSummaryStats,
+} from '../../../lib/k8s/api/v2/nodeSummaryApi';
 import { KubeMetrics } from '../../../lib/k8s/cluster';
 import Node from '../../../lib/k8s/node';
 import Pod from '../../../lib/k8s/pod';
@@ -162,13 +165,7 @@ export function EphemeralStorageCircularChart(props: EphemeralStorageCircularCha
     capacity['ephemeral-storage'] ||
     '';
   const totalBytes = parseDiskSpace(rawTotal);
-  const fs = summaryStats?.node?.fs;
-  const usedBytes =
-    typeof fs?.usedBytes === 'number'
-      ? fs.usedBytes
-      : typeof fs?.capacityBytes === 'number' && typeof fs?.availableBytes === 'number'
-      ? fs.capacityBytes - fs.availableBytes
-      : -1;
+  const usedBytes = getPodEphemeralStorageUsedBytes(summaryStats);
 
   const hasData = totalBytes > 0 && usedBytes >= 0;
   const usedGB = usedBytes / TO_GB;

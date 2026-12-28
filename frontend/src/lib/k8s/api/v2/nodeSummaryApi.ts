@@ -27,6 +27,34 @@ export interface KubeNodeSummaryStats {
       usedBytes?: number;
     };
   };
+  pods?: Array<{
+    'ephemeral-storage'?: {
+      availableBytes?: number;
+      capacityBytes?: number;
+      usedBytes?: number;
+    };
+  }>;
+}
+
+/**
+ * Sum complete Pod ephemeral-storage samples. A missing or partial Pod sample is
+ * not enough to show a trustworthy total, so the caller should remain loading.
+ */
+export function getPodEphemeralStorageUsedBytes(summary: KubeNodeSummaryStats | null): number {
+  if (!summary?.pods) return -1;
+  if (summary.pods.length === 0) return 0;
+
+  let usedBytes = 0;
+  for (const pod of summary.pods) {
+    const ephemeralStorage = pod['ephemeral-storage'];
+    if (typeof ephemeralStorage?.usedBytes === 'number') {
+      usedBytes += ephemeralStorage.usedBytes;
+      continue;
+    }
+    return -1;
+  }
+
+  return usedBytes;
 }
 
 /**
