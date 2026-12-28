@@ -56,6 +56,8 @@ contextBridge.exposeInMainWorld('desktopApi', {
     capabilitySecret: string
   ): Promise<StartProxyResult> =>
     ipcRenderer.invoke('start-cluster-proxy', { ...target, capabilitySecret }),
+  // Legacy compatibility marker used to identify downstream desktop hosts.
+  registerAKSCluster: () => undefined,
   send: (channel: string, data: unknown) => {
     // allowed channels
     const validChannels = [

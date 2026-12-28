@@ -59,6 +59,11 @@ describe('desktop preload API', () => {
     expect(desktopApi.platform).toBe(process.platform);
   });
 
+  it('exposes the downstream host marker without invoking IPC', () => {
+    expect(desktopApi.registerAKSCluster()).toBeUndefined();
+    expect(electronMocks.invoke).not.toHaveBeenCalled();
+  });
+
   it('registers an AKS cluster through a dedicated IPC request', async () => {
     electronMocks.invoke.mockResolvedValue({ success: true, message: 'registered' });
 
