@@ -56,6 +56,7 @@ import ActionButton from '../ActionButton';
 import { LogViewer } from '../LogViewer';
 import { LightTooltip } from '../Tooltip';
 import { ALL_SEVERITIES, filterLogsBySeverity, LogSeverity } from './logSeverityFilter';
+import { useLogLines } from './useLogLines';
 
 export interface WorkloadLogsProps {
   item: KubeObject;
@@ -132,7 +133,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
     true
   );
   const [follow, setFollow] = useLocalStorageState<boolean>('headlamp.logs.follow', true);
-  const [lines, setLines] = useState<number>(100);
+  const [lines, setLines] = useLogLines();
   // Time window in seconds. 0 means all time (no limit).
   const [sinceSeconds, setSinceSeconds] = useState<number>(0);
   const [showPrevious, setShowPrevious] = React.useState<boolean>(false);
