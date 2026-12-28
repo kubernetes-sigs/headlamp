@@ -256,6 +256,8 @@
     "app-builder-lib": {
       "semver@7": "^7.8.6",
       "tar": "8.0.4",
+      "minimatch@9": "^11.0.20",
+      "minimatch@10": "^11.0.20",
       "node-gyp": "^13.2.0"
     }
   },
