@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { act, render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 import { createMemoryHistory } from 'history';
 import { SnackbarProvider } from 'notistack';
 import { Provider } from 'react-redux';
@@ -22,15 +22,16 @@ import { Route, Router } from 'react-router-dom';
 import defaultStore from '../../redux/stores/store';
 import { TestContext } from '../../test';
 
-const { mockActivityLaunch, mockDispatchHeadlampEvent } = vi.hoisted(() => ({
+const { mockActivityLaunch, mockActivityClose, mockDispatchHeadlampEvent } = vi.hoisted(() => ({
   mockActivityLaunch: vi.fn(),
+  mockActivityClose: vi.fn(),
   mockDispatchHeadlampEvent: vi.fn(),
 }));
 
 vi.mock('../activity/Activity', () => ({
   Activity: {
     launch: (...args: any[]) => mockActivityLaunch(...args),
-    close: vi.fn(),
+    close: (...args: any[]) => mockActivityClose(...args),
   },
 }));
 
@@ -45,12 +46,14 @@ vi.mock('../../redux/headlampEventSlice', async () => {
   };
 });
 let capturedOnResourceUpdate: ((item: any, error?: any) => void) | undefined;
+let capturedActions: ((item: any) => any[]) | undefined;
 let capturedExtraInfo: ((item: any) => any[]) | undefined;
 let capturedExtraSections: ((item: any, context: any) => any[]) | undefined;
 
 vi.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     capturedOnResourceUpdate = props.onResourceUpdate;
+    capturedActions = props.actions;
     capturedExtraInfo = props.extraInfo;
     capturedExtraSections = props.extraSections;
     return <div data-testid="details-grid" />;
@@ -70,7 +73,7 @@ vi.mock('../common/LogViewer', () => ({
 }));
 
 vi.mock('../common/ActionButton', () => ({
-  default: () => null,
+  default: ({ description, onClick }: any) => <button onClick={onClick}>{description}</button>,
 }));
 
 vi.mock('../common/Link', () => ({
@@ -466,6 +469,48 @@ describe('PodDetails auto-launch views', () => {
         })
       );
     });
+  });
+});
+
+describe('PodDetails attach action', () => {
+  beforeEach(() => {
+    mockActivityLaunch.mockReset();
+    mockActivityClose.mockReset();
+    mockDispatchHeadlampEvent.mockReset();
+    capturedActions = undefined;
+  });
+
+  it('closes the attach Activity when Terminal triggers onClose', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }} urlPrefix="/c/main/pods">
+        <PodDetails name="test-pod" namespace="default" />
+      </TestContext>
+    );
+
+    const actions = capturedActions!(mockPod);
+    const { getByRole } = render(
+      <>
+        {actions.map((a: any) => (
+          <div key={a.id}>{a.action}</div>
+        ))}
+      </>
+    );
+
+    fireEvent.click(getByRole('button', { name: 'Attach' }));
+
+    expect(mockActivityLaunch).toHaveBeenCalledTimes(1);
+    const launchArg = mockActivityLaunch.mock.calls[0][0];
+    expect(launchArg).toEqual(
+      expect.objectContaining({
+        id: 'attach-pod-uid-123',
+        title: 'test-pod',
+      })
+    );
+    expect(launchArg.content.props.isAttach).toBe(true);
+
+    launchArg.content.props.onClose();
+    expect(mockActivityClose).toHaveBeenCalledTimes(1);
+    expect(mockActivityClose).toHaveBeenCalledWith('attach-pod-uid-123');
   });
 });
 

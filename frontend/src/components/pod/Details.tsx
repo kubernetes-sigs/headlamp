@@ -996,13 +996,22 @@ export default function PodDetails(props: PodDetailsProps) {
                         status: EventStatus.OPENED,
                       },
                     });
+                    const activityId = 'attach-' + item.metadata.uid;
                     Activity.launch({
-                      id: 'attach-' + item.metadata.uid,
+                      id: activityId,
                       title: item.metadata.name,
                       cluster: item.cluster,
                       icon: <Icon icon="mdi:console" width="100%" height="100%" />,
                       location: 'full',
-                      content: <Terminal noDialog open item={item} onClose={() => {}} isAttach />,
+                      content: (
+                        <Terminal
+                          noDialog
+                          open
+                          item={item}
+                          onClose={() => Activity.close(activityId)}
+                          isAttach
+                        />
+                      ),
                     });
                   }}
                 />
