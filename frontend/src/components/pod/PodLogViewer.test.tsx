@@ -53,7 +53,7 @@ vi.mock('@xterm/addon-fit', () => ({
   }),
 }));
 
-function makeMockPod(getLogs: (...args: any[]) => any) {
+function makeMockPod(getLogs: (...args: any[]) => any, restartCount = 0) {
   return {
     metadata: { name: 'test-pod', namespace: 'default', uid: 'pod-uid-123' },
     spec: {
@@ -62,7 +62,7 @@ function makeMockPod(getLogs: (...args: any[]) => any) {
       ephemeralContainers: [],
     },
     status: {
-      containerStatuses: [{ name: 'nginx', state: { running: {} }, restartCount: 0 }],
+      containerStatuses: [{ name: 'nginx', state: { running: {} }, restartCount }],
     },
     getName: () => 'test-pod',
     getLogs,
@@ -295,6 +295,37 @@ describe('PodLogViewer', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  describe('reconnect button', () => {
+    it('is cleared when switching to previous logs', () => {
+      let capturedOnReconnectStop: (() => void) | undefined;
+      const getLogs = vi.fn((_container: string, _onLogs: any, options: any) => {
+        capturedOnReconnectStop = options.onReconnectStop;
+        return () => {};
+      });
+
+      // A restart count above 0 enables the "Previous" switch.
+      render(
+        <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }}>
+          <PodLogViewer open item={makeMockPod(getLogs, 1)} onClose={() => {}} />
+        </TestContext>
+      );
+
+      // Simulate the current-log stream giving up so the button appears.
+      act(() => {
+        capturedOnReconnectStop?.();
+      });
+      expect(screen.getByText('Reconnect')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByLabelText('Previous'));
+      expect(getLogs).toHaveBeenLastCalledWith(
+        'nginx',
+        expect.any(Function),
+        expect.objectContaining({ showPrevious: true })
+      );
+      expect(screen.queryByText('Reconnect')).not.toBeInTheDocument();
     });
   });
 });
