@@ -20,12 +20,17 @@ sources:
 maintainers:
   - name: kinvolk
     url: https://kinvolk.io/
-version: 0.46.0
-appVersion: 0.46.0
+version: 0.47.0
+appVersion: 0.47.0
 annotations:
+  artifacthub.io/changes: |
+    - kind: security
+      description: Fresh installations no longer bind the Headlamp ServiceAccount to cluster-admin.
+    - kind: changed
+      description: Existing Helm-managed bindings are preserved during upgrades until an operator explicitly migrates them.
   artifacthub.io/signKey: |
-    fingerprint: 2956B7F7167769370C93730C7264DA7B85D08A37
-    url: https://keys.openpgp.org/vks/v1/by-fingerprint/2956B7F7167769370C93730C7264DA7B85D08A37
+    fingerprint: C7E5F433016F14BCF11B918E61844359BB4B0BC8
+    url: https://raw.githubusercontent.com/kubernetes-sigs/headlamp/c66258e85239a6d87bcd179b76d4a5eb5d9eae19/charts/keys/C7E5F433016F14BCF11B918E61844359BB4B0BC8.asc
   artifacthub.io/category: monitoring-logging
   artifacthub.io/license: Apache-2.0
   artifacthub.io/screenshots: |

@@ -38,10 +38,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd/api"
+	"k8s.io/client-go/util/workqueue"
 )
 
 const (
@@ -49,8 +51,10 @@ const (
 	DefaultRootReconcileInterval = 5 * time.Minute
 	// DefaultNoCRDCacheTTL is the default TTL for API servers that do not have the owner CRD.
 	DefaultNoCRDCacheTTL = 2 * time.Hour
-	inClusterRootID      = "in-cluster"
-	storeRootPrefix      = "store/"
+	// Each verification worker can wait on management API metadata independently.
+	ownerVerificationWorkers = 4
+	inClusterRootID          = "in-cluster"
+	storeRootPrefix          = "store/"
 )
 
 // Structured-log field names that recur across many log sites.
@@ -82,6 +86,8 @@ type Options struct {
 	HubConfig *rest.Config
 	// HubNamespace is the default namespace for the in-cluster root.
 	HubNamespace string
+	// HubClusterKey identifies the in-cluster connection registered at startup.
+	HubClusterKey string
 	// DiscoverFromStore enables discovery from non-internal contexts already in Store.
 	DiscoverFromStore bool
 }
@@ -96,6 +102,7 @@ type Runner struct {
 	namespaces            []string
 	hubConfig             *rest.Config
 	hubNamespace          string
+	hubClusterKey         string
 	discoverFromStore     bool
 
 	source Source
@@ -114,6 +121,7 @@ type rootState struct {
 	rootID      string
 	serverURL   string
 	fingerprint string
+	clusterKey  string
 	ctx         context.Context
 	cancel      context.CancelFunc
 	watches     []rootWatch
@@ -121,20 +129,26 @@ type rootState struct {
 
 // rootWatch pairs a resource informer with the factory that owns it.
 type rootWatch struct {
-	namespace string
-	resources []ResourceWatch
-	informer  cache.SharedIndexInformer
+	namespace           string
+	resources           []ResourceWatch
+	owners              workqueue.TypedInterface[types.NamespacedName]
+	verifications       workqueue.TypedRateLimitingInterface[types.NamespacedName]
+	pendingVerification func(types.NamespacedName, Snapshot) metadataCheck
+	informer            cache.SharedIndexInformer
 }
 
 // rootConfig contains the Kubernetes client config and watched namespaces for one root.
 type rootConfig struct {
+	clusterKey string
 	restConfig *rest.Config
 	namespaces []string
 }
 
 // ownerState tracks the Headlamp context created from one owner.
 type ownerState struct {
-	contextNames []string
+	contextNames    []string
+	uid             types.UID
+	rootFingerprint string
 }
 
 // ValidateOIDC checks that the OIDC settings discovery needs to authenticate users are present.
@@ -193,6 +207,7 @@ func NewRunner(opts Options, source Source) (*Runner, error) {
 		namespaces:            namespaces,
 		hubConfig:             opts.HubConfig,
 		hubNamespace:          opts.HubNamespace,
+		hubClusterKey:         opts.HubClusterKey,
 		discoverFromStore:     opts.DiscoverFromStore,
 		source:                source,
 		now:                   time.Now,
@@ -207,17 +222,24 @@ func NewRunner(opts Options, source Source) (*Runner, error) {
 func (r *Runner) Run(ctx context.Context) {
 	defer r.stopAllRoots()
 
-	r.reconcileRoots(ctx)
-
 	ticker := time.NewTicker(r.rootReconcileInterval)
 	defer ticker.Stop()
 
 	for {
+		// Subscribe before reading the store so changes during reconciliation
+		// wake this runner as well. Hub-only discovery has no store roots.
+		var changed <-chan struct{}
+		if r.discoverFromStore {
+			changed = r.store.DiscoveryRootsChanged()
+		}
+
+		r.reconcileRoots(ctx)
+
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			r.reconcileRoots(ctx)
+		case <-changed:
 		}
 	}
 }
@@ -236,6 +258,7 @@ func (r *Runner) reconcileRoots(ctx context.Context) {
 		presentRoots[inClusterRootID] = struct{}{}
 		desiredRoots[inClusterRootID] = rootConfig{
 			restConfig: r.hubConfig,
+			clusterKey: r.hubClusterKey,
 			namespaces: r.namespacesForRoot(r.hubNamespace),
 		}
 	}
@@ -275,11 +298,7 @@ func (r *Runner) collectStoreSeedRoots(
 	})
 
 	for _, headlampContext := range contexts {
-		if headlampContext.IsDiscovered() {
-			continue
-		}
-
-		if headlampContext.Internal {
+		if !headlampContext.IsDiscoveryRoot() {
 			continue
 		}
 
@@ -296,6 +315,7 @@ func (r *Runner) collectStoreSeedRoots(
 
 		desiredRoots[rootID] = rootConfig{
 			restConfig: seedConfig,
+			clusterKey: ManagementConnectionKey(headlampContext),
 			namespaces: r.namespacesForRoot(headlampContext.KubeContext.Namespace),
 		}
 	}
@@ -392,19 +412,59 @@ func (r *Runner) runRootInformer(state *rootState) {
 		for _, resource := range watch.resources {
 			resource.Factory.Start(state.ctx.Done())
 		}
-		go r.waitForRootWatchSync(state, watch)
+		go r.runOwnerQueue(state, watch)
 	}
 
 	<-state.ctx.Done()
 }
 
-// waitForRootWatchSync prunes stale owners after one namespace cache has synced.
-func (r *Runner) waitForRootWatchSync(state *rootState, watch rootWatch) {
+// runOwnerQueue reconciles owner keys after the namespace caches have synchronized.
+func (r *Runner) runOwnerQueue(state *rootState, watch rootWatch) {
 	if !cache.WaitForCacheSync(state.ctx.Done(), watch.hasSynced) {
 		return
 	}
 
 	r.completeRootWatchSyncFromCache(state, watch)
+
+	var workers sync.WaitGroup
+
+	if watch.verifications != nil {
+		for range ownerVerificationWorkers {
+			workers.Go(func() { r.runVerifications(state, watch) })
+		}
+	}
+
+	for {
+		owner, shutdown := watch.owners.Get()
+		if shutdown {
+			break
+		}
+
+		r.syncCachedOwner(state, watch, owner)
+		watch.owners.Done(owner)
+	}
+
+	workers.Wait()
+}
+
+// Only metadata workers can block on the management API. Each key is handed
+// to one worker at a time until Done, including during retries.
+func (r *Runner) runVerifications(state *rootState, watch rootWatch) {
+	for state.ctx.Err() == nil {
+		owner, shutdown := watch.verifications.Get()
+		if shutdown {
+			return
+		}
+
+		if err := r.verifyOwner(state, watch, owner); err != nil {
+			r.logOwnerError(makeOwnerKey(state.rootID, owner.String()), err, "discovery: could not verify owner")
+			watch.verifications.AddRateLimited(owner)
+		} else {
+			watch.verifications.Forget(owner)
+		}
+
+		watch.verifications.Done(owner)
+	}
 }
 
 // handleRootWatchError reacts to owner watch errors for one namespace of a root.
@@ -423,7 +483,7 @@ func (r *Runner) handleRootWatchError(state *rootState, namespace string, err er
 }
 
 // recordSyncedOwner records current connections and returns names no longer advertised.
-func (r *Runner) recordSyncedOwner(state *rootState, ownerKey string, contextNames []string) []string {
+func (r *Runner) recordSyncedOwner(state *rootState, ownerKey string, uid types.UID, contextNames []string) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -439,7 +499,7 @@ func (r *Runner) recordSyncedOwner(state *rootState, ownerKey string, contextNam
 		}
 	}
 
-	r.owners[ownerKey] = ownerState{contextNames: contextNames}
+	r.owners[ownerKey] = ownerState{contextNames: contextNames, uid: uid, rootFingerprint: state.fingerprint}
 
 	return removed
 }
@@ -473,7 +533,9 @@ func (r *Runner) completeRootWatchSyncFromCache(state *rootState, watch rootWatc
 	r.removeContexts(contextNames)
 
 	for _, obj := range watch.informer.GetIndexer().List() {
-		r.reconcileObject(state, watch, obj)
+		for _, owner := range objectOwner(obj) {
+			watch.owners.Add(owner)
+		}
 	}
 }
 
@@ -770,6 +832,34 @@ func makeOwnerKey(rootID, ownerPath string) string {
 	return rootID + "/" + ownerPath
 }
 
+// ManagementConnectionKey returns the identity of a usable public discovery root.
+// An empty key leaves the origin unresolved while discovery continues.
+func ManagementConnectionKey(c *kubeconfig.Context) string {
+	if !c.IsDiscoveryRoot() || c.Error != "" || c.KubeContext == nil || c.Cluster == nil {
+		return ""
+	}
+
+	key, err := c.ConnectionKey(c.Name)
+	if err != nil {
+		return ""
+	}
+
+	return key
+}
+
+// nameWithOwnerUID appends a short hash of the owner's UID to a connection name, so an
+// owner that is deleted and created again under the same name gets a new connection.
+// An empty name stays invalid, and an owner without a UID keeps the name.
+func nameWithOwnerUID(name string, uid types.UID) string {
+	if name == "" || uid == "" {
+		return name
+	}
+
+	sum := sha256.Sum256([]byte(uid))
+
+	return name + "-" + hex.EncodeToString(sum[:6])
+}
+
 // normalizeLabelSelector parses a user-provided label selector.
 func normalizeLabelSelector(selector string) (labels.Selector, error) {
 	selector = strings.TrimSpace(selector)
@@ -878,6 +968,7 @@ func normalizeServerURL(host string) string {
 func rootFingerprint(root rootConfig) string {
 	fingerprintHash := sha256.New()
 
+	writeHashString(fingerprintHash, root.clusterKey)
 	writeRestConfigFingerprint(fingerprintHash, root.restConfig)
 	writeTLSConfigFingerprint(fingerprintHash, root.restConfig)
 	writeImpersonateFingerprint(fingerprintHash, root.restConfig)

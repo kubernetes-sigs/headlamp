@@ -11,6 +11,12 @@
 config:
   unsafeUseServiceAccountToken: true
 
+clusterRoleBinding:
+  # This demo uses Headlamp's ServiceAccount-token mode, so explicitly grant
+  # the read-only view role used by its Kubernetes requests.
+  create: true
+  clusterRoleName: view
+
 service:
   type: ClusterIP
   port: 80

@@ -20,6 +20,7 @@ import type { KubeResourceSlice } from '../../lib/k8s/resourceSlice';
 import { API_BASE, TestContext } from '../../test';
 import ResourceSliceDetails from './ResourceSliceDetails';
 import {
+  RESOURCE_SLICE_BINDING_AND_SHARING,
   RESOURCE_SLICE_DUMMY_DATA,
   RESOURCE_SLICE_PARTITIONED,
   RESOURCE_SLICE_PER_DEVICE,
@@ -120,4 +121,11 @@ Error.parameters = {
       ],
     },
   },
+};
+
+/** Kubernetes 1.38 fields: list attributes, node binding, sharing, and node resources. */
+export const BindingAndSharing = Template.bind({});
+BindingAndSharing.args = { name: RESOURCE_SLICE_BINDING_AND_SHARING.metadata.name };
+BindingAndSharing.parameters = {
+  msw: { handlers: { story: handlersFor(RESOURCE_SLICE_BINDING_AND_SHARING) } },
 };

@@ -61,6 +61,14 @@ export default function ResourceSliceDetails(props: { name?: string; cluster?: s
             name: t('translation|Devices'),
             value: item.devices.length,
           },
+          ...(item.spec.skipNodeOperations?.length
+            ? [
+                {
+                  name: t('translation|Skipped Node Operations'),
+                  value: item.spec.skipNodeOperations.join(', '),
+                },
+              ]
+            : []),
         ]
       }
       extraSections={item =>

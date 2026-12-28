@@ -367,6 +367,106 @@ func callOIDCCallback(t *testing.T, handler http.Handler, rawQuery string) *http
 	return rr
 }
 
+//nolint:funlen // Drives the complete two-owner OIDC account-switch boundary.
+func TestOIDCCallbackExpiresOmittedDynamicOwnerSession(t *testing.T) {
+	config, cluster := newOIDCTestConfig(t, newSigningOIDCTestServer(t), withBaseURL("/headlamp"))
+	multiplexer := NewMultiplexer(config.KubeConfigStore, false)
+	config.Multiplexer = multiplexer
+	handler := createHeadlampHandler(newTestHandlerCtx(t), config)
+
+	client := &WSConnLock{}
+	key := multiplexer.createConnectionKey("shared", "/api/v1/pods", "routing", client, "")
+	cancellation := make(chan struct{})
+	_, cancel := context.WithCancel(t.Context())
+	connection := &Connection{
+		ClusterID: "shared",
+		OwnerID:   "connection-" + strings.Repeat("a", 64),
+		Client:    client,
+		Done:      make(chan struct{}),
+		dialCancel: func() {
+			cancel()
+			close(cancellation)
+		},
+	}
+	multiplexer.connections[key] = connection
+	multiplexer.registerHandshakeOwner(client, "auth-alice", time.Now().Add(time.Minute))
+
+	bobClient := &WSConnLock{}
+	bobKey := multiplexer.createConnectionKey("shared", "/api/v1/nodes", "routing", bobClient, "")
+	bob := &Connection{
+		ClusterID: "shared",
+		OwnerID:   "connection-" + strings.Repeat("b", 64),
+		Client:    bobClient,
+		Done:      make(chan struct{}),
+	}
+	multiplexer.connections[bobKey] = bob
+	multiplexer.registerHandshakeOwner(bobClient, "auth-bob", time.Now().Add(time.Minute))
+
+	startRequest, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+		"http://localhost:4466/headlamp/oidc?cluster="+url.QueryEscape(cluster), nil)
+	require.NoError(t, err)
+	startRequest.AddCookie(&http.Cookie{
+		Name: "headlamp-dynamic-owner",
+		Value: dynamicOwnerSessions.issueWithGeneration(
+			"auth-alice", "oidc-test-generation", time.Now().Add(time.Minute)),
+		Path:     "/headlamp",
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	activateDynamicOwnerGeneration("oidc-test-generation", "", 3600)
+	startRequest.AddCookie(&http.Cookie{
+		Name:     "headlamp-dynamic-owner-generation",
+		Value:    "oidc-test-generation",
+		Path:     "/headlamp",
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+
+	startResponse := httptest.NewRecorder()
+	handler.ServeHTTP(startResponse, startRequest)
+	require.Equal(t, http.StatusFound, startResponse.Code, startResponse.Body.String())
+
+	startLocation, err := url.Parse(startResponse.Header().Get("Location"))
+	require.NoError(t, err)
+	state := extractState(t, startLocation)
+
+	// The callback is cross-site, so a SameSite=Strict owner cookie is absent
+	// from the request. A successful account switch must still delete it.
+	response := driveOIDCCallbackWithPrefix(t, handler, state, "/headlamp")
+	require.Equal(t, http.StatusSeeOther, response.Code, response.Body.String())
+
+	var expired bool
+
+	for _, cookie := range response.Result().Cookies() {
+		if cookie.Name == "headlamp-dynamic-owner" && cookie.MaxAge < 0 {
+			expired = true
+
+			assert.Equal(t, "/headlamp", cookie.Path)
+			assert.True(t, cookie.HttpOnly)
+			assert.False(t, cookie.Secure)
+			assert.Equal(t, http.SameSiteStrictMode, cookie.SameSite)
+		}
+	}
+
+	require.True(t, expired, "successful OIDC login must invalidate the previous owner identity")
+	require.False(t, dynamicOwnerGenerationActive("oidc-test-generation"),
+		"cookie-less callback must revoke the generation retained in OAuth state")
+
+	_, exists := multiplexer.connections[key]
+	assert.False(t, exists, "successful OIDC login must invalidate active stateless WebSockets")
+	assert.True(t, connection.IsClosed())
+	assert.Same(t, bob, multiplexer.connections[bobKey],
+		"another browser's owner must survive Alice's login")
+
+	select {
+	case <-cancellation:
+	default:
+		t.Fatal("active stateless dial was not cancelled")
+	}
+}
+
 // testAuthCode is the authorization code the callback tests exchange. The mock
 // provider never validates it — only its presence on the request matters — so
 // there is nothing for a caller to vary.
@@ -867,6 +967,79 @@ func TestOIDCRefreshMiddlewareUsesUserScopedKubeconfig(t *testing.T) {
 	refreshedCookie, err := auth.GetTokenFromCookie(cookieRequest, cluster)
 	require.NoError(t, err)
 	require.Equal(t, renewedToken, refreshedCookie)
+}
+
+//nolint:funlen // Covers trusted renewal and the complete shared ownership path.
+func TestOIDCRefreshMiddlewareRenewsBeforeSharedOwnerValidation(t *testing.T) {
+	srv := newOIDCTestServer(t, nil)
+	tokenCache := cache.New[interface{}]()
+	config, cluster := newOIDCTestConfig(t, srv, withCache(tokenCache), withAccessToken())
+	config.UseInCluster = true
+	config.EnableDynamicClusters = true
+	expiredToken, renewedToken := configureBaseURLRefreshTokens(t, srv, tokenCache)
+
+	review := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t,
+			"/apis/authentication.k8s.io/v1/selfsubjectreviews", r.URL.Path)
+		require.Equal(t, "Bearer "+renewedToken, r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		_, err := w.Write([]byte(`{
+			"apiVersion":"authentication.k8s.io/v1",
+			"kind":"SelfSubjectReview",
+			"status":{"userInfo":{"username":"alice","uid":"alice-id"}}
+		}`))
+		require.NoError(t, err)
+	}))
+	t.Cleanup(review.Close)
+
+	trusted, err := config.KubeConfigStore.GetContext(cluster)
+	require.NoError(t, err)
+
+	trusted.Cluster.Server = review.URL
+
+	userConfig, err := clientcmd.Write(api.Config{
+		Clusters: map[string]*api.Cluster{
+			cluster: {Server: "https://destination.example"},
+		},
+		AuthInfos: map[string]*api.AuthInfo{
+			cluster: {Token: "destination-token"},
+		},
+		Contexts: map[string]*api.Context{
+			cluster: {Cluster: cluster, AuthInfo: cluster},
+		},
+		CurrentContext: cluster,
+	})
+	require.NoError(t, err)
+
+	encoded := base64.StdEncoding.EncodeToString(userConfig)
+	downstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key, ownerErr := config.handleStatelessReq(r, encoded)
+		require.NoError(t, ownerErr)
+
+		owned, contextErr := config.KubeConfigStore.GetContext(key)
+		require.NoError(t, contextErr)
+		assert.True(t, strings.HasPrefix(owned.OwnerID, "auth-"))
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handler := config.OIDCTokenRefreshMiddleware(downstream)
+	req := httptest.NewRequestWithContext(
+		t.Context(), http.MethodGet, "/clusters/"+cluster+"/api/v1/pods", nil)
+	req = mux.SetURLVars(req, map[string]string{"clusterName": cluster})
+	req.Header.Set("KUBECONFIG", encoded)
+	req.AddCookie(&http.Cookie{
+		Name:     "headlamp-auth-" + auth.SanitizeClusterName(cluster) + ".0",
+		Value:    expiredToken,
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, req)
+
+	require.Equal(t, http.StatusNoContent, response.Code)
+	require.Equal(t, "1", response.Header().Get("X-Headlamp-Auth-Changed"))
 }
 
 func TestOIDCRefreshMiddlewarePreservesWebSocketIdentityHeaders(t *testing.T) {

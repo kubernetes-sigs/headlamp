@@ -106,6 +106,14 @@ describe('PodGlance', () => {
     expect(screen.getByText('status:Unknown:true')).toBeInTheDocument();
     expect(screen.queryByText(/^IP:/)).not.toBeInTheDocument();
   });
+
+  it('renders without crashing when spec or containers are missing', () => {
+    render(<PodGlance pod={{} as any} />);
+    expect(screen.getByText('status:Unknown:true')).toBeInTheDocument();
+
+    render(<PodGlance pod={{ spec: {} } as any} />);
+    expect(screen.queryByText(/^Container:/)).not.toBeInTheDocument();
+  });
 });
 
 describe('ReplicaSetGlance', () => {

@@ -20,7 +20,10 @@ jobs:
     permissions:
       actions: write # needed to upload artifacts
       contents: read
-    runs-on: ubuntu-latest
+    # Darwin ACL preservation and the native macOS DNS resolver require CGO and
+    # the macOS SDK, so build all embedded targets on macOS rather than via
+    # unsupported Darwin cross-compilation.
+    runs-on: macos-latest
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:

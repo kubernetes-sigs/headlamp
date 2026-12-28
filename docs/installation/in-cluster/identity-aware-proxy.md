@@ -275,6 +275,9 @@ config:
     - -proxy-auth-email-header=X-Pomerium-Claim-Email
 
 clusterRoleBinding:
+  # This example deliberately uses Headlamp's ServiceAccount-token mode, so
+  # explicitly grant the read-only view role used by its Kubernetes requests.
+  create: true
   # Replace "view" with a custom ClusterRole if Headlamp needs other permissions.
   clusterRoleName: view
 

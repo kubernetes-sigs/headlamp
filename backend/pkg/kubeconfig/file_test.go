@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -28,7 +29,83 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/tools/clientcmd/api"
 )
+
+func TestModifyConfigFileRejectsPathReplacement(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not allow renaming an open file")
+	}
+
+	dir := t.TempDir()
+	path, original := filepath.Join(dir, "config"), filepath.Join(dir, "original")
+	require.NoError(t, os.WriteFile(path, []byte(clusterConf), 0o600))
+
+	replacement := []byte("replacement must not be overwritten")
+	published := false
+	err := kubeconfig.ModifyConfigFile(path, func(config *api.Config) error {
+		config.CurrentContext = "changed"
+
+		require.NoError(t, os.Rename(path, original))
+
+		return os.WriteFile(path, replacement, 0o600)
+	}, func(*api.Config) error {
+		published = true
+		return nil
+	})
+	require.ErrorContains(t, err, "changed during modification")
+	require.False(t, published)
+
+	data, err := os.ReadFile(path) //nolint:gosec // Test-owned kubeconfig path.
+	require.NoError(t, err)
+	require.Equal(t, replacement, data)
+	data, err = os.ReadFile(original) //nolint:gosec // Test-owned original kubeconfig.
+	require.NoError(t, err)
+	require.Equal(t, clusterConf, string(data))
+}
+
+func TestModifyConfigFileRejectsAdministratorAlias(t *testing.T) {
+	dir := t.TempDir()
+	shared, local := filepath.Join(dir, "shared"), filepath.Join(dir, "local")
+	require.NoError(t, os.WriteFile(shared, []byte(clusterConf), 0o600))
+	require.NoError(t, os.Link(shared, local))
+
+	policy := kubeconfig.NewFilePolicy(shared)
+
+	published := false
+	err := policy.ModifyConfigFile(local, kubeconfig.KubeConfig,
+		func(_ *api.Config, _ int) error {
+			t.Fatal("an overlapping file must not be modified")
+			return nil
+		}, func(*api.Config, int) error {
+			published = true
+			return nil
+		})
+	require.ErrorIs(t, err, kubeconfig.ErrPersistenceOverlap)
+	require.False(t, published)
+
+	data, err := os.ReadFile(shared) //nolint:gosec // Test-owned shared kubeconfig.
+	require.NoError(t, err)
+	require.Equal(t, clusterConf, string(data))
+}
+
+func TestModifyConfigFileRestoresOnPublishError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	require.NoError(t, os.WriteFile(path, []byte(clusterConf), 0o600))
+
+	conflict := errors.New("publish conflict")
+	err := kubeconfig.ModifyConfigFile(path, func(config *api.Config) error {
+		config.CurrentContext = "changed"
+		return nil
+	}, func(*api.Config) error {
+		return conflict
+	})
+	require.ErrorIs(t, err, conflict)
+
+	data, err := os.ReadFile(path) //nolint:gosec // Test-owned kubeconfig path.
+	require.NoError(t, err)
+	require.Equal(t, clusterConf, string(data))
+}
 
 const clusterConf = `apiVersion: v1
 clusters:
@@ -51,31 +128,23 @@ users:
   client-key-data: dGVzdA==`
 
 func TestWriteToFile(t *testing.T) {
+	dir := t.TempDir()
 	// create kubeconfig3 file that doesn't exist
 	conf, err := clientcmd.Load([]byte(clusterConf))
 	require.NoError(t, err)
 	require.NotNil(t, conf)
 
 	// write kubeconfig file
-	err = kubeconfig.WriteToFile(*conf, "./test_data/")
+	err = kubeconfig.WriteToFile(*conf, dir)
 	assert.NoError(t, err)
 
 	// read kubeconfig file
-	apiConf, err := clientcmd.LoadFromFile("./test_data/config")
+	apiConf, err := clientcmd.LoadFromFile(filepath.Join(dir, "config"))
 	require.NoError(t, err)
 
 	// check if the random-cluster-4 context exists
 	_, ok := apiConf.Contexts["random-cluster-4"]
 	assert.True(t, ok)
-
-	// delete temp kubeconfig file and lock file
-	err = os.Remove("./test_data/config")
-	require.NoError(t, err)
-
-	err = os.Remove("./test_data/config.lock")
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		require.NoError(t, err)
-	}
 }
 
 // TestWriteToFileMerge covers the merge branch of WriteToFile:
@@ -121,6 +190,50 @@ users:
 
 	_, hasSecond := merged.Contexts["second-context"]
 	assert.True(t, hasSecond, "expected new context to be merged in")
+}
+
+func TestWriteToFileIfAbsentNamespacesUnderlyingEntryCollisions(t *testing.T) {
+	dir := t.TempDir()
+	initial := api.NewConfig()
+	initial.Clusters["shared-cluster"] = &api.Cluster{Server: "https://original.example"}
+	initial.AuthInfos["shared-user"] = &api.AuthInfo{Token: "original-token"}
+	initial.Contexts["first"] = &api.Context{
+		Cluster: "shared-cluster", AuthInfo: "shared-user",
+	}
+	require.NoError(t, kubeconfig.WriteToFile(*initial, dir))
+
+	incoming := api.NewConfig()
+	incoming.Clusters["shared-cluster"] = &api.Cluster{Server: "https://replacement.example"}
+	incoming.AuthInfos["shared-user"] = &api.AuthInfo{Token: "replacement-token"}
+	incoming.Contexts["second"] = &api.Context{
+		Cluster: "shared-cluster", AuthInfo: "shared-user",
+	}
+
+	err := kubeconfig.WriteToFileIfAbsent(*incoming, dir)
+	require.NoError(t, err)
+
+	persisted, err := clientcmd.LoadFromFile(filepath.Join(dir, "config"))
+	require.NoError(t, err)
+	assert.Equal(t, "https://original.example", persisted.Clusters["shared-cluster"].Server)
+	assert.Equal(t, "original-token", persisted.AuthInfos["shared-user"].Token)
+	require.Contains(t, persisted.Contexts, "second")
+	assert.NotEqual(t, "shared-cluster", persisted.Contexts["second"].Cluster)
+	assert.NotEqual(t, "shared-user", persisted.Contexts["second"].AuthInfo)
+	assert.Equal(t, "https://replacement.example",
+		persisted.Clusters[persisted.Contexts["second"].Cluster].Server)
+	assert.Equal(t, "replacement-token",
+		persisted.AuthInfos[persisted.Contexts["second"].AuthInfo].Token)
+	assert.Equal(t, "shared-cluster", incoming.Contexts["second"].Cluster)
+	assert.Equal(t, "shared-user", incoming.Contexts["second"].AuthInfo)
+	assert.Contains(t, incoming.Clusters, "shared-cluster")
+	assert.Contains(t, incoming.AuthInfos, "shared-user")
+
+	incoming.Contexts["first"] = &api.Context{Cluster: "shared-cluster", AuthInfo: "shared-user"}
+	require.ErrorIs(t, kubeconfig.WriteToFileIfAbsent(*incoming, dir), kubeconfig.ErrKubeconfigEntryExists)
+	assert.Equal(t, "shared-cluster", incoming.Contexts["first"].Cluster)
+	assert.Equal(t, "shared-user", incoming.Contexts["first"].AuthInfo)
+	assert.Contains(t, incoming.Clusters, "shared-cluster")
+	assert.Contains(t, incoming.AuthInfos, "shared-user")
 }
 
 // TestWriteToFileMergeUpdatesExistingEntry verifies that writing a config whose
@@ -308,29 +421,21 @@ func TestRemoveContextFromFile(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, data)
 
-	//nolint:gosec // Fixed test fixture path; not external input.
-	err = os.WriteFile("./test_data/config_copy", data, 0o600)
+	path := filepath.Join(t.TempDir(), "config_copy")
+	//nolint:gosec // Test-owned copy of a fixed fixture; not external input.
+	err = os.WriteFile(path, data, 0o600)
 	require.NoError(t, err)
 
 	// remove context from kubeconfig file
-	err = kubeconfig.RemoveContextFromFile("minikube", "./test_data/config_copy")
+	err = kubeconfig.RemoveContextFromFile("minikube", path)
 	assert.NoError(t, err)
 
-	apiConf, err := clientcmd.LoadFromFile("./test_data/config_copy")
+	apiConf, err := clientcmd.LoadFromFile(path)
 	require.NoError(t, err)
 
 	// check if the minikube context exists
 	_, ok := apiConf.Contexts["minikube"]
 	assert.False(t, ok)
-
-	// delete temp kubeconfig file and lock file
-	err = os.Remove("./test_data/config_copy")
-	require.NoError(t, err)
-
-	err = os.Remove("./test_data/config_copy.lock")
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		require.NoError(t, err)
-	}
 }
 
 func TestRemoveContextFromFile_NonExistentContext(t *testing.T) {
@@ -338,19 +443,12 @@ func TestRemoveContextFromFile_NonExistentContext(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, data)
 
-	//nolint:gosec // Fixed test fixture path; not external input.
-	err = os.WriteFile("./test_data/config_copy_nonexistent", data, 0o600)
+	path := filepath.Join(t.TempDir(), "config_copy_nonexistent")
+	//nolint:gosec // Test-owned copy of a fixed fixture; not external input.
+	err = os.WriteFile(path, data, 0o600)
 	require.NoError(t, err)
 
-	t.Cleanup(func() {
-		require.NoError(t, os.Remove("./test_data/config_copy_nonexistent"))
-
-		if err := os.Remove("./test_data/config_copy_nonexistent.lock"); err != nil && !errors.Is(err, os.ErrNotExist) {
-			require.NoError(t, err)
-		}
-	})
-
-	err = kubeconfig.RemoveContextFromFile("non-existent-context", "./test_data/config_copy_nonexistent")
+	err = kubeconfig.RemoveContextFromFile("non-existent-context", path)
 	require.ErrorContains(t, err, "context not found in kubeconfig")
 }
 

@@ -17,7 +17,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { resetDiscoveredNamespaces } from '../helpers/clusterSettings';
 import store from '../redux/stores/store';
-import { setClusterSettings } from '../settings/adminSettingsSlice';
+import { clearClusterSettings } from '../settings/adminSettingsSlice';
 
 /**
  * Determines whether React Query should retry a failed query.
@@ -55,7 +55,7 @@ export const queryClient = new QueryClient({
 });
 
 /**
- * Invalidates the cached user identity (`clusterMe`) for every cluster.
+ * Invalidates cached user identity and resets authentication probes for every cluster.
  *
  * Call this after an OIDC login completes. The backend may broadcast the new
  * token to sibling clusters that share the same identity provider, which
@@ -68,8 +68,11 @@ export const queryClient = new QueryClient({
  * plugins as `Utils.auth`; invalidating Headlamp's own query keys is not a
  * capability plugins should have.
  */
-export function invalidateClusterUserInfo() {
-  return queryClient.invalidateQueries({ queryKey: ['clusterMe'] });
+export function invalidateClusterUserInfo(): Promise<void> {
+  const authReset = queryClient.resetQueries({ queryKey: ['auth'] });
+  return Promise.all([authReset, queryClient.invalidateQueries({ queryKey: ['clusterMe'] })]).then(
+    () => undefined
+  );
 }
 
 /** Name of the channel that tells other tabs the identity may have changed. */
@@ -83,6 +86,7 @@ const identityQueryPrefixes = new Set([
   'authVisible',
   'clusterMe',
   'cluster-defined-settings',
+  'clusterPreOpen',
   'clusterVersion',
   'clusterWideList',
   'clustersServing',
@@ -104,9 +108,15 @@ const clusterQueryFields = new Map<string, (queryKey: readonly unknown[]) => rea
   ['auth', key => key.slice(1, 2)],
   ['authVisible', key => key.slice(8, 9)],
   ['clusterMe', key => key.slice(1, 2)],
+  ['clusterPreOpen', key => key.slice(1, 2)],
   [
     'cluster-defined-settings',
-    key => (Array.isArray(key[2]) ? key.slice(2, 3).flat() : key.slice(2, 3)),
+    key =>
+      typeof key[1] === 'string'
+        ? key.slice(1, 2)
+        : Array.isArray(key[2])
+        ? key.slice(2, 3).flat()
+        : key.slice(2, 3),
   ],
   ['clusterVersion', key => key.slice(1, 2)],
   ['clusterWideList', key => key.slice(1, 2)],
@@ -135,8 +145,7 @@ const defaultIdentityQueryClientRef = new WeakRef(queryClient);
 const identityQueryClientRefs = new Set([defaultIdentityQueryClientRef]);
 const identityQueryClientRefByClient = new WeakMap([[queryClient, defaultIdentityQueryClientRef]]);
 type IdentitySettingsStore = {
-  getState: () => { adminSettings: { clusterSettings: Record<string, any> } };
-  dispatch: (action: ReturnType<typeof setClusterSettings>) => unknown;
+  dispatch: (action: ReturnType<typeof clearClusterSettings>) => unknown;
 };
 const defaultIdentitySettingsStoreRef = new WeakRef(store as IdentitySettingsStore);
 const identitySettingsStoreRefs = new Set([defaultIdentitySettingsStoreRef]);
@@ -197,7 +206,10 @@ export function registerIdentityQueryClient(client: QueryClient) {
   identityQueryClientRefs.add(clientRef);
 }
 
-function resetAccessibleNamespacesLocally(cluster?: string) {
+export function resetAccessibleNamespacesLocally(
+  cluster?: string,
+  { preserveActivePreOpen = false }: { preserveActivePreOpen?: boolean } = {}
+) {
   if (cluster) {
     clusterIdentityGenerations.set(cluster, (clusterIdentityGenerations.get(cluster) ?? 0) + 1);
   } else {
@@ -211,17 +223,16 @@ function resetAccessibleNamespacesLocally(cluster?: string) {
       continue;
     }
 
-    const clusterSettings = settingsStore.getState().adminSettings.clusterSettings;
-    settingsStore.dispatch(
-      setClusterSettings(
-        cluster
-          ? Object.fromEntries(Object.entries(clusterSettings).filter(([name]) => name !== cluster))
-          : {}
-      )
-    );
+    settingsStore.dispatch(clearClusterSettings(cluster));
   }
-  const predicate = (query: { queryKey: readonly unknown[] }) =>
-    isIdentityQuery(query.queryKey, cluster);
+  const predicate = (query: { queryKey: readonly unknown[]; state: { fetchStatus: string } }) =>
+    isIdentityQuery(query.queryKey, cluster) &&
+    !(
+      preserveActivePreOpen &&
+      (query.queryKey[0] === 'clusterPreOpen' ||
+        query.queryKey[0] === 'cluster-defined-settings') &&
+      query.state.fetchStatus === 'fetching'
+    );
   for (const clientRef of identityQueryClientRefs) {
     const client = clientRef.deref();
     if (!client) {
@@ -290,8 +301,11 @@ export function notifyTokenRefreshed(cluster?: string) {
  *
  * @param cluster - The cluster whose identity changed, or undefined for all.
  */
-export function resetAccessibleNamespaces(cluster?: string) {
-  const result = resetAccessibleNamespacesLocally(cluster);
+export function resetAccessibleNamespaces(
+  cluster?: string,
+  options?: { preserveActivePreOpen?: boolean }
+) {
+  const result = resetAccessibleNamespacesLocally(cluster, options);
   identityResetChannel?.postMessage({ cluster });
   return result;
 }

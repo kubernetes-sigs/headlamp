@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# Keep the collision check and creation together with other writes to this version.
+concurrency:
+  group: release-assets-${{ inputs.releaseName }}
+  queue: max
+
 jobs:
   build:
     permissions:
@@ -23,6 +28,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - uses: ./.github/actions/setup-releaser
 
       - name: Get previous release tag
         id: get_prev_tag
@@ -33,8 +39,11 @@ jobs:
 
       - name: Generate release issue body
         id: issue_body
+        env:
+          RELEASE_NAME: ${{ inputs.releaseName }}
+          PREVIOUS_TAG: ${{ steps.get_prev_tag.outputs.prev_tag }}
         run: |
-          ISSUE_BODY=$(node .github/scripts/generate-release-issue-body.js issue "${{ github.event.inputs.releaseName }}" "${{ steps.get_prev_tag.outputs.prev_tag }}" "${{ github.actor }}")
+          ISSUE_BODY=$(node .github/scripts/generate-release-issue-body.js issue "$RELEASE_NAME" "$PREVIOUS_TAG" "$GITHUB_ACTOR")
           echo "body<<EOF" >> $GITHUB_OUTPUT
           echo "$ISSUE_BODY" >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT
@@ -46,6 +55,21 @@ jobs:
           echo "template<<EOF" >> $GITHUB_OUTPUT
           echo "$RELEASE_NOTES" >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT
+
+      - name: Select release display name
+        id: release_name
+        env:
+          RELEASE_NAME: ${{ github.event.inputs.releaseName }}
+        run: |
+          node tools/releaser/dist/workflows/distribution.js draft-name
+
+      - name: Refuse to overwrite an existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: v${{ github.event.inputs.releaseName }}
+          RELEASE_DISPLAY_NAME: ${{ steps.release_name.outputs.name }}
+        run: |
+          node tools/releaser/dist/workflows/distribution.js check-draft
 
       # - name: Create Release Coordination Issue
       #   uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
@@ -69,21 +93,23 @@ jobs:
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           token: ${{ github.token }}
+          repository: ${{ github.repository }}
           draft: true
-          name: ${{ github.event.inputs.releaseName }}
+          prerelease: ${{ contains(github.event.inputs.releaseName, '-') }}
+          tag_name: v${{ github.event.inputs.releaseName }}
+          name: ${{ steps.release_name.outputs.name }}
           body: |
             ${{ steps.release_notes.outputs.template }}
 
             <!-- end-release-notes -->
-            **Container image:** :whale:  [ghcr.io/headlamp-k8s/headlamp:v${{ github.event.inputs.releaseName }}](https://github.com/kubernetes-sigs/headlamp/pkgs/container/headlamp)
+            ${{ steps.release_name.outputs.container }}
+
             **Desktop Apps:**
 
-            :penguin:  [Flatpak / Linux (AMD64)](https://flathub.org/apps/details/io.kinvolk.Headlamp)
-            :penguin:  Linux AppImage [AMD64](https://github.com/kubernetes-sigs/headlamp/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-linux-x64.AppImage), [ARM64](https://github.com/kubernetes-sigs/headlamp/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-linux-arm64.AppImage),  [ARMv7l](https://github.com/kubernetes-sigs/headlamp/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-linux-armv7l.AppImage)
-            :penguin: Linux Tarball [AMD64](https://github.com/kubernetes-sigs/headlamp/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-linux-x64.tar.gz), [ARM64](https://github.com/kubernetes-sigs/headlamp/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-linux-arm64.tar.gz), [ARMv7l](https://github.com/kubernetes-sigs/headlamp/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-linux-armv7l.tar.gz)
-            :penguin: Debian / Linux [AMD64](https://github.com/kubernetes-sigs/headlamp/releases/download/v${{ github.event.inputs.releaseName }}/headlamp_${{ github.event.inputs.releaseName }}-1_amd64.deb)
-            :green_apple:  [Mac (AMD64)](https://github.com/kubernetes-sigs/headlamp/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-mac-x64.dmg)
-            :green_apple: [Mac (ARM/M1)](https://github.com/kubernetes-sigs/headlamp/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-mac-arm64.dmg)
-            :blue_square:  [Windows (AMD64)](https://github.com/kubernetes-sigs/headlamp/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-win-x64.exe)
-        env:
-          GITHUB_REPOSITORY: $GITHUB_REPOSITORY
+            ${{ steps.release_name.outputs.flatpak }}
+            :penguin:  Linux AppImage [AMD64](https://github.com/${{ github.repository }}/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-linux-x64.AppImage), [ARM64](https://github.com/${{ github.repository }}/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-linux-arm64.AppImage),  [ARMv7l](https://github.com/${{ github.repository }}/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-linux-armv7l.AppImage)
+            :penguin: Linux Tarball [AMD64](https://github.com/${{ github.repository }}/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-linux-x64.tar.gz), [ARM64](https://github.com/${{ github.repository }}/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-linux-arm64.tar.gz), [ARMv7l](https://github.com/${{ github.repository }}/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-linux-armv7l.tar.gz)
+            :penguin: Debian / Linux [AMD64](https://github.com/${{ github.repository }}/releases/download/v${{ github.event.inputs.releaseName }}/headlamp_${{ github.event.inputs.releaseName }}-1_amd64.deb)
+            :green_apple:  [Mac (AMD64)](https://github.com/${{ github.repository }}/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-mac-x64.dmg)
+            :green_apple: [Mac (ARM/M1)](https://github.com/${{ github.repository }}/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-mac-arm64.dmg)
+            :blue_square:  [Windows (AMD64)](https://github.com/${{ github.repository }}/releases/download/v${{ github.event.inputs.releaseName }}/Headlamp-${{ github.event.inputs.releaseName }}-win-x64.exe)

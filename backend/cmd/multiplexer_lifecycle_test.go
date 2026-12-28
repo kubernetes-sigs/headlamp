@@ -14,6 +14,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/tools/clientcmd/api"
@@ -320,6 +321,172 @@ func TestMultiplexerCloseBurstDoesNotDisconnectOtherWatches(t *testing.T) {
 		return frame.Type == "DATA" && frame.Path == msg.Path && frame.Data == msg.Data
 	})
 	require.Equal(t, msg.Query, frame.Query)
+}
+
+func TestMultiplexerWatchesRegisteredServerContext(t *testing.T) {
+	echo := createMockKubeAPIServer()
+	t.Cleanup(echo.Close)
+
+	var registeredDials atomic.Int32
+
+	m, server := newLifecycleMultiplexer(t, func(w http.ResponseWriter, r *http.Request) {
+		registeredDials.Add(1)
+		echo.Config.Handler.ServeHTTP(w, r)
+	})
+	require.NoError(t, m.kubeConfigStore.AddContext(&kubeconfig.Context{
+		Name: statelessContextKey("shared", "user"), Cluster: &api.Cluster{Server: echo.URL, InsecureSkipTLSVerify: true},
+	}))
+
+	client := dialAuthenticatedMultiplexerClient(t, server.URL)
+	messages := pumpMultiplexerFrames(t, client)
+	request := Message{
+		Type: "REQUEST", ClusterID: "shared", Path: "/pods", Query: "watch=1", UserID: "user", Data: "browser-watch",
+	}
+	require.NoError(t, client.WriteJSON(request))
+	awaitMultiplexerFrame(t, messages, func(frame Message) bool {
+		return frame.Type == "DATA" && frame.Data == "browser-watch"
+	})
+	require.Zero(t, registeredDials.Load())
+
+	// Keep a non-empty UserID to verify readClientMessage strips it when ServerContext is set.
+	serverRequest := Message{
+		Type: "REQUEST", ClusterID: "shared", Path: "/pods", Query: "watch=1",
+		UserID: "user", ServerContext: true, Data: "server-watch",
+	}
+	require.NoError(t, client.WriteJSON(serverRequest))
+	awaitMultiplexerFrame(t, messages, func(frame Message) bool {
+		return frame.Type == "DATA" && frame.Data == "server-watch"
+	})
+	require.EqualValues(t, 1, registeredDials.Load())
+
+	// Closing the server-context watch must remove only the server connection
+	// without disturbing the concurrent browser watch.
+	require.NoError(t, client.WriteJSON(Message{
+		Type: "CLOSE", ClusterID: "shared", Path: "/pods", Query: "watch=1",
+		UserID: "user", ServerContext: true,
+	}))
+	require.Eventually(t, func() bool {
+		m.mutex.RLock()
+		defer m.mutex.RUnlock()
+
+		return len(m.connections) == 1
+	}, 2*time.Second, 10*time.Millisecond)
+
+	request.Data = "browser-still-open"
+	require.NoError(t, client.WriteJSON(request))
+	awaitMultiplexerFrame(t, messages, func(frame Message) bool {
+		return frame.Type == "DATA" && frame.Data == "browser-still-open"
+	})
+	require.EqualValues(t, 1, registeredDials.Load())
+
+	// Reopening the server-context watch dials the registered server again.
+	serverRequest.Data = "server-reopened"
+	require.NoError(t, client.WriteJSON(serverRequest))
+	awaitMultiplexerFrame(t, messages, func(frame Message) bool {
+		return frame.Type == "DATA" && frame.Data == "server-reopened"
+	})
+	require.EqualValues(t, 2, registeredDials.Load())
+}
+
+func TestWatchReconnectKeepsItsRegisteredContext(t *testing.T) {
+	echo := createMockKubeAPIServer()
+	t.Cleanup(echo.Close)
+
+	var registeredDials atomic.Int32
+
+	m, _ := newLifecycleMultiplexer(t, func(w http.ResponseWriter, r *http.Request) {
+		registeredDials.Add(1)
+		echo.Config.Handler.ServeHTTP(w, r)
+	})
+	client, server := createTestWebSocketConnection()
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { _ = client.Close() })
+
+	request := Message{ClusterID: "shared", UserID: "user", Path: "/pods", Query: "watch=1"}
+	watch, err := m.getOrCreateConnection(request, client, nil)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, registeredDials.Load())
+
+	// The watch opened before discovery pinned this management name. Adding a
+	// same-name browser context that requires OIDC must neither redirect
+	// reconnect nor fail Reopen validation with errUserAuthRequired.
+	require.NoError(t, m.kubeConfigStore.AddContextWithKeyAndTTL(
+		&kubeconfig.Context{
+			Cluster:  &api.Cluster{Server: echo.URL, InsecureSkipTLSVerify: true},
+			OidcConf: &kubeconfig.OidcConfig{ClientID: "oidc-client"},
+		},
+		statelessContextKey(request.ClusterID, request.UserID), time.Hour))
+
+	reused, err := m.getOrCreateConnection(request, client, nil)
+	require.NoError(t, err)
+	require.Same(t, watch, reused)
+
+	reopenReq := request
+	reopenReq.Reopen = true
+	watch, err = m.getOrCreateConnection(reopenReq, client, nil)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, registeredDials.Load())
+
+	watch, err = m.reconnect(watch, watch.Query, errors.New("upstream disconnected"))
+	require.NoError(t, err)
+	require.EqualValues(t, 3, registeredDials.Load())
+
+	// Removing the pinned registered context must fail reconnect rather than
+	// switching the watch to the same-name browser context.
+	require.NoError(t, m.kubeConfigStore.RemoveContext("shared"))
+	_, err = m.reconnect(watch, watch.Query, errors.New("upstream disconnected"))
+	require.ErrorIs(t, err, cache.ErrNotFound)
+	require.EqualValues(t, 3, registeredDials.Load())
+}
+
+func TestWatchReopenOnExpiredStatelessContextDoesNotValidateGlobalContext(t *testing.T) {
+	echo := createMockKubeAPIServer()
+	t.Cleanup(echo.Close)
+
+	m, _ := newLifecycleMultiplexer(t, func(w http.ResponseWriter, r *http.Request) {
+		echo.Config.Handler.ServeHTTP(w, r)
+	})
+	// Global "shared" requires OIDC user authentication; stateless context does not.
+	require.NoError(t, m.kubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:     "shared",
+		Cluster:  &api.Cluster{Server: echo.URL, InsecureSkipTLSVerify: true},
+		OidcConf: &kubeconfig.OidcConfig{ClientID: "oidc-client"},
+	}))
+
+	statelessKey := statelessContextKey("shared", "user")
+	require.NoError(t, m.kubeConfigStore.AddContextWithKeyAndTTL(
+		&kubeconfig.Context{
+			Cluster:  &api.Cluster{Server: echo.URL, InsecureSkipTLSVerify: true},
+			AuthInfo: &api.AuthInfo{Token: "stateless-token"},
+		},
+		statelessKey, time.Hour))
+
+	client, server := createTestWebSocketConnection()
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { _ = client.Close() })
+
+	request := Message{ClusterID: "shared", UserID: "user", Path: "/pods", Query: "watch=1"}
+	_, err := m.getOrCreateConnection(request, client, nil)
+	require.NoError(t, err)
+
+	authenticated := request
+	authenticated.Path = "/services"
+	token := "user-token"
+	_, err = m.getOrCreateConnection(authenticated, client, &token)
+	require.NoError(t, err)
+
+	// Both reuse and reopen must report the missing pinned context even
+	// though the global context with the same name now requires OIDC.
+	require.NoError(t, m.kubeConfigStore.RemoveContext(statelessKey))
+	_, err = m.getOrCreateConnection(request, client, nil)
+	require.ErrorIs(t, err, cache.ErrNotFound)
+	_, err = m.getOrCreateConnection(authenticated, client, &token)
+	require.ErrorIs(t, err, cache.ErrNotFound)
+
+	reopenReq := request
+	reopenReq.Reopen = true
+	_, err = m.getOrCreateConnection(reopenReq, client, nil)
+	require.ErrorIs(t, err, cache.ErrNotFound)
 }
 
 func TestMultiplexerInvalidRequestReleasesAcknowledgementCredit(t *testing.T) {

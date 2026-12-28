@@ -22,9 +22,6 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    env:
-      SEMGREP_SEND_METRICS: 'off'
-      SEMGREP_ENABLE_VERSION_CHECK: '0'
     steps:
       - name: Check out source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -39,35 +36,33 @@ jobs:
           path: .semgrep-rules
           persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
-        with:
-          python-version: '3.12'
-
-      # Regenerate .github/workflows/semgrep-requirements.txt when bumping semgrep/PyYAML
-      # or changing python-version / runner OS:
-      #   uv pip compile --generate-hashes --python-version 3.12 \
-      #     --python-platform x86_64-unknown-linux-gnu -o .github/workflows/semgrep-requirements.txt - <<'EOF'
-      #   semgrep==1.185.0
-      #   PyYAML==6.0.3
-      #   EOF
-      - name: Install Semgrep Community Edition
-        run: python -m pip install --require-hashes -r .github/workflows/semgrep-requirements.txt
-
       - name: Select high-confidence security rules
         run: |
-          python - <<'PY'
+          mkdir -p "$RUNNER_TEMP/semgrep"
+          docker run --rm -i \
+            --network none \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -v "$PWD:/src:ro" \
+            -v "$RUNNER_TEMP/semgrep:/out" \
+            -w /src \
+            semgrep/semgrep:1.189.0-nonroot@sha256:53864f6c866bafe12fb1563940bae79512eef9fa910c5ffd560cb9465ca3a34e \
+            python3 - <<'PY'
           import json
           from collections import Counter
           from pathlib import Path
 
-          import yaml
+          from ruamel.yaml import YAML
+
+          yaml = YAML(typ="safe")
+          yaml.default_flow_style = False
+          yaml.sort_base_mapping_type_on_output = False
 
           selected = []
-          root = Path(".semgrep-rules")
+          root = Path("/src/.semgrep-rules")
           for language in ("go", "javascript", "typescript"):
               for source in sorted((root / language).rglob("*.yaml")):
-                  document = yaml.safe_load(source.read_text())
+                  document = yaml.load(source.read_text(encoding="utf-8"))
                   if not isinstance(document, dict):
                       continue
                   for rule in document.get("rules", []):
@@ -79,7 +74,8 @@ jobs:
                       selected.append(rule)
           if not selected:
               raise SystemExit("No high-confidence security rules were selected")
-          Path("selected-rules.yml").write_text(yaml.safe_dump({"rules": selected}, sort_keys=False))
+          with Path("/out/selected-rules.yml").open("w", encoding="utf-8") as handle:
+              yaml.dump({"rules": selected}, handle)
           print(json.dumps({
               "selected_rules": len(selected),
               "languages": dict(Counter(language for rule in selected for language in rule["languages"])),
@@ -88,28 +84,40 @@ jobs:
 
       - name: Scan Go, JavaScript, and TypeScript
         run: |
-          semgrep scan \
-            --strict \
-            --verbose \
-            --config selected-rules.yml \
-            --exclude .semgrep-rules \
-            --exclude selected-rules.yml \
-            --metrics off \
-            --disable-version-check \
-            --jobs 2 \
-            --timeout 5 \
-            --sarif \
-            --output semgrep.sarif \
-            .
+          docker run --rm \
+            --network none \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -e SEMGREP_SEND_METRICS=off \
+            -e SEMGREP_ENABLE_VERSION_CHECK=0 \
+            -e GIT_CONFIG_COUNT=1 \
+            -e GIT_CONFIG_KEY_0=safe.directory \
+            -e GIT_CONFIG_VALUE_0=/src \
+            -v "$PWD:/src:ro" \
+            -v "$RUNNER_TEMP/semgrep:/out" \
+            -w /src \
+            semgrep/semgrep:1.189.0-nonroot@sha256:53864f6c866bafe12fb1563940bae79512eef9fa910c5ffd560cb9465ca3a34e \
+            semgrep scan \
+              --strict \
+              --verbose \
+              --config /out/selected-rules.yml \
+              --exclude .semgrep-rules \
+              --metrics off \
+              --disable-version-check \
+              --jobs 2 \
+              --timeout 5 \
+              --sarif \
+              --output /out/semgrep.sarif \
+              .
 
       - name: Summarize SARIF
         run: |
-          jq -e '.runs | length > 0' semgrep.sarif
-          jq '{tools: [.runs[].tool.driver.name], rules: [.runs[].tool.driver.rules[]] | length, findings: [.runs[].results[]] | length}' semgrep.sarif
+          jq -e '.runs | length > 0' "$RUNNER_TEMP/semgrep/semgrep.sarif"
+          jq '{tools: [.runs[].tool.driver.name], rules: [.runs[].tool.driver.rules[]] | length, findings: [.runs[].results[]] | length}' "$RUNNER_TEMP/semgrep/semgrep.sarif"
 
       - name: Upload SARIF
         uses: github/codeql-action/upload-sarif@5895b2c9be147bc7f1c75ce72c5cb577febb1907 # v4
         with:
-          sarif_file: semgrep.sarif
+          sarif_file: ${{ runner.temp }}/semgrep/semgrep.sarif
           category: semgrep-community
           wait-for-processing: true

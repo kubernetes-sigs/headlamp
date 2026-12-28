@@ -157,7 +157,7 @@ func TestReconcileOwnerIgnoresRootsThatAreNoLongerCurrent(t *testing.T) {
 	watch := sampleRootWatch(t, sample)
 	owner := types.NamespacedName{Namespace: "default", Name: "member-a"}
 
-	runner.reconcileOwner(&rootState{rootID: inClusterRootID}, watch, owner)
+	runner.reconcileOwner(&rootState{rootID: inClusterRootID}, watch, owner, watch)
 
 	contexts, err := store.GetContexts()
 	require.NoError(t, err)
@@ -169,7 +169,7 @@ func TestReconcileOwnerIgnoresRootsThatAreNoLongerCurrent(t *testing.T) {
 	runner.roots[current.rootID] = current
 	runner.mu.Unlock()
 
-	runner.reconcileOwner(current, watch, owner)
+	runner.reconcileOwner(current, watch, owner, watch)
 
 	contexts, err = store.GetContexts()
 	require.NoError(t, err)
@@ -194,6 +194,54 @@ func TestOwnerKeysFromRootWatchSkipsOwnersOutsideTheSelector(t *testing.T) {
 		map[string]string{makeOwnerKey(inClusterRootID, "default/member-a"): "default"},
 		runner.ownerKeysFromRootWatch(inClusterRootID, sampleRootWatch(t, sample)),
 	)
+}
+
+// A stale build must never write, even if the next event would correct the store.
+func TestReconcileOwnerPublishesOnlyWhileOwnerUIDMatches(t *testing.T) {
+	original := sampleFleetMember("edge", "https://first.example.com", "eu")
+	replacement := sampleFleetMember("edge", "https://second.example.com", "eu")
+	replacement.SetUID("replacement-uid")
+
+	sample := &sampleFleetSource{}
+	runner, _ := sampleFleetRunner(t, nil, sample, original)
+	watch := sampleRootWatch(t, sample)
+	state := &rootState{rootID: inClusterRootID}
+	runner.roots[state.rootID] = state
+	owner := types.NamespacedName{Namespace: original.GetNamespace(), Name: original.GetName()}
+	runner.reconcileOwner(state, watch, owner, watch)
+	first := requireDiscovered(t, runner)
+
+	var writes int
+
+	runner.store.AddListener(func() { writes++ })
+
+	// The runner has read the old UID, but the source now reads the replacement.
+	sample.beforeBuild = func() {
+		require.NoError(t, watch.informer.GetIndexer().Update(replacement))
+	}
+
+	runner.reconcileOwner(state, watch, owner, watch)
+	require.Zero(t, writes)
+	require.Equal(t, first.Cluster.Server, requireDiscovered(t, runner).Cluster.Server)
+
+	sample.beforeBuild = nil
+
+	runner.reconcileOwner(state, watch, owner, watch)
+	second := requireDiscovered(t, runner)
+	require.NotEqual(t, first.Name, second.Name)
+	require.Equal(t, "replacement-uid", second.Discovery.ResourceUID)
+	require.Equal(t, "https://second.example.com", second.Cluster.Server)
+	require.Equal(t, first.ClusterID, second.ClusterID)
+
+	writes = 0
+	sample.beforeBuild = func() {
+		require.NoError(t, watch.informer.GetIndexer().Delete(replacement))
+	}
+
+	runner.reconcileOwner(state, watch, owner, watch)
+	require.Zero(t, writes)
+	runner.reconcileOwner(state, watch, owner, watch)
+	requireContextCount(t, runner.store, 0)
 }
 
 // Only errors that say the API server lacks the owner resource stop a root from retrying.

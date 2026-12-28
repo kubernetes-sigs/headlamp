@@ -60,4 +60,14 @@ describe('selectEffectiveSettings', () => {
     expect(settings.useEvict).toBe(false);
     expect(settings.tableRowsPerPageOptions).toEqual(initialState.settings.tableRowsPerPageOptions);
   });
+
+  it('does not use inherited user settings', () => {
+    const config = {
+      ...initialState,
+      userSettings: Object.create({ useEvict: false }),
+    };
+    const settings = selectEffectiveSettings(state(config, initialAdminSettingsState));
+
+    expect(settings.useEvict).toBe(true);
+  });
 });

@@ -9,7 +9,10 @@
   },
   "scripts": {
     "build": "tsc",
+    "format": "prettier --config ../../eslint-config/prettier-config/index.js --write \"{src,test}/**/*.{ts,js,mjs}\"",
+    "format-check": "prettier --config ../../eslint-config/prettier-config/index.js --check \"{src,test}/**/*.{ts,js,mjs}\"",
     "test": "tsc && node --test \"dist/**/*.test.js\"",
+    "test:integration": "tsc && tsc -p test && node --test --experimental-test-coverage --test-coverage-include=\"dist/workflows/*.js\" --test-coverage-exclude=\"dist/workflows/*.test.js\" --test-coverage-lines=95 --test-coverage-functions=95 --test-coverage-branches=90 \"dist/integration/*.integration.js\"",
     "start": "tsc && node dist/index.js"
   },
   "dependencies": {
@@ -17,12 +20,14 @@
     "chalk": "^4.1.2",
     "commander": "^11.1.0",
     "inquirer": "^8.2.6",
-    "semver": "^7.5.4"
+    "semver": "^7.5.4",
+    "yaml": "^2.9.0"
   },
   "devDependencies": {
     "@types/inquirer": "^8.2.10",
     "@types/node": "^20.11.16",
     "@types/semver": "^7.5.6",
+    "prettier": "2.8.8",
     "typescript": "^5.3.3"
   }
 }

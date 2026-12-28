@@ -20,7 +20,13 @@ import { request } from '../../lib/k8s/api/v1/clusterRequests';
 import type { Cluster } from '../../lib/k8s/cluster';
 import { setConfig, setStatelessConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
-import { initialAdminSettingsState, setAdminSettings } from '../../settings/adminSettingsSlice';
+import {
+  initialAdminSettingsState,
+  markClusterSettingsReady,
+  setAdminSettings,
+} from '../../settings/adminSettingsSlice';
+import { parseAdminSettings } from '../../settings/parseAdminSettings';
+import * as stateless from '../../stateless';
 import { enqueueConfigOperation } from '../../stateless/configOperationQueue';
 import { fetchClusterConfig } from './fetchClusterConfig';
 
@@ -49,6 +55,74 @@ it('refreshes parsed admin settings even when the cluster inventory is unchanged
       defaults: { theme },
       display: { theme: 'disabled' },
     });
+  }
+});
+
+it('initializes empty admin settings after a config response without policy', async () => {
+  store.dispatch(
+    setAdminSettings({
+      ...initialAdminSettingsState,
+      defaults: null,
+    })
+  );
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [] });
+
+  await fetchClusterConfig(store.dispatch);
+
+  expect(store.getState().adminSettings).toMatchObject({
+    defaults: {},
+    display: {},
+    sources: {},
+  });
+});
+
+it('does not reset cluster readiness for unchanged admin settings polls', async () => {
+  const parsed = parseAdminSettings({ clusterDefinedSettings: ['prod'] });
+  store.dispatch(setAdminSettings(parsed));
+  store.dispatch(markClusterSettingsReady(['prod']));
+  const revision = store.getState().adminSettings.clusterSettingsRevision;
+  vi.mocked(request).mockResolvedValue({
+    clusters: [],
+    adminSettings: { clusterDefinedSettings: ['prod'] },
+  });
+
+  await fetchClusterConfig(store.dispatch);
+  await fetchClusterConfig(store.dispatch);
+
+  expect(store.getState().adminSettings.clusterSettingsRevision).toBe(revision);
+  expect(store.getState().adminSettings.clusterSettingsReady.prod).toBe(true);
+});
+
+it('updates dynamic cluster mode when a restarted backend returns the same clusters', async () => {
+  const hub: Cluster = { name: 'hub', auth_type: '' };
+  store.dispatch(
+    setConfig({ clusters: { hub }, clusterSources: [], isDynamicClusterEnabled: false })
+  );
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [hub], isDynamicClusterEnabled: true });
+  await fetchClusterConfig(store.dispatch);
+  expect(store.getState().config.isDynamicClusterEnabled).toBe(true);
+
+  const local: Cluster = { name: 'local', auth_type: '' };
+  store.dispatch(setStatelessConfig({ statelessClusters: { local } }));
+
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [hub], isDynamicClusterEnabled: false });
+  await fetchClusterConfig(store.dispatch);
+  expect(store.getState().config).toMatchObject({
+    isDynamicClusterEnabled: false,
+    statelessClusters: null,
+  });
+  expect(store.getState().config.clusters).toEqual({ hub });
+});
+
+it('starts only one stored config load for a dynamic poll', async () => {
+  const stored = vi.spyOn(stateless, 'fetchStatelessClusterKubeConfigs').mockResolvedValue();
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [], isDynamicClusterEnabled: true });
+  try {
+    await fetchClusterConfig(store.dispatch);
+    expect(stored).toHaveBeenCalledOnce();
+    expect(stored).toHaveBeenCalledWith(store.dispatch);
+  } finally {
+    stored.mockRestore();
   }
 });
 
@@ -100,6 +174,31 @@ it('preserves latest useToken, custom names and stateless entries at publication
     b: browser,
   });
   expect(original.name).toBe('raw');
+});
+
+it('does not republish stale backend stateless entries after local deletion', async () => {
+  const trusted: Cluster = {
+    name: 'trusted',
+    auth_type: '',
+    meta_data: { source: 'kubeconfig' },
+  };
+  const stale: Cluster = {
+    name: 'deleted',
+    auth_type: '',
+    meta_data: { source: 'dynamic_cluster', isStateless: true },
+  };
+  const desktop: Cluster = {
+    name: 'desktop',
+    auth_type: '',
+    meta_data: { source: 'dynamic_cluster' },
+  };
+  store.dispatch(setConfig({ clusters: {} }));
+  store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [trusted, stale, desktop] });
+
+  await fetchClusterConfig(store.dispatch);
+
+  expect(store.getState().config.clusters).toEqual({ trusted, desktop });
 });
 
 it('releases the queue and coalesced promise after a server request fails', async () => {

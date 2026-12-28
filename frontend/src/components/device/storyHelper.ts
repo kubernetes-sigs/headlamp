@@ -536,3 +536,139 @@ export const DEVICE_HEALTH_POD: KubePod = {
     })),
   },
 };
+
+/**
+ * A slice using Kubernetes 1.38 DRA fields: list attributes, node binding, shared allocations,
+ * node-allocatable resources, and skipped node operations. The second device has none of them.
+ */
+export const RESOURCE_SLICE_BINDING_AND_SHARING: KubeResourceSlice = {
+  ...RESOURCE_SLICE_DUMMY_DATA[0],
+  metadata: {
+    ...RESOURCE_SLICE_DUMMY_DATA[0].metadata,
+    name: `${worker}-gpu.example.com-shared`,
+    uid: 'resource-slice-uid-shared',
+  },
+  spec: {
+    ...RESOURCE_SLICE_DUMMY_DATA[0].spec,
+    skipNodeOperations: ['NodePrepareResources'],
+    devices: [
+      {
+        name: 'gpu-0',
+        attributes: {
+          model: { string: 'LATEST-GPU-MODEL' },
+          cores: { ints: [0, 1, 2, 3] },
+          pciRoots: { strings: ['pci0000:00', 'pci0000:01'] },
+        },
+        capacity: { memory: { value: '80Gi' }, cores: { value: '4' } },
+        bindsToNode: true,
+        bindingConditions: ['gpu.example.com/Attached'],
+        bindingFailureConditions: ['gpu.example.com/AttachFailed'],
+        allowMultipleAllocations: true,
+        nodeAllocatableResources: {
+          cpu: { mapping: { capacityKey: 'cores', capacityMultiplier: '2' } },
+          memory: { overhead: { perPod: '256Mi' } },
+        },
+      },
+      {
+        name: 'gpu-1',
+        attributes: { model: { string: 'LATEST-GPU-MODEL' } },
+        capacity: { memory: { value: '80Gi' } },
+      },
+    ],
+  },
+};
+
+/** A claim that requests consumable capacity and shares one device between two allocations. */
+export const RESOURCE_CLAIM_CONSUMABLE_CAPACITY: KubeResourceClaim = {
+  apiVersion: 'resource.k8s.io/v1',
+  kind: 'ResourceClaim',
+  metadata: {
+    name: 'shared-gpu-capacity',
+    namespace: 'default',
+    creationTimestamp,
+    uid: 'resource-claim-uid-capacity',
+  },
+  spec: {
+    devices: {
+      requests: [
+        {
+          name: 'gpu',
+          exactly: {
+            deviceClassName: 'gpu.example.com',
+            capacity: { requests: { memory: '10Gi', cores: '2' } },
+          },
+        },
+        {
+          name: 'fallback',
+          firstAvailable: [
+            {
+              name: 'large',
+              deviceClassName: 'gpu.example.com',
+              capacity: { requests: { memory: '40Gi' } },
+            },
+            { name: 'any', deviceClassName: 'gpu.example.com' },
+          ],
+        },
+      ],
+    },
+  },
+  status: {
+    allocation: {
+      devices: {
+        results: [
+          {
+            request: 'gpu',
+            driver: 'gpu.example.com',
+            pool: worker,
+            device: 'gpu-0',
+            shareID: 'share-uid-1',
+            bindingConditions: ['gpu.example.com/Attached'],
+            bindingFailureConditions: ['gpu.example.com/AttachFailed'],
+            consumedCapacity: { memory: '10Gi', cores: '2' },
+            skipNodeOperations: ['NodeUnprepareResources'],
+          },
+          {
+            request: 'fallback/large',
+            driver: 'gpu.example.com',
+            pool: worker,
+            device: 'gpu-0',
+            shareID: 'share-uid-2',
+            consumedCapacity: { memory: '40Gi' },
+          },
+        ],
+      },
+    },
+    devices: [
+      {
+        driver: 'gpu.example.com',
+        pool: worker,
+        device: 'gpu-0',
+        shareID: 'share-uid-1',
+        conditions: [
+          {
+            type: 'gpu.example.com/Attached',
+            status: 'True',
+            reason: 'Attached',
+            message: `Attached to ${worker}`,
+            lastTransitionTime: creationTimestamp,
+          },
+        ],
+      },
+    ],
+  },
+};
+
+/** A device class whose extended resource requests a fixed share of each device's capacity. */
+export const DEVICE_CLASS_EXTENDED_CAPACITY: KubeDeviceClass = {
+  ...DEVICE_CLASS_DUMMY_DATA[0],
+  metadata: {
+    ...DEVICE_CLASS_DUMMY_DATA[0].metadata,
+    name: 'shared-gpu.example.com',
+    uid: 'device-class-uid-capacity',
+  },
+  spec: {
+    ...DEVICE_CLASS_DUMMY_DATA[0].spec,
+    extendedResourceName: 'example.com/gpu',
+    extendedResourceRequest: { capacity: { requests: { memory: '10Gi', cores: '1' } } },
+  },
+};

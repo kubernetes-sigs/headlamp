@@ -1,0 +1,5 @@
+config:
+  settings:
+    defaults:
+      plugins:
+        custom-plugin: "not-an-object"

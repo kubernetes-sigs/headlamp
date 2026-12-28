@@ -62,8 +62,13 @@ GOFLAGS="-trimpath=false -ldflags= '-gcflags=all=-N -l'" make backend
 
 These variables are inherited by desktop packaging hooks and embedded
 cross-compilation targets. `CC`, `CXX`, `CGO_CFLAGS`, `CGO_CXXFLAGS`, and
-`CGO_LDFLAGS` are passed through to Go unchanged when cgo is enabled; embedded
-cross-compilation targets continue to disable cgo.
+`CGO_LDFLAGS` are passed through to Go unchanged when cgo is enabled. Embedded
+Linux and Windows targets disable cgo; Darwin artifacts explicitly set
+`CGO_ENABLED=1` to preserve Darwin ACLs and use the native macOS DNS resolver. Darwin builds require
+macOS, or `ALLOW_DARWIN_CGO_CROSS_COMPILE=1` with a Darwin SDK and a compatible
+cross-compiler. The aggregate `backend-embed-all` and `backend-embed-all-compressed`
+targets check this requirement before cleaning `backend/dist` or building Windows
+artifacts; standalone Linux and Windows targets do not require the Darwin SDK.
 Generic C/C++ `CFLAGS` and `LDFLAGS` are not reinterpreted as Go options; use the
 Go and cgo variables above.
 The container build accepts `--build-arg GOFLAGS=...` and continues to use Go's
@@ -93,6 +98,10 @@ When the variable is non-empty, clients must send the same value in the
 backend-token subprotocol instead. In-cluster mode does not use this desktop
 token boundary and continues to rely on its configured authentication and
 authorization mechanisms.
+
+Only the desktop app and development builds give the browser UI this token. In
+the UI that a standalone server serves, requests to protected routes return
+`403`, so the UI cannot load clusters while the token is set.
 
 ## Multiplexed WebSocket ownership
 
@@ -310,10 +319,24 @@ the frontend. Ordinary logs/terminal streams use their direct cluster endpoints.
 
 ## Service proxy content isolation
 
+The Kubernetes service proxy follows `--enable-helm` by default. This keeps it
+off on a default server and on in the desktop app, which enables Helm. Use
+`--enable-service-proxy=true` or `--enable-service-proxy=false` to override
+that default. The flag takes precedence over `HEADLAMP_CONFIG_ENABLE_SERVICE_PROXY`.
+An empty environment variable is treated as unset, so the proxy follows Helm.
+When disabled, service proxy requests return `404` instead of being forwarded
+to the Kubernetes API. The external proxy is configured separately.
+
 Service proxy responses set `Content-Security-Policy: sandbox` and
 `X-Content-Type-Options: nosniff` to isolate service content from Headlamp's
-origin. JSON and streaming are unchanged; interactive applications need a
-separate origin.
+origin. The cluster proxy (`/clusters/<cluster>/...`) applies the same
+`Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`
+headers to every response it forwards, replaces any upstream
+`Content-Security-Policy` (and removes `Content-Security-Policy-Report-Only`),
+and drops upstream `Set-Cookie` and `Clear-Site-Data` headers. This isolates
+pages returned by service, pod, and node proxy subresources across all cluster
+contexts. JSON, streaming, and WebSocket responses are unchanged; interactive
+applications need a separate origin, such as a port-forward or an Ingress.
 
 ## Persistent cluster deletion
 
@@ -357,14 +380,34 @@ cookie-only browser clients should use the cluster-scoped routes.
 before Helm accesses the cluster. Valid requests retain the existing
 `{"releases": [...]}` response and release-lookup error handling.
 
+## Helm authentication
+
+By default, for in-cluster, OIDC, and request-supplied dynamic connections, every Helm
+route requires a Kubernetes Bearer token and verifies it with a
+`SelfSubjectReview` (`authentication.k8s.io/v1`, falling back to `v1beta1`
+only when `v1` isn't served) before doing anything else. Helm then runs with
+only that token, and repository stores and action status are scoped to the
+verified user and connection. Missing, malformed, or invalid credentials
+return `401`, denied callers `403`, an unavailable identity API `503`, and
+unsupported connection settings `400`. When dynamic clusters are enabled,
+in-cluster deployments reject Helm requests for dynamic clusters, whether the
+kubeconfig comes with the request or an earlier one. See
+[Security](../installation/security.md#helm-repositories-and-authentication)
+for the prerequisites and limits.
+
+For an imported or API-added cluster, an HTTP request authenticated by the
+desktop backend token can use inline kubeconfig credentials when no Kubernetes
+Bearer token is supplied. The endpoint must still use HTTPS without embedded
+credentials. Running outside a cluster alone does not enable this exception.
+
 ## Helm chart sources
 
 Helm install (`POST /clusters/<cluster>/helm/release/install`) and
 upgrade (`PUT /clusters/<cluster>/helm/releases/upgrade`) requests
 accept only a `chart` of the form
-`<repository>/<chart>`, where `<repository>` is a Helm repository
-registered with the backend through the repository routes. Other values
-are rejected with `400`: `http(s)` and `oci://` URLs, absolute and
+`<repository>/<chart>`, where `<repository>` is a Helm repository in
+the caller's repository store, registered through the repository routes.
+Other values are rejected with `400`: `http(s)` and `oci://` URLs, absolute and
 relative paths, and references that also exist as a path on the
 backend's filesystem. This only checks the `chart` value in the request,
 so a client cannot pass a chart URL or a local path. It does not limit

@@ -33,6 +33,34 @@ npx playwright test tests/authorizationCache.spec.ts --project=chromium
 It requires Go and Node.js but not Kind, kubectl, Chromium navigation, or a
 pre-running Headlamp instance.
 
+Set `HEADLAMP_E2E_BACKEND` to reuse an existing Headlamp executable instead of
+building the backend for this suite. Relative paths are resolved from the
+directory where Playwright is invoked; bare command names use `PATH`.
+
+## Desktop dynamic cluster process E2E
+
+`tests/desktopDynamicClusters.spec.ts` is also cluster-independent. It builds
+the production Headlamp backend and runs it in desktop mode with a backend
+token against a TLS fake Kubernetes API from
+`fixtures/desktop-dynamic-clusters`.
+
+It checks that cluster mutations require the backend token, that an uploaded
+cluster can be used, renamed, and deleted, that a file-backed cluster can be
+tagged, and that stateless kubeconfigs keep working with inline tokens, token
+files, and exec credential plugins.
+
+Run it from `e2e-tests/` with:
+
+```bash
+npx playwright test tests/desktopDynamicClusters.spec.ts --project=chromium
+```
+
+It requires Go and Node.js but not Kind, kubectl, or a running Headlamp.
+
+Set `HEADLAMP_E2E_BACKEND` to reuse an existing Headlamp executable instead of
+building the backend for this suite. Relative paths are resolved from the
+directory where Playwright is invoked; bare command names use `PATH`.
+
 ## Setup
 
 Run these commands from the repository root on Linux with Docker running and
@@ -165,6 +193,16 @@ From `e2e-tests/`, with `HEADLAMP_TEST_URL` pointing at that instance, run:
 npx playwright test tests/namespaceRestrictions.spec.ts --project=chromium --grep "legacy namespace API"
 ```
 
+The `manually configured namespaces` tests in the same file restrict cluster `test` to
+`allowedNamespaces` and answer each per-name namespace GET with a readable
+namespace, a 403 or a 404. They cover the Namespaces page, editing a namespace,
+the Projects view, project deletion, the new-project dialog and the Resource Map
+when some configured namespaces cannot be read. They use the same interception and run the same way:
+
+```bash
+npx playwright test tests/namespaceRestrictions.spec.ts --project=chromium --grep "manually configured namespaces"
+```
+
 ### Multiplexer protocol against a real backend and cluster
 
 `backend/e2e/multiplexer_test.go` starts the actual Headlamp backend executable
@@ -222,6 +260,23 @@ acknowledgement, and concrete resource versions, without sleeps.
 These are opt-in backend protocol E2E tests; the `e2e` build tag keeps them out
 of cluster-independent unit runs. They do not exercise React shared-observer
 hooks or a browser UI.
+
+### Managed kubeconfig persistence in a real backend
+
+`backend/e2e/kubeconfig_persistence_test.go` starts the actual Headlamp backend
+without a Kubernetes cluster. It verifies accepted imports are persisted and
+exposed without replacement on collision, and that an administrator kubeconfig
+aliased or retargeted through a symlinked managed directory is neither exposed
+through `/config` nor overwritten by a dynamic-cluster import.
+
+After building the backend, run from `backend/`:
+
+```bash
+HEADLAMP_E2E_BINARY="$PWD/headlamp-server" \
+  go test -tags=e2e ./e2e \
+  -run '^TestLiveBackend.*ManagedKubeconfig' \
+  -count=1 -v -timeout=90s
+```
 
 ### Additional suites
 
@@ -407,6 +462,27 @@ against a frontend built with
 `REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER=false`. The no-Pods fixture statement
 above remains specific to `watchRecovery.spec.ts`; the other specs create the
 resources documented here.
+
+### Helm repository authentication and isolation
+
+`tests/helmRepositoryAuth.spec.ts` is self-contained: it builds and starts the
+Headlamp backend with an OIDC kubeconfig, runs local Kubernetes
+`SelfSubjectReview` and Helm chart-repository fixtures, and drives the HTTP
+boundary from Chromium. It verifies valid-token repository/chart operations,
+missing/malformed/forged-token rejection without credential leakage, and
+per-session repository isolation including blocked cross-user update/remove
+attempts. No external chart repository or cluster is required.
+
+From `e2e-tests/`, run:
+
+```bash
+npx playwright test tests/helmRepositoryAuth.spec.ts --project=chromium
+```
+
+Set `HEADLAMP_E2E_BACKEND` to reuse an existing backend executable instead of
+building one before the suite. `HEADLAMP_HELM_E2E_BACKEND` remains supported
+for compatibility. Relative paths are resolved from the directory where
+Playwright is invoked; bare command names use `PATH`.
 
 ## Run all tests
 

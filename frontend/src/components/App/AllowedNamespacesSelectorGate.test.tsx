@@ -22,11 +22,16 @@ import {
   storeClusterSettings,
   storeResolvedAllowedNamespaces,
 } from '../../helpers/clusterSettings';
+import {
+  shouldDiscoverNamespaces,
+  useAccessibleNamespaces,
+} from '../../lib/k8s/accessibleNamespaces';
 import { AllowedNamespacesSelectorContext } from '../../lib/k8s/allowedNamespacesContext';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { KubeObject } from '../../lib/k8s/KubeObject';
 import AllowedNamespacesSelectorGate, {
   AllowedNamespacesSelectorProvider,
+  useDiscoveryPendingClusters,
 } from './AllowedNamespacesSelectorGate';
 import { useClusterSettings } from './Settings/useClusterSettings';
 
@@ -622,5 +627,113 @@ describe('allowed namespace resolution for plugin consumers', () => {
 
     view.rerender(tree(0));
     expect(resolverStopped).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Tracks how many times the wrapped child mounts, to catch a regression where
+// gating on a cluster list that starts empty and later gets populated
+// (e.g. while cluster config is still loading) remounts the routed subtree
+// and destroys its state instead of updating it in place.
+describe('AllowedNamespacesSelectorGate mount stability', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    namespaceLists.mockReset();
+    namespaceLists.mockReturnValue({
+      items: [],
+      error: null,
+      isError: false,
+      isFetching: false,
+      dataUpdatedAt: 0,
+    });
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  function MountCounter({ onMount }: { onMount: () => void }) {
+    useEffect(() => {
+      onMount();
+    }, [onMount]);
+
+    return <div>content</div>;
+  }
+
+  it('does not remount children when the clusters prop changes from empty to populated', () => {
+    const onMount = vi.fn();
+    const tree = (clusters: string[]) => (
+      <AllowedNamespacesSelectorProvider clusters={clusters}>
+        <AllowedNamespacesSelectorGate>
+          <MountCounter onMount={onMount} />
+        </AllowedNamespacesSelectorGate>
+      </AllowedNamespacesSelectorProvider>
+    );
+
+    const view = render(tree([]));
+    expect(screen.getByText('content')).toBeInTheDocument();
+    expect(onMount).toHaveBeenCalledTimes(1);
+
+    view.rerender(tree(['cluster-a']));
+    expect(screen.getByText('content')).toBeInTheDocument();
+    expect(onMount).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders children directly when there are no clusters to resolve', () => {
+    render(
+      <AllowedNamespacesSelectorProvider clusters={[]}>
+        <AllowedNamespacesSelectorGate>
+          <div>gated content</div>
+        </AllowedNamespacesSelectorGate>
+      </AllowedNamespacesSelectorProvider>
+    );
+
+    expect(screen.getByText('gated content')).toBeInTheDocument();
+  });
+
+  it('keeps content mounted while a cluster that joined later waits for discovery', async () => {
+    const pending: Record<string, boolean> = { 'cluster-a': false, 'cluster-b': true };
+    vi.mocked(shouldDiscoverNamespaces).mockReturnValue(true);
+    vi.mocked(useAccessibleNamespaces).mockImplementation(cluster => ({
+      isPending: pending[cluster],
+      namespaces: pending[cluster] ? undefined : ['ns'],
+    }));
+    const onMount = vi.fn();
+    function PendingClusters() {
+      return <div>pending: {useDiscoveryPendingClusters().join(',')}</div>;
+    }
+    const tree = (clusters: string[]) => (
+      <AllowedNamespacesSelectorProvider clusters={clusters}>
+        <AllowedNamespacesSelectorGate>
+          <MountCounter onMount={onMount} />
+          <PendingClusters />
+        </AllowedNamespacesSelectorGate>
+      </AllowedNamespacesSelectorProvider>
+    );
+
+    try {
+      const view = render(tree(['cluster-a']));
+      expect(await screen.findByText('content')).toBeInTheDocument();
+
+      // A browser-stored cluster arrives later and still needs discovery
+      await act(async () => view.rerender(tree(['cluster-a', 'cluster-b'])));
+      expect(screen.getByText('content')).toBeInTheDocument();
+      expect(screen.getByText('pending: cluster-b')).toBeInTheDocument();
+
+      pending['cluster-b'] = false;
+      await act(async () => view.rerender(tree(['cluster-a', 'cluster-b'])));
+      expect(screen.getByText('pending:')).toBeInTheDocument();
+      expect(onMount).toHaveBeenCalledTimes(1);
+
+      // Discovery starting over for a discovered cluster is a new identity
+      pending['cluster-a'] = true;
+      await act(async () => view.rerender(tree(['cluster-a', 'cluster-b'])));
+      expect(screen.queryByText('content')).not.toBeInTheDocument();
+    } finally {
+      vi.mocked(shouldDiscoverNamespaces).mockReturnValue(false);
+      vi.mocked(useAccessibleNamespaces).mockReturnValue({
+        isPending: false,
+        namespaces: undefined,
+      });
+    }
   });
 });

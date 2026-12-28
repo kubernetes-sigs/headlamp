@@ -18,6 +18,7 @@ import { defineConfig, type RsbuildPlugin } from '@rsbuild/core';
 import { pluginNodePolyfill } from '@rsbuild/plugin-node-polyfill';
 import { pluginReact } from '@rsbuild/plugin-react';
 import { pluginSvgr } from '@rsbuild/plugin-svgr';
+import { resolve } from 'node:path';
 
 // Dynamically inject REACT_APP_ environment variables
 const reactAppEnvVars = Object.entries(process.env)
@@ -160,6 +161,11 @@ export default defineConfig({
   },
   tools: {
     rspack: {
+      resolve: {
+        alias: {
+          history$: resolve(process.cwd(), 'src/lib/router/history.ts'),
+        },
+      },
       module: {
         rules: [
           {

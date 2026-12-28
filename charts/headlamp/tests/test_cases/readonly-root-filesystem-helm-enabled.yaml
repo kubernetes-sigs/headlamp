@@ -1,0 +1,9 @@
+config:
+  enableHelm: true
+env:
+  - name: HEADLAMP_CONFIG_ENABLE_HELM
+    value: "false"
+pluginsManager:
+  enabled: false
+securityContext:
+  readOnlyRootFilesystem: true

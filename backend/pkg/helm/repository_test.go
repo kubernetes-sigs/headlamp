@@ -25,6 +25,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
@@ -165,6 +166,19 @@ func TestAddRepository(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, rr.Code)
 	})
 
+	t.Run("oversized_add_repo_request", func(t *testing.T) {
+		req, err := http.NewRequestWithContext(context.Background(),
+			"POST", "/clusters/minikube/helm/repositories",
+			strings.NewReader(`{"name":"large","url":"https://charts.example.test","password":"`+
+				strings.Repeat("x", 64<<10)+`"}`))
+		require.NoError(t, err)
+
+		rr := httptest.NewRecorder()
+		helmHandler.AddRepo(rr, req)
+
+		assert.Equal(t, http.StatusRequestEntityTooLarge, rr.Code)
+	})
+
 	t.Run("missing_name", func(t *testing.T) {
 		req, err := http.NewRequestWithContext(context.Background(), "POST",
 			"/clusters/minikube/helm/repositories/charts",
@@ -288,6 +302,19 @@ func TestUpdateRepo(t *testing.T) {
 
 		helmHandler.UpdateRepository(rr, updateRepoRequest)
 		assert.Equal(t, http.StatusBadRequest, rr.Code)
+	})
+
+	t.Run("oversized_update_repo_request", func(t *testing.T) {
+		req, err := http.NewRequestWithContext(context.Background(),
+			"PUT", "/clusters/minikube/helm/repositories",
+			strings.NewReader(`{"name":"large","url":"https://charts.example.test","password":"`+
+				strings.Repeat("x", 64<<10)+`"}`))
+		require.NoError(t, err)
+
+		rr := httptest.NewRecorder()
+		helmHandler.UpdateRepository(rr, req)
+
+		assert.Equal(t, http.StatusRequestEntityTooLarge, rr.Code)
 	})
 
 	t.Run("missing_name", func(t *testing.T) {
@@ -453,9 +480,14 @@ func testUpdateRepo(t *testing.T, helmHandler *helm.Handler) {
 
 	testAddRepo(t, helmHandler, "headlamp_test_repo", "https://kubernetes-sigs.github.io/headlamp/")
 
+	indexServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("apiVersion: v1\nentries: {}\n"))
+	}))
+	t.Cleanup(indexServer.Close)
+
 	updateRepo := helm.AddUpdateRepoRequest{
 		Name: "headlamp_test_repo",
-		URL:  "https://kubernetes-sigs-update-url.github.io/headlamp/",
+		URL:  indexServer.URL,
 	}
 
 	updateRepoRequest, err := http.NewRequestWithContext(context.Background(),
@@ -479,11 +511,15 @@ func testUpdateRepo(t *testing.T, helmHandler *helm.Handler) {
 	err = json.Unmarshal(rr.Body.Bytes(), &listRepoResponse)
 	assert.NoError(t, err)
 
+	listedURL := ""
+
 	for _, repo := range listRepoResponse.Repositories {
 		if repo.Name == "headlamp_test_repo" {
-			assert.Equal(t, "https://kubernetes-sigs-update-url.github.io/headlamp/", repo.URL)
+			listedURL = repo.URL
 		}
 	}
+
+	assert.Equal(t, indexServer.URL, listedURL)
 }
 
 func TestUpdateRepositoryPreservesAuth(t *testing.T) {
@@ -854,7 +890,7 @@ func TestAddUpdateRepoRequest_Validate(t *testing.T) {
 }
 
 func TestRepoHandlers_AddListRemoveErrors(t *testing.T) {
-	t.Run("add_repo_internal_error", func(t *testing.T) {
+	t.Run("add_repo_index_error", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 		}))
@@ -868,7 +904,7 @@ func TestRepoHandlers_AddListRemoveErrors(t *testing.T) {
 
 		rr := httptest.NewRecorder()
 		h.AddRepo(rr, req)
-		assert.Equal(t, http.StatusInternalServerError, rr.Code)
+		assert.Equal(t, http.StatusBadGateway, rr.Code)
 	})
 
 	t.Run("list_repo_internal_error", func(t *testing.T) {

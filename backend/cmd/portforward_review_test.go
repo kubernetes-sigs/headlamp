@@ -2,12 +2,17 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/headlampconfig"
@@ -98,7 +104,9 @@ func TestPortForwardStoredUploadsRespectCredentialProvenance(t *testing.T) {
 					HeadlampCFG: &headlampconfig.HeadlampCFG{
 						UseInCluster: test.inCluster, KubeConfigStore: kubeconfig.NewContextStore(),
 						EnableDynamicClusters: true, KubeConfigPath: filepath.Join(t.TempDir(), "missing"),
-						KubeConfigDir: t.TempDir(),
+						KubeConfigDir:                 t.TempDir(),
+						DynamicClusterAllowedNetworks: "127.0.0.0/8",
+						DynamicClusterAllowedPorts:    "1-65535",
 					},
 					Cache: sessions,
 				},
@@ -120,7 +128,14 @@ func TestPortForwardStoredUploadsRespectCredentialProvenance(t *testing.T) {
 
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, upload)
+
+			if test.inCluster {
+				require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+				return
+			}
+
 			require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+			require.Empty(t, seen, "upload must not contact the destination before use")
 
 			for _, reload := range []bool{false, true} {
 				if reload {
@@ -146,7 +161,7 @@ func TestPortForwardStoredUploadsRespectCredentialProvenance(t *testing.T) {
 				require.Equal(t, test.wantStatus, response.Code, response.Body.String())
 
 				if test.wantStatus != http.StatusOK {
-					require.Empty(t, seen, "a restricted stored upload must not contact the upstream API")
+					require.Empty(t, seen, "a rejected stored upload must not contact the upstream API")
 				} else {
 					require.Len(t, seen, 1)
 					require.Equal(t, want, <-seen)
@@ -168,6 +183,78 @@ func TestPortForwardStoredUploadsRespectCredentialProvenance(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPortForwardDesktopEmbeddedUploadReloadsAndReplacesToken(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "desktop-token")
+	upstream, seen := portForwardReviewIdentityAPI(t)
+	config := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			EnableDynamicClusters: true,
+			KubeConfigStore:       kubeconfig.NewContextStore(),
+			KubeConfigPath:        filepath.Join(t.TempDir(), "missing"),
+			KubeConfigDir:         t.TempDir(),
+		},
+		Cache: cache.New[interface{}](),
+	}}
+	handler := createHeadlampHandler(t.Context(), config)
+	data, err := clientcmd.Write(api.Config{
+		Clusters: map[string]*api.Cluster{
+			"api": {Server: upstream.URL, InsecureSkipTLSVerify: true},
+		},
+		AuthInfos: map[string]*api.AuthInfo{
+			"user": {Token: "alice"},
+		},
+		Contexts: map[string]*api.Context{
+			"shared": {Cluster: "api", AuthInfo: "user"},
+		},
+		CurrentContext: "shared",
+	})
+	require.NoError(t, err)
+
+	encoded := base64.StdEncoding.EncodeToString(data)
+	upload, err := makeJSONReq(
+		http.MethodPost, "/cluster", ClusterReq{KubeConfig: &encoded})
+	require.NoError(t, err)
+	upload.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "desktop-token")
+
+	uploadResponse := httptest.NewRecorder()
+	handler.ServeHTTP(uploadResponse, upload)
+	require.Equal(t, http.StatusCreated, uploadResponse.Code, uploadResponse.Body.String())
+
+	for _, reload := range []bool{false, true} {
+		if reload {
+			config.KubeConfigStore = kubeconfig.NewContextStore()
+			loadDynamicClusters(
+				config, filepath.Join(config.KubeConfigDir, "config"), nil)
+		}
+
+		request := httptest.NewRequestWithContext(
+			t.Context(), http.MethodGet, "/clusters/shared/portforward/list", nil)
+		request.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "desktop-token")
+		request.Header.Set("Authorization", "Bearer bob")
+
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		require.Equal(t, "Bearer bob", <-seen)
+		require.Equal(t, "alice",
+			ownerTokenAfterReload(t, config.KubeConfigStore, "shared"))
+	}
+}
+
+// ownerTokenAfterReload returns the token stored for context name in store.
+func ownerTokenAfterReload(
+	t *testing.T,
+	store kubeconfig.ContextStore,
+	name string,
+) string {
+	t.Helper()
+
+	context, err := store.GetContext(name)
+	require.NoError(t, err)
+
+	return context.AuthInfo.Token
 }
 
 //nolint:funlen // Verifies local credential methods and backend-token rejection through the desktop routes.
@@ -233,9 +320,10 @@ func TestPortForwardDesktopUploadedCredentials(t *testing.T) {
 
 	marker := filepath.Join(t.TempDir(), "exec-called")
 	for _, test := range []struct {
-		name   string
-		info   *api.AuthInfo
-		header string
+		name      string
+		info      *api.AuthInfo
+		header    string
+		clusterCA bool
 	}{
 		{name: "token-file", info: &api.AuthInfo{TokenFile: tokenFile}},
 		{name: "client-files", info: &api.AuthInfo{ClientCertificate: caFile, ClientKey: keyFile}},
@@ -252,7 +340,10 @@ func TestPortForwardDesktopUploadedCredentials(t *testing.T) {
 				{Name: "HEADLAMP_TEST_PORTFORWARD_MARKER", Value: marker},
 			},
 		}}},
-		{name: "ca-file-with-request-token", info: &api.AuthInfo{}, header: "Bearer alice"},
+		{
+			name: "ca-file-with-request-token", info: &api.AuthInfo{},
+			header: "Bearer alice", clusterCA: true,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			sessions := cache.New[interface{}]()
@@ -263,12 +354,25 @@ func TestPortForwardDesktopUploadedCredentials(t *testing.T) {
 					HeadlampCFG: &headlampconfig.HeadlampCFG{
 						KubeConfigStore: kubeconfig.NewContextStore(), EnableDynamicClusters: true,
 						KubeConfigPath: filepath.Join(t.TempDir(), "missing"), KubeConfigDir: t.TempDir(),
+						DynamicClusterAllowedNetworks: "127.0.0.0/8",
+						DynamicClusterAllowedPorts:    "1-65535",
 					},
 					Cache: sessions,
 				},
 			})
+
+			cluster := &api.Cluster{
+				Server: upstream.URL,
+				CertificateAuthorityData: pem.EncodeToMemory(
+					&pem.Block{Type: "CERTIFICATE", Bytes: clientCertificate}),
+			}
+			if test.clusterCA {
+				cluster.CertificateAuthority = caFile
+				cluster.CertificateAuthorityData = nil
+			}
+
 			data, err := clientcmd.Write(api.Config{
-				Clusters:       map[string]*api.Cluster{"api": {Server: upstream.URL, CertificateAuthority: caFile}},
+				Clusters:       map[string]*api.Cluster{"api": cluster},
 				AuthInfos:      map[string]*api.AuthInfo{"user": test.info},
 				Contexts:       map[string]*api.Context{"shared": {Cluster: "api", AuthInfo: "user"}},
 				CurrentContext: "shared",
@@ -350,8 +454,9 @@ func TestPortForwardUploadedOIDCWithoutCredentialsIsUnauthorized(t *testing.T) {
 
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
+
 		require.Equal(t, http.StatusUnauthorized, response.Code, response.Body.String())
-		require.Contains(t, response.Body.String(), "user authentication is required for this OIDC connection")
+		require.Contains(t, response.Body.String(), "authentication")
 	}
 }
 
@@ -376,7 +481,7 @@ func TestPortForwardOIDCProxyAuthorizationHeader(t *testing.T) {
 
 				_ = response.Body.Close()
 				if len(values) != 1 {
-					require.Equal(t, http.StatusUnauthorized, response.StatusCode)
+					require.Equal(t, http.StatusBadRequest, response.StatusCode)
 
 					select {
 					case got := <-seen:
@@ -440,6 +545,25 @@ func portForwardReviewIdentityAPI(t *testing.T) (*httptest.Server, chan string) 
 	return server, seen
 }
 
+// addTrustedOwnerReviewer registers the trusted connection that validates
+// Headlamp logins for shared stateless ownership.
+func addTrustedOwnerReviewer(t *testing.T, store kubeconfig.ContextStore) {
+	t.Helper()
+
+	review := dynamicOwnerReviewServer(t)
+	t.Cleanup(review.Close)
+	require.NoError(t, store.AddContext(&kubeconfig.Context{
+		Name:        "main",
+		Source:      kubeconfig.InCluster,
+		Cluster:     &api.Cluster{Server: review.URL},
+		KubeContext: &api.Context{Cluster: "main"},
+		AuthInfo:    &api.AuthInfo{},
+	}))
+}
+
+// portForwardReviewServer serves the full Headlamp handler in shared mode over
+// store. proxyHeader, when set, enables proxy authentication with that header,
+// and dynamic enables dynamic clusters with loopback destinations allowed.
 func portForwardReviewServer(t *testing.T, store kubeconfig.ContextStore,
 	proxyHeader string, dynamic bool,
 ) *httptest.Server {
@@ -455,6 +579,8 @@ func portForwardReviewServer(t *testing.T, store kubeconfig.ContextStore,
 			HeadlampCFG: &headlampconfig.HeadlampCFG{
 				UseInCluster: true, KubeConfigStore: store, EnableDynamicClusters: dynamic,
 				KubeConfigPath: filepath.Join(t.TempDir(), "missing"), KubeConfigDir: t.TempDir(),
+				DynamicClusterAllowedNetworks: "127.0.0.0/8",
+				DynamicClusterAllowedPorts:    "1-65535",
 			},
 			Cache: sessions, ProxyAuthEnabled: proxyHeader != "", ProxyAuthTokenHeader: proxyHeader,
 		},
@@ -465,11 +591,13 @@ func portForwardReviewServer(t *testing.T, store kubeconfig.ContextStore,
 	return server
 }
 
+// portForwardReviewContext returns an in-cluster context "shared" for server
+// that authenticates with token.
 func portForwardReviewContext(server, token string) *kubeconfig.Context {
 	const name = "shared"
 
 	return &kubeconfig.Context{
-		Name: name, Source: kubeconfig.DynamicCluster,
+		Name: name, Source: kubeconfig.InCluster,
 		Cluster:     &api.Cluster{Server: server, InsecureSkipTLSVerify: true},
 		KubeContext: &api.Context{Cluster: name, AuthInfo: name}, AuthInfo: &api.AuthInfo{Token: token},
 	}
@@ -556,6 +684,7 @@ func TestPortForwardStatelessRequestDoesNotBorrowCachedCredentials(t *testing.T)
 	victim := portForwardReviewContext(upstream.URL, "alice")
 	victim.Internal = true
 	require.NoError(t, store.AddContextWithKeyAndTTL(victim, key, time.Minute))
+	addTrustedOwnerReviewer(t, store)
 
 	server := portForwardReviewServer(t, store, "", true)
 	for _, token := range []string{"", "forged", "bob", "alice"} {
@@ -563,6 +692,7 @@ func TestPortForwardStatelessRequestDoesNotBorrowCachedCredentials(t *testing.T)
 			server.URL+"/clusters/shared/portforward/list", nil)
 		require.NoError(t, err)
 		request.Header.Set("KUBECONFIG", portForwardReviewKubeconfig(t, upstream.URL, token))
+		request.Header.Set("Authorization", "Bearer alice-token")
 		request.Header.Set("X-HEADLAMP-USER-ID", "known-routing-id")
 		response, err := http.DefaultClient.Do(request)
 		require.NoError(t, err)
@@ -598,7 +728,7 @@ func TestPortForwardStatelessRequestDoesNotBorrowCachedCredentials(t *testing.T)
 	require.NoError(t, err)
 
 	_ = response.Body.Close()
-	require.Equal(t, http.StatusUnauthorized, response.StatusCode)
+	require.Equal(t, http.StatusBadRequest, response.StatusCode)
 
 	select {
 	case got := <-seen:
@@ -614,12 +744,14 @@ func TestPortForwardStatelessCreationPinsRequestCredentials(t *testing.T) {
 	victim := portForwardReviewContext(upstream.URL, "alice")
 	victim.Internal = true
 	require.NoError(t, store.AddContextWithKeyAndTTL(victim, key, time.Minute))
+	addTrustedOwnerReviewer(t, store)
 	server := portForwardReviewServer(t, store, "", true)
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
 		server.URL+"/clusters/shared/portforward",
 		strings.NewReader(`{"id":"probe","pod":"p","namespace":"default","port":"8080","targetPort":"80"}`))
 	require.NoError(t, err)
 	request.Header.Set("KUBECONFIG", portForwardReviewKubeconfig(t, upstream.URL, "bob"))
+	request.Header.Set("Authorization", "Bearer alice-token")
 	request.Header.Set("X-HEADLAMP-USER-ID", "known-routing-id")
 	response, err := http.DefaultClient.Do(request)
 	require.NoError(t, err)
@@ -641,6 +773,7 @@ func TestPortForwardStatelessCreationPinsRequestCredentials(t *testing.T) {
 func TestPortForwardStatelessCannotReadBackendTokenFile(t *testing.T) {
 	upstream, seen := portForwardReviewIdentityAPI(t)
 	store := kubeconfig.NewContextStore()
+	addTrustedOwnerReviewer(t, store)
 	server := portForwardReviewServer(t, store, "", true)
 	tokenFile := filepath.Join(t.TempDir(), "backend-token")
 	require.NoError(t, os.WriteFile(tokenFile, []byte("alice"), 0o600))
@@ -655,6 +788,7 @@ func TestPortForwardStatelessCannotReadBackendTokenFile(t *testing.T) {
 		server.URL+"/clusters/shared/portforward/list", nil)
 	require.NoError(t, err)
 	request.Header.Set("KUBECONFIG", base64.StdEncoding.EncodeToString(data))
+	request.Header.Set("Authorization", "Bearer alice-token")
 	request.Header.Set("X-HEADLAMP-USER-ID", "known-routing-id")
 	response, err := http.DefaultClient.Do(request)
 	require.NoError(t, err)
@@ -677,12 +811,525 @@ func TestPortForwardStatelessCannotReadBackendTokenFile(t *testing.T) {
 	require.NoError(t, err)
 
 	_ = response.Body.Close()
-	require.Equal(t, http.StatusOK, response.StatusCode)
+	require.Equal(t, http.StatusUnauthorized, response.StatusCode,
+		"a shared Headlamp login token must not be forwarded to a dynamic destination")
 
 	select {
-	case got := <-seen:
-		require.Equal(t, "Bearer bob", got, "independent request credentials must replace local providers")
-	case <-time.After(time.Second):
-		t.Fatal("request token was not authenticated")
+	case leaked := <-seen:
+		t.Fatalf("shared Headlamp credential reached dynamic upstream: %q", leaked)
+	default:
+	}
+}
+
+// testSelfSignedTLSAuthority returns a distinct self-signed loopback TLS
+// certificate and its PEM-encoded CA bytes for CA-rotation tests.
+func testSelfSignedTLSAuthority(t *testing.T) (tls.Certificate, []byte) {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		DNSNames:              []string{"localhost"},
+		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	require.NoError(t, err)
+
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key},
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+func newPortForwardReviewTestConfig(
+	t *testing.T,
+	store kubeconfig.ContextStore,
+	proxyHeader string,
+	inCluster bool,
+) *HeadlampConfig {
+	t.Helper()
+
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	return &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				UseInCluster:                  inCluster,
+				KubeConfigStore:               store,
+				EnableDynamicClusters:         true,
+				KubeConfigPath:                filepath.Join(t.TempDir(), "missing"),
+				KubeConfigDir:                 t.TempDir(),
+				DynamicClusterAllowedNetworks: "127.0.0.0/8",
+				DynamicClusterAllowedPorts:    "1-65535",
+			},
+			Cache:                sessions,
+			ProxyAuthEnabled:     proxyHeader != "",
+			ProxyAuthTokenHeader: proxyHeader,
+		},
+	}
+}
+
+func addClusterAuthCookie(t *testing.T, req *http.Request, cluster, token string) {
+	t.Helper()
+
+	rec := httptest.NewRecorder()
+	require.NoError(t, auth.SetTokenCookie(rec, req, cluster, token, "", 3600))
+
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.MaxAge > 0 {
+			req.AddCookie(cookie)
+		}
+	}
+}
+
+func addMultiplexerOwnerCookie(t *testing.T, req *http.Request, cluster, connectionID string) {
+	t.Helper()
+
+	rec := httptest.NewRecorder()
+	auth.SetMultiplexerOwnerCookie(rec, req, cluster, connectionID, "", 3600)
+
+	for _, cookie := range rec.Result().Cookies() {
+		if strings.HasPrefix(cookie.Name, "headlamp-cluster-owner-") {
+			req.AddCookie(cookie)
+		}
+	}
+}
+
+func mainDynamicKubeconfig(t *testing.T, serverURL, token string, caData []byte) string {
+	t.Helper()
+
+	cluster := &api.Cluster{Server: serverURL}
+	if len(caData) > 0 {
+		cluster.CertificateAuthorityData = caData
+	}
+
+	data, err := clientcmd.Write(api.Config{
+		Clusters:       map[string]*api.Cluster{"api": cluster},
+		AuthInfos:      map[string]*api.AuthInfo{"user": {Token: token}},
+		Contexts:       map[string]*api.Context{"main": {Cluster: "api", AuthInfo: "user"}},
+		CurrentContext: "main",
+	})
+	require.NoError(t, err)
+
+	return base64.StdEncoding.EncodeToString(data)
+}
+
+//nolint:funlen // Verifies WebSocket capability port-forward across credential carriers and header casings.
+func TestPortForwardWebSocketCapabilityDoesNotLeakCredentialsToForeignCluster(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
+
+	for _, upgradeHeader := range []string{"websocket", "WebSocket"} {
+		for _, tc := range []struct {
+			name        string
+			method      string
+			path        string
+			body        string
+			proxyHeader string
+			proxyValue  string
+			useCookie   bool
+		}{
+			{
+				name:   "bearer-header",
+				method: http.MethodGet,
+				path:   "/clusters/main/portforward/list",
+			},
+			{
+				name:      "auth-cookie",
+				method:    http.MethodGet,
+				path:      "/clusters/main/portforward/list",
+				useCookie: true,
+			},
+			{
+				name:        "proxy-header-raw",
+				method:      http.MethodGet,
+				path:        "/clusters/main/portforward/list",
+				proxyHeader: "X-Forwarded-Token",
+				proxyValue:  "alice-token",
+			},
+			{
+				name:        "proxy-header-bearer",
+				method:      http.MethodGet,
+				path:        "/clusters/main/portforward/list",
+				proxyHeader: "X-Forwarded-Token",
+				proxyValue:  "Bearer alice-token",
+			},
+			{
+				name:   "post-portforward",
+				method: http.MethodPost,
+				path:   "/clusters/main/portforward",
+				body:   `{"pod":"p","namespace":"default","port":"8080","targetPort":"80"}`,
+			},
+		} {
+			t.Run(upgradeHeader+"/"+tc.name, func(t *testing.T) {
+				foreignSeen := make(chan string, 8)
+				foreignAPI := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					foreignSeen <- r.Header.Get("Authorization") + "|" + r.Header.Get("Cookie")
+
+					http.Error(w, "unauthorized", http.StatusUnauthorized)
+				}))
+				t.Cleanup(foreignAPI.Close)
+
+				foreignCA := pem.EncodeToMemory(&pem.Block{
+					Type:  "CERTIFICATE",
+					Bytes: foreignAPI.Certificate().Raw,
+				})
+
+				store := kubeconfig.NewContextStore()
+				addTrustedOwnerReviewer(t, store)
+
+				cfg := newPortForwardReviewTestConfig(t, store, tc.proxyHeader, true)
+				handler := createHeadlampHandler(t.Context(), cfg)
+
+				// Cache Alice's foreign SharedDynamicCluster sharing the trusted "main" name.
+				registerReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/main/version", nil)
+				registerReq = mux.SetURLVars(registerReq, map[string]string{"clusterName": "main"})
+				registerReq.Header.Set("Authorization", "Bearer alice-token")
+
+				foreignKC := mainDynamicKubeconfig(t, foreignAPI.URL, "foreign-embedded", foreignCA)
+				key, err := cfg.handleStatelessReq(registerReq, foreignKC)
+				require.NoError(t, err)
+
+				stored, err := store.GetContext(key)
+				require.NoError(t, err)
+				require.True(t, stored.SharedDynamicCluster)
+				require.False(t, stored.ForwardRequestCredentials)
+				require.NotEmpty(t, stored.ConnectionID)
+
+				req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, strings.NewReader(tc.body))
+				req.Header.Set("Upgrade", upgradeHeader)
+				req.Header.Set(
+					"Sec-WebSocket-Protocol",
+					"base64url.headlamp.authorization.k8s.io."+stored.ConnectionID,
+				)
+
+				switch {
+				case tc.useCookie:
+					addClusterAuthCookie(t, req, "main", "alice-token")
+				case tc.proxyHeader != "":
+					req.Header.Set(tc.proxyHeader, tc.proxyValue)
+				default:
+					req.Header.Set("Authorization", "Bearer alice-token")
+				}
+
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+
+				require.Equal(t, http.StatusUnauthorized, rec.Code, rec.Body.String())
+
+				select {
+				case leaked := <-foreignSeen:
+					t.Fatalf("credentials reached foreign dynamic cluster: %q", leaked)
+				default:
+				}
+			})
+		}
+	}
+}
+
+//nolint:funlen // Covers trusted server rotation and CA rotation for cached shared dynamic port-forward contexts.
+func TestPortForwardRevalidatesRotatedTrustedBinding(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
+
+	t.Run("server-rotated", func(t *testing.T) {
+		var oldCalls atomic.Int32
+
+		oldTrusted := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			oldCalls.Add(1)
+
+			if r.Header.Get("Authorization") != "Bearer alice-token" {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview",` +
+				`"status":{"userInfo":{"username":"alice","uid":"alice-id"}}}`))
+		}))
+		t.Cleanup(oldTrusted.Close)
+
+		oldCA := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: oldTrusted.Certificate().Raw})
+		newTrusted := dynamicOwnerReviewServer(t)
+		t.Cleanup(newTrusted.Close)
+
+		store := kubeconfig.NewContextStore()
+		initialTrusted := &kubeconfig.Context{
+			Name:        "main",
+			Source:      kubeconfig.InCluster,
+			Cluster:     &api.Cluster{Server: oldTrusted.URL, CertificateAuthorityData: oldCA},
+			KubeContext: &api.Context{Cluster: "main"},
+			AuthInfo:    &api.AuthInfo{},
+		}
+		require.NoError(t, store.AddContext(initialTrusted))
+
+		cfg := newPortForwardReviewTestConfig(t, store, "", true)
+		handler := createHeadlampHandler(t.Context(), cfg)
+		ownerCookie := establishOwnerSession(t, cfg, "alice-token")
+
+		registerReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/main/version", nil)
+		registerReq = mux.SetURLVars(registerReq, map[string]string{"clusterName": "main"})
+		registerReq.Header.Set("Authorization", "Bearer alice-token")
+
+		key, err := cfg.handleStatelessReq(
+			registerReq,
+			mainDynamicKubeconfig(t, oldTrusted.URL, "", nil),
+		)
+		require.NoError(t, err)
+
+		stored, err := store.GetContext(key)
+		require.NoError(t, err)
+		require.True(t, stored.ForwardRequestCredentials)
+
+		// Operator rotates the trusted "main" context to a new server URL.
+		rotated := initialTrusted.Copy()
+		rotated.Cluster = &api.Cluster{Server: newTrusted.URL}
+		replaced, err := store.ReplaceContext("main", initialTrusted, rotated)
+		require.NoError(t, err)
+		require.True(t, replaced)
+
+		oldCalls.Store(0)
+
+		for _, viaCookie := range []bool{false, true} {
+			req := httptest.NewRequestWithContext(
+				t.Context(), http.MethodGet, "/clusters/main/portforward/list", nil)
+			req.Header.Set("Upgrade", "websocket")
+			addOwnerSessionCookie(req, ownerCookie)
+			addClusterAuthCookie(t, req, "main", "alice-token")
+
+			if viaCookie {
+				addMultiplexerOwnerCookie(t, req, "main", stored.ConnectionID)
+			} else {
+				req.Header.Set(
+					"Sec-WebSocket-Protocol",
+					"base64url.headlamp.authorization.k8s.io."+stored.ConnectionID,
+				)
+			}
+
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			require.Equal(t, http.StatusUnauthorized, rec.Code, rec.Body.String())
+			require.Zero(t, oldCalls.Load(), "rotated-away destination must not receive credentials")
+		}
+	})
+
+	t.Run("ca-rotated", func(t *testing.T) {
+		certA, caA := testSelfSignedTLSAuthority(t)
+		certB, caB := testSelfSignedTLSAuthority(t)
+
+		var activeCert atomic.Pointer[tls.Certificate]
+		activeCert.Store(&certA)
+
+		seen := make(chan string, 16)
+		upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			header := r.Header.Get("Authorization")
+			seen <- header
+
+			if header != "Bearer alice-token" {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview",` +
+				`"status":{"userInfo":{"username":"alice","uid":"alice-id"}}}`))
+		}))
+		upstream.TLS = &tls.Config{
+			MinVersion:   tls.VersionTLS12,
+			Certificates: []tls.Certificate{certA},
+			GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+				return &tls.Config{
+					MinVersion:   tls.VersionTLS12,
+					Certificates: []tls.Certificate{*activeCert.Load()},
+				}, nil
+			},
+		}
+		upstream.StartTLS()
+		t.Cleanup(upstream.Close)
+
+		store := kubeconfig.NewContextStore()
+		initialTrusted := &kubeconfig.Context{
+			Name:        "main",
+			Source:      kubeconfig.InCluster,
+			Cluster:     &api.Cluster{Server: upstream.URL, CertificateAuthorityData: caA},
+			KubeContext: &api.Context{Cluster: "main"},
+			AuthInfo:    &api.AuthInfo{},
+		}
+		require.NoError(t, store.AddContext(initialTrusted))
+
+		cfg := newPortForwardReviewTestConfig(t, store, "", true)
+		handler := createHeadlampHandler(t.Context(), cfg)
+		ownerCookie := establishOwnerSession(t, cfg, "alice-token")
+
+		registerReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/main/version", nil)
+		registerReq = mux.SetURLVars(registerReq, map[string]string{"clusterName": "main"})
+		registerReq.Header.Set("Authorization", "Bearer alice-token")
+
+		key, err := cfg.handleStatelessReq(
+			registerReq,
+			mainDynamicKubeconfig(t, upstream.URL, "", nil),
+		)
+		require.NoError(t, err)
+
+		stored, err := store.GetContext(key)
+		require.NoError(t, err)
+		require.True(t, stored.ForwardRequestCredentials)
+
+		// Drain owner-review calls from setup.
+		for len(seen) > 0 {
+			<-seen
+		}
+
+		// Operator rotates the trusted CA from caA to caB while the cached dynamic
+		// context in the store still carries caA.
+		rotated := initialTrusted.Copy()
+		rotated.Cluster.CertificateAuthorityData = caB
+		replaced, err := store.ReplaceContext("main", initialTrusted, rotated)
+		require.NoError(t, err)
+		require.True(t, replaced)
+
+		// Server still serving the revoked certA must fail TLS verification and never receive credentials.
+		reqOld := httptest.NewRequestWithContext(
+			t.Context(), http.MethodGet, "/clusters/main/portforward/list", nil)
+		reqOld.Header.Set("Upgrade", "websocket")
+		addOwnerSessionCookie(reqOld, ownerCookie)
+		addMultiplexerOwnerCookie(t, reqOld, "main", stored.ConnectionID)
+		addClusterAuthCookie(t, reqOld, "main", "alice-token")
+
+		recOld := httptest.NewRecorder()
+		handler.ServeHTTP(recOld, reqOld)
+		require.Equal(t, http.StatusServiceUnavailable, recOld.Code, recOld.Body.String())
+
+		select {
+		case leaked := <-seen:
+			t.Fatalf("credentials reached server presenting revoked CA: %q", leaked)
+		default:
+		}
+
+		// Once the server presents the rotated certB, the revalidated context succeeds.
+		activeCert.Store(&certB)
+
+		reqNew := httptest.NewRequestWithContext(
+			t.Context(), http.MethodGet, "/clusters/main/portforward/list", nil)
+		reqNew.Header.Set("Upgrade", "websocket")
+		addOwnerSessionCookie(reqNew, ownerCookie)
+		addMultiplexerOwnerCookie(t, reqNew, "main", stored.ConnectionID)
+		addClusterAuthCookie(t, reqNew, "main", "alice-token")
+
+		recNew := httptest.NewRecorder()
+		handler.ServeHTTP(recNew, reqNew)
+		require.Equal(t, http.StatusOK, recNew.Code, recNew.Body.String())
+
+		select {
+		case got := <-seen:
+			require.Equal(t, "Bearer alice-token", got)
+		case <-time.After(time.Second):
+			t.Fatal("expected request to rotated server")
+		}
+	})
+}
+
+func TestPortForwardTrustedKubeconfigAndInCluster(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
+
+	for _, tc := range []struct {
+		name      string
+		source    int
+		useCookie bool
+	}{
+		{name: "in-cluster-bearer", source: kubeconfig.InCluster},
+		{name: "in-cluster-cookie", source: kubeconfig.InCluster, useCookie: true},
+		{name: "kubeconfig-bearer", source: kubeconfig.KubeConfig},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream, seen := portForwardReviewIdentityAPI(t)
+			store := kubeconfig.NewContextStore()
+			cfg := newPortForwardReviewTestConfig(t, store, "", true)
+
+			if tc.source == kubeconfig.KubeConfig {
+				kcPath := filepath.Join(t.TempDir(), "config")
+				data, err := clientcmd.Write(api.Config{
+					Clusters: map[string]*api.Cluster{
+						"shared": {Server: upstream.URL, InsecureSkipTLSVerify: true},
+					},
+					AuthInfos: map[string]*api.AuthInfo{"shared": {}},
+					Contexts: map[string]*api.Context{
+						"shared": {Cluster: "shared", AuthInfo: "shared"},
+					},
+					CurrentContext: "shared",
+				})
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(kcPath, data, 0o600))
+				cfg.KubeConfigPath = kcPath
+			} else {
+				require.NoError(t, store.AddContext(portForwardReviewContext(upstream.URL, "")))
+			}
+
+			handler := createHeadlampHandler(t.Context(), cfg)
+			req := httptest.NewRequestWithContext(
+				t.Context(), http.MethodGet, "/clusters/shared/portforward/list", nil)
+
+			if tc.useCookie {
+				addClusterAuthCookie(t, req, "shared", "alice")
+			} else {
+				req.Header.Set("Authorization", "Bearer alice")
+			}
+
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.Equal(t, "Bearer alice", <-seen)
+		})
+	}
+}
+
+func TestPortForwardCachedInternalContextDoesNotBorrowCredentials(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "desktop-token")
+
+	upstream, seen := portForwardReviewIdentityAPI(t)
+	store := kubeconfig.NewContextStore()
+	key := statelessContextKey("shared", "desktop-user")
+	cached := &kubeconfig.Context{
+		Name:        "shared",
+		Source:      kubeconfig.DynamicCluster,
+		Internal:    true,
+		Cluster:     &api.Cluster{Server: upstream.URL, InsecureSkipTLSVerify: true},
+		KubeContext: &api.Context{Cluster: "shared", AuthInfo: "shared"},
+		AuthInfo:    &api.AuthInfo{Token: "alice"},
+	}
+	require.NoError(t, store.AddContextWithKeyAndTTL(cached, key, time.Minute))
+
+	cfg := newPortForwardReviewTestConfig(t, store, "", false)
+	handler := createHeadlampHandler(t.Context(), cfg)
+
+	req := httptest.NewRequestWithContext(
+		t.Context(), http.MethodGet, "/clusters/shared/portforward/list", nil)
+	req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "desktop-token")
+	req.Header.Set("Upgrade", "websocket")
+	req.Header.Set(
+		"Sec-WebSocket-Protocol",
+		"base64url.headlamp.authorization.k8s.io.desktop-user",
+	)
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusUnauthorized, rec.Code, rec.Body.String())
+
+	select {
+	case leaked := <-seen:
+		t.Fatalf("cached internal context borrowed embedded credentials: %q", leaked)
+	default:
 	}
 }

@@ -62,9 +62,9 @@ func IsAuthBypassURL(urlPath string) bool {
 }
 
 // IsSelfSubjectReviewAPIPath returns true when path targets a self-subject review API endpoint
-// under /apis/authorization.k8s.io/{version} (either directly, or proxied via
-// /clusters/{name}/...). The version segment is intentionally not enumerated so
-// future authorization API versions keep the same cache-bypass behavior.
+// under /apis/authorization.k8s.io/{version} or /apis/authentication.k8s.io/{version}
+// (either directly, or proxied via /clusters/{name}/...). The version segment is intentionally
+// not enumerated so future API versions keep the same cache-bypass behavior.
 //
 // This is the single answer to "is this a self-subject review", so that the cache bypass and
 // the store path cannot disagree about which requests it covers.
@@ -75,11 +75,19 @@ func IsSelfSubjectReviewAPIPath(urlPath string) bool {
 	}
 
 	request, ok := parseAPIResourceRequest(apiPath)
-	if !ok || request.group != "authorization.k8s.io" {
+	if !ok {
 		return false
 	}
 
-	return request.resource == "selfsubjectaccessreviews" || request.resource == "selfsubjectrulesreviews"
+	switch request.group {
+	case "authorization.k8s.io":
+		return request.resource == "selfsubjectaccessreviews" ||
+			request.resource == "selfsubjectrulesreviews"
+	case "authentication.k8s.io":
+		return request.resource == "selfsubjectreviews"
+	default:
+		return false
+	}
 }
 
 func isDirectOrProxiedEndpoint(urlPath, endpoint string) bool {

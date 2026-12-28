@@ -1,0 +1,17 @@
+config:
+  enableHelm: true
+env:
+  - name: XDG_CACHE_HOME
+    value: /home/headlamp/.config/helm/cache
+  - name: XDG_DATA_HOME
+    value: /home/headlamp/.config/helm/data
+volumeMounts:
+  - name: helm-cache
+    mountPath: /home/headlamp/.config/helm/cache
+  - name: helm-data
+    mountPath: /home/headlamp/.config/helm/data
+volumes:
+  - name: helm-cache
+    emptyDir: {}
+  - name: helm-data
+    emptyDir: {}

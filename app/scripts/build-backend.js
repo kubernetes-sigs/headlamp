@@ -50,13 +50,8 @@ function mapElectronArchToGoArch(electronArch) {
 
 exports.mapElectronArchToGoArch = mapElectronArchToGoArch;
 
-exports.default = async context => {
-  const startedAt = Date.now();
-  console.log(
-    `[build-timing] Electron backend hook started at ${new Date(startedAt).toISOString()}`
-  );
+function backendBuildEnvironment(context) {
   const arch = mapElectronArchToGoArch(context.arch);
-
   let osName = '';
   let goos = '';
   if (context.platform.name === 'windows') {
@@ -68,13 +63,24 @@ exports.default = async context => {
     goos = 'linux';
   }
 
+  return {
+    ...process.env,
+    GOARCH: arch,
+    GOOS: goos,
+    OS: osName,
+    ...(goos === 'darwin' ? { CGO_ENABLED: '1' } : {}),
+  };
+}
+
+exports.backendBuildEnvironment = backendBuildEnvironment;
+
+exports.default = async context => {
+  const startedAt = Date.now();
+  console.log(
+    `[build-timing] Electron backend hook started at ${new Date(startedAt).toISOString()}`
+  );
   execSync('make backend', {
-    env: {
-      ...process.env, // needed otherwise important vars like PATH and GOROOT are not set
-      GOARCH: arch,
-      GOOS: goos,
-      OS: osName,
-    },
+    env: backendBuildEnvironment(context),
     cwd: '..',
   });
   console.log(

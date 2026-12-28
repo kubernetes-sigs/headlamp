@@ -17,17 +17,202 @@ limitations under the License.
 package kubeconfig
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
+
+type publicationBlockingStore struct {
+	ContextStore
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (s *publicationBlockingStore) ReplaceContext(name string, old, current *Context) (bool, error) {
+	if current != nil && current.Source == DynamicCluster {
+		select {
+		case s.entered <- struct{}{}:
+		default:
+		}
+
+		<-s.release
+	}
+
+	return s.ContextStore.ReplaceContext(name, old, current)
+}
+
+func watcherTestConfig(t *testing.T, path, name string) {
+	t.Helper()
+
+	config := clientcmdapi.NewConfig()
+	config.Clusters["cluster"] = &clientcmdapi.Cluster{Server: "https://example.test"}
+	config.AuthInfos["user"] = &clientcmdapi.AuthInfo{Token: "token"}
+	config.Contexts[name] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "user"}
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+}
+
+func TestWatcherShutdownJoinsCanceledInProcessWait(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	watcherTestConfig(t, path, "context")
+
+	entered, release := make(chan struct{}), make(chan struct{})
+
+	owner := make(chan error, 1)
+	go func() {
+		owner <- withKubeConfigPaths([]string{path}, func() error { close(entered); <-release; return nil })
+	}()
+
+	<-entered
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	started := make(chan struct{})
+	go func() {
+		close(started)
+		NewFilePolicy().LoadAndWatchFile(ctx, NewContextStore(), path, KubeConfig, nil)
+	}()
+
+	<-started
+	require.Eventually(t, func() bool {
+		kubeConfigWatchers.Lock()
+		defer kubeConfigWatchers.Unlock()
+
+		return kubeConfigWatchers.active > 0
+	}, 3*time.Second, 10*time.Millisecond)
+
+	waitCtx, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer stop()
+
+	require.ErrorIs(t, WaitForKubeConfigWatchers(waitCtx), context.DeadlineExceeded)
+	cancel()
+
+	waitCtx, stop = context.WithTimeout(t.Context(), 3*time.Second)
+	defer stop()
+
+	require.NoError(t, WaitForKubeConfigWatchers(waitCtx))
+	close(release)
+	require.NoError(t, <-owner)
+}
+
+func TestSyncContextsCanceledBeforePublication(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	watcherTestConfig(t, path, "context")
+
+	store := NewContextStore()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	entries := []kubeConfigPathEntry{{raw: path, path: path}}
+	require.ErrorIs(t, syncContextsLockedContext(ctx, store, entries, KubeConfig, nil, NewFilePolicy()), context.Canceled)
+	contexts, err := store.GetContexts()
+	require.NoError(t, err)
+	require.Empty(t, contexts)
+}
+
+func TestManagedFallbackHoldsReadLockThroughPublication(t *testing.T) {
+	root := t.TempDir()
+	administrator, managed := filepath.Join(root, "administrator"), filepath.Join(root, "managed")
+	watcherTestConfig(t, administrator, "shared")
+	watcherTestConfig(t, managed, "shared")
+	policy := NewFilePolicy(managed)
+	require.NoError(t, policy.SetAdministratorPaths(administrator))
+
+	store := &publicationBlockingStore{
+		ContextStore: NewContextStore(), entered: make(chan struct{}, 1), release: make(chan struct{}),
+	}
+	require.NoError(t, policy.LoadAndStoreKubeConfig(store, administrator, KubeConfig, nil))
+	require.NoError(t, os.Remove(administrator))
+
+	done := make(chan error, 1)
+	go func() { done <- policy.syncContexts(store, administrator, KubeConfig, nil) }()
+
+	select {
+	case <-store.entered:
+	case err := <-done:
+		t.Fatalf("sync ended before publication: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("fallback did not reach publication")
+	}
+
+	lock := flock.New(managed + kubeConfigLockSuffix)
+	locked, err := lock.TryLock()
+	require.NoError(t, err)
+	require.False(t, locked)
+	close(store.release)
+	require.NoError(t, <-done)
+
+	locked, err = lock.TryLock()
+	require.NoError(t, err)
+	require.True(t, locked)
+	require.NoError(t, lock.Unlock())
+
+	current, err := store.GetContext("shared")
+	require.NoError(t, err)
+	require.Equal(t, managed, current.KubeConfigPath)
+}
+
+func TestContextStoreReadersWaitForAtomicMove(t *testing.T) {
+	store := NewContextStore().(*contextStore)
+	original := &Context{Name: "source"}
+	require.NoError(t, store.AddContext(original))
+
+	moved := original.Copy()
+	moved.Name = "destination"
+
+	store.writeMu.Lock()
+	locked := true
+
+	t.Cleanup(func() {
+		if locked {
+			store.writeMu.Unlock()
+		}
+	})
+
+	require.NoError(t, store.cache.Set(context.Background(), moved.Name, moved))
+
+	started := make(chan struct{})
+	result := make(chan []*Context, 1)
+	readErr := make(chan error, 1)
+
+	go func() {
+		close(started)
+
+		contexts, err := store.GetContexts()
+		result <- contexts
+
+		readErr <- err
+	}()
+
+	<-started
+
+	select {
+	case <-result:
+		t.Fatal("context reader observed an in-progress two-key move")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	require.NoError(t, store.cache.Delete(context.Background(), original.Name))
+	store.writeMu.Unlock()
+
+	locked = false
+
+	require.NoError(t, <-readErr)
+
+	contexts := <-result
+	require.Len(t, contexts, 1)
+	require.Equal(t, moved.Name, contexts[0].Name)
+}
 
 func TestMakeTransportForAndSourceStr(t *testing.T) {
 	t.Run("makeTransportFor nil returns error", func(t *testing.T) {
@@ -43,6 +228,33 @@ func TestMakeTransportForAndSourceStr(t *testing.T) {
 		assert.Equal(t, "unknown", (&Context{Source: DiscoveredCluster}).SourceStr())
 		assert.Equal(t, "unknown", (&Context{Source: 999}).SourceStr())
 	})
+}
+
+func TestOIDCConfigRejectsUnsafeCAFiles(t *testing.T) {
+	largeCA := filepath.Join(t.TempDir(), "large-ca.crt")
+	require.NoError(t, os.WriteFile(largeCA, make([]byte, maxOIDCCertificateAuthorityFileSize+1), 0o600))
+
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{name: "non-regular", path: t.TempDir()},
+		{name: "oversized", path: largeCA},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			context := &Context{
+				AuthInfo: &clientcmdapi.AuthInfo{
+					AuthProvider: &clientcmdapi.AuthProviderConfig{
+						Name:   "oidc",
+						Config: map[string]string{"idp-certificate-authority": tc.path},
+					},
+				},
+			}
+
+			_, err := context.OidcConfig()
+			require.Error(t, err)
+		})
+	}
 }
 
 func TestWriteAndRemoveContextFromFile(t *testing.T) {

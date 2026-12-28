@@ -88,7 +88,13 @@ func validateClusterTags(tags map[string]string) error {
 }
 
 // updateClusterTags only writes to a context already loaded by this server.
+//
+//nolint:funlen // Validation, identity checks, and the file update form one authorization boundary.
 func (c *HeadlampConfig) updateClusterTags(w http.ResponseWriter, r *http.Request) {
+	if c.rejectInClusterDynamicMutation(w) {
+		return
+	}
+
 	var body struct {
 		Tags             map[string]string `json:"tags"`
 		ClusterID        string            `json:"clusterID"`
@@ -133,11 +139,12 @@ func (c *HeadlampConfig) updateClusterTags(w http.ResponseWriter, r *http.Reques
 		err = c.writeCachedClusterTags(path, context, body.Tags, body.ExpectedServer, body.ExpectedAuthType)
 	}
 
+	err = c.suppressCommittedKubeconfigDurabilityError(nil, name, "tag update", err)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldCluster: name}, err, "saving cluster tags")
 
 		status := http.StatusInternalServerError
-		if errors.Is(err, errClusterTagsConflict) {
+		if !errors.Is(err, kubeconfig.ErrKubeconfigRollbackFailed) && errors.Is(err, errClusterTagsConflict) {
 			status = http.StatusConflict
 		}
 
@@ -163,7 +170,12 @@ func (c *HeadlampConfig) writeCachedClusterTags(
 
 	var contextName string
 
-	return kubeconfig.ModifyConfigFile(path, func(config *api.Config) error {
+	policy, err := c.kubeConfigFilePolicy()
+	if err != nil {
+		return err
+	}
+
+	return policy.ModifyConfigFile(path, expected.Source, func(config *api.Config, _ int) error {
 		var err error
 
 		current, err = c.KubeConfigStore.GetContext(expected.Name)
@@ -183,7 +195,7 @@ func (c *HeadlampConfig) writeCachedClusterTags(
 		}
 
 		return updateHeadlampInfo(config.Contexts[contextName], map[string]interface{}{"tags": tags})
-	}, func(config *api.Config) error {
+	}, func(config *api.Config, _ int) error {
 		updated := current.Copy()
 
 		updated.KubeContext = config.Contexts[contextName].DeepCopy()

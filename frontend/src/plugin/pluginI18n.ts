@@ -370,7 +370,6 @@ async function createPluginI18nInstance(pluginName: string): Promise<i18n> {
 
   const initialization = instance.init({
     lng: 'en',
-    initImmediate: false,
     // Only use the explicit chain Headlamp supplies. i18next otherwise expands
     // `pt-PT` to `pt`, which can resurrect a legacy bundle after the app removes it.
     load: 'currentOnly',
@@ -462,11 +461,13 @@ export function useTranslation(pluginNameParam?: string): UseTranslationResult {
     return null;
   });
   const { i18n: mainI18n } = useReactI18nTranslation();
-  const mainLanguageRef = useRef<string>('en');
+  // Keep the instance, not a language snapshot: initialization can still be
+  // synchronizing after unmount, when this effect no longer runs.
+  const mainI18nRef = useRef(mainI18n);
 
   useEffect(() => {
-    mainLanguageRef.current = mainI18n?.resolvedLanguage || mainI18n?.language || 'en';
-  }, [mainI18n?.language, mainI18n?.resolvedLanguage]);
+    mainI18nRef.current = mainI18n;
+  }, [mainI18n]);
 
   // Initialize plugin translations when plugin name is available
   useEffect(() => {
@@ -520,7 +521,7 @@ export function useTranslation(pluginNameParam?: string): UseTranslationResult {
         await syncPluginLanguage(
           pluginInstance,
           currentPluginName,
-          () => mainLanguageRef.current,
+          () => mainI18nRef.current?.resolvedLanguage || mainI18nRef.current?.language || 'en',
           true
         );
         setInstance(pluginInstance);
@@ -614,8 +615,6 @@ function getKeyFallbackInstance(): i18n {
     keyFallbackInstance.init({
       lng: 'en',
       resources: {},
-      // No resources to load, so initialize synchronously.
-      initImmediate: false,
       interpolation: {
         escapeValue: false,
       },

@@ -8,27 +8,30 @@ Use release signatures to verify the origin and integrity of Headlamp downloads.
 The sections below describe the verification material available for each
 artifact type.
 
-Release checksums, container images, and newer Helm charts use
-[Sigstore](https://www.sigstore.dev/) keyless signing in the GitHub Actions
-release workflows. Signed source tags use maintainer signing keys, and Helm chart
-packages also have GPG signatures.
+Release checksums, container images, newer Helm charts, and newer plugin SDK /
+`pluginctl` GitHub Releases use [Sigstore](https://www.sigstore.dev/) keyless
+signing in the GitHub Actions release workflows. Signed source tags use
+maintainer signing keys, and Helm chart packages also have GPG signatures.
 
-New desktop app and Helm chart releases also include [SLSA](https://slsa.dev/)
-provenance, which records the GitHub Actions workflow, branch or tag, and commit
-that built them. Provenance is also stored in GitHub's attestation API, so it
-can be checked with the [GitHub CLI](https://cli.github.com/).
+New desktop app, Helm chart, plugin SDK, and `pluginctl` GitHub Releases also
+include [SLSA](https://slsa.dev/) provenance, which records the GitHub Actions
+workflow, branch or tag, and commit that built them. Provenance is also stored
+in GitHub's attestation API, so it can be checked with the
+[GitHub CLI](https://cli.github.com/).
 
 Release checksum and container signatures are available from v0.46.0.
 For earlier releases, checksum comparison detects corruption but does not
 authenticate the download because the checksum manifest is unsigned.
-App provenance and Helm Sigstore bundles are available in their respective
-releases after 0.46.0, as detailed below. Signatures and provenance are separate:
+App provenance, Helm Sigstore bundles, and signed plugin SDK / `pluginctl`
+tarballs are available in releases produced by their respective signing
+workflows, as detailed below. Signatures and provenance are separate:
 verifying a signature does not require a SLSA provenance bundle.
 
 The cosign commands on this page need
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) v2.6.3
-or later, because older versions cannot read the signature format that Headlamp
-releases use.
+or later (v3.0.6 or later for plugin SDK and `pluginctl` Rekor v2 bundles),
+because older versions cannot read the signature format that Headlamp releases
+use.
 
 ## Desktop apps and binaries
 
@@ -146,21 +149,74 @@ gh attestation verify headlamp-X.Y.Z.tgz \
   --cert-identity 'https://github.com/kubernetes-sigs/headlamp/.github/workflows/helm-chart-release.yml@refs/heads/main'
 ```
 
-The GPG signature (key fingerprint
-`2956 B7F7 1677 6937 0C93  730C 7264 DA7B 85D0 8A37`) can be verified with Helm:
-
-:::note
-The public key is not currently available from public keyservers (see
-[#5093](https://github.com/kubernetes-sigs/headlamp/issues/5093)), so the
-`gpg --recv-keys` command below fails until it is published.
-:::
+To verify the GPG signature for chart **0.47.0 and later**, download the
+Headlamp Helm chart signing key and inspect its fingerprint:
 
 ```shell
-gpg --keyserver hkps://keys.openpgp.org --recv-keys 2956B7F7167769370C93730C7264DA7B85D08A37
-gpg --export 2956B7F7167769370C93730C7264DA7B85D08A37 > headlamp-pubring.gpg
-helm repo add headlamp https://kubernetes-sigs.github.io/headlamp/
-helm pull headlamp/headlamp --verify --keyring headlamp-pubring.gpg
+curl -fsSL https://raw.githubusercontent.com/kubernetes-sigs/headlamp/c66258e85239a6d87bcd179b76d4a5eb5d9eae19/charts/keys/C7E5F433016F14BCF11B918E61844359BB4B0BC8.asc -o headlamp-helm.asc
+gpg --show-keys --fingerprint headlamp-helm.asc
 ```
+
+Continue only if the file contains a single key with fingerprint
+`C7E5 F433 016F 14BC F11B  918E 6184 4359 BB4B 0BC8`.
+Convert it to a binary keyring for Helm and replace `X.Y.Z` with the chart
+version you want to verify:
+
+```shell
+gpg --dearmor --output headlamp-pubring.gpg headlamp-helm.asc
+helm repo add headlamp https://kubernetes-sigs.github.io/headlamp/
+helm pull headlamp/headlamp --version X.Y.Z --verify --keyring headlamp-pubring.gpg
+```
+
+:::note
+Chart 0.46.0 and earlier releases signed with the previous key require
+fingerprint `2956 B7F7 1677 6937 0C93  730C 7264 DA7B 85D0 8A37`.
+The new key cannot verify those signatures. The previous public key is
+unavailable from keys.openpgp.org (see [#5093](https://github.com/kubernetes-sigs/headlamp/issues/5093)).
+:::
+
+## Plugin SDK and pluginctl
+
+GitHub Releases for `@kinvolk/headlamp-plugin` (`headlamp-plugin-X.Y.Z`) and
+`@headlamp-k8s/pluginctl` (`pluginctl-X.Y.Z`) prepared by the
+`Prepare signed package release` workflow include:
+
+- `<package>-X.Y.Z.tgz`: the packed npm tarball (`kinvolk-headlamp-plugin-X.Y.Z.tgz`
+  or `headlamp-k8s-pluginctl-X.Y.Z.tgz`).
+- `<package>-X.Y.Z.tgz.sigstore.json`: a Sigstore signature bundle for the
+  tarball.
+- `<package>-X.Y.Z.tgz.intoto.jsonl`: SLSA build provenance for the tarball.
+
+Historical package releases prior to this workflow (such as
+`headlamp-plugin-0.15.0-alpha.2` and `pluginctl-0.2.0`) do not include
+signature or provenance attachments.
+
+Download the tarball, signature bundle, and provenance bundle from the same
+GitHub Release, then verify both against the workflow identity and the commit
+tagged by the release (using cosign v3.0.6 or newer and a current GitHub CLI):
+
+```shell
+set -eu
+tag=pluginctl-X.Y.Z
+package=headlamp-k8s-pluginctl-X.Y.Z.tgz
+source=$(gh api "repos/kubernetes-sigs/headlamp/commits/${tag}" --jq .sha)
+
+cosign verify-blob "$package" \
+  --bundle "${package}.sigstore.json" \
+  --certificate-identity 'https://github.com/kubernetes-sigs/headlamp/.github/workflows/prepare-package-release.yml@refs/heads/main' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+gh attestation verify "$package" \
+  --repo kubernetes-sigs/headlamp \
+  --bundle "${package}.intoto.jsonl" \
+  --cert-identity 'https://github.com/kubernetes-sigs/headlamp/.github/workflows/prepare-package-release.yml@refs/heads/main' \
+  --source-digest "$source" \
+  --source-ref refs/heads/main
+```
+
+For `@kinvolk/headlamp-plugin`, substitute `tag=headlamp-plugin-X.Y.Z` and
+`package=kinvolk-headlamp-plugin-X.Y.Z.tgz`. To verify the signed Git tag
+itself, follow the [Source code](#source-code) steps below with the release tag.
 
 ## Source code
 

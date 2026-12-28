@@ -24,12 +24,14 @@ import {
   setRuntimeBackstageOrigins,
 } from '../../helpers/backstageMessageReceiver';
 import { pluginsLoaded } from '../../plugin/pluginsSlice';
-import { setConfig, setStatelessConfig } from '../../redux/configSlice';
+import { setConfig, setStatelessConfig, setStatelessConfigError } from '../../redux/configSlice';
 import reducers from '../../redux/reducers/reducers';
 import store from '../../redux/stores/store';
 import { uiSlice } from '../../redux/uiSlice';
 import { TestContext } from '../../test';
 import { applyAdminTheme, applyBackendThemeConfig } from './themeSlice';
+
+const { mockRouteMount } = vi.hoisted(() => ({ mockRouteMount: vi.fn() }));
 
 vi.mock('../../lib/k8s/api/v1/clusterRequests', () => ({
   request: vi.fn(),
@@ -88,11 +90,15 @@ vi.mock('../Sidebar', () => ({
 }));
 
 vi.mock('./TopBar', () => ({ default: () => <div data-testid="topbar" /> }));
-vi.mock('./RouteSwitcher', () => ({
-  default: ({ requiresToken }: { requiresToken: () => boolean }) => (
-    <div data-testid="route-switcher" data-requires-token={String(requiresToken())} />
-  ),
-}));
+vi.mock('./RouteSwitcher', async () => {
+  const ReactModule = await vi.importActual<typeof import('react')>('react');
+  return {
+    default: function MockRouteSwitcher({ requiresToken }: { requiresToken: () => boolean }) {
+      ReactModule.useEffect(() => mockRouteMount(), []);
+      return <div data-testid="route-switcher" data-requires-token={String(requiresToken())} />;
+    },
+  };
+});
 vi.mock('./VersionDialog', () => ({ default: () => null }));
 vi.mock('./AllowedNamespacesSelectorGate', () => ({
   default: ({ children }: { children: React.ReactNode }) => (
@@ -129,13 +135,17 @@ import { getSavedNamespaces } from '../../lib/storage';
 import { getUserSelectedThemeName } from '../../lib/themes';
 import { useSetting } from '../../settings/useAdminSettings';
 import { fetchStatelessClusterKubeConfigs } from '../../stateless/';
-import Layout from './Layout';
+import Layout, { initialSettingsPreparationTarget } from './Layout';
 
-function renderLayout(urlPrefix?: string, customStore?: ReturnType<typeof configureStore>) {
+function renderLayout(
+  urlPrefix?: string,
+  customStore?: ReturnType<typeof configureStore>,
+  urlSearchParams?: Record<string, string>
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <TestContext urlPrefix={urlPrefix} store={customStore}>
+      <TestContext urlPrefix={urlPrefix} urlSearchParams={urlSearchParams} store={customStore}>
         <Layout />
       </TestContext>
     </QueryClientProvider>
@@ -276,6 +286,7 @@ describe('Layout rendering, config merging, and theme handling', () => {
       })
     );
     store.dispatch(setStatelessConfig({ statelessClusters: null }));
+    store.dispatch(setStatelessConfigError(null));
     vi.clearAllMocks();
     vi.mocked(isBackstage).mockReturnValue(false);
     vi.mocked(request).mockResolvedValue({ clusters: [] });
@@ -295,6 +306,7 @@ describe('Layout rendering, config merging, and theme handling', () => {
       })
     );
     store.dispatch(setStatelessConfig({ statelessClusters: null }));
+    store.dispatch(setStatelessConfigError(null));
     vi.restoreAllMocks();
   });
 
@@ -431,6 +443,149 @@ describe('Layout rendering, config merging, and theme handling', () => {
     expect(store.getState().theme.name).toBe('light');
   });
 
+  it('keeps the routed subtree mounted while cluster configuration becomes available', async () => {
+    vi.mocked(useClustersConf).mockReturnValue(null);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <TestContext>
+          <Layout />
+        </TestContext>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+
+    expect(mockRouteMount).not.toHaveBeenCalled();
+
+    vi.mocked(useCluster).mockReturnValue('cluster-a');
+    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': { name: 'cluster-a' } } as any);
+    await act(async () => {
+      view.rerender(tree());
+    });
+
+    expect(mockRouteMount).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a failed initial configuration request without mounting routes', async () => {
+    vi.mocked(useClustersConf).mockReturnValue(null);
+    vi.mocked(request).mockRejectedValue(new Error('connection refused'));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <TestContext>
+          <Layout />
+        </TestContext>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+
+    expect(await view.findByTestId('error-page')).toBeInTheDocument();
+    expect(view.queryByTestId('loader')).not.toBeInTheDocument();
+    expect(mockRouteMount).not.toHaveBeenCalled();
+
+    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': { name: 'cluster-a' } } as any);
+    await act(async () => {
+      view.rerender(tree());
+    });
+
+    expect(view.queryByTestId('error-page')).not.toBeInTheDocument();
+    expect(mockRouteMount).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a direct settings target actionable when initial configuration fails', async () => {
+    vi.mocked(useClustersConf).mockReturnValue(null);
+    vi.mocked(request).mockRejectedValue(new Error('connection refused'));
+
+    const view = renderLayout('/settings/cluster', undefined, { c: 'cluster-a' });
+
+    expect(
+      await view.findByRole('heading', { name: 'Could not open cluster' })
+    ).toBeInTheDocument();
+    expect(view.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(mockRouteMount).not.toHaveBeenCalled();
+  });
+
+  it('stops observing a loaded settings target when its selector is cleared', () => {
+    const target = 'cluster-a';
+    const clusters = { [target]: { name: target, auth_type: '' } };
+
+    expect(initialSettingsPreparationTarget(target, true, null)).toEqual([target]);
+    expect(initialSettingsPreparationTarget(target, true, clusters)).toBeUndefined();
+    expect(initialSettingsPreparationTarget(null, true, clusters)).toBeUndefined();
+  });
+
+  it('reports an initial stored-config failure with Retry and Back actions', async () => {
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+    store.dispatch(setStatelessConfig({ statelessClusters: null }));
+    store.dispatch(setStatelessConfigError('stored configuration unavailable'));
+    vi.mocked(useCluster).mockReturnValue('cluster-a');
+    vi.mocked(getCluster).mockReturnValue('cluster-a');
+    vi.mocked(useClustersConf).mockReturnValue({});
+    vi.mocked(useSelectedClusters).mockReturnValue(['cluster-a']);
+
+    const view = renderLayout();
+
+    expect(view.getByRole('heading', { name: 'Could not open cluster' })).toBeInTheDocument();
+    expect(view.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(view.getByRole('link', { name: 'Back to clusters' })).toBeInTheDocument();
+    expect(view.queryByTestId('loader')).not.toBeInTheDocument();
+    expect(mockRouteMount).not.toHaveBeenCalled();
+  });
+
+  it('returns to the cluster chooser after an initial stored-config failure', () => {
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+    store.dispatch(setStatelessConfig({ statelessClusters: null }));
+    store.dispatch(setStatelessConfigError('stored configuration unavailable'));
+    vi.mocked(useCluster).mockReturnValue(null);
+    vi.mocked(getCluster).mockReturnValue(null);
+    vi.mocked(useClustersConf).mockReturnValue({});
+    vi.mocked(useSelectedClusters).mockReturnValue([]);
+
+    const view = renderLayout();
+
+    expect(view.queryByRole('heading', { name: 'Could not open cluster' })).not.toBeInTheDocument();
+    expect(view.queryByTestId('loader')).not.toBeInTheDocument();
+    expect(view.getByTestId('route-switcher')).toBeInTheDocument();
+  });
+
+  it('mounts routes only once browser-stored clusters have loaded', async () => {
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+    const view = renderLayout('/project/create-yaml');
+
+    expect(view.getByTestId('loader')).toBeInTheDocument();
+    expect(mockRouteMount).not.toHaveBeenCalled();
+
+    await act(async () => {
+      store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+    });
+
+    expect(view.getByTestId('route-switcher')).toBeInTheDocument();
+    expect(mockRouteMount).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not remount a project route when more cluster configuration arrives', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={queryClient}>
+        <TestContext urlPrefix="/project/my-proj">
+          <Layout />
+        </TestContext>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    expect(mockRouteMount).toHaveBeenCalledTimes(1);
+
+    vi.mocked(useClustersConf).mockReturnValue({
+      'cluster-a': { name: 'cluster-a' },
+      'cluster-b': { name: 'cluster-b' },
+    } as any);
+    await act(async () => {
+      view.rerender(tree());
+    });
+
+    expect(mockRouteMount).toHaveBeenCalledTimes(1);
+  });
+
   it('loads saved namespaces when cluster is active and renders AllowedNamespacesSelectorGate for selected clusters', async () => {
     vi.mocked(request).mockRejectedValue(new Error('skip config fetch'));
     vi.mocked(useCluster).mockReturnValue('my-cluster');
@@ -457,8 +612,9 @@ describe('Layout rendering, config merging, and theme handling', () => {
 
     expect(vi.mocked(getSavedNamespaces)).toHaveBeenCalledWith('my-cluster');
     const provider = result.getByTestId('allowed-namespaces-provider');
-    expect(provider.getAttribute('data-clusters')).toContain('my-cluster');
-    expect(provider.getAttribute('data-clusters')).toContain('other-cluster');
+    // Project views resolve every configured cluster themselves, so Layout only
+    // resolves URL-derived clusters and cluster config can't change the route gate.
+    expect(provider.getAttribute('data-clusters')).toBe('my-cluster');
     expect(result.getByTestId('route-switcher').getAttribute('data-requires-token')).toBe('false');
   });
 

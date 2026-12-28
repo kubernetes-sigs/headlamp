@@ -6,31 +6,11 @@ metadata:
   name: headlamp
   namespace: default
   labels:
-    helm.sh/chart: headlamp-0.46.0
+    helm.sh/chart: headlamp-0.47.0
     app.kubernetes.io/name: headlamp
     app.kubernetes.io/instance: headlamp
-    app.kubernetes.io/version: "0.46.0"
+    app.kubernetes.io/version: "0.47.0"
     app.kubernetes.io/managed-by: Helm
----
-# Source: headlamp/templates/clusterrolebinding.yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: headlamp-admin
-  labels:
-    helm.sh/chart: headlamp-0.46.0
-    app.kubernetes.io/name: headlamp
-    app.kubernetes.io/instance: headlamp
-    app.kubernetes.io/version: "0.46.0"
-    app.kubernetes.io/managed-by: Helm
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: cluster-admin
-subjects:
-- kind: ServiceAccount
-  name: headlamp
-  namespace: default
 ---
 # Source: headlamp/templates/service.yaml
 apiVersion: v1
@@ -39,14 +19,13 @@ metadata:
   name: headlamp
   namespace: default
   labels:
-    helm.sh/chart: headlamp-0.46.0
+    helm.sh/chart: headlamp-0.47.0
     app.kubernetes.io/name: headlamp
     app.kubernetes.io/instance: headlamp
-    app.kubernetes.io/version: "0.46.0"
+    app.kubernetes.io/version: "0.47.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   type: ClusterIP
-  
   ports:
     - port: 80
       targetPort: http
@@ -66,11 +45,13 @@ metadata:
   name: headlamp
   namespace: default
   labels:
-    helm.sh/chart: headlamp-0.46.0
+    helm.sh/chart: headlamp-0.47.0
     app.kubernetes.io/name: headlamp
     app.kubernetes.io/instance: headlamp
-    app.kubernetes.io/version: "0.46.0"
+    app.kubernetes.io/version: "0.47.0"
     app.kubernetes.io/managed-by: Helm
+  annotations:
+    headlamp.dev/cluster-role-binding-managed: "false"
 spec:
   replicas: 1
   selector:
@@ -91,14 +72,26 @@ spec:
       containers:
         - name: headlamp
           securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
             privileged: false
+            readOnlyRootFilesystem: true
             runAsGroup: 101
             runAsNonRoot: true
             runAsUser: 100
-          image: "ghcr.io/headlamp-k8s/headlamp:v0.46.0"
+            seccompProfile:
+              type: RuntimeDefault
+          image: "ghcr.io/headlamp-k8s/headlamp:v0.47.0"
           imagePullPolicy: IfNotPresent
-          
           env:
+            - name: XDG_CONFIG_HOME
+              value: /tmp/.config
+            - name: XDG_CACHE_HOME
+              value: /tmp/.cache
+            - name: XDG_DATA_HOME
+              value: /tmp/.local/share
           args:
             - "-in-cluster"
             - "-in-cluster-context-name=main"
@@ -140,3 +133,9 @@ spec:
             failureThreshold: 3
           resources:
             {}
+          volumeMounts:
+            - name: headlamp-tmp
+              mountPath: /tmp
+      volumes:
+        - name: headlamp-tmp
+          emptyDir: {}

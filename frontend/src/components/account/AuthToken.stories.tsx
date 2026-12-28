@@ -164,7 +164,11 @@ const statefulDecorator = (Story: StoryFn) => {
   };
 
   return (
-    <TestContext routerMap={{ cluster: CLUSTER_NAME }} urlPrefix="/c">
+    <TestContext
+      routerMap={{ cluster: CLUSTER_NAME }}
+      urlPrefix="/c"
+      singletonClusters={{ [CLUSTER_NAME]: { name: CLUSTER_NAME, auth_type: '' } }}
+    >
       <Wrapper />
     </TestContext>
   );

@@ -1,0 +1,9 @@
+env:
+  - name: XDG_CACHE_HOME
+    value: /home/headlamp/.config
+volumeMounts:
+  - name: kubeconfig
+    mountPath: /home/headlamp/.config/Headlamp/kubeconfigs
+volumes:
+  - name: kubeconfig
+    emptyDir: {}

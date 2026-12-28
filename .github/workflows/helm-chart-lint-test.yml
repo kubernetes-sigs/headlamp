@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - main
+      - hl-rc-*
       - rc-*
       - testing-rc-*
     
@@ -45,6 +46,16 @@ jobs:
 
       - name: Run chart-testing (lint)
         run: ct lint --config .github/ct.yaml
+
+      - name: Install kind
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: Test RBAC upgrades on a real cluster
+        env:
+          E2E_HELM_SET_ARGS: --set image.tag=latest --set image.pullPolicy=IfNotPresent
+        run: charts/headlamp/tests/e2e-rbac.sh
 
       - name: Setup Minikube
         uses: medyagh/setup-minikube@d8c0eb871f6f455542491d86a574477bd3894533 # latest

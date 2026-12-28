@@ -48,6 +48,8 @@ export interface PluginPackageHeadlampConfig {
   enabledByDefault?: boolean;
   /** Array of supported locales for i18n. */
   i18n?: string[];
+  /** Experimental / Preview: JSON Schema used to generate and validate the plugin settings form. */
+  settingsSchema?: boolean | Record<string, any>;
 }
 
 /**
@@ -145,6 +147,10 @@ export type PluginInfo = {
 export interface PluginsState {
   /** Have plugins finished executing? */
   loaded: boolean;
+  /** Discovery or initialization failed; partially executed modules require a reload. */
+  loadError?: string | null;
+  /** Package whose initialization failed, when the identity is known. */
+  failedPlugin?: string;
   /** Information stored by settings about plugins. */
   pluginSettings: PluginInfo[];
 }
@@ -177,6 +183,8 @@ function loadPluginSettings(): PluginInfo[] {
 const initialState: PluginsState = {
   /** Once the plugins have been fetched and executed. */
   loaded: false,
+  loadError: null,
+  failedPlugin: undefined,
   /** If plugin settings are saved use those. */
   pluginSettings: loadPluginSettings(),
 };
@@ -187,6 +195,18 @@ export const pluginsSlice = createSlice({
   reducers: {
     pluginsLoaded(state) {
       state.loaded = true;
+    },
+    pluginsLoadFailed(
+      state,
+      action: PayloadAction<string | { message: string; pluginName?: string }>
+    ) {
+      if (typeof action.payload === 'string') {
+        state.loadError = action.payload;
+        state.failedPlugin = undefined;
+      } else {
+        state.loadError = action.payload.message;
+        state.failedPlugin = action.payload.pluginName;
+      }
     },
     /**
      * Save the plugin settings. To both the store, and localStorage.
@@ -225,7 +245,12 @@ export const pluginsSlice = createSlice({
   },
 });
 
-export const { pluginsLoaded, setPluginSettings, setPluginSettingsComponent, reloadPage } =
-  pluginsSlice.actions;
+export const {
+  pluginsLoaded,
+  pluginsLoadFailed,
+  setPluginSettings,
+  setPluginSettingsComponent,
+  reloadPage,
+} = pluginsSlice.actions;
 
 export default pluginsSlice.reducer;

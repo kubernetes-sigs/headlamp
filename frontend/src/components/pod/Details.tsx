@@ -31,6 +31,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useParams } from 'react-router-dom';
 import { getDefaultContainer, resolveContainerName } from '../../helpers/podContainer';
 import { KubeContainerStatus } from '../../lib/k8s/cluster';
+import type { PodResourceRequirements } from '../../lib/k8s/pod';
 import Pod from '../../lib/k8s/pod';
 import { localeDate } from '../../lib/util';
 import { DefaultHeaderAction } from '../../redux/actionButtonsSlice';
@@ -69,6 +70,76 @@ const PaddedFormControlLabel = styled(FormControlLabel)(({ theme }) => ({
   paddingTop: theme.spacing(2),
   paddingRight: theme.spacing(1),
 }));
+
+/** One Pod-level resource row, with an empty quantity when that side is unset. */
+export interface PodResourceRow {
+  /** Kubernetes resource name, such as `cpu`, `memory`, or `hugepages-2Mi`. */
+  name: string;
+  /** Pod-level request quantity, or an empty string when unset. */
+  request: string;
+  /** Pod-level limit quantity, or an empty string when unset. */
+  limit: string;
+}
+
+/**
+ * Converts optional Pod-level requests and limits into table rows.
+ * @param resources - The Pod's optional aggregate resource requirements. When omitted or
+ * empty, the result has no rows.
+ * @returns An alphabetically sorted union of request and limit keys. Each row contains
+ * `name`, `request`, and `limit`; a quantity absent on either side is an empty string.
+ */
+export function getPodResourceRows(resources?: PodResourceRequirements): PodResourceRow[] {
+  const names = [
+    ...new Set([
+      ...Object.keys(resources?.requests ?? {}),
+      ...Object.keys(resources?.limits ?? {}),
+    ]),
+  ];
+
+  return names.sort().map(name => ({
+    name,
+    request: resources?.requests?.[name] ?? '',
+    limit: resources?.limits?.[name] ?? '',
+  }));
+}
+
+/**
+ * Shows aggregate Pod-level resource requirements.
+ * @param props - Component properties.
+ * @param props.resources - Optional Pod-level requests and limits, distinct from the
+ * requirements of individual containers.
+ * @returns The resources section, or null when no requirements are set.
+ */
+export function PodResourcesSection({ resources }: { resources?: PodResourceRequirements }) {
+  const { t } = useTranslation(['glossary', 'translation']);
+  const rows = getPodResourceRows(resources);
+
+  if (rows.length === 0) {
+    return null;
+  }
+
+  return (
+    <SectionBox title={t('glossary|Pod Resources')}>
+      <SimpleTable
+        data={rows}
+        columns={[
+          {
+            label: t('translation|Resource'),
+            getter: row => row.name,
+          },
+          {
+            label: t('translation|Requests'),
+            getter: row => row.request,
+          },
+          {
+            label: t('translation|Limits'),
+            getter: row => row.limit,
+          },
+        ]}
+      />
+    </SectionBox>
+  );
+}
 
 interface PodLogViewerProps extends Omit<LogViewerProps, 'logs'> {
   item: Pod;
@@ -961,6 +1032,14 @@ export default function PodDetails(props: PodDetailsProps) {
             id: 'headlamp.pod-conditions',
             section: <ConditionsSection resource={item?.jsonData} />,
           },
+          ...(getPodResourceRows(item.spec.resources).length > 0
+            ? [
+                {
+                  id: 'headlamp.pod-resources',
+                  section: <PodResourcesSection resources={item.spec.resources} />,
+                },
+              ]
+            : []),
           {
             id: 'headlamp.pod-containers',
             section: <ContainersSection resource={item} />,

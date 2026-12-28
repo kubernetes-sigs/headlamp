@@ -17,6 +17,7 @@ permissions:
 
 jobs:
   build-windows:
+    if: github.repository == 'kubernetes-sigs/headlamp' || !inputs.signBinaries
     permissions:
       id-token: write # For fetching an OpenID Connect (OIDC) token
       contents: read
@@ -37,7 +38,6 @@ jobs:
         path: build-helper
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        repository: kubernetes-sigs/headlamp
         ref: ${{ github.event.inputs.buildBranch }}
         path: headlamp
     - name: Setup nodejs

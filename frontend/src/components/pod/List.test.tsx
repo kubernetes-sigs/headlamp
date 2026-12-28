@@ -60,6 +60,18 @@ vi.mock('../common', () => ({
   CreateResourceButton: () => null,
 }));
 
+vi.mock('../common/Tooltip', async importOriginal => {
+  const original = await importOriginal();
+  if (typeof original !== 'object' || original === null) {
+    throw new Error('Tooltip module is not an object');
+  }
+
+  return {
+    ...original,
+    TooltipIcon: ({ children }: any) => <div>{children}</div>,
+  };
+});
+
 vi.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     listViewProps.current = props;
@@ -282,6 +294,17 @@ describe('getMaxContainerCpuLimitPercent', () => {
     expect(getMaxContainerCpuLimitPercent(pod, metric)).toBe(0);
   });
 
+  it('returns 0 for a Pod-level limit when container metrics are absent', () => {
+    const pod = {
+      spec: {
+        resources: { limits: { cpu: '1' } },
+        containers: [{ name: 'app' }],
+      },
+    } as any;
+
+    expect(getMaxContainerCpuLimitPercent(pod, { jsonData: {} } as any)).toBe(0);
+  });
+
   it('evaluates boundary at 94.9% vs 95% CPU limit', () => {
     const pod = {
       spec: {
@@ -372,6 +395,43 @@ describe('getMaxContainerCpuLimitPercent', () => {
     // app is 10%, init-sidecar is 48m / 50m = 96% -> returns 96%
     expect(getMaxContainerCpuLimitPercent(pod, metric)).toBe(96);
   });
+
+  it('includes the Pod-level CPU limit in aggregate usage', () => {
+    const pod = {
+      spec: {
+        resources: { limits: { cpu: '1' } },
+        containers: [
+          { name: 'app', resources: {} },
+          { name: 'sidecar', resources: {} },
+        ],
+      },
+    } as any;
+    const metric = {
+      jsonData: {
+        containers: [
+          { name: 'app', usage: { cpu: '500m' } },
+          { name: 'sidecar', usage: { cpu: '450m' } },
+        ],
+      },
+    } as any;
+
+    expect(getMaxContainerCpuLimitPercent(pod, metric)).toBe(95);
+  });
+
+  it('uses the applied Pod CPU limit while a resize is pending', () => {
+    const pod = {
+      spec: { resources: { limits: { cpu: '2' } }, containers: [{ name: 'app' }] },
+      status: { resources: { limits: { cpu: '1' } } },
+    } as any;
+    const metric = { jsonData: { containers: [{ name: 'app', usage: { cpu: '960m' } }] } } as any;
+    expect(getMaxContainerCpuLimitPercent(pod, metric)).toBe(96);
+    delete pod.status.resources;
+    expect(getMaxContainerCpuLimitPercent(pod, metric)).toBe(48);
+    pod.status.resources = { limits: {} };
+    expect(getMaxContainerCpuLimitPercent(pod, metric)).toBe(0);
+    pod.status.resources = {};
+    expect(getMaxContainerCpuLimitPercent(pod, metric)).toBe(0);
+  });
 });
 
 describe('getMaxContainerMemoryLimitPercent', () => {
@@ -389,6 +449,17 @@ describe('getMaxContainerMemoryLimitPercent', () => {
 
     expect(getMaxContainerMemoryLimitPercent(pod, undefined)).toBe(0);
     expect(getMaxContainerMemoryLimitPercent(pod, metric)).toBe(0);
+  });
+
+  it('returns 0 for a Pod-level limit when container metrics are absent', () => {
+    const pod = {
+      spec: {
+        resources: { limits: { memory: '1Gi' } },
+        containers: [{ name: 'app' }],
+      },
+    } as any;
+
+    expect(getMaxContainerMemoryLimitPercent(pod, { jsonData: {} } as any)).toBe(0);
   });
 
   it('evaluates boundary at 74.9% vs 75% and 89.9% vs 90% memory limits', () => {
@@ -468,6 +539,45 @@ describe('getMaxContainerMemoryLimitPercent', () => {
 
     // app is 10%, init-sidecar is 45Mi / 50Mi = 90% -> returns 90%
     expect(getMaxContainerMemoryLimitPercent(pod, metric)).toBe(90);
+  });
+
+  it('includes the Pod-level memory limit in aggregate usage', () => {
+    const pod = {
+      spec: {
+        resources: { limits: { memory: '1Gi' } },
+        containers: [
+          { name: 'app', resources: {} },
+          { name: 'sidecar', resources: {} },
+        ],
+      },
+    } as any;
+    const metric = {
+      jsonData: {
+        containers: [
+          { name: 'app', usage: { memory: '512Mi' } },
+          { name: 'sidecar', usage: { memory: '256Mi' } },
+        ],
+      },
+    } as any;
+
+    expect(getMaxContainerMemoryLimitPercent(pod, metric)).toBe(75);
+  });
+
+  it('uses the applied Pod memory limit while a resize is pending', () => {
+    const pod = {
+      spec: { resources: { limits: { memory: '2Gi' } }, containers: [{ name: 'app' }] },
+      status: { resources: { limits: { memory: '1Gi' } } },
+    } as any;
+    const metric = {
+      jsonData: { containers: [{ name: 'app', usage: { memory: '768Mi' } }] },
+    } as any;
+    expect(getMaxContainerMemoryLimitPercent(pod, metric)).toBe(75);
+    delete pod.status.resources;
+    expect(getMaxContainerMemoryLimitPercent(pod, metric)).toBe(37.5);
+    pod.status.resources = { limits: {} };
+    expect(getMaxContainerMemoryLimitPercent(pod, metric)).toBe(0);
+    pod.status.resources = {};
+    expect(getMaxContainerMemoryLimitPercent(pod, metric)).toBe(0);
   });
 });
 
@@ -592,6 +702,25 @@ describe('PodListRenderer resource columns', () => {
     expect(() => memory.render(pod)).not.toThrow();
     expect(cpu.getValue(pod)).toContain(':0');
     expect(memory.getValue(pod)).toContain(':0');
+  });
+
+  it('uses applied Pod resources in CPU and memory tooltips during resize', () => {
+    const pod = makePod('web');
+    pod.spec.containers = [{ name: 'app' }, { name: 'sidecar' }] as any;
+    pod.spec.resources = { limits: { cpu: '2', memory: '2Gi' } };
+    (pod as any).status = { resources: { limits: { cpu: '1', memory: '1Gi' } } };
+    const { cpu, memory } = renderColumns(
+      [pod],
+      [makeMetrics('web', ['960m', '768Mi'], ['0', '0'])]
+    );
+    render(
+      <>
+        {cpu.render(pod)}
+        {memory.render(pod)}
+      </>
+    );
+    expect(screen.getByText(/Limit: 96\.0%/)).toBeInTheDocument();
+    expect(screen.getByText(/Limit: 75\.0%/)).toBeInTheDocument();
   });
 });
 

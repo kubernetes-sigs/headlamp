@@ -24,26 +24,44 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
+import { skipToken, useQuery } from '@tanstack/react-query';
 import React from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { useHistory } from 'react-router-dom';
 import { isElectron } from '../../../helpers/isElectron';
 import { getRecentClusters, setRecentCluster } from '../../../helpers/recentClusters';
+import { formatClusterPathParam } from '../../../lib/cluster';
 import { useClustersConf } from '../../../lib/k8s';
 import { useCluster } from '../../../lib/k8s/api/v1/hooks';
+import { getClusterAuthQueryState } from '../../../lib/k8s/clusterAuthType';
 import { createRouteURL } from '../../../lib/router/createRouteURL';
 import { setAppSettings } from '../../../redux/configSlice';
+import { useTypedSelector } from '../../../redux/hooks';
 import { useSetting } from '../../../settings/useAdminSettings';
 import { Dialog } from '../Dialog';
 
 export const WELCOME_DISMISSED_STORAGE_KEY = 'headlamp.welcome.dismissed';
+/**
+ * Set once the user has signed in to a configured cluster, including through the single-cluster
+ * redirect or a bookmark, which don't record recent clusters. Kept apart from the dismissed
+ * flag, which means the user chose to dismiss the welcome.
+ */
+export const WELCOME_CLUSTER_VISITED_STORAGE_KEY = 'headlamp.welcome.clusterVisited';
 
 function persistWelcomeDismissed() {
   try {
     localStorage.setItem(WELCOME_DISMISSED_STORAGE_KEY, 'true');
   } catch (error) {
     console.warn('Failed to persist welcome dismissal:', error);
+  }
+}
+
+function persistClusterVisited() {
+  try {
+    localStorage.setItem(WELCOME_CLUSTER_VISITED_STORAGE_KEY, 'true');
+  } catch (error) {
+    console.warn('Failed to persist welcome cluster visit:', error);
   }
 }
 
@@ -60,6 +78,13 @@ function shouldShowWelcome(): boolean {
   if (getRecentClusters().length > 0) {
     persistWelcomeDismissed();
     return false;
+  }
+  try {
+    if (localStorage.getItem(WELCOME_CLUSTER_VISITED_STORAGE_KEY) === 'true') {
+      return false;
+    }
+  } catch (error) {
+    console.warn('Failed to read welcome cluster visit:', error);
   }
   return true;
 }
@@ -114,9 +139,28 @@ export default function Welcome() {
   const dispatch = useDispatch();
   const tutorialTooltips = useSetting<boolean>('tutorialTooltips');
   const clusters = useClustersConf();
-  const [open, setOpen] = React.useState(shouldShowWelcome);
+  const config = useTypedSelector(state => state.config);
+  const { queryKey: authQueryKey } = getClusterAuthQueryState(cluster, config, clusters);
+  // Observes the auth check that AuthRoute in RouteSwitcher runs under the same key, without
+  // running it here. It succeeds once the user is signed in, and is cleared on logout.
+  const { isSuccess: isSignedIn } = useQuery({
+    queryKey: authQueryKey,
+    queryFn: skipToken,
+  });
+  const [shownOnLoad] = React.useState(shouldShowWelcome);
+  const [open, setOpen] = React.useState(shownOnLoad);
   const [dontShowAgain, setDontShowAgain] = React.useState(false);
   const tooltipsDescriptionId = React.useId();
+  const isConfiguredCluster =
+    !!cluster && !!clusters && Object.prototype.hasOwnProperty.call(clusters, cluster);
+
+  React.useEffect(() => {
+    // Only needed when the welcome was shown. Wait until it's closed, so a remount can't
+    // hide it mid-read.
+    if (shownOnLoad && !open && isConfiguredCluster && isSignedIn) {
+      persistClusterVisited();
+    }
+  }, [shownOnLoad, open, isConfiguredCluster, isSignedIn]);
 
   const handleClose = () => {
     if (dontShowAgain) {
@@ -165,7 +209,11 @@ export default function Welcome() {
         if (singleCluster) {
           // Record it like the cluster choosers do, so Home and Notifications treat it as in use.
           setRecentCluster(singleCluster);
-          goTo(createRouteURL('cluster', { cluster: singleCluster }));
+          goTo(
+            createRouteURL('cluster', {
+              clusterPathParam: formatClusterPathParam([singleCluster]),
+            })
+          );
         } else {
           goTo(createRouteURL('chooser'));
         }

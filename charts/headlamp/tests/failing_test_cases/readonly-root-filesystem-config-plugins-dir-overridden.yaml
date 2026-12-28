@@ -1,0 +1,10 @@
+config:
+  pluginsDir: /home/headlamp/.config/Headlamp/plugins
+  extraArgs:
+    - -plugins-dir=/tmp/plugins
+volumeMounts:
+  - name: plugins
+    mountPath: /home/headlamp/.config/Headlamp/plugins
+volumes:
+  - name: plugins
+    emptyDir: {}

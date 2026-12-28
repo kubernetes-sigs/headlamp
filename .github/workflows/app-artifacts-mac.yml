@@ -46,12 +46,13 @@ jobs:
       run: |
         make backend app-prepare
     - name: Add MacOS certs
+      if: github.repository == 'kubernetes-sigs/headlamp' && inputs.signBinaries
       run: cd ./app/mac/scripts/ && sh ./setup-certificate.sh
       env:
         APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
         APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
     - name: Build Signed and Notarized App Mac
-      if: ${{ inputs.signBinaries }}
+      if: github.repository == 'kubernetes-sigs/headlamp' && inputs.signBinaries
       env:
         APPLE_ID: ${{ secrets.APPLEID }}
         APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLEIDPASS }}
@@ -63,7 +64,7 @@ jobs:
           exit 1
         fi
     - name: Build Unsigned App Mac
-      if: ${{ ! inputs.signBinaries }}
+      if: github.repository != 'kubernetes-sigs/headlamp' || !inputs.signBinaries
       run: |
         (cd app && npm run package -- --mac)
     - name: Upload artifact
@@ -111,7 +112,7 @@ jobs:
     permissions:
       actions: write # for downloading artifacts
       contents: read
-    if: ${{ inputs.signBinaries }}
+    if: github.repository == 'kubernetes-sigs/headlamp' && inputs.signBinaries
     strategy:
       matrix:
         arch: [x86, arm64]

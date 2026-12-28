@@ -18,6 +18,7 @@ import * as jsyaml from 'js-yaml';
 import { useSnackbar } from 'notistack';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import { isUnverifiedNamespace } from '../../../lib/k8s/api/v2/useKubeObjectList';
 import { KubeObject } from '../../../lib/k8s/cluster';
 import ActionButton, { ButtonStyle } from '../ActionButton';
 import { fetchLatestKubeObject } from './fetchLatestKubeObject';
@@ -43,7 +44,8 @@ function DownloadButton({ item, buttonStyle }: DownloadButtonProps) {
     }
 
     let resource = item;
-    if (item.kind === 'Secret' && 'dataCount' in item.jsonData) {
+    // A namespace placeholder is name-only; downloading it would drop its real labels.
+    if ((item.kind === 'Secret' && 'dataCount' in item.jsonData) || isUnverifiedNamespace(item)) {
       try {
         resource = await fetchLatestKubeObject(item);
       } catch {

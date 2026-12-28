@@ -28,13 +28,66 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/gofrs/flock"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 )
 
 const watchInterval = 10 * time.Second
+
+var kubeConfigWatchers = struct {
+	sync.Mutex
+	active int
+	done   chan struct{}
+}{}
+
+func registerKubeConfigWatcher() func() {
+	kubeConfigWatchers.Lock()
+	defer kubeConfigWatchers.Unlock()
+
+	if kubeConfigWatchers.active == 0 {
+		kubeConfigWatchers.done = make(chan struct{})
+	}
+
+	kubeConfigWatchers.active++
+
+	return func() {
+		kubeConfigWatchers.Lock()
+		defer kubeConfigWatchers.Unlock()
+
+		kubeConfigWatchers.active--
+		if kubeConfigWatchers.active == 0 {
+			close(kubeConfigWatchers.done)
+		}
+	}
+}
+
+// WaitForKubeConfigWatchers joins watcher startup and shutdown after their
+// contexts have been canceled. The wait itself can be bounded by ctx.
+func WaitForKubeConfigWatchers(ctx context.Context) error {
+	kubeConfigWatchers.Lock()
+	if kubeConfigWatchers.active == 0 {
+		kubeConfigWatchers.Unlock()
+		return nil
+	}
+
+	done := kubeConfigWatchers.done
+	kubeConfigWatchers.Unlock()
+
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// WaitForWatchers joins all kubeconfig watchers, including policy-created ones.
+func WaitForWatchers(ctx context.Context) error { return WaitForKubeConfigWatchers(ctx) }
 
 // logFieldPath is the structured-log field name for filesystem paths.
 const logFieldPath = "path"
@@ -44,11 +97,19 @@ const logFieldPath = "path"
 // so a symlink retargeted to another file needs a new watch.
 type fileWatcher struct {
 	*fsnotify.Watcher
-	files map[string]os.FileInfo
+	files   map[string]os.FileInfo
+	blocked map[string]bool
+	origins map[string]string
+	retry   bool
+	policy  *FilePolicy
 }
 
+// newFileWatcher wraps watcher with file identity, rejection, and policy state.
 func newFileWatcher(watcher *fsnotify.Watcher) *fileWatcher {
-	return &fileWatcher{Watcher: watcher, files: make(map[string]os.FileInfo)}
+	return &fileWatcher{
+		Watcher: watcher, files: make(map[string]os.FileInfo), blocked: make(map[string]bool),
+		origins: make(map[string]string), policy: NewFilePolicy(),
+	}
 }
 
 // unwatch stops watching path. A path that shares another path's watch, as
@@ -57,6 +118,7 @@ func newFileWatcher(watcher *fsnotify.Watcher) *fileWatcher {
 func (w *fileWatcher) unwatch(path string) {
 	_ = w.Remove(path)
 	delete(w.files, path)
+	delete(w.blocked, path)
 }
 
 // watches reports whether a watch is registered on the file info describes.
@@ -72,11 +134,10 @@ func (w *fileWatcher) watches(info os.FileInfo) bool {
 	return false
 }
 
-// LoadAndWatchFiles watches kubeconfig files (and any referenced credential files) and reloads contexts on changes.
-// It registers the watches and reloads the contexts before returning, so that
-// contexts stored after it returns, such as dynamic clusters, still replace
-// kubeconfig contexts of the same name. It then watches the files in the
-// background until the provided context is cancelled.
+// LoadAndWatchFiles watches paths and referenced credential files, then starts
+// reloading them into kubeConfigStore as files change. source labels loaded
+// contexts and ignoreFunc filters them. Use FilePolicy.LoadAndWatchFiles to
+// reject persistence overlaps.
 func LoadAndWatchFiles(
 	ctx context.Context,
 	kubeConfigStore ContextStore,
@@ -84,42 +145,103 @@ func LoadAndWatchFiles(
 	source int,
 	ignoreFunc shouldBeSkippedFunc,
 ) {
-	// Nothing to watch, for example in-cluster mode without a kubeconfig.
+	NewFilePolicy().LoadAndWatchFiles(ctx, kubeConfigStore, paths, source, ignoreFunc)
+}
+
+// LoadAndWatchFile watches one literal path without interpreting path-list delimiters.
+func LoadAndWatchFile(
+	ctx context.Context, kubeConfigStore ContextStore, path string, source int, ignoreFunc shouldBeSkippedFunc,
+) {
+	NewFilePolicy().LoadAndWatchFile(ctx, kubeConfigStore, path, source, ignoreFunc)
+}
+
+// LoadAndWatchKubeConfig watches one literal kubeconfig path.
+func LoadAndWatchKubeConfig(
+	ctx context.Context, kubeConfigStore ContextStore, path string, source int, ignoreFunc shouldBeSkippedFunc,
+) {
+	LoadAndWatchFile(ctx, kubeConfigStore, path, source, ignoreFunc)
+}
+
+// LoadAndWatchFiles uses p to reject persistence overlaps while loading and
+// watching paths. It preserves rejected origins across reloads until the process exits.
+func (p *FilePolicy) LoadAndWatchFiles(
+	ctx context.Context, kubeConfigStore ContextStore, paths string, source int, ignoreFunc shouldBeSkippedFunc,
+) {
 	if paths == "" {
 		return
 	}
 
+	p.loadAndWatchPaths(ctx, kubeConfigStore, kubeConfigPathEntries(paths), source, ignoreFunc)
+}
+
+// LoadAndWatchFile watches one literal kubeconfig path, without interpreting
+// platform path-list separators or quotes. It is intended for managed paths.
+func (p *FilePolicy) LoadAndWatchFile(
+	ctx context.Context, kubeConfigStore ContextStore, path string, source int, ignoreFunc shouldBeSkippedFunc,
+) {
+	if path != "" {
+		p.loadAndWatchPaths(ctx, kubeConfigStore, []kubeConfigPathEntry{{raw: path, path: path}}, source, ignoreFunc)
+	}
+}
+
+// LoadAndWatchKubeConfig is the explicit single-path counterpart of LoadAndWatchFiles.
+func (p *FilePolicy) LoadAndWatchKubeConfig(
+	ctx context.Context, kubeConfigStore ContextStore, path string, source int, ignoreFunc shouldBeSkippedFunc,
+) {
+	p.LoadAndWatchFile(ctx, kubeConfigStore, path, source, ignoreFunc)
+}
+
+func (p *FilePolicy) loadAndWatchPaths(
+	ctx context.Context, kubeConfigStore ContextStore, paths []kubeConfigPathEntry, source int,
+	ignoreFunc shouldBeSkippedFunc,
+) {
+	if ctx.Err() != nil {
+		return
+	}
+
+	finish := registerKubeConfigWatcher()
 	// create watcher
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
+		finish()
 		logger.Log(logger.LevelError, nil, err, "creating watcher")
 
 		return
 	}
 
 	watched := newFileWatcher(watcher)
+	watched.policy = p
 
-	updateWatcherPaths(watched, watchedPaths(kubeConfigStore, paths))
+	updateWatcherPaths(watched, watchedPathEntries(kubeConfigStore, paths, source, p))
 
 	// Reload once the files are watched, in case one changed or was deleted
 	// after the contexts were loaded but before its watch was registered.
-	if err := syncContexts(kubeConfigStore, paths, source, ignoreFunc); err != nil {
-		logger.Log(logger.LevelError, nil, err, "watcher: error synchronizing contexts")
+	if err := p.syncContextPathsContext(ctx, kubeConfigStore, paths, source, ignoreFunc); err != nil {
+		watched.retry = transientSyncError(err)
+		if ctx.Err() == nil {
+			logger.Log(logger.LevelError, nil, err, "watcher: error synchronizing contexts")
+		}
 	}
 
 	// The reload can reference credential files that are not watched yet.
-	reAddMissingFiles(watched, kubeConfigStore, paths, source, ignoreFunc)
+	reAddMissingPathEntriesContext(ctx, watched, kubeConfigStore, paths, source, ignoreFunc)
 
-	go watchFiles(ctx, watched, kubeConfigStore, paths, source, ignoreFunc)
+	go func() {
+		defer finish()
+
+		watchFiles(ctx, watched, kubeConfigStore, paths, source, ignoreFunc)
+	}()
 }
 
 // watchFiles reloads the contexts when a watched file changes, until ctx is
 // cancelled.
+//
+//nolint:nestif // Event cancellation and retry publication are a single watcher boundary.
 func watchFiles(
 	ctx context.Context,
 	watched *fileWatcher,
 	kubeConfigStore ContextStore,
-	paths string,
+	paths []kubeConfigPathEntry,
 	source int,
 	ignoreFunc shouldBeSkippedFunc,
 ) {
@@ -135,9 +257,13 @@ func watchFiles(
 
 			return
 		case <-ticker.C:
-			reAddMissingFiles(watched, kubeConfigStore, paths, source, ignoreFunc)
+			reAddMissingPathEntriesContext(ctx, watched, kubeConfigStore, paths, source, ignoreFunc)
 
-		case event := <-watched.Events:
+		case event, ok := <-watched.Events:
+			if !ok || ctx.Err() != nil {
+				return
+			}
+
 			if isEventTrigger(event.Op) {
 				logger.Log(logger.LevelInfo, map[string]string{"event": event.Name},
 					nil, "watcher: file changed, reloading contexts")
@@ -148,17 +274,26 @@ func watchFiles(
 					watched.unwatch(event.Name)
 				}
 
-				err := syncContexts(kubeConfigStore, paths, source, ignoreFunc)
+				err := watched.policy.syncContextPathsContext(ctx, kubeConfigStore, paths, source, ignoreFunc)
 				if err != nil {
-					logger.Log(logger.LevelError, nil, err, "watcher: error synchronizing contexts")
+					watched.retry = transientSyncError(err)
+					if ctx.Err() == nil {
+						logger.Log(logger.LevelError, nil, err, "watcher: error synchronizing contexts")
+					}
+				} else {
+					watched.retry = false
 				}
 
 				// In a remove-and-recreate rotation the new file can appear
 				// before this point, so reload again if it was re-added.
-				reAddMissingFiles(watched, kubeConfigStore, paths, source, ignoreFunc)
+				reAddMissingPathEntriesContext(ctx, watched, kubeConfigStore, paths, source, ignoreFunc)
 			}
 
-		case err := <-watched.Errors:
+		case err, ok := <-watched.Errors:
+			if !ok {
+				return
+			}
+
 			logger.Log(logger.LevelError, nil, err, "watcher: error watching kubeconfig files")
 		}
 	}
@@ -185,18 +320,111 @@ func reAddMissingFiles(
 	source int,
 	ignoreFunc shouldBeSkippedFunc,
 ) {
+	reAddMissingPathEntries(watcher, kubeConfigStore, kubeConfigPathEntries(paths), source, ignoreFunc)
+}
+
+func reAddMissingPathEntries(
+	watcher *fileWatcher, kubeConfigStore ContextStore, paths []kubeConfigPathEntry,
+	source int, ignoreFunc shouldBeSkippedFunc,
+) {
+	reAddMissingPathEntriesContext(context.Background(), watcher, kubeConfigStore, paths, source, ignoreFunc)
+}
+
+func reAddMissingPathEntriesContext(
+	ctx context.Context, watcher *fileWatcher, kubeConfigStore ContextStore, paths []kubeConfigPathEntry,
+	source int, ignoreFunc shouldBeSkippedFunc,
+) {
 	for range maxWatchReloads {
-		if !updateWatcherPaths(watcher, watchedPaths(kubeConfigStore, paths)) {
+		if ctx.Err() != nil {
 			return
 		}
 
-		logger.Log(logger.LevelInfo, nil, nil, "watcher: re-added missing files")
+		missingStored := missingStoredWatcherOrigin(watcher, kubeConfigStore, paths, source)
+		changed := updateWatcherPaths(watcher, watchedPathEntries(kubeConfigStore, paths, source, watcher.policy))
 
-		err := syncContexts(kubeConfigStore, paths, source, ignoreFunc)
-		if err != nil {
+		changed = changed || missingStored
+		if !changed && !watcher.retry {
+			return
+		}
+
+		if ctx.Err() != nil {
+			return
+		}
+
+		if changed {
+			logger.Log(logger.LevelInfo, nil, nil, "watcher: re-added missing files")
+		}
+
+		err := watcher.policy.syncContextPathsContext(ctx, kubeConfigStore, paths, source, ignoreFunc)
+
+		watcher.retry = transientSyncError(err)
+		if err != nil && ctx.Err() == nil {
 			logger.Log(logger.LevelError, nil, err, "watcher: error synchronizing contexts")
 		}
+
+		if !changed {
+			return
+		}
 	}
+}
+
+// missingStoredWatcherOrigin catches a configured origin that disappeared
+// before the watcher first observed it, without repeatedly reloading a missing
+// path that has already been reconciled.
+func missingStoredWatcherOrigin(
+	watcher *fileWatcher, store ContextStore, paths []kubeConfigPathEntry, source int,
+) bool {
+	for _, entry := range paths {
+		origin, err := absolutePathWithoutCleaning(entry.path)
+		if err != nil || entry.path == "" {
+			continue
+		}
+
+		if _, known := watcher.origins[origin]; known {
+			continue
+		}
+
+		if _, err := os.Stat(entry.path); !errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+
+		stored, err := store.GetContexts()
+		if err != nil {
+			continue
+		}
+
+		for _, current := range stored {
+			if current.Source == source && current.KubeConfigPath == entry.path {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// transientSyncError distinguishes a retryable failure from a permanent policy
+// rejection. A joined error remains retryable if any unrelated failure remains.
+func transientSyncError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, ErrPersistenceHistoryLimit) {
+		return false
+	}
+
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, child := range joined.Unwrap() {
+			if transientSyncError(child) {
+				return true
+			}
+		}
+
+		return false
+	}
+
+	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
+		return transientSyncError(wrapped.Unwrap())
+	}
+
+	return !errors.Is(err, ErrPersistenceOverlap) && !isSymlinkLoopError(err)
 }
 
 // isEventTrigger returns true if the fsnotify operation is one of the triggers we care about.
@@ -214,27 +442,285 @@ func isEventTrigger(op fsnotify.Op) bool {
 
 // syncContexts synchronizes the contexts in the store with the ones in the kubeconfig files.
 //
-// Of the contexts defined under a name, the last one is stored, as when the
-// files are first loaded. Which one that is comes from the definitions, not
-// from the contexts that load: one whose proxy can't be set up yet, as one with
-// an API proxy while its token file is missing, does not hand its name to an
-// earlier definition.
+// The first accepted origin keeps an effective name while it remains defined.
+// If that origin is gone, the first remaining loadable definition takes its
+// place. A currently accepted definition whose proxy can't be set up yet, as
+// one with an API proxy while its token file is missing, keeps its origin.
 //
 // The store is changed with ReplaceContext, against the contexts read from it
 // before, so that a context stored meanwhile, such as a dynamic cluster, is not
-// replaced or removed.
-func syncContexts(kubeConfigStore ContextStore, paths string, source int, ignoreFunc shouldBeSkippedFunc) error {
-	return withKubeConfigLocks(paths, func() error {
-		return syncContextsLocked(kubeConfigStore, paths, source, ignoreFunc)
-	})
+// replaced or removed. Files overlapping managedPaths (shared path first,
+// optional local path second) are rejected.
+func syncContexts(
+	kubeConfigStore ContextStore,
+	paths string,
+	source int,
+	ignoreFunc shouldBeSkippedFunc,
+	managedPaths ...string,
+) error {
+	policy := NewFilePolicy(managedPaths...)
+	return policy.syncContexts(kubeConfigStore, paths, source, ignoreFunc)
 }
 
-func syncContextsLocked(kubeConfigStore ContextStore, paths string, source int, ignoreFunc shouldBeSkippedFunc) error {
-	existingPaths := ExistingKubeConfigPaths(paths)
+// syncContexts serializes and applies one policy-aware kubeconfig reload.
+func (p *FilePolicy) syncContexts(
+	kubeConfigStore ContextStore, paths string, source int, ignoreFunc shouldBeSkippedFunc,
+) error {
+	return p.syncContextPaths(kubeConfigStore, kubeConfigPathEntries(paths), source, ignoreFunc)
+}
 
-	loaded, definitions, contextErrors, err := loadKubeConfigs(existingPaths, source)
+func (p *FilePolicy) syncContextPaths(
+	kubeConfigStore ContextStore, paths []kubeConfigPathEntry, source int, ignoreFunc shouldBeSkippedFunc,
+) error {
+	return p.syncContextPathsContext(context.Background(), kubeConfigStore, paths, source, ignoreFunc)
+}
+
+func (p *FilePolicy) syncContextPathsContext(
+	ctx context.Context, kubeConfigStore ContextStore, paths []kubeConfigPathEntry, source int,
+	ignoreFunc shouldBeSkippedFunc,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	lockPaths := lockableWatcherPaths(paths)
+	if source == KubeConfig && len(p.paths) != 0 && len(p.administratorPaths) != 0 {
+		// Reserve the managed path in the same ordered acquisition, even when
+		// fallback is selected later, to avoid inverse lock ordering with writers.
+		if _, err := kubeConfigLockPath(p.paths[0]); err == nil {
+			lockPaths = append(lockPaths, p.paths[0])
+		}
+	}
+
+	ran := false
+
+	err := withKubeConfigPathsContext(ctx, lockPaths, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		return withManagedKubeConfigPathReadLocksContext(ctx, lockableWatcherPaths(paths), source, func() error {
+			ran = true
+
+			if ctx.Done() == nil {
+				return syncContextsLocked(kubeConfigStore, paths, source, ignoreFunc, p)
+			}
+
+			return syncContextsLockedContext(ctx, kubeConfigStore, paths, source, ignoreFunc, p)
+		})
+	})
+	if err != nil && !ran {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		policyErr := p.checkPathEntries(paths, source)
+		rejectedErr := removeRejectedContexts(kubeConfigStore, source, p, nil)
+
+		return errors.Join(err, policyErr, rejectedErr)
+	}
+
+	return err
+}
+
+// lockableWatcherPaths leaves resolution failures to per-path policy and load
+// errors instead of allowing one failure to abort rejection of other origins.
+func lockableWatcherPaths(paths []kubeConfigPathEntry) []string {
+	var lockable []string
+
+	for _, entry := range paths {
+		if entry.path == "" || watchOriginLoops(entry.path) {
+			continue
+		}
+
+		if _, err := kubeConfigLockPath(entry.path); err != nil {
+			continue
+		}
+
+		lockable = append(lockable, entry.path)
+	}
+
+	return lockable
+}
+
+// withManagedKubeConfigPathReadLocks takes literal paths, including managed
+// filenames with path-list delimiters, and coordinates with external writers.
+func withManagedKubeConfigPathReadLocks(paths []string, source int, action func() error) error {
+	return withManagedKubeConfigPathReadLocksContext(context.Background(), paths, source, action)
+}
+
+//nolint:funlen,gocognit // Lock acquisition, cancellation and cleanup must stay ordered.
+func withManagedKubeConfigPathReadLocksContext(
+	ctx context.Context, paths []string, source int, action func() error,
+) error {
+	if source != DynamicCluster {
+		return action()
+	}
+
+	if os.PathListSeparator == ';' || !slices.ContainsFunc(paths, func(path string) bool {
+		return strings.ContainsRune(path, os.PathListSeparator)
+	}) {
+		var entries []string
+
+		for _, path := range paths {
+			if os.PathListSeparator == ';' && strings.ContainsRune(path, ';') {
+				path = `"` + path + `"`
+			}
+
+			entries = append(entries, path)
+		}
+
+		return withManagedKubeConfigReadLocksContext(ctx, strings.Join(entries, string(os.PathListSeparator)), source, action)
+	}
+
+	// POSIX path lists cannot quote literal delimiters. Keep these managed
+	// filenames literal while using the same context-aware flock acquisition.
+	var held []*flock.Flock
+	defer func() {
+		for _, lock := range held {
+			if err := lock.Unlock(); err != nil {
+				logger.Log(logger.LevelError, nil, err, "unlocking managed kubeconfig reader")
+			}
+		}
+	}()
+
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+
+		resolved, err := resolvedKubeConfigLockPath(path)
+		if err != nil {
+			return err
+		}
+
+		if _, err := os.Stat(filepath.Dir(resolved)); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		lock := flock.New(resolved + kubeConfigLockSuffix)
+		waitCtx, cancel := context.WithTimeout(ctx, timeoutForLock)
+		locked, err := lock.TryRLockContext(waitCtx, time.Second)
+
+		cancel()
+
+		if err != nil || !locked {
+			if err == nil {
+				err = fmt.Errorf("timed out acquiring managed kubeconfig read lock")
+			}
+
+			return err
+		}
+
+		held = append(held, lock)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	return action()
+}
+
+// syncContextsLocked loads all readable configured paths, evicts rejected
+// origins, and reconciles the store. It joins unrelated load and rejection errors.
+func syncContextsLocked(
+	kubeConfigStore ContextStore, paths []kubeConfigPathEntry, source int,
+	ignoreFunc shouldBeSkippedFunc, policy *FilePolicy,
+) error {
+	return syncContextsLockedContext(context.Background(), kubeConfigStore, paths, source, ignoreFunc, policy)
+}
+
+func syncContextsLockedContext(
+	ctx context.Context, kubeConfigStore ContextStore, paths []kubeConfigPathEntry, source int,
+	ignoreFunc shouldBeSkippedFunc, policy *FilePolicy,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	existing, missing := kubeConfigEntryExistence(paths)
+	policyErr := policy.checkPathEntries(paths, source)
+
+	loaded, definitions, contextErrors, err := loadKubeConfigEntriesContext(ctx, existing, source, policy)
 	if err != nil {
-		return fmt.Errorf("error reading kubeconfig files: %w", err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		rejectedErr := removeRejectedContexts(kubeConfigStore, source, policy, nil)
+
+		return errors.Join(
+			fmt.Errorf("error reading kubeconfig files: %w", err),
+			policyErr,
+			rejectedErr,
+		)
+	}
+
+	if errors.Is(policyErr, ErrPersistenceOverlap) {
+		for _, entry := range missing {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+
+			if err := policy.CheckPath(entry.path, source); err != nil {
+				contextErrors = append(contextErrors, ContextLoadError{ContextName: entry.path, Error: err})
+			}
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	reloaded := lastLoaded(loaded, preferredDefinitions(definitions, loaded, nil, source, ignoreFunc))
+
+	rejectedErr := removeRejectedContextsContext(ctx, kubeConfigStore, source, policy, reloaded)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	if ctx.Done() == nil {
+		return syncLoadedContexts(kubeConfigStore, source, ignoreFunc, loaded, definitions, contextErrors,
+			policyErr, rejectedErr, kubeConfigEntryList(paths), policy)
+	}
+
+	return syncLoadedContextsContext(
+		ctx, kubeConfigStore, source, ignoreFunc, loaded, definitions, contextErrors, policyErr, rejectedErr,
+		kubeConfigEntryList(paths), policy,
+	)
+}
+
+// syncLoadedContexts reconciles loaded and defined contexts with the store and
+// returns replacement, context-load, policy, and rejected-origin errors.
+func syncLoadedContexts(
+	kubeConfigStore ContextStore, source int, ignoreFunc shouldBeSkippedFunc,
+	loaded, definitions []Context, contextErrors []ContextLoadError,
+	policyErr, rejectedErr error, paths string, policy *FilePolicy,
+) error {
+	return syncLoadedContextsContext(context.Background(), kubeConfigStore, source, ignoreFunc, loaded, definitions,
+		contextErrors, policyErr, rejectedErr, paths, policy)
+}
+
+func syncLoadedContextsContext(
+	ctx context.Context, kubeConfigStore ContextStore, source int, ignoreFunc shouldBeSkippedFunc,
+	loaded, definitions []Context, contextErrors []ContextLoadError,
+	policyErr, rejectedErr error, paths string, policy *FilePolicy,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if err := nonOverlapPolicyErrors(policyErr); err != nil {
+		contextErrors = append(contextErrors, ContextLoadError{
+			ContextName: paths, Error: err,
+		})
 	}
 
 	stored, err := kubeConfigStore.GetContexts()
@@ -247,21 +733,76 @@ func syncContextsLocked(kubeConfigStore ContextStore, paths string, source int, 
 		storedByName[c.Name] = c
 	}
 
-	defined := lastDefinitions(definitions, ignoreFunc)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	defined := preferredDefinitions(definitions, loaded, stored, source, ignoreFunc)
+
+	var wanted map[string]bool
+	if !managedFallbackDisabled(kubeConfigStore) {
+		wanted = managedFallbackWanted(policy, source, stored, defined)
+	}
+
+	if len(wanted) != 0 {
+		return withManagedKubeConfigPathReadLocksContext(ctx, []string{policy.paths[0]}, DynamicCluster, func() error {
+			return reconcileLoadedContexts(ctx, kubeConfigStore, source, ignoreFunc, loaded, contextErrors,
+				stored, storedByName, defined, rejectedErr, policy)
+		})
+	}
+
+	return reconcileLoadedContexts(ctx, kubeConfigStore, source, ignoreFunc, loaded, contextErrors,
+		stored, storedByName, defined, rejectedErr, policy)
+}
+
+//nolint:funlen // Source precedence, pending state and store publication share one boundary.
+func reconcileLoadedContexts(
+	ctx context.Context, kubeConfigStore ContextStore, source int, ignoreFunc shouldBeSkippedFunc,
+	loaded []Context, contextErrors []ContextLoadError, stored []*Context, storedByName map[string]*Context,
+	defined map[string]*Context, rejectedErr error, policy *FilePolicy,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	var fallback map[string]*Context
+	if !managedFallbackDisabled(kubeConfigStore) {
+		fallback = managedFallbackContexts(policy, source, stored, defined, ignoreFunc)
+	}
+
+	for _, candidate := range fallback {
+		loaded = append(loaded, *candidate)
+		name, _ := storeName(candidate)
+		defined[name] = candidate
+	}
+
 	reloaded := lastLoaded(loaded, defined)
 
-	removeUnloadedContexts(kubeConfigStore, stored, defined, reloaded)
+	if ctx.Done() == nil {
+		removeUnloadedContexts(kubeConfigStore, stored, source, defined, reloaded, contextErrors)
+	} else if err := removeUnloadedContextsContext(
+		ctx, kubeConfigStore, stored, source, defined, reloaded, contextErrors,
+	); err != nil {
+		return err
+	}
 
 	var errs []error
 
 	for i := range loaded {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
 		name, err := storeName(&loaded[i])
 		if err != nil || reloaded[name] != &loaded[i] {
 			continue
 		}
 
 		s := storedByName[name]
-		if s != nil && (s.Source == DynamicCluster || keepStoredContext(s, defined[name])) {
+		if s != nil && ((s.Source != source && fallback[name] == nil &&
+			(source != KubeConfig || !persistedManagedFallback(policy, s))) ||
+			(s.Source == DynamicCluster && (s.Internal || s.KubeConfigPath == "")) ||
+			keepStoredContext(s, defined[name])) {
 			continue
 		}
 
@@ -274,6 +815,14 @@ func syncContextsLocked(kubeConfigStore ContextStore, paths string, source int, 
 		errs = append(errs, fmt.Errorf("error in context %s: %w", contextError.ContextName, contextError.Error))
 	}
 
+	if rejectedErr != nil {
+		errs = append(errs, rejectedErr)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	if len(errs) > 0 {
 		return fmt.Errorf("error loading kubeconfig files: %w", errors.Join(errs...))
 	}
@@ -281,12 +830,117 @@ func syncContextsLocked(kubeConfigStore ContextStore, paths string, source int, 
 	return nil
 }
 
+// managedFallbackDisabled allows shared deployments to reject persisted fallback
+// without disabling overlap protection for administrator paths.
+func managedFallbackDisabled(store ContextStore) bool {
+	settings, ok := store.(interface{ ManagedFallbackEnabled() bool })
+	return ok && !settings.ManagedFallbackEnabled()
+}
+
+// persistedManagedFallback identifies a stored managed context that an administrator
+// definition may reclaim when it returns; unrelated transient state remains protected.
+func persistedManagedFallback(policy *FilePolicy, stored *Context) bool {
+	return stored != nil && stored.Source == DynamicCluster && !stored.Internal && stored.KubeConfigPath != "" &&
+		len(policy.paths) > 0 && sameFilePath(stored.KubeConfigPath, policy.paths[0])
+}
+
+// nonOverlapPolicyErrors retains other CheckPaths failures when one entry also overlaps.
+func nonOverlapPolicyErrors(err error) error {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var errs []error
+
+		for _, child := range joined.Unwrap() {
+			if child = nonOverlapPolicyErrors(child); child != nil {
+				errs = append(errs, child)
+			}
+		}
+
+		return errors.Join(errs...)
+	}
+
+	if err == nil || errors.Is(err, ErrPersistenceOverlap) {
+		return nil
+	}
+
+	return err
+}
+
+// removeRejectedContexts removes stored kubeconfig contexts whose recorded
+// origin is now rejected by policy, preserving unrelated dynamic contexts and
+// contexts that can be replaced directly from an allowed origin.
+func removeRejectedContexts(
+	kubeConfigStore ContextStore, source int, policy *FilePolicy, reloaded map[string]*Context,
+) error {
+	return removeRejectedContextsContext(context.Background(), kubeConfigStore, source, policy, reloaded)
+}
+
+func removeRejectedContextsContext(
+	ctx context.Context, kubeConfigStore ContextStore, source int, policy *FilePolicy, reloaded map[string]*Context,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	stored, err := kubeConfigStore.GetContexts()
+	if err != nil {
+		return fmt.Errorf("error getting existing contexts for rejected origins: %w", err)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	var errs []error
+
+	for _, storedContext := range stored {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		if storedContext.Source != source ||
+			storedContext.KubeConfigPath == "" ||
+			!policy.Rejected(storedContext.KubeConfigPath) ||
+			reloaded[storedContext.Name] != nil {
+			continue
+		}
+
+		if _, err := kubeConfigStore.ReplaceContext(
+			storedContext.Name, storedContext, nil,
+		); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
 // removeUnloadedContexts removes the stored kubeconfig contexts that are no
 // longer defined, or whose definition no longer loads, unless that is only
 // because a credential file it needs can't be used yet; see keepStoredContext.
-func removeUnloadedContexts(kubeConfigStore ContextStore, stored []*Context, defined, reloaded map[string]*Context) {
+func removeUnloadedContexts(
+	kubeConfigStore ContextStore,
+	stored []*Context,
+	source int,
+	defined, reloaded map[string]*Context,
+	contextErrors []ContextLoadError,
+) {
+	_ = removeUnloadedContextsContext(
+		context.Background(), kubeConfigStore, stored, source, defined, reloaded, contextErrors,
+	)
+}
+
+func removeUnloadedContextsContext(
+	ctx context.Context, kubeConfigStore ContextStore, stored []*Context, source int,
+	defined, reloaded map[string]*Context, contextErrors []ContextLoadError,
+) error {
 	for _, s := range stored {
-		if s.Source != KubeConfig || reloaded[s.Name] != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		if s.Source != source ||
+			(s.Source == DynamicCluster && (s.Internal || s.KubeConfigPath == "")) ||
+			reloaded[s.Name] != nil || hasSymlinkLoopError(contextErrors, s.KubeConfigPath) {
 			continue
 		}
 
@@ -298,6 +952,30 @@ func removeUnloadedContexts(kubeConfigStore ContextStore, stored []*Context, def
 			logger.Log(logger.LevelError, nil, err, "error removing context")
 		}
 	}
+
+	return ctx.Err()
+}
+
+// hasSymlinkLoopError reports whether path could not be read because it loops.
+func hasSymlinkLoopError(contextErrors []ContextLoadError, path string) bool {
+	for _, entry := range contextErrors {
+		if entry.ContextName == path && isSymlinkLoopError(entry.Error) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func isSymlinkLoopError(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	return errors.Is(err, syscall.ELOOP) ||
+		errors.Is(err, syscall.Errno(1921)) || // Windows ERROR_CANT_RESOLVE_FILENAME.
+		errors.Is(err, syscall.Errno(1142)) || // Windows ERROR_TOO_MANY_LINKS.
+		strings.Contains(err.Error(), "too many symlink levels")
 }
 
 // loadKubeConfigs loads the contexts of the kubeconfig files, and returns them
@@ -305,26 +983,55 @@ func removeUnloadedContexts(kubeConfigStore ContextStore, stored []*Context, def
 // read of each file, so a file rewritten in between can't define other
 // contexts than were loaded. It fails if a file can't be read or parsed, as
 // while it is being rewritten, so a reload then leaves the store unchanged,
-// rather than removing the file's contexts, until the next one.
+// rather than removing the file's contexts, until the next one. Symlink loops
+// are isolated to their path so other rejected origins can still be evicted.
 func loadKubeConfigs(
-	paths string, source int,
+	paths string, source int, policy *FilePolicy,
 ) (loaded, defined []Context, contextErrors []ContextLoadError, err error) {
 	if paths == "" {
 		return nil, nil, nil, nil
 	}
 
-	for _, path := range splitKubeConfigPath(paths) {
-		data, err := os.ReadFile(filepath.Clean(path))
+	return loadKubeConfigEntries(kubeConfigPathEntries(paths), source, policy)
+}
+
+func loadKubeConfigEntries(
+	paths []kubeConfigPathEntry, source int, policy *FilePolicy,
+) (loaded, defined []Context, contextErrors []ContextLoadError, err error) {
+	return loadKubeConfigEntriesContext(context.Background(), paths, source, policy)
+}
+
+func loadKubeConfigEntriesContext(
+	ctx context.Context, paths []kubeConfigPathEntry, source int, policy *FilePolicy,
+) (loaded, defined []Context, contextErrors []ContextLoadError, err error) {
+	for _, entry := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, nil, err
+		}
+
+		path := entry.path
+
+		data, fileSource, err := policy.ReadFile(path, source)
+
+		if ctx.Err() != nil {
+			return nil, nil, nil, ctx.Err()
+		}
+
 		if err != nil {
+			if errors.Is(err, ErrPersistenceOverlap) || isSymlinkLoopError(err) {
+				contextErrors = append(contextErrors, ContextLoadError{ContextName: path, Error: err})
+				continue
+			}
+
 			return nil, nil, nil, fmt.Errorf("error reading kubeconfig file: %w", err)
 		}
 
-		contexts, errs, err := loadContextsFromFileData(data, path, source)
+		contexts, errs, err := loadContextsFromFileData(data, path, fileSource)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 
-		parsed, err := parseKubeConfig(data, path, source)
+		parsed, err := parseKubeConfig(data, path, fileSource)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -371,16 +1078,22 @@ func parseKubeConfig(data []byte, path string, source int) ([]Context, error) {
 
 // parseKubeConfigs returns the contexts defined in the kubeconfig files, as
 // parseKubeConfig does, leaving out the files that can't be read or parsed.
-func parseKubeConfigs(paths string, source int) []Context {
+func parseKubeConfigs(paths string, source int, policy *FilePolicy) []Context {
+	return parseKubeConfigEntries(kubeConfigPathEntries(paths), source, policy)
+}
+
+func parseKubeConfigEntries(paths []kubeConfigPathEntry, source int, policy *FilePolicy) []Context {
 	var contexts []Context
 
-	for _, path := range splitKubeConfigPath(paths) {
-		data, err := os.ReadFile(filepath.Clean(path))
+	for _, entry := range paths {
+		path := entry.path
+
+		data, fileSource, err := policy.ReadFile(path, source)
 		if err != nil {
 			continue
 		}
 
-		if parsed, err := parseKubeConfig(data, path, source); err == nil {
+		if parsed, err := parseKubeConfig(data, path, fileSource); err == nil {
 			contexts = append(contexts, parsed...)
 		}
 	}
@@ -388,25 +1101,140 @@ func parseKubeConfigs(paths string, source int) []Context {
 	return contexts
 }
 
-// lastDefinitions returns the last context defined under each store name,
-// leaving out the ones ignoreFunc skips.
-func lastDefinitions(contexts []Context, ignoreFunc shouldBeSkippedFunc) map[string]*Context {
-	defined := make(map[string]*Context, len(contexts))
+// preferredDefinitions preserves the origin already accepted under a name.
+// This includes the last administrator file selected at startup, even if
+// its credentials are temporarily missing. For an unowned name the first
+// loadable definition wins, or the first failed one if none load.
+func preferredDefinitions(
+	definitions, loaded []Context, stored []*Context, source int, ignoreFunc shouldBeSkippedFunc,
+) map[string]*Context {
+	preferred := make(map[string]*Context, len(definitions))
 
-	for i := range contexts {
-		if ignoreFunc != nil && ignoreFunc(contexts[i]) {
+	accepted := make(map[string]bool, len(loaded))
+	for i := range loaded {
+		if ignoreFunc != nil && ignoreFunc(loaded[i]) {
 			continue
 		}
 
-		if name, err := storeName(&contexts[i]); err == nil {
-			defined[name] = &contexts[i]
+		if name, err := storeName(&loaded[i]); err == nil {
+			accepted[name] = true
 		}
 	}
 
-	return defined
+	for _, current := range stored {
+		if current.Source != source {
+			continue
+		}
+
+		for i := range definitions {
+			definition := &definitions[i]
+
+			name, err := storeName(definition)
+			if err == nil && name == current.Name && definition.KubeConfigPath == current.KubeConfigPath &&
+				definition.KubeConfigContextName == current.KubeConfigContextName &&
+				(ignoreFunc == nil || !ignoreFunc(*definition)) {
+				preferred[name] = definition
+				break
+			}
+		}
+	}
+
+	for i := range definitions {
+		definition := &definitions[i]
+		if ignoreFunc != nil && ignoreFunc(*definition) {
+			continue
+		}
+
+		name, err := storeName(definition)
+		if err != nil || preferred[name] != nil {
+			continue
+		}
+
+		if !accepted[name] || definitionLoads(definition, loaded) {
+			preferred[name] = definition
+		}
+	}
+
+	return preferred
 }
 
-// lastLoaded returns, for each store name, the loaded context of its last
+func definitionLoads(definition *Context, loaded []Context) bool {
+	for i := range loaded {
+		if definition.KubeConfigPath == loaded[i].KubeConfigPath &&
+			definition.KubeConfigContextName == loaded[i].KubeConfigContextName {
+			return true
+		}
+	}
+
+	return false
+}
+
+// managedFallbackContexts supplies an already configured, persisted context
+// when the administrator origin that owned its effective name is removed.
+func managedFallbackContexts(
+	policy *FilePolicy, source int, stored []*Context, defined map[string]*Context, ignoreFunc shouldBeSkippedFunc,
+) map[string]*Context {
+	return managedFallbackContextsWanted(policy, managedFallbackWanted(policy, source, stored, defined), ignoreFunc)
+}
+
+func managedFallbackWanted(
+	policy *FilePolicy, source int, stored []*Context, defined map[string]*Context,
+) map[string]bool {
+	if source != KubeConfig || len(policy.paths) == 0 || len(policy.administratorPaths) == 0 {
+		return nil
+	}
+
+	wanted := make(map[string]bool)
+
+	for _, current := range stored {
+		if current.Source != source || current.KubeConfigPath == "" || defined[current.Name] != nil ||
+			policy.Rejected(current.KubeConfigPath) {
+			continue
+		}
+
+		for _, administrator := range policy.administratorPaths {
+			if sameFilePath(rejectedPathKey(current.KubeConfigPath), rejectedPathKey(administrator)) {
+				wanted[current.Name] = true
+				break
+			}
+		}
+	}
+
+	return wanted
+}
+
+func managedFallbackContextsWanted(
+	policy *FilePolicy, wanted map[string]bool, ignoreFunc shouldBeSkippedFunc,
+) map[string]*Context {
+	if len(wanted) == 0 {
+		return nil
+	}
+
+	managed := policy.paths[0]
+	if _, err := os.Stat(managed); err != nil {
+		return nil
+	}
+
+	loaded, _, err := policy.loadContextsFromPaths([]string{managed}, DynamicCluster)
+	if err != nil {
+		return nil
+	}
+
+	fallback := make(map[string]*Context)
+
+	for i := range loaded {
+		candidate := &loaded[i]
+
+		name, err := storeName(candidate)
+		if err == nil && wanted[name] && fallback[name] == nil && (ignoreFunc == nil || !ignoreFunc(*candidate)) {
+			fallback[name] = candidate
+		}
+	}
+
+	return fallback
+}
+
+// lastLoaded returns, for each store name, the loaded context of its selected
 // definition, if that loaded.
 func lastLoaded(loaded []Context, defined map[string]*Context) map[string]*Context {
 	reloaded := make(map[string]*Context, len(defined))
@@ -437,7 +1265,7 @@ func lastLoaded(loaded []Context, defined map[string]*Context) map[string]*Conte
 // any other change, such as a new server or credential file, is replaced, or
 // removed if it can't load, so the change applies and its files get watched.
 func keepStoredContext(stored, definition *Context) bool {
-	return stored.Source == KubeConfig && definition != nil &&
+	return stored.usesPersistedFileTransport() && definition != nil &&
 		sameConfig(stored, definition) && credentialFileUnavailable(definition)
 }
 
@@ -455,17 +1283,39 @@ func sameConfig(stored, reloaded *Context) bool {
 // A watched kubeconfig file can be deleted or not created yet, and the watcher
 // treats that as a file with no contexts rather than as a load error.
 func ExistingKubeConfigPaths(paths string) string {
-	var existing []string
+	existing, _ := kubeConfigPathExistence(paths)
+	return strings.Join(existing, string(os.PathListSeparator))
+}
 
-	for _, path := range splitKubeConfigPath(paths) {
-		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+func kubeConfigPathExistence(paths string) (existing []string, missing []kubeConfigPathEntry) {
+	present, missing := kubeConfigEntryExistence(kubeConfigPathEntries(paths))
+	for _, entry := range present {
+		existing = append(existing, entry.raw)
+	}
+
+	return existing, missing
+}
+
+func kubeConfigEntryExistence(paths []kubeConfigPathEntry) (existing, missing []kubeConfigPathEntry) {
+	for _, entry := range paths {
+		if _, err := os.Stat(entry.path); errors.Is(err, fs.ErrNotExist) {
+			missing = append(missing, entry)
 			continue
 		}
 
-		existing = append(existing, path)
+		existing = append(existing, entry)
 	}
 
-	return strings.Join(existing, string(os.PathListSeparator))
+	return existing, missing
+}
+
+func kubeConfigEntryList(paths []kubeConfigPathEntry) string {
+	raw := make([]string, 0, len(paths))
+	for _, entry := range paths {
+		raw = append(raw, entry.raw)
+	}
+
+	return strings.Join(raw, string(os.PathListSeparator))
 }
 
 // credentialPaths returns the absolute paths of the credential/certificate
@@ -495,12 +1345,39 @@ func credentialPath(ctx *Context, relPath string) (string, bool) {
 
 	absPath := relPath
 	if !filepath.IsAbs(relPath) && ctx.KubeConfigPath != "" {
-		absPath = filepath.Join(filepath.Dir(ctx.KubeConfigPath), relPath)
+		origin, err := absolutePathWithoutCleaning(ctx.KubeConfigPath)
+		if err != nil {
+			return "", false
+		}
+
+		parent, _ := splitParentPathWithoutCleaning(origin)
+		if parent, err = resolvedKubeconfigParent(parent); err != nil {
+			return "", false
+		}
+
+		absPath, err = credentialReferencePath(parent, relPath)
+		if err != nil {
+			return "", false
+		}
 	}
 
-	absPath, err := filepath.Abs(absPath)
+	absPath, err := absolutePathWithoutCleaning(absPath)
 
 	return absPath, err == nil
+}
+
+func credentialReferencePath(parent, reference string) (string, error) {
+	raw := joinPathWithoutCleaning(parent, reference)
+	if !hasSymlinkParentTraversal(raw) {
+		return filepath.Join(parent, reference), nil
+	}
+
+	refParent, base := splitParentPathWithoutCleaning(raw)
+	if resolved, err := resolveExistingAncestor(refParent); err != nil {
+		return "", err
+	} else {
+		return joinPathWithoutCleaning(resolved, base), nil
+	}
 }
 
 // credentialFileUnavailable reports whether a credential file the context
@@ -588,9 +1465,9 @@ func clientKeyPairMismatched(ctx *Context) bool {
 	return err != nil
 }
 
-// getReferencedCredentialPaths retrieves absolute paths of all external credential/certificate files
-// referenced in KubeConfig type contexts in the store.
-func getReferencedCredentialPaths(kubeConfigStore ContextStore) []string {
+// getReferencedCredentialPaths retrieves external credential/certificate files
+// referenced in KubeConfig and persisted DynamicCluster contexts in the store.
+func getReferencedCredentialPaths(kubeConfigStore ContextStore, source int) []string {
 	contexts, err := kubeConfigStore.GetContexts()
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "watcher: error getting contexts to extract credential paths")
@@ -600,7 +1477,7 @@ func getReferencedCredentialPaths(kubeConfigStore ContextStore) []string {
 	var paths []string
 
 	for _, ctx := range contexts {
-		if ctx.Source != KubeConfig {
+		if ctx.Source != source || !watchesContextCredentials(ctx) {
 			continue
 		}
 
@@ -614,48 +1491,130 @@ func getReferencedCredentialPaths(kubeConfigStore ContextStore) []string {
 	return paths
 }
 
-// normalizePaths converts relative paths to absolute and de-duplicates them.
-func normalizePaths(desiredPaths []string) []string {
-	normalizedDesired := make([]string, 0, len(desiredPaths))
+// watchesContextCredentials excludes transient and internal dynamic contexts.
+func watchesContextCredentials(ctx *Context) bool {
+	return ctx.Source == KubeConfig ||
+		(ctx.Source == DynamicCluster && !ctx.Internal && ctx.KubeConfigPath != "")
+}
 
-	seen := make(map[string]struct{}, len(desiredPaths))
+// normalizedWatchPath retains raw policy origins alongside one filesystem watch target.
+type normalizedWatchPath struct {
+	// path is the cleaned or symlink-resolved filesystem watch target.
+	path string
+	// origins are raw configured paths whose rejection state applies to path.
+	origins []string
+}
+
+// normalizePaths resolves filesystem semantics while retaining raw policy origins.
+func normalizePaths(desiredPaths []string) []normalizedWatchPath {
+	normalizedDesired := make([]normalizedWatchPath, 0, len(desiredPaths))
+
+	seen := make(map[string]int, len(desiredPaths))
 	for _, p := range desiredPaths {
 		if p == "" {
 			continue
 		}
 
-		absPath := filepath.Clean(p)
-		if !filepath.IsAbs(p) {
-			var err error
-
-			absPath, err = filepath.Abs(p)
-			if err != nil {
-				logger.Log(logger.LevelError, map[string]string{logFieldPath: p}, err, "getting absolute path")
-				continue
-			}
-		}
-
-		if _, ok := seen[absPath]; ok {
+		origin, err := absolutePathWithoutCleaning(p)
+		if err != nil {
+			logger.Log(logger.LevelError, map[string]string{logFieldPath: p}, err, "getting absolute path")
 			continue
 		}
 
-		seen[absPath] = struct{}{}
-		normalizedDesired = append(normalizedDesired, absPath)
+		if watchOriginLoops(origin) {
+			continue
+		}
+
+		absPath := filepath.Clean(origin)
+		if hasSymlinkParentTraversal(origin) {
+			resolved, ok, err := resolvedPathLocation(origin)
+			if err != nil {
+				logger.Log(logger.LevelError, map[string]string{logFieldPath: p}, err, "resolving watch path")
+				continue
+			}
+
+			if !ok {
+				continue
+			}
+
+			absPath = resolved
+		} else if target, err := deepWatchTarget(absPath); err != nil {
+			logger.Log(logger.LevelError, map[string]string{logFieldPath: p}, err, "resolving watch path")
+			continue
+		} else if target != "" {
+			absPath = target
+		}
+
+		if index, ok := seen[absPath]; ok {
+			normalizedDesired[index].origins = append(
+				normalizedDesired[index].origins, origin,
+			)
+
+			continue
+		}
+
+		seen[absPath] = len(normalizedDesired)
+		normalizedDesired = append(normalizedDesired, normalizedWatchPath{
+			path: absPath, origins: []string{origin},
+		})
 	}
 
 	return normalizedDesired
+}
+
+// deepWatchTarget resolves a chain before handing it to fsnotify. Darwin's
+// watcher follows only one link itself; the OS may also have a lower symlink
+// limit than our resolver. Keep simple symlink watch names unchanged.
+func deepWatchTarget(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return "", nil
+	}
+
+	link, err := os.Readlink(path)
+	if err != nil {
+		return "", err
+	}
+
+	if !filepath.IsAbs(link) {
+		link = symlinkTargetPath(filepath.Dir(path), link)
+	}
+
+	if info, err = os.Lstat(link); err == nil && info.Mode()&os.ModeSymlink == 0 {
+		return "", nil
+	}
+
+	return resolveExistingAncestor(path)
 }
 
 // watchedPaths returns the kubeconfig files plus the credential files their
 // contexts reference. Those of the contexts defined in the files are included,
 // as a context whose proxy can't be set up, as one with an API proxy while its
 // token file is missing, is not stored, but loads once the file exists.
-func watchedPaths(kubeConfigStore ContextStore, paths string) []string {
-	watched := append(splitKubeConfigPath(paths), getReferencedCredentialPaths(kubeConfigStore)...)
+func watchedPathEntries(
+	kubeConfigStore ContextStore, paths []kubeConfigPathEntry, source int, policy *FilePolicy,
+) []string {
+	var watched []string
+	for _, entry := range paths {
+		watched = append(watched, entry.path)
+	}
 
-	defined := parseKubeConfigs(ExistingKubeConfigPaths(paths), KubeConfig)
+	watched = append(watched, getReferencedCredentialPaths(kubeConfigStore, source)...)
+
+	existing, _ := kubeConfigEntryExistence(paths)
+
+	readable := make([]kubeConfigPathEntry, 0, len(existing))
+	for _, entry := range existing {
+		if !watchOriginLoops(entry.path) {
+			readable = append(readable, entry)
+		}
+	}
+
+	defined := parseKubeConfigEntries(readable, source, policy)
 	for i := range defined {
-		watched = append(watched, credentialPaths(&defined[i])...)
+		if watchesContextCredentials(&defined[i]) {
+			watched = append(watched, credentialPaths(&defined[i])...)
+		}
 	}
 
 	return watched
@@ -666,52 +1625,203 @@ func watchedPaths(kubeConfigStore ContextStore, paths string) []string {
 // resolves to a different file, or dropped because it is gone. A missing file
 // is skipped and is added once it exists.
 func updateWatcherPaths(watcher *fileWatcher, desiredPaths []string) bool {
-	desiredPaths = normalizePaths(desiredPaths)
+	normalizedPaths := normalizePaths(desiredPaths)
+	changed := updateWatcherOrigins(watcher, desiredPaths)
 
-	// Remove any path that is no longer desired
-	for path := range watcher.files {
-		if !slices.Contains(desiredPaths, path) {
-			watcher.unwatch(path)
+	watchPaths := make([]string, len(normalizedPaths))
+	for i := range normalizedPaths {
+		watchPaths[i] = normalizedPaths[i].path
+	}
+
+	if pruneWatcherPaths(watcher, watchPaths) {
+		changed = true
+	}
+
+	for _, desired := range normalizedPaths {
+		if updated := updateWatcherPath(watcher, desired); updated {
+			changed = true
 		}
+	}
+
+	return changed
+}
+
+// updateWatcherOrigins detects retargets even when another origin already
+// watches the new target, or a simple symlink is watched under its own name.
+func updateWatcherOrigins(watcher *fileWatcher, desired []string) bool {
+	current := make(map[string]string, len(desired))
+	for _, path := range desired {
+		if path == "" {
+			continue
+		}
+
+		origin, err := absolutePathWithoutCleaning(path)
+		if err != nil {
+			continue
+		}
+
+		var target string
+
+		if !watchOriginLoops(origin) {
+			var err error
+
+			target, _, err = resolvedPathLocation(origin)
+			if err != nil {
+				target = ""
+			}
+		}
+
+		current[origin] = target
 	}
 
 	changed := false
 
-	for _, absPath := range desiredPaths {
-		info, err := os.Stat(absPath)
-		if err != nil {
-			// Don't keep a stale watch on a file that is gone or unreadable.
-			if _, ok := watcher.files[absPath]; ok {
-				watcher.unwatch(absPath)
+	for origin, target := range watcher.origins {
+		if next, ok := current[origin]; !ok || next != target {
+			changed = true
+		}
+	}
 
-				changed = true
-			}
+	watcher.origins = current
 
-			if !errors.Is(err, fs.ErrNotExist) {
-				logger.Log(logger.LevelError, map[string]string{logFieldPath: absPath}, err, "stat path")
-			}
+	return changed
+}
 
-			continue
+// watchOriginLoops detects a leaf symlink cycle without walking its parents
+// repeatedly on platforms where filesystem symlink checks are expensive.
+func watchOriginLoops(path string) bool {
+	if hasParentPathComponent(path) {
+		return false
+	}
+
+	seen := make(map[string]bool)
+
+	for range 41 {
+		key := canonicalFilePath(filepath.Clean(path))
+		if seen[key] {
+			return true
 		}
 
-		// A retargeted symlink still stats fine, but its watch is on the old
-		// file, which no longer gets the events for this path. Compare by file
-		// rather than by the watch list, which leaves out paths that share
-		// another path's watch.
-		if watched, ok := watcher.files[absPath]; ok && os.SameFile(watched, info) && watcher.watches(info) {
-			continue
+		seen[key] = true
+
+		info, err := os.Lstat(path)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			return false
 		}
 
-		_ = watcher.Remove(absPath)
-
-		if err := watcher.Add(absPath); err != nil {
-			logger.Log(logger.LevelError, map[string]string{logFieldPath: absPath}, err, "adding path to watcher")
-			continue
+		target, err := os.Readlink(path)
+		if err != nil || hasParentPathComponent(target) {
+			return false
 		}
 
-		watcher.files[absPath] = info
-		changed = true
+		if !filepath.IsAbs(target) {
+			target = symlinkTargetPath(filepath.Dir(path), target)
+		}
+
+		path = target
+	}
+
+	return false
+}
+
+// pruneWatcherPaths removes obsolete files and blocked paths that were never watched.
+func pruneWatcherPaths(watcher *fileWatcher, desired []string) bool {
+	changed := false
+
+	for path := range watcher.files {
+		if !slices.Contains(desired, path) {
+			watcher.unwatch(path)
+
+			changed = true
+		}
+	}
+
+	for path := range watcher.blocked {
+		if !slices.Contains(desired, path) {
+			delete(watcher.blocked, path)
+		}
 	}
 
 	return changed
+}
+
+func updateWatcherPath(watcher *fileWatcher, desired normalizedWatchPath) bool {
+	absPath := desired.path
+	blocked, changed := syncBlockedWatch(watcher, absPath, desired.origins)
+
+	if blocked {
+		return changed
+	}
+
+	info, err := os.Stat(absPath)
+	if err != nil {
+		// Don't keep a stale watch on a file that is gone or unreadable.
+		if _, ok := watcher.files[absPath]; ok {
+			watcher.unwatch(absPath)
+
+			changed = true
+		}
+
+		delete(watcher.blocked, absPath)
+
+		if !errors.Is(err, fs.ErrNotExist) {
+			logger.Log(logger.LevelError, map[string]string{logFieldPath: absPath}, err, "stat path")
+		}
+
+		return changed
+	}
+
+	// Compare file identities: fsnotify omits paths sharing another path's watch.
+	if watched, ok := watcher.files[absPath]; ok && os.SameFile(watched, info) && watcher.watches(info) {
+		return changed
+	}
+
+	_ = watcher.Remove(absPath)
+
+	if err := watcher.Add(absPath); err != nil {
+		logger.Log(logger.LevelError, map[string]string{logFieldPath: absPath}, err, "adding path to watcher")
+		return changed
+	}
+
+	watcher.files[absPath] = info
+
+	return true
+}
+
+// syncBlockedWatch updates the remembered rejection state for absPath and all
+// raw origins. It reports both current blocking and whether reconciliation
+// must reload contexts.
+func syncBlockedWatch(
+	watcher *fileWatcher, absPath string, origins []string,
+) (blocked, changed bool) {
+	blocked = true
+
+	for _, origin := range origins {
+		if !watcher.policy.Rejected(origin) {
+			blocked = false
+
+			break
+		}
+	}
+
+	if len(origins) == 0 {
+		blocked = watcher.policy.Rejected(absPath)
+	}
+
+	previous := watcher.blocked[absPath]
+	changed = previous != blocked
+
+	if blocked {
+		if _, ok := watcher.files[absPath]; ok {
+			watcher.unwatch(absPath)
+
+			changed = true
+		}
+
+		watcher.blocked[absPath] = true
+	} else {
+		delete(watcher.blocked, absPath)
+	}
+
+	return blocked, changed
 }

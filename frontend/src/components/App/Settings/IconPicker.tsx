@@ -70,7 +70,9 @@ export default function IconPicker({ open, currentIcon, onClose, onSelectIcon }:
   };
 
   const handleApplyCustomIcon = () => {
-    onSelectIcon(customIconInput);
+    const icon = customIconInput.trim();
+    if (!icon) return;
+    onSelectIcon(icon);
     onClose();
   };
 
@@ -135,7 +137,11 @@ export default function IconPicker({ open, currentIcon, onClose, onSelectIcon }:
           {t('translation|Cancel')}
         </Button>
         {useCustomIcon && (
-          <Button variant="contained" onClick={handleApplyCustomIcon} disabled={!customIconInput}>
+          <Button
+            variant="contained"
+            onClick={handleApplyCustomIcon}
+            disabled={!customIconInput.trim()}
+          >
             {t('translation|Apply')}
           </Button>
         )}

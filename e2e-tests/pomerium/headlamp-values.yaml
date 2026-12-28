@@ -7,6 +7,9 @@ config:
     - -proxy-auth-email-header=X-Pomerium-Claim-Email
 
 clusterRoleBinding:
+  # The Pomerium E2E uses Headlamp's ServiceAccount-token mode, so explicitly
+  # grant the read-only view role used by its Kubernetes API requests.
+  create: true
   clusterRoleName: view
 
 ingress:

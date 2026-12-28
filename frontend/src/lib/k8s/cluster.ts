@@ -56,6 +56,22 @@ export function getAllowedNamespaces(cluster: string | null = getCluster()): str
   return getCombinedAllowedNamespaces(cluster);
 }
 
+/** The Kubernetes resource and source entry used to discover a Headlamp cluster. */
+export interface ClusterDiscoveryOrigin {
+  /** Headlamp name of the management cluster, or an empty string if its connection cannot be resolved. */
+  cluster: string;
+  resource: {
+    apiVersion: string;
+    /** The Kubernetes API resource name, for example `clusterprofiles`. */
+    plural: string;
+    namespace: string;
+    name: string;
+    uid: string;
+  };
+  /** Identifies the entry within the source resource, such as a ClusterProfile access provider. */
+  entryKey: string;
+}
+
 export interface Cluster {
   /** Connection key used for routes, authentication and persisted settings. */
   name: string;
@@ -63,6 +79,8 @@ export interface Cluster {
   meta_data?: {
     /** Human-readable name and fields to show for the connection. */
     presentation?: ConnectionPresentation;
+    /** The resource a discovered connection was created from, and the connection to its cluster. */
+    discoveryOrigin?: ClusterDiscoveryOrigin;
     [key: string]: any;
   };
   useToken?: boolean;
@@ -229,6 +247,43 @@ export interface KubeContainer {
    * @see {@link https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/#running-a-command-in-a-shell | more information}
    */
   command?: string[];
+
+  /** Container lifecycle options, when explicitly configured. */
+  lifecycle?: {
+    preStop?: Record<string, unknown>;
+    postStart?: Record<string, unknown>;
+    /** Signal sent when stopping the container, overriding the image's stop signal. */
+    stopSignal?: string;
+  };
+  /** Security options explicitly set on this container. */
+  securityContext?: {
+    /** Cgroup filesystem access requested for v1.38 CgroupOptions. */
+    cgroupOptions?: {
+      /** The cgroup filesystem mount mode, such as `ReadOnly` or `ReadWrite`. */
+      mountMode?: string;
+    };
+    /** Seccomp profile selected for the container. */
+    seccompProfile?: {
+      /** Profile kind, including the v1.38 `OCI` value. */
+      type: string;
+      /** Node-local profile path for the `Localhost` type. */
+      localhostProfile?: string;
+      /** OCI artifact and optional merge base for the `OCI` type. */
+      oci?: {
+        /** Digest-pinned OCI artifact reference. */
+        ref: string;
+        /** Profile intersected with the pulled profile. */
+        baseProfile?: {
+          /** Base profile kind. */
+          type: string;
+          /** Node-local base profile path for the `Localhost` type. */
+          localhostProfile?: string;
+        };
+      };
+    };
+    /** Preserve unrelated security fields from the Kubernetes API. */
+    [key: string]: unknown;
+  };
 
   /** List of environment variables to set in the container. Cannot be updated. */
   env?: {

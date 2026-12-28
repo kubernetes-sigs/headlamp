@@ -33,6 +33,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMultiplexerOwnerReplacementSignalsAuthenticationChange(t *testing.T) {
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/shared/state", nil)
+	// Use the helper's stable hash by issuing the old owner cookie through the
+	// same API first, then replace it on the next request.
+	first := httptest.NewRecorder()
+	auth.SetMultiplexerOwnerCookie(first, request, "shared", "old-connection", "", 60)
+	require.Equal(t, "1", first.Header().Get("X-Headlamp-Auth-Changed"))
+
+	request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/shared/state", nil)
+	for _, cookie := range first.Result().Cookies() {
+		request.AddCookie(cookie)
+	}
+
+	second := httptest.NewRecorder()
+	auth.SetMultiplexerOwnerCookie(second, request, "shared", "new-connection", "", 60)
+
+	require.Equal(t, "1", second.Header().Get("X-Headlamp-Auth-Changed"))
+}
+
 const (
 	localhost       = "localhost:3000"
 	localhostOrigin = "http://localhost:3000"
@@ -1201,4 +1220,106 @@ func TestLogoutInvalidationSurvivesTokenResizeAndRelogin(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDynamicOwnerCookieIsApplicationScopedAndClearedOnlyWhenPresent(t *testing.T) {
+	for _, test := range []struct{ baseURL, path string }{{"", "/"}, {"/headlamp/", "/headlamp"}} {
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://headlamp.example/", nil)
+		response := httptest.NewRecorder()
+		auth.SetDynamicOwnerCookie(response, request, "session-value", test.baseURL, 600)
+
+		cookies := response.Result().Cookies()
+		require.Len(t, cookies, 1)
+		require.Equal(t, "headlamp-dynamic-owner", cookies[0].Name)
+		require.Equal(t, "session-value", cookies[0].Value)
+		require.Equal(t, test.path, cookies[0].Path)
+		require.True(t, cookies[0].HttpOnly)
+		require.Equal(t, http.SameSiteStrictMode, cookies[0].SameSite)
+		require.Equal(t, 600, cookies[0].MaxAge)
+
+		follow := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://headlamp.example/", nil)
+		follow.AddCookie(cookies[0])
+		require.Equal(t, "session-value", auth.GetDynamicOwnerCookie(follow))
+
+		cleared := httptest.NewRecorder()
+		auth.ClearDynamicOwnerCookie(cleared, follow, test.baseURL)
+
+		clearCookies := cleared.Result().Cookies()
+		require.Len(t, clearCookies, 1)
+		require.Equal(t, test.path, clearCookies[0].Path)
+		require.Negative(t, clearCookies[0].MaxAge)
+	}
+
+	plain := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://headlamp.example/", nil)
+	require.Empty(t, auth.GetDynamicOwnerCookie(plain))
+
+	untouched := httptest.NewRecorder()
+	auth.ClearDynamicOwnerCookie(untouched, plain, "")
+	require.Empty(t, untouched.Result().Cookies(), "clearing must not emit a cookie the browser does not hold")
+
+	expired := httptest.NewRecorder()
+	auth.ExpireDynamicOwnerCookie(expired, plain, "")
+	require.Len(t, expired.Result().Cookies(), 1)
+	require.Negative(t, expired.Result().Cookies()[0].MaxAge,
+		"login callbacks must expire an owner cookie omitted by SameSite")
+
+	generation := httptest.NewRecorder()
+	auth.SetDynamicOwnerGenerationCookie(generation, plain, "browser-generation", "", 3600)
+	generationCookie := generation.Result().Cookies()
+	require.Len(t, generationCookie, 1)
+	require.True(t, generationCookie[0].HttpOnly)
+	require.Equal(t, http.SameSiteStrictMode, generationCookie[0].SameSite)
+
+	plain.AddCookie(generationCookie[0])
+	require.Equal(t, "browser-generation", auth.GetDynamicOwnerGenerationCookie(plain))
+}
+
+func TestMultiplexerOwnerCookieLifecycle(t *testing.T) {
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://headlamp.example/", nil)
+	issued := httptest.NewRecorder()
+	auth.SetMultiplexerOwnerCookie(issued, request, "stateless", "connection-abc", "", 60)
+
+	ownerCookies := issued.Result().Cookies()
+	require.Len(t, ownerCookies, 2)
+	require.ElementsMatch(t, []string{"/wsMultiplexer", "/clusters/stateless"},
+		[]string{ownerCookies[0].Path, ownerCookies[1].Path})
+
+	follow := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://headlamp.example/", nil)
+	for _, cookie := range ownerCookies {
+		follow.AddCookie(cookie)
+	}
+
+	require.Equal(t, "connection-abc", auth.GetMultiplexerOwnerCookie(follow, "stateless"))
+	require.Empty(t, auth.GetMultiplexerOwnerCookie(follow, "other"))
+	require.False(t, auth.MultiplexerReconnectRequired(follow, "stateless"))
+
+	cleared := httptest.NewRecorder()
+	auth.ClearMultiplexerOwnerCookie(cleared, follow, "stateless", "")
+	require.Equal(t, "1", cleared.Header().Get("X-Headlamp-Auth-Changed"))
+
+	var marker *http.Cookie
+
+	for _, cookie := range cleared.Result().Cookies() {
+		if strings.HasPrefix(cookie.Name, "headlamp-multiplexer-reconnect-") {
+			marker = cookie
+			continue
+		}
+
+		require.Negative(t, cookie.MaxAge, cookie.Name)
+	}
+
+	require.NotNil(t, marker)
+	require.Equal(t, "true", marker.Value)
+
+	reconnecting := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://headlamp.example/", nil)
+	reconnecting.AddCookie(marker)
+	require.True(t, auth.MultiplexerReconnectRequired(reconnecting, "stateless"))
+
+	acknowledged := httptest.NewRecorder()
+	auth.ClearMultiplexerReconnectCookie(acknowledged, reconnecting, "stateless", "")
+
+	ack := acknowledged.Result().Cookies()
+	require.Len(t, ack, 1)
+	require.Equal(t, marker.Name, ack[0].Name)
+	require.Negative(t, ack[0].MaxAge)
 }

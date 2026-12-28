@@ -17,9 +17,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import { getHeadlampWebSocketProtocol } from '../../../../helpers/getHeadlampAPIHeaders';
-import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
 import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLocalStorage';
 import { getCluster } from '../../../cluster';
+import { resolveClusterRequestKubeconfig } from '../../../preparedClusterConnection';
+import {
+  HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL,
+  usesDiscoveryServerContext,
+} from '../../discoveryOrigin';
+import {
+  BACKEND_CONNECTION_PROTOCOL,
+  ensureClusterConnectionCapability,
+} from './connectionCapability';
 import { makeUrl } from './makeUrl';
 
 /**
@@ -156,17 +164,27 @@ export async function openWebSocket<T>(
   }
 
   if (cluster) {
-    path.unshift('clusters', cluster);
+    path.unshift('clusters', encodeURIComponent(cluster));
 
-    try {
-      const kubeconfig = await findKubeconfigByClusterName(cluster);
-
-      if (kubeconfig !== null) {
-        const userID = getUserIdFromLocalStorage();
-        protocols.push(`base64url.headlamp.authorization.k8s.io.${userID}`);
+    if (usesDiscoveryServerContext(cluster)) {
+      protocols.push(HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL);
+    } else {
+      const kubeconfig = await resolveClusterRequestKubeconfig(cluster);
+      if (usesDiscoveryServerContext(cluster)) {
+        protocols.push(HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL);
+      } else if (kubeconfig !== null) {
+        const capability = await ensureClusterConnectionCapability(cluster, kubeconfig);
+        if (usesDiscoveryServerContext(cluster)) {
+          protocols.push(HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL);
+        } else {
+          if (capability) {
+            protocols.push(`base64url.headlamp.connection.authorization.k8s.io.${capability}`);
+          }
+          protocols.push(`base64url.headlamp.authorization.k8s.io.${getUserIdFromLocalStorage()}`);
+        }
+      } else {
+        protocols.push(BACKEND_CONNECTION_PROTOCOL);
       }
-    } catch (error) {
-      console.error('Error while finding kubeconfig:', error);
     }
   }
 
@@ -279,7 +297,9 @@ export function useWebSockets<T>({
       observers.add(observer);
       listeners.set(connectionKey, observers);
       const existing = sockets.get(connectionKey);
-      const connection: LegacyConnection = existing ?? { socket: Symbol('pendingWebSocket') };
+      const connection: LegacyConnection = existing ?? {
+        socket: Symbol('pendingWebSocket'),
+      };
       let failures = 0;
       let onlineRetry: (() => void) | undefined;
 

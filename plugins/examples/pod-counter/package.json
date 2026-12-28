@@ -4,6 +4,22 @@
   "license": "Apache-2.0",
   "version": "0.0.1",
   "description": "Example Headlamp (Kubernetes GUI) plugin. Gets the number of pods in the cluster and displays that information in the top bar.",
+  "headlamp": {
+    "settingsSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "errorMessage": {
+          "type": "string",
+          "title": "Custom Error Message",
+          "description": "The message shown when the pod count cannot be retrieved.",
+          "default": "Uh, pods!?"
+        }
+      }
+    },
+    "i18n": []
+  },
   "scripts": {
     "start": "headlamp-plugin start",
     "build": "headlamp-plugin build",
@@ -35,12 +51,16 @@
     ]
   },
   "devDependencies": {
-    "@kinvolk/headlamp-plugin": "^0.15.0-alpha.1"
+    "@kinvolk/headlamp-plugin": "^0.15.0-alpha.2"
   },
   "overrides": {
+    "crypto-browserify": "npm:dry-uninstall",
     "typescript": "5.6.2",
     "vitest": "^5.0.4",
     "@vitest/coverage-istanbul": "^5.0.4",
-    "webpack-dev-middleware": "^7.4.6"
+    "webpack-dev-middleware": "^7.4.6",
+    "i18next": "^26.3.4",
+    "css-what": "^8.1.0",
+    "@joshwooding/vite-plugin-react-docgen-typescript": "^0.9.1"
   }
 }

@@ -1,0 +1,7 @@
+# Test case: shared dynamic cluster destination allowances
+# Should pass the allowed networks and ports to the backend
+config:
+  extraArgs:
+    - "-enable-dynamic-clusters"
+  dynamicClusterAllowedNetworks: "10.0.0.0/8,fd00::/8"
+  dynamicClusterAllowedPorts: "8443,30000-32767"
