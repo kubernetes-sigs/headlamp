@@ -50,14 +50,19 @@ function isServerManagedPath(path: string): boolean {
  *
  * When an op changes an item inside a list, a `test` op for that list is
  * added first, see `listGuardOperations`.
+ *
+ * `server` is the object `original` was taken from, as the server returned it.
+ * Pass it when `original` leaves fields out (e.g. a class's `readOnlyFields`),
+ * because the `test` ops are checked against the server's whole object.
  */
 export function computePatchOperations(
   original: KubeObjectInterface,
-  modified: KubeObjectInterface
+  modified: KubeObjectInterface,
+  server: KubeObjectInterface = original
 ): OpPatch[] {
   const allOps = jsonPatchCompare(original, modified);
   const ops = allOps.filter(op => isStandardOp(op) && !isServerManagedPath(op.path)) as OpPatch[];
-  return [...listGuardOperations(original, ops), ...ops];
+  return [...listGuardOperations(server, ops), ...ops];
 }
 
 /**
@@ -66,16 +71,16 @@ export function computePatchOperations(
  * `/spec/template/spec/containers/1/image` ends up changing a different item.
  *
  * For every list the ops reach into by index, or remove or replace as a whole,
- * this returns a `test` op that checks the list is still the same as in `original`. If it isn't, the API
+ * this returns a `test` op that checks the list is still the same as in `server`. If it isn't, the API
  * server rejects the whole patch instead of applying it to the wrong item.
  * Changes elsewhere (like status updates) don't affect these checks.
  */
-function listGuardOperations(original: KubeObjectInterface, ops: OpPatch[]): OpPatch[] {
+function listGuardOperations(server: KubeObjectInterface, ops: OpPatch[]): OpPatch[] {
   const lists = new Map<string, unknown[]>();
 
   for (const op of ops) {
     const segments = op.path.split('/').slice(1);
-    let current: any = original;
+    let current: any = server;
 
     // Walk every segment, so an op that removes or replaces a whole list checks it too,
     // the same as one that empties it item by item. Adding a list that wasn't there has

@@ -163,8 +163,13 @@ function EditorActivityContent({
   // resourceVersion changes or when the watch first resolves (watchedItem null -> set,
   // even at the same version) — so the editor renders the live object and EditorDialog
   // re-evaluates its conflict check on real updates rather than on every watch tick.
-  const editorItem = React.useMemo(
-    () => watched.getEditableObject() as KubeObjectInterface,
+  // `editorSource` is the whole object behind `editorItem`, which leaves out the class's
+  // `readOnlyFields`.
+  const [editorItem, editorSource] = React.useMemo(
+    () => [
+      watched.getEditableObject() as KubeObjectInterface,
+      watched.jsonData as KubeObjectInterface,
+    ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [watchedVersion, Boolean(watchedItem)]
   );
@@ -173,6 +178,9 @@ function EditorActivityContent({
   // newer watched version than `item`. Later watch updates must not rebase unsaved
   // edits onto a different server version.
   const originalItemRef = React.useRef<KubeObjectInterface>(normalizeBaselineForPatch(editorItem));
+  // The whole server object the baseline was taken from. The patch checks lists against
+  // the server's object, so it needs any read-only fields the baseline leaves out.
+  const serverItemRef = React.useRef<KubeObjectInterface>(editorSource);
 
   async function updateFunc(newItem: KubeObjectInterface) {
     if (identityGeneration !== getClusterIdentityGeneration(item.cluster)) {
@@ -182,11 +190,12 @@ function EditorActivityContent({
 
     const original = originalItemRef.current;
     try {
-      await item.patchUpdate(original, newItem);
+      const updated = await item.patchUpdate(original, newItem, serverItemRef.current);
       // Use a normalized clone of the modified object (what the editor shows)
       // as the new baseline, not the server response which includes
       // server-managed fields the editor may not display.
       originalItemRef.current = normalizeBaselineForPatch(newItem);
+      serverItemRef.current = updated;
       Activity.close(activityId);
     } catch (err) {
       Activity.update(activityId, { minimized: false });
@@ -204,9 +213,17 @@ function EditorActivityContent({
   // Never called while the user's unsaved edits are being preserved (no Undo click),
   // so a plain "keep editing through the warning" save still diffs against the
   // version the user actually started from.
-  const handleBaselineAccepted = React.useCallback((rebasedItem: KubeObjectInterface) => {
-    originalItemRef.current = normalizeBaselineForPatch(rebasedItem);
-  }, []);
+  // The editor only rebases onto the version it shows, so `editorSource` is that version's
+  // whole object. If the versions don't match, fall back to the rebased object itself.
+  const handleBaselineAccepted = React.useCallback(
+    (rebasedItem: KubeObjectInterface) => {
+      originalItemRef.current = normalizeBaselineForPatch(rebasedItem);
+      const sameVersion =
+        editorSource?.metadata?.resourceVersion === rebasedItem.metadata?.resourceVersion;
+      serverItemRef.current = sameVersion ? editorSource : rebasedItem;
+    },
+    [editorSource]
+  );
 
   const handleSave = React.useCallback(
     (items: KubeObjectInterface[]) => {

@@ -114,6 +114,9 @@ vi.mock('./EditorDialog', () => ({
         >
           Rebase
         </button>
+        <button data-testid="editor-accept" onClick={() => props.onBaselineAccepted(props.item)}>
+          Accept
+        </button>
       </div>
     );
   },
@@ -455,7 +458,8 @@ describe('EditButton', () => {
     expect(item.patchUpdate).toHaveBeenCalledTimes(1);
     expect(item.patchUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ metadata: expect.objectContaining({ resourceVersion: '10' }) }),
-      expect.objectContaining({ saved: true })
+      expect.objectContaining({ saved: true }),
+      undefined
     );
     expect(mockActivityClose).toHaveBeenCalledWith('edit-uid-cm-1');
     expect(afterConfirm).toHaveBeenCalledTimes(2);
@@ -465,9 +469,11 @@ describe('EditButton', () => {
     fireEvent.click(screen.getByTestId('editor-save-single'));
     const action2 = mockDispatch.mock.calls[1][0];
     await action2.fn();
+    // Version 99 isn't the one the editor shows, so the rebased object is used for the checks.
     expect(item.patchUpdate).toHaveBeenLastCalledWith(
       expect.objectContaining({ metadata: expect.objectContaining({ resourceVersion: '99' }) }),
-      expect.objectContaining({ savedSingle: true })
+      expect.objectContaining({ savedSingle: true }),
+      expect.objectContaining({ metadata: expect.objectContaining({ resourceVersion: '99' }) })
     );
 
     // Failed patchUpdate sets errorMessage and un-minimizes activity
@@ -568,7 +574,53 @@ describe('EditButton', () => {
     await mockDispatch.mock.calls[0][0].fn();
     expect(item.patchUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ metadata: expect.objectContaining({ resourceVersion: '15' }) }),
-      expect.anything()
+      expect.anything(),
+      undefined
+    );
+  });
+
+  it('passes the whole server object with the fields the editor leaves out', async () => {
+    const item = makeItem('10');
+    item.jsonData = {
+      kind: 'ConfigMap',
+      metadata: { ...item.metadata },
+      hidden: 'read-only',
+    };
+    mockFetchLatestKubeObject.mockResolvedValue(item);
+
+    render(
+      <TestContext>
+        <EditButton item={item} />
+      </TestContext>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() => expect(mockActivityLaunch).toHaveBeenCalledTimes(1));
+    const content = mockActivityLaunch.mock.calls[0][0].content;
+    const { rerender } = render(<TestContext>{content}</TestContext>);
+
+    fireEvent.click(screen.getByTestId('editor-save'));
+    await mockDispatch.mock.calls[0][0].fn();
+    expect(item.patchUpdate).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ hidden: expect.anything() }),
+      expect.objectContaining({ saved: true }),
+      item.jsonData
+    );
+
+    // A newer version arrives and the editor rebases onto it.
+    const newer = makeItem('20');
+    newer.jsonData = { ...item.jsonData, metadata: { ...newer.metadata }, hidden: 'newer' };
+    mockWatchedItem = newer;
+    rerender(<TestContext>{content}</TestContext>);
+    expect(screen.getByTestId('editor-rv')).toHaveTextContent('20');
+    fireEvent.click(screen.getByTestId('editor-accept'));
+
+    fireEvent.click(screen.getByTestId('editor-save'));
+    await mockDispatch.mock.calls[1][0].fn();
+    expect(item.patchUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ metadata: expect.objectContaining({ resourceVersion: '20' }) }),
+      expect.anything(),
+      newer.jsonData
     );
   });
 

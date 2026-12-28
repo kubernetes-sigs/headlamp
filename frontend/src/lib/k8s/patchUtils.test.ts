@@ -463,6 +463,38 @@ describe('computePatchOperations with lists', () => {
     expect(() => applyOnServer(onServer, ops)).toThrow(/test operation failed/i);
   });
 
+  describe('when the edited copy leaves out a field inside the list', () => {
+    // As the server has it, with a field a class's `readOnlyFields` could hide.
+    const onServer = deployment([
+      { name: 'app', image: 'app:1', status: 'running' },
+      { name: 'proxy', image: 'proxy:1', status: 'running' },
+    ]);
+    // What the editor shows: the same object without that field.
+    const original = deployment([
+      { name: 'app', image: 'app:1' },
+      { name: 'proxy', image: 'proxy:1' },
+    ]);
+    const modified = deepClone(original);
+    modified.spec.template.spec.containers[1].image = 'proxy:2';
+
+    it('applies when the server object has not changed', () => {
+      const ops = computePatchOperations(original, modified, onServer);
+
+      expect(applyOnServer(onServer, ops).spec.template.spec.containers).toEqual([
+        { name: 'app', image: 'app:1', status: 'running' },
+        { name: 'proxy', image: 'proxy:2', status: 'running' },
+      ]);
+    });
+
+    it('still rejects the patch when a container was added on the server', () => {
+      const ops = computePatchOperations(original, modified, onServer);
+      const changed = deepClone(onServer);
+      changed.spec.template.spec.containers.unshift({ name: 'debug', image: 'busybox' });
+
+      expect(() => applyOnServer(changed, ops)).toThrow(/test operation failed/i);
+    });
+  });
+
   it('does not add a check when a whole list is added', () => {
     const original = deployment([{ name: 'app', image: 'app:1' }]);
     const modified = deepClone(original);

@@ -907,12 +907,16 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
    * Updates a resource using JSON Patch (RFC 6902), sending only the diff between
    * the original and modified objects. This avoids 409 Conflict errors on resources
    * that are frequently updated by controllers (e.g. HPA).
+   *
+   * Pass `server`, the whole object `original` was taken from, when `original`
+   * leaves fields out (e.g. via `readOnlyFields`). See `computePatchOperations`.
    */
   patchUpdate(
     original: KubeObjectInterface,
-    modified: KubeObjectInterface
+    modified: KubeObjectInterface,
+    server?: KubeObjectInterface
   ): Promise<KubeObjectInterface> {
-    const filteredOps = computePatchOperations(original, modified);
+    const filteredOps = computePatchOperations(original, modified, server);
     if (filteredOps.length === 0) {
       const rawCount = computeRawPatchCount(original, modified);
       if (rawCount > 0) {
