@@ -19,6 +19,7 @@ import path from 'path';
 import fs from 'fs';
 import { execSync } from 'child_process';
 import {
+  assertCleanReleasePreflight,
   getRepoRoot,
   commitVersionChange,
   branchExists,
@@ -35,6 +36,7 @@ interface StartOptions {
   branch?: boolean;
   /** Signer selected by prepare. Standalone start uses Git's own signing settings. */
   signing?: ReleaseSigning;
+  runCommand?: (command: string, cwd: string) => void;
 }
 
 /**
@@ -58,8 +60,18 @@ export function startRelease(releaseVersion: string, options: StartOptions): voi
 
   const repoRoot = getRepoRoot();
   const packageJsonPath = path.join(repoRoot, 'app', 'package.json');
+  const runCommand =
+    options.runCommand ??
+    ((command: string, cwd: string) => {
+      execSync(command, {
+        stdio: 'inherit',
+        cwd,
+      });
+    });
 
   try {
+    assertCleanReleasePreflight(repoRoot);
+
     // Create branch unless --no-branch is specified
     if (options.branch !== false) {
       if (branchExists(`refs/heads/${branchName}`)) {
@@ -105,10 +117,20 @@ export function startRelease(releaseVersion: string, options: StartOptions): voi
 
     // Run npm install in app directory
     console.log(chalk.blue('Running npm install in app directory...'));
-    execSync('npm install', {
-      stdio: 'inherit',
-      cwd: path.join(repoRoot, 'app'),
-    });
+    runCommand('npm install --package-lock=true --lockfile-version=3', path.join(repoRoot, 'app'));
+    const lockfilePath = path.join(repoRoot, 'app', 'package-lock.json');
+    const lockfileStat = fs.lstatSync(lockfilePath, { throwIfNoEntry: false });
+    if (!lockfileStat?.isFile()) {
+      throw new Error(
+        'npm did not produce a regular app/package-lock.json. Check npm configuration before retrying.'
+      );
+    }
+    const lockfile = JSON.parse(fs.readFileSync(lockfilePath, 'utf8'));
+    if (lockfile?.version !== version || lockfile?.packages?.['']?.version !== version) {
+      throw new Error(
+        `npm did not update app/package-lock.json to ${version}. Check npm dry-run and lockfile configuration before retrying.`
+      );
+    }
     console.log(chalk.green('✅ npm install completed'));
 
     // Regenerate expected templates
@@ -116,10 +138,7 @@ export function startRelease(releaseVersion: string, options: StartOptions): voi
       chalk.blue('Running make helm-update-template-version to update expected templates...')
     );
     try {
-      execSync('make helm-update-template-version', {
-        stdio: 'inherit',
-        cwd: repoRoot,
-      });
+      runCommand('make helm-update-template-version', repoRoot);
     } catch (err) {
       const e = new Error(
         'Failed to update Helm expected templates. Ensure ' +
@@ -128,6 +147,7 @@ export function startRelease(releaseVersion: string, options: StartOptions): voi
       e.cause = err;
       throw e;
     }
+    assertHelmFixturesUpdated(repoRoot, version);
     console.log(chalk.green('✅ Expected templates updated'));
 
     // Commit the changes
@@ -145,5 +165,72 @@ export function startRelease(releaseVersion: string, options: StartOptions): voi
     console.error(chalk.red('Error starting release:'));
     console.error(error);
     process.exit(1);
+  }
+}
+
+function assertHelmFixturesUpdated(repoRoot: string, version: string): void {
+  const expectedTemplatesDir = path.join(
+    repoRoot,
+    'charts',
+    'headlamp',
+    'tests',
+    'expected_templates'
+  );
+  const dirStat = fs.lstatSync(expectedTemplatesDir, { throwIfNoEntry: false });
+  if (!dirStat?.isDirectory()) {
+    throw new Error(
+      'Helm expected templates directory is missing after running make helm-update-template-version.'
+    );
+  }
+
+  const entries = fs
+    .readdirSync(expectedTemplatesDir, { withFileTypes: true })
+    .filter(entry => !entry.name.startsWith('.'));
+  if (entries.length === 0) {
+    throw new Error(
+      'No Helm expected templates were found after running make helm-update-template-version.'
+    );
+  }
+
+  const expectedNames = new Set(entries.map(entry => entry.name));
+  if (
+    fs.existsSync(path.join(repoRoot, 'charts', 'headlamp', 'values.yaml')) &&
+    !expectedNames.has('default.yaml')
+  ) {
+    throw new Error(
+      'Helm expected template charts/headlamp/tests/expected_templates/default.yaml is missing after running make helm-update-template-version.'
+    );
+  }
+
+  const testCasesDir = path.join(repoRoot, 'charts', 'headlamp', 'tests', 'test_cases');
+  if (fs.lstatSync(testCasesDir, { throwIfNoEntry: false })?.isDirectory()) {
+    for (const testCase of fs.readdirSync(testCasesDir, { withFileTypes: true })) {
+      if (
+        !testCase.name.startsWith('.') &&
+        testCase.isFile() &&
+        !expectedNames.has(testCase.name)
+      ) {
+        throw new Error(
+          `Helm expected template charts/headlamp/tests/expected_templates/${testCase.name} is missing after running make helm-update-template-version.`
+        );
+      }
+    }
+  }
+
+  const escapedVersion = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const versionPattern = new RegExp(`(?:^|[^0-9.])${escapedVersion}(?:$|[^0-9A-Za-z.+-])`);
+
+  for (const entry of entries) {
+    if (!entry.isFile()) {
+      throw new Error(
+        `Expected charts/headlamp/tests/expected_templates/${entry.name} to be a regular file.`
+      );
+    }
+    const content = fs.readFileSync(path.join(expectedTemplatesDir, entry.name), 'utf8');
+    if (!versionPattern.test(content)) {
+      throw new Error(
+        `Helm expected template charts/headlamp/tests/expected_templates/${entry.name} was not updated to ${version}. Check MAKEFLAGS (such as -n/--dry-run) and Helm configuration before retrying.`
+      );
+    }
   }
 }
