@@ -123,6 +123,9 @@ describe('ReleaseNotes', () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(await screen.findByRole('status')).toHaveTextContent(/update is available/i);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'You have 1.9.0. The latest version is 1.9.9.'
+    );
     act(() => screen.getByRole('button', { name: /read more/i }).click());
     expect(open).toHaveBeenCalledWith(
       'https://example.com/stable',

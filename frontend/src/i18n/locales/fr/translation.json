@@ -1338,6 +1338,7 @@
   "You don't have permissions to view this resource": "Vous n'avez pas les permissions pour voir cette ressource",
   "You have unread notifications": "Vous avez des notifications non lues",
   "You have unsaved changes in the editor. Closing will discard them. Do you want to proceed?": "Vous avez des modifications non enregistrées dans l'éditeur. Elles seront perdues à la fermeture. Voulez-vous continuer ?",
+  "You have {{ currentVersion }}. The latest version is {{ latestVersion }}.": "",
   "Your clusters are ready. Open one to start exploring its workloads, services, and configuration.": "",
   "Your home page": "",
   "Your selection includes system namespaces. Deleting them may break your cluster.": "Votre sélection inclut des espaces de noms système. Les supprimer risque de casser votre cluster.",

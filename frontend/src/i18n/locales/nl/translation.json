@@ -1331,6 +1331,7 @@
   "You don't have permissions to view this resource": "U bent niet gemachtigd om deze resource weer te geven",
   "You have unread notifications": "U hebt ongelezen meldingen",
   "You have unsaved changes in the editor. Closing will discard them. Do you want to proceed?": "",
+  "You have {{ currentVersion }}. The latest version is {{ latestVersion }}.": "",
   "Your clusters are ready. Open one to start exploring its workloads, services, and configuration.": "",
   "Your home page": "",
   "Your selection includes system namespaces. Deleting them may break your cluster.": "",

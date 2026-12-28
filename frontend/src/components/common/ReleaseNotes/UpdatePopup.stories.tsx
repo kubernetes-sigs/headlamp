@@ -25,6 +25,8 @@ export default {
 export const Show = {
   args: {
     releaseDownloadURL: 'https://example.com',
+    currentVersion: '1.0.0',
+    latestVersion: '1.1.0',
   },
 };
 

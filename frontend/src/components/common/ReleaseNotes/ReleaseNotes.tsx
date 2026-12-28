@@ -40,6 +40,7 @@ export default function ReleaseNotes() {
   const [releaseNotes, setReleaseNotes] = React.useState<string>('');
   const [releaseNotesRepository, setReleaseNotesRepository] = React.useState<string>();
   const [releaseDownloadURL, setReleaseDownloadURL] = React.useState<string | null>(null);
+  const [updateVersions, setUpdateVersions] = React.useState<{ current: string; latest: string }>();
   const [fetchingRelease, setFetchingRelease] = React.useState<boolean>(false);
   const [releaseFetchFailed, setReleaseFetchFailed] = React.useState<boolean>(false);
   const [skipFetch, setSkipFetch] = React.useState(false);
@@ -141,6 +142,7 @@ export default function ReleaseNotes() {
 
               if (latestRelease && !import.meta.env.FLATPAK_ID) {
                 setReleaseDownloadURL(latestRelease.html_url);
+                setUpdateVersions({ current: currentBuildAppVersion, latest: latestVersion });
               }
 
               // check if there is already a version in store, if it exists don't store the current version
@@ -231,6 +233,8 @@ export default function ReleaseNotes() {
       {!releaseNotes && (
         <UpdatePopup
           releaseDownloadURL={releaseDownloadURL || ''}
+          currentVersion={updateVersions?.current}
+          latestVersion={updateVersions?.latest}
           fetchingRelease={fetchingRelease}
           releaseFetchFailed={releaseFetchFailed}
           skipUpdateHandler={() => {
