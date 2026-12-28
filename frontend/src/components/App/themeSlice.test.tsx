@@ -14,7 +14,10 @@
  * limitations under the License.
  */
 
+import { configureStore } from '@reduxjs/toolkit';
+import { renderHook } from '@testing-library/react';
 import React from 'react';
+import { Provider } from 'react-redux';
 import { vi } from 'vitest';
 import {
   AUTOMATIC_THEME_PREFERENCE_KEY,
@@ -23,7 +26,7 @@ import {
   PREFERRED_LIGHT_THEME_KEY,
 } from '../../lib/themes';
 import { AppLogoProps, AppLogoType } from './AppLogo';
-import { darkTheme } from './defaultAppThemes';
+import defaultAppThemes, { darkTheme } from './defaultAppThemes';
 import themeReducer, {
   applyAdminTheme,
   applyBackendThemeConfig,
@@ -35,6 +38,7 @@ import themeReducer, {
   setPluginDefaultTheme,
   setTheme,
   themeSlice,
+  useCurrentAppTheme,
 } from './themeSlice';
 
 describe('themeSlice', () => {
@@ -240,6 +244,45 @@ describe('themeSlice', () => {
       expect(actual.name).toEqual('Dark');
     });
 
+    it('keeps a registered selected theme when no automatic theme is stored', () => {
+      const state = { ...initialState, name: 'Dark' };
+
+      const actual = themeReducer(state, ensureValidThemeName());
+
+      expect(actual.name).toEqual(state.name);
+      expect(actual.pluginsLoaded).toBe(true);
+      expect(localStorage.getItem(AUTOMATIC_THEME_PREFERENCE_KEY)).toBeNull();
+    });
+
+    it('falls back when an automatic plugin theme is no longer registered', () => {
+      localStorage.setItem(AUTOMATIC_THEME_PREFERENCE_KEY, 'Removed Plugin Theme');
+      localStorage.setItem(PREFERRED_LIGHT_THEME_KEY, 'Lights Out');
+      localStorage.setItem(PREFERRED_DARK_THEME_KEY, 'Lights Out');
+      const state = { ...initialState, name: 'Light' };
+
+      const actual = themeReducer(state, ensureValidThemeName());
+
+      expect(actual.name).toEqual('Lights Out');
+      expect(localStorage.getItem(AUTOMATIC_THEME_PREFERENCE_KEY)).toEqual('Lights Out');
+    });
+
+    it('keeps an active admin theme while clearing a stale automatic theme', () => {
+      const adminTheme = { name: 'Corporate', base: 'light' as const };
+      const registered = themeReducer(
+        initialState,
+        themeSlice.actions.addCustomAppTheme(adminTheme)
+      );
+      const applied = themeReducer(registered, applyAdminTheme(adminTheme.name));
+      localStorage.setItem(AUTOMATIC_THEME_PREFERENCE_KEY, 'Removed Plugin Theme');
+      localStorage.setItem('headlampThemePreference', 'Removed Plugin Theme');
+
+      const actual = themeReducer(applied, ensureValidThemeName());
+
+      expect(actual.name).toEqual(adminTheme.name);
+      expect(localStorage.getItem(AUTOMATIC_THEME_PREFERENCE_KEY)).toBeNull();
+      expect(localStorage.getItem('headlampThemePreference')).not.toEqual('Removed Plugin Theme');
+    });
+
     it('applies a dropdown choice made after a plugin default is applied', () => {
       const configuredState = themeReducer(initialState, applyBackendThemeConfig(configured));
       const withDefault = themeReducer(configuredState, setPluginDefaultTheme('product'));
@@ -290,6 +333,55 @@ describe('themeSlice', () => {
       const actual = themeReducer(fallback, reapplyThemePreferences({}));
 
       expect(actual.name).toEqual('Lights Out');
+    });
+  });
+
+  describe('useCurrentAppTheme', () => {
+    it('preserves a matching cached plugin theme while plugins are loading', () => {
+      const cachedTheme = { name: 'Plugin Dark', base: 'dark' as const };
+      localStorage.setItem('cached-current-theme', JSON.stringify(cachedTheme));
+      const store = configureStore({
+        reducer: { theme: themeReducer },
+        preloadedState: {
+          theme: { ...initialState, name: cachedTheme.name },
+        },
+      });
+      const wrapper = ({ children }: React.PropsWithChildren) => (
+        <Provider store={store}>{children}</Provider>
+      );
+
+      const { result } = renderHook(() => useCurrentAppTheme(), { wrapper });
+
+      expect(result.current).toEqual(cachedTheme);
+      expect(JSON.parse(localStorage.getItem('cached-current-theme') ?? 'null')).toEqual(
+        cachedTheme
+      );
+    });
+
+    it.each([
+      { themeName: 'Dark', expected: 'Dark' },
+      { themeName: 'Removed Plugin Theme', expected: defaultAppThemes[0].name },
+    ])('does not restore a stale cached theme for $themeName', ({ themeName, expected }) => {
+      localStorage.setItem(
+        'cached-current-theme',
+        JSON.stringify({ name: 'Removed Plugin Theme', base: 'dark' })
+      );
+      const store = configureStore({
+        reducer: { theme: themeReducer },
+        preloadedState: {
+          theme: { ...initialState, name: themeName, pluginsLoaded: true },
+        },
+      });
+      const wrapper = ({ children }: React.PropsWithChildren) => (
+        <Provider store={store}>{children}</Provider>
+      );
+
+      const { result } = renderHook(() => useCurrentAppTheme(), { wrapper });
+
+      expect(result.current.name).toEqual(expected);
+      expect(JSON.parse(localStorage.getItem('cached-current-theme') ?? 'null')?.name).not.toBe(
+        'Removed Plugin Theme'
+      );
     });
   });
 
