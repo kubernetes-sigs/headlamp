@@ -974,6 +974,25 @@ function getPluginsScriptPath(
 }
 
 /**
+ * Sends a command event unless the window that requested the command has closed.
+ *
+ * @param event - The event that requested the command.
+ * @param channel - Channel that reports command output or completion.
+ * @param commandId - Identifier of the command being reported.
+ * @param payload - Output text or exit code.
+ */
+function sendCommandEvent(
+  event: IpcMainEvent,
+  channel: 'command-stdout' | 'command-stderr' | 'command-exit',
+  commandId: string,
+  payload: string | number | null
+) {
+  if (!event.sender.isDestroyed?.()) {
+    event.sender.send(channel, commandId, payload);
+  }
+}
+
+/**
  * Handles 'run-command' events from the renderer process.
  *
  * Spawns the requested command and sends 'command-stdout',
@@ -1001,7 +1020,7 @@ export async function handleRunCommand(
   const commandId = typeof eventData?.id === 'string' ? eventData.id : undefined;
   const sendRejectedExit = (exitCode = -1) => {
     if (commandId) {
-      event.sender.send('command-exit', commandId, exitCode);
+      sendCommandEvent(event, 'command-exit', commandId, exitCode);
     }
   };
 
@@ -1113,7 +1132,8 @@ export async function handleRunCommand(
     }
     if (!prepared.ok) {
       console.error('Plugin script unavailable', commandFailureContext(prepared.reason));
-      event.sender.send(
+      sendCommandEvent(
+        event,
         'command-stderr',
         commandData.id,
         'Plugin installation provenance is missing or invalid. Reinstall the plugin.'
@@ -1186,7 +1206,8 @@ export async function handleRunCommand(
     if (failureReason) {
       console.error('Plugin executable unavailable', commandFailureContext(failureReason));
       if (failureReason === 'missing-receipt') {
-        event.sender.send(
+        sendCommandEvent(
+          event,
           'command-stderr',
           commandData.id,
           'Plugin executable integrity metadata is missing. Update or reinstall the plugin.'
@@ -1196,14 +1217,17 @@ export async function handleRunCommand(
       return;
     }
   }
+  // Preparing a command can take seconds, so its window may have closed or its
+  // capability may have been revoked since the request.
   if (
-    commandData.capability &&
-    (capabilityRegistry.get(commandData.capability) !== registeredCapability ||
-      registeredCapability?.webContentsId !== event.sender.id ||
-      !isFromTrustedMainFrame())
+    mainWindow.isDestroyed?.() ||
+    (commandData.capability &&
+      (capabilityRegistry.get(commandData.capability) !== registeredCapability ||
+        registeredCapability?.webContentsId !== event.sender.id ||
+        !isFromTrustedMainFrame()))
   ) {
     removePreparedFiles();
-    console.error('Command capability was revoked before process creation');
+    console.error('Command was revoked before process creation');
     sendRejectedExit(-2);
     return;
   }
@@ -1239,17 +1263,17 @@ export async function handleRunCommand(
     removePreparedFiles();
     const message = error instanceof Error ? error.message : String(error);
     console.error('Failed to spawn command', commandFailureContext(spawnFailureReason(error)));
-    event.sender.send('command-stderr', commandData.id, message);
-    event.sender.send('command-exit', commandData.id, -1);
+    sendCommandEvent(event, 'command-stderr', commandData.id, message);
+    sendCommandEvent(event, 'command-exit', commandData.id, -1);
     return;
   }
 
   child.stdout.on('data', (data: string | Buffer) => {
-    event.sender.send('command-stdout', commandData.id, data.toString());
+    sendCommandEvent(event, 'command-stdout', commandData.id, data.toString());
   });
 
   child.stderr.on('data', (data: string | Buffer) => {
-    event.sender.send('command-stderr', commandData.id, data.toString());
+    sendCommandEvent(event, 'command-stderr', commandData.id, data.toString());
   });
 
   let terminalEventSent = false;
@@ -1258,13 +1282,13 @@ export async function handleRunCommand(
       return;
     }
     terminalEventSent = true;
-    event.sender.send('command-exit', commandData.id, code);
+    sendCommandEvent(event, 'command-exit', commandData.id, code);
   };
 
   child.on('error', (err: Error) => {
     removePreparedFiles();
     console.error('Command process error', commandFailureContext(spawnFailureReason(err)));
-    event.sender.send('command-stderr', commandData.id, err.message);
+    sendCommandEvent(event, 'command-stderr', commandData.id, err.message);
     sendTerminalEvent(-1);
   });
 

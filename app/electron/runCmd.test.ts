@@ -1133,6 +1133,69 @@ describe('handleRunCommand', () => {
     expect(sentMessages.at(-1)).toEqual(['command-exit', 'test-id', 0]);
   });
 
+  // Electron shows a blocking error dialog for uncaught exceptions, so a command
+  // finishing while the app quits would otherwise keep the app open.
+  it('ignores command events after the requesting window closes', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let closed = false;
+    fakeEvent.sender.isDestroyed = () => closed;
+    fakeEvent.sender.send.mockImplementation((...message: [string, ...unknown[]]) => {
+      if (closed) {
+        throw new TypeError('Object has been destroyed');
+      }
+      sentMessages.push(message);
+    });
+
+    await handleRunCommand(
+      fakeEvent,
+      {
+        id: 'test-id',
+        command: 'gh',
+        args: ['auth', 'token'],
+        options: {},
+        permissionSecrets: { 'runCmd-gh': 99 },
+      },
+      { id: 1 } as any,
+      { 'runCmd-gh': 99 }
+    );
+
+    childEmitter.stdout.emit('data', 'output');
+    closed = true;
+    expect(() => {
+      childEmitter.stdout.emit('data', 'late output');
+      childEmitter.stderr.emit('data', 'late warning');
+      childEmitter.emit('error', new Error('late error'));
+      childEmitter.emit('close', 0);
+    }).not.toThrow();
+    expect(sentMessages).toEqual([['command-stdout', 'test-id', 'output']]);
+    consoleError.mockRestore();
+  });
+
+  it('does not start a command whose window closes while it is prepared', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let closed = false;
+    getShellEnvironmentMock.mockImplementationOnce(async () => {
+      closed = true;
+      return shellEnvironment;
+    });
+
+    await handleRunCommand(
+      fakeEvent,
+      {
+        id: 'test-id',
+        command: 'gh',
+        args: ['auth', 'token'],
+        options: {},
+        permissionSecrets: { 'runCmd-gh': 99 },
+      },
+      { isDestroyed: () => closed } as any,
+      { 'runCmd-gh': 99 }
+    );
+
+    expect(spawnMock).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
   it.each([
     ['missing window', { id: 'test-id' }, null, { 'runCmd-gh': 99 }, -1],
     [
