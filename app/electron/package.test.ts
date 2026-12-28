@@ -89,6 +89,7 @@ describe('desktop package configuration', () => {
     }
     expect(lockedElectron.hasInstallScript).toBeUndefined();
     expect(packageJson.devDependencies.electron).toBe(`^${lockedElectron.version}`);
+    expect(packageJson.allowScripts).toEqual({ electron: true });
   });
 
   it('has the Electron binary installed by its explicit install command', () => {
