@@ -11,6 +11,8 @@ requirements and operational expectations for deploying and running Headlamp.
 
 For vulnerability reporting and supported versions, see the
 [Security Policy](https://github.com/kubernetes-sigs/headlamp/blob/main/SECURITY.md).
+For the threat model and the argument that Headlamp meets these requirements,
+see the [security assurance case](../development/assurance-case.md).
 
 ## Deployment modes and network exposure
 
@@ -32,9 +34,12 @@ Headlamp has two primary deployment models with different trust boundaries:
   desktop app generates a random `HEADLAMP_BACKEND_TOKEN` on launch and passes
   it to the backend (`X-HEADLAMP_BACKEND-TOKEN` header or WebSocket subprotocol).
   When running `headlamp-server` standalone, bind to loopback
-  (`-listen-addr=127.0.0.1`) and set `HEADLAMP_BACKEND_TOKEN` if protected
-  cluster, plugin, Helm, or proxy routes could be reached by other local users
-  or processes. See [Backend token protection](../development/backend.md#backend-token-protection).
+  (`-listen-addr=127.0.0.1`). If other local users or processes could still
+  reach its cluster, Helm, proxy, or plugin-deletion routes, use the desktop app
+  instead. `HEADLAMP_BACKEND_TOKEN` protects those routes too, but only for
+  clients that send the token themselves. Outside the desktop app, the browser
+  UI does not, so it cannot load clusters when the token is set. See
+  [Backend token protection](../development/backend.md#backend-token-protection).
 
 ## Authentication and RBAC
 
@@ -214,11 +219,15 @@ Headlamp has two primary deployment models with different trust boundaries:
   are rejected so a typo or copied `/0` cannot disable the default network
   boundary. Prefer the smallest possible prefixes; each resolved IP is checked
   and the validated IP, not the hostname, is dialed to prevent DNS rebinding.
-  Responses from shared dynamic upstreams are forced to use `Content-Security-Policy:
-sandbox` and `X-Content-Type-Options: nosniff`; browser state-changing
-  `Set-Cookie` and `Clear-Site-Data` headers are stripped. This policy does not
-  constrain desktop dynamic connections, which retain the destination and
-  credential behavior of the locally managed kubeconfig.
+  This policy does not constrain desktop dynamic connections, which retain the
+  destination and credential behavior of the locally managed kubeconfig.
+- **Content returned through cluster proxies:** For every cluster, in every
+  deployment mode, responses that the cluster proxy forwards get
+  `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`, and
+  lose any upstream `Set-Cookie` and `Clear-Site-Data` headers. A page that a
+  workload serves therefore cannot run scripts as Headlamp or set its cookies.
+  The Kubernetes service proxy applies the same sandbox. See
+  [Service proxy content isolation](../development/backend.md#service-proxy-content-isolation).
 - **Helm repositories and charts:** When `-enable-helm` is enabled, Headlamp
   restricts repository URLs to `http://` and `https://` and install/upgrade
   requests to `<repository>/<chart>` from the caller's registered repositories,
