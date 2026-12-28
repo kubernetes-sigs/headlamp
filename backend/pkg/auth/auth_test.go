@@ -18,13 +18,19 @@ package auth_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -2688,4 +2694,103 @@ func TestRefreshAndSetToken_RejectsMismatchedBindingBeforeSingleflight(t *testin
 
 	_, hasValidCookie := findAuthCookie(validRec.Result(), cluster)
 	assert.True(t, hasValidCookie)
+}
+
+func generateTestCAPEM(t *testing.T, serial int64) string {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(serial),
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		IsCA:         true,
+		KeyUsage:     x509.KeyUsageCertSign,
+	}
+
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+func assertConfigureTLSContextCAConsistency(
+	t *testing.T,
+	validPEM, leadingNewlinePEM, leadingSpacesPEM, emptyPEM string,
+) {
+	t.Helper()
+
+	for _, tc := range []struct {
+		name     string
+		caCert   *string
+		wantPool bool
+	}{
+		{name: "nil CA", caCert: nil, wantPool: false},
+		{name: "empty CA", caCert: &emptyPEM, wantPool: false},
+		{name: "valid PEM", caCert: &validPEM, wantPool: true},
+		{name: "leading newline PEM", caCert: &leadingNewlinePEM, wantPool: true},
+		{name: "leading spaces PEM rejected by AppendCertsFromPEM", caCert: &leadingSpacesPEM, wantPool: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := auth.ConfigureTLSContext(context.Background(), nil, tc.caCert)
+
+			client, ok := ctx.Value(oauth2.HTTPClient).(*http.Client)
+			if !tc.wantPool {
+				assert.False(t, ok)
+				return
+			}
+
+			require.True(t, ok)
+			transport, ok := client.Transport.(*http.Transport)
+			require.True(t, ok)
+			require.NotNil(t, transport.TLSClientConfig)
+			assert.NotNil(t, transport.TLSClientConfig.RootCAs)
+		})
+	}
+}
+
+func TestNewRefreshTokenBinding_CACertHashConsistency(t *testing.T) {
+	issuerURL := "https://issuer.example.test"
+	validPEM := generateTestCAPEM(t, 1)
+	otherPEM := generateTestCAPEM(t, 2)
+	leadingNewlinePEM := "\n" + validPEM
+	leadingSpacesPEM := "  " + validPEM
+	emptyPEM := ""
+
+	hashHex := func(raw string) string {
+		sum := sha256.Sum256([]byte(raw))
+		return hex.EncodeToString(sum[:])
+	}
+
+	bindingNil := auth.NewRefreshTokenBinding(issuerURL, "", &kubeconfig.OidcConfig{ClientID: "cid"})
+	bindingEmpty := auth.NewRefreshTokenBinding(issuerURL, "", &kubeconfig.OidcConfig{
+		ClientID: "cid", CACert: &emptyPEM,
+	})
+	bindingValid := auth.NewRefreshTokenBinding(issuerURL, "", &kubeconfig.OidcConfig{
+		ClientID: "cid", CACert: &validPEM,
+	})
+	bindingNewline := auth.NewRefreshTokenBinding(issuerURL, "", &kubeconfig.OidcConfig{
+		ClientID: "cid", CACert: &leadingNewlinePEM,
+	})
+	bindingSpaces := auth.NewRefreshTokenBinding(issuerURL, "", &kubeconfig.OidcConfig{
+		ClientID: "cid", CACert: &leadingSpacesPEM,
+	})
+	bindingOther := auth.NewRefreshTokenBinding(issuerURL, "", &kubeconfig.OidcConfig{
+		ClientID: "cid", CACert: &otherPEM,
+	})
+
+	assert.Empty(t, bindingNil.CACertHash)
+	assert.Empty(t, bindingEmpty.CACertHash)
+	assert.True(t, bindingNil.Matches(bindingEmpty))
+
+	assert.Equal(t, hashHex(validPEM), bindingValid.CACertHash)
+	assert.Equal(t, hashHex(leadingNewlinePEM), bindingNewline.CACertHash)
+	assert.Equal(t, hashHex(leadingSpacesPEM), bindingSpaces.CACertHash)
+	assert.False(t, bindingValid.Matches(bindingNewline))
+	assert.False(t, bindingValid.Matches(bindingSpaces))
+	assert.False(t, bindingValid.Matches(bindingOther))
+
+	assertConfigureTLSContextCAConsistency(t, validPEM, leadingNewlinePEM, leadingSpacesPEM, emptyPEM)
 }

@@ -390,11 +390,9 @@ func NewRefreshTokenBinding(
 	binding.ClientID = oidcAuthConfig.ClientID
 	binding.SkipTLSVerify = oidcAuthConfig.SkipTLSVerify != nil && *oidcAuthConfig.SkipTLSVerify
 
-	if oidcAuthConfig.CACert != nil {
-		if trimmed := strings.TrimSpace(*oidcAuthConfig.CACert); trimmed != "" {
-			sum := sha256.Sum256([]byte(trimmed))
-			binding.CACertHash = hex.EncodeToString(sum[:])
-		}
+	if oidcAuthConfig.CACert != nil && *oidcAuthConfig.CACert != "" {
+		sum := sha256.Sum256([]byte(*oidcAuthConfig.CACert))
+		binding.CACertHash = hex.EncodeToString(sum[:])
 	}
 
 	return binding
