@@ -36,6 +36,7 @@ function testHeadlampPlugin() {
   run('npm', ['run', 'test:coverage']);
   run('npm', ['run', 'test:storybook-mocks']);
   run('npm', ['run', 'test:upgrade']);
+  run('npm', ['run', 'test:i18n']);
   run('node', ['--test', '../../charts/headlamp/scripts/sync-plugin-settings-schemas.test.mjs']);
   run('npm', ['run', 'build']);
   checkFileContains(join('lib', 'index.js'), 'DefaultCreateProject');
