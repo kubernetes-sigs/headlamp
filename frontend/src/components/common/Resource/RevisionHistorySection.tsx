@@ -55,52 +55,57 @@ export default function RevisionHistorySection(props: RevisionHistorySectionProp
   const { resource } = props;
   const { t } = useTranslation(['translation']);
 
-  const [revisions, setRevisions] = useState<RevisionInfo[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // The last loaded history and the resource it belongs to. It stays on screen while
+  // the history of a newer version of the same resource loads.
+  const [loaded, setLoaded] = useState<{
+    resourceKey: string;
+    revisions: RevisionInfo[];
+    error: string | null;
+  }>();
 
   const getHistory = getRevisionHistoryFn(resource);
+  const resourceKey = `${resource?.cluster}/${resource?.metadata?.uid}`;
 
   useEffect(() => {
     const historyGetter = getRevisionHistoryFn(resource);
-    let isActive = true;
-
     if (!historyGetter) {
-      setRevisions([]);
-      setError(null);
-      setLoading(false);
-      return () => {
-        isActive = false;
-      };
+      return;
     }
 
-    setLoading(true);
-    setError(null);
+    let isActive = true;
     historyGetter()
       .then(history => {
         if (!isActive) {
           return;
         }
-        setRevisions(history);
-        setLoading(false);
+        setLoaded({ resourceKey, revisions: history, error: null });
       })
       .catch(err => {
         if (!isActive) {
           return;
         }
-        setError(err instanceof Error ? err.message : String(err));
-        setLoading(false);
+        setLoaded({
+          resourceKey,
+          revisions: [],
+          error: err instanceof Error ? err.message : String(err),
+        });
       });
 
     return () => {
       isActive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resource?.metadata?.uid, resource?.metadata?.resourceVersion]);
+  }, [resourceKey, resource?.metadata?.resourceVersion]);
 
   if (!getHistory) {
     return null;
   }
+
+  // Another resource's history is never shown: it loads from the start instead.
+  const current = loaded?.resourceKey === resourceKey ? loaded : undefined;
+  const loading = !current;
+  const revisions = current?.revisions ?? [];
+  const error = current?.error ?? null;
 
   return (
     <SectionBox title={t('translation|Revision History')}>
