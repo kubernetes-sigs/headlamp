@@ -33,7 +33,8 @@ export default {
     // would be removed as unused. i18next-parser left *_old files behind.
     ignoreNamespaces: [...sharedConfig.namespaces.filter(ns => ns !== 'app'), '*_old'],
     removeUnusedKeys: true,
-    sort: false,
+    // Code-unit order. `true` depends on the machine's locale, which would fail --ci.
+    sort: 'locize',
     contextSeparator: sharedConfig.contextSeparator,
     output: path.join(LOCALES_DIR, '{{language}}/{{namespace}}.json'),
     defaultValue: (key: string, _namespace: string, locale: string, value: string) =>
