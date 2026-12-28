@@ -252,7 +252,7 @@ describe('ResourceCharts', () => {
 
       expect(screen.getByText('Ephemeral Storage Usage')).toBeInTheDocument();
       expect(screen.queryByText(/GB/)).not.toBeInTheDocument();
-      expect(container.querySelector('.MuiContainer-root')).not.toBeInTheDocument();
+      expect(container.querySelector('[aria-busy]')).not.toBeInTheDocument();
 
       rerender(
         <TestContext>
