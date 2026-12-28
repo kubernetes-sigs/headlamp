@@ -763,7 +763,7 @@ func loadOpenedConfig(file *os.File, path string) (*clientcmdapi.Config, []byte,
 		return nil, nil, err
 	}
 
-	config, err := clientcmd.Load(data)
+	config, err := loadKubeConfigData(data)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1279,7 +1279,7 @@ func prepareExistingMerge(
 	originalData []byte, config clientcmdapi.Config, configFile string,
 	validateMerge func(existing, incoming *clientcmdapi.Config) error,
 ) (clientcmdapi.Config, string, error) {
-	existing, err := clientcmd.Load(originalData)
+	existing, err := loadKubeConfigData(originalData)
 	if err != nil {
 		return clientcmdapi.Config{}, "", err
 	}
@@ -1640,7 +1640,7 @@ func availableKubeconfigEntryName[T any](
 func mergeWithExisting(
 	config clientcmdapi.Config, originalData []byte, configFile string,
 ) (*clientcmdapi.Config, error) {
-	existing, err := clientcmd.Load(originalData)
+	existing, err := loadKubeConfigData(originalData)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load existing kubeconfig: %w", err)
 	}
