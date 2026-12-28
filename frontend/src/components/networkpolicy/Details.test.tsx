@@ -45,14 +45,15 @@ afterEach(async () => {
 
 function renderPolicy(direction: 'ingress' | 'egress', peers?: NetworkPolicyPeer[]) {
   const ports = [{ protocol: 'TCP', port: 443 }];
-  const policy = {
-    ...NETWORK_POLICY_DETAIL,
-    spec: {
-      ...NETWORK_POLICY_DETAIL.spec,
-      ingress: direction === 'ingress' ? [{ ports, from: peers }] : [],
-      egress: direction === 'egress' ? [{ ports, to: peers }] : [],
-    },
-  };
+  renderSpec({
+    ...NETWORK_POLICY_DETAIL.spec,
+    ingress: direction === 'ingress' ? [{ ports, from: peers }] : [],
+    egress: direction === 'egress' ? [{ ports, to: peers }] : [],
+  });
+}
+
+function renderSpec(spec: object) {
+  const policy = { ...NETWORK_POLICY_DETAIL, spec };
   server.use(http.get(/networkpolicies/, () => HttpResponse.json(policy)));
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -153,5 +154,59 @@ describe('NetworkPolicyDetails podSelector', () => {
     );
 
     expect(await screen.findByText('All pods in the namespace')).toBeInTheDocument();
+  });
+});
+
+describe('directions without rules', () => {
+  const podSelector = {};
+  const isolated = (direction: string) =>
+    `None (selected pods are isolated for ${direction} connectivity)`;
+  const notAffected = (direction: string) => `Not affecting ${direction} traffic`;
+
+  // The API server leaves out empty rule lists, so the rules are undefined here
+  it.each([
+    {
+      name: 'default deny ingress',
+      spec: { policyTypes: ['Ingress'] },
+      shown: [isolated('ingress'), notAffected('egress')],
+    },
+    {
+      name: 'default deny egress',
+      spec: { policyTypes: ['Egress'] },
+      shown: [notAffected('ingress'), isolated('egress')],
+    },
+    {
+      name: 'default deny all',
+      spec: { policyTypes: ['Ingress', 'Egress'], ingress: [], egress: [] },
+      shown: [isolated('ingress'), isolated('egress')],
+    },
+    {
+      name: 'allow all ingress',
+      spec: { policyTypes: ['Ingress'], ingress: [{}] },
+      shown: ['All sources', notAffected('egress')],
+    },
+    {
+      name: 'rules of a direction that is not in the policy types',
+      spec: { policyTypes: ['Egress'], ingress: [{}], egress: [{}] },
+      shown: [notAffected('ingress'), 'All destinations'],
+    },
+    {
+      name: 'no policy types',
+      spec: {},
+      shown: [isolated('ingress'), notAffected('egress')],
+    },
+  ])('explains $name', async ({ spec, shown }) => {
+    renderSpec({ podSelector, ...spec });
+
+    const all = [
+      isolated('ingress'),
+      notAffected('ingress'),
+      'All sources',
+      isolated('egress'),
+      notAffected('egress'),
+      'All destinations',
+    ];
+    await screen.findByText(shown[0]);
+    expect(all.filter(text => screen.queryByText(text))).toEqual(shown);
   });
 });

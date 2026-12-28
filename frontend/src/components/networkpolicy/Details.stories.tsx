@@ -93,6 +93,18 @@ CombinedPeers.parameters = policyParameters({
   },
 });
 
+export const DenyAll = Template.bind({});
+DenyAll.parameters = policyParameters({
+  ...NETWORK_POLICY_DETAIL,
+  spec: { podSelector: {}, policyTypes: ['Ingress', 'Egress'], ingress: [], egress: [] },
+});
+
+export const IngressOnly = Template.bind({});
+IngressOnly.parameters = policyParameters({
+  ...NETWORK_POLICY_DETAIL,
+  spec: { ...NETWORK_POLICY_DETAIL.spec, policyTypes: ['Ingress'], egress: [] },
+});
+
 export const Loading = Template.bind({});
 Loading.parameters = {
   storyshots: { disable: true },
