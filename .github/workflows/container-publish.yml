@@ -46,8 +46,8 @@ jobs:
 
     - name: Print finalised tags
       run: |
-        echo "BUILD_TAG=${{ env.BUILD_TAG }}"
-        echo "CONTAINER_TAGS=${{ env.CONTAINER_TAGS }}"
+        echo "BUILD_TAG=$BUILD_TAG"
+        echo "CONTAINER_TAGS=$CONTAINER_TAGS"
     - name: checkout to build branch
       run: |
         node tools/releaser/dist/workflows/distribution.js checkout
@@ -87,6 +87,6 @@ jobs:
       env:
         DIGEST: ${{ steps.build.outputs.digest }}
       run: |
-        cosign sign --yes "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${DIGEST}"
+        cosign sign --yes "${REGISTRY}/${IMAGE_NAME}@${DIGEST}"
 
     # The queued Docker extension workflow promotes this digest only after publication.

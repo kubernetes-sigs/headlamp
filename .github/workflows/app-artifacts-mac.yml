@@ -123,17 +123,18 @@ jobs:
         name: dmgs
         path: ./dmgs
     - name: Verify Notarization
+      env:
+        ARCH: ${{ matrix.arch }}
       run: |
         cd ./dmgs
 
         # Map x86 to x64
-        ARCH=${{ matrix.arch }}
         if [ "$ARCH" = "x86" ]; then
           ARCH="x64"
         fi
 
-        echo "Verifying notarization of the app: $(ls ./Headlamp*${ARCH}*.dmg)"
-        MOUNT_OUTPUT="$(hdiutil attach ./Headlamp*${ARCH}*.dmg)"
+        echo "Verifying notarization of the app: $(ls ./Headlamp*"$ARCH"*.dmg)"
+        MOUNT_OUTPUT="$(hdiutil attach ./Headlamp*"$ARCH"*.dmg)"
         VOLUME_NAME="$(echo "$MOUNT_OUTPUT" | grep -o '/Volumes/[^\s]*')"
 
         # Check if the app is notarized

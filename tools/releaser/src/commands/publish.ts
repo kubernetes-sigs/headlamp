@@ -53,7 +53,7 @@ interface PublishOptions {
 // the CLI itself: neither HEAD nor the checkout running an npm link is trusted.
 const containerInputs = {
   '.github/actions/setup-releaser/action.yml': 'a23c89e5e9a54c98df1c8643cb864c6fc0540d3f',
-  '.github/workflows/container-publish.yml': 'fc0afcac0435b646b3c61880ebce6d21f3e39470',
+  '.github/workflows/container-publish.yml': '7161980f3265613e5824c0ce489c31cfbe7c7196',
   'tools/releaser/package-lock.json': 'a4d353e5817d575ccaeeaab0b719a720794df077',
   'tools/releaser/package.json': 'df162f2977fcef72e5ef8dacff80a059ade4837f',
   'tools/releaser/src/utils/github.ts': '39268ba2fb3303d6d864bc6ae7657e2ba378b5bf',

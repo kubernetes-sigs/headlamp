@@ -39,8 +39,10 @@ jobs:
       # a signature made from any other branch would fail verification.
       - name: Check that the workflow runs from main
         if: github.ref != 'refs/heads/main' && (!inputs.allow_non_main || inputs.force)
+        env:
+          FORCE: ${{ inputs.force }}
         run: |
-          if [ "${{ inputs.force }}" == "true" ]; then
+          if [ "$FORCE" == "true" ]; then
             echo "::error::Force upload is not allowed from ${GITHUB_REF}."
           else
             echo "::error::Enable 'Allow non-main' to test a draft release upload from ${GITHUB_REF}."
