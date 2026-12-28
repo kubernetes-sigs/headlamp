@@ -133,6 +133,7 @@ describe('preparePluginCommandCapabilities', () => {
         capability: 'secret',
         clusterRegistrationProviders: ['example'],
         githubOAuth: true,
+        privateCapabilities: ['exampleOAuth'],
       },
     ];
     const bridge = { register: vi.fn().mockResolvedValue(capabilities) };

@@ -1224,6 +1224,58 @@ describe('build manifest selection', () => {
     );
   });
 
+  it('loads named private capabilities for exact shipped plugin identities', () => {
+    const schema = JSON.parse(
+      fs.readFileSync(path.join(appPath, 'app-build-manifest.schema.json'), 'utf8')
+    );
+    const validate = addFormats(new Ajv()).compile(schema);
+    const manifest = (pluginLocation: string, privateCapabilities: unknown) => ({
+      runCommands: [
+        {
+          environment: 'production',
+          pluginLocation,
+          plugins: [{ bundleName: 'example-plugin', packageName: '@example/plugin' }],
+          commands: [{ tool: 'examplectl', args: ['list'] }],
+          privateCapabilities,
+        },
+      ],
+    });
+
+    expect(validate(manifest('shipped', ['exampleOAuth', 'requestBroker']))).toBe(true);
+    expect(
+      productPluginCommandPolicies(
+        validateBuildManifest(manifest('shipped', ['exampleOAuth', 'requestBroker'])),
+        'production'
+      )
+    ).toEqual([
+      expect.objectContaining({
+        privateCapabilities: ['exampleOAuth', 'requestBroker'],
+      }),
+    ]);
+    for (const invalid of [
+      'example',
+      [''],
+      ['Bad Name'],
+      ['duplicate', 'duplicate'],
+      ['githubOAuth'],
+      ['A'.repeat(65)],
+    ]) {
+      expect(validate(manifest('shipped', invalid))).toBe(false);
+    }
+    const userPolicy = {
+      runCommands: [
+        {
+          ...manifest('user', ['exampleOAuth']).runCommands[0],
+          environment: 'development',
+        },
+      ],
+    };
+    expect(validate(userPolicy)).toBe(false);
+    expect(() => validateBuildManifest(userPolicy)).toThrow(
+      'cannot grant private capabilities to user plugins'
+    );
+  });
+
   it('loads with the native TypeScript type-stripping runtime', () => {
     const moduleUrl = pathToFileURL(path.join(appPath, 'scripts/build-manifest.ts')).href;
 

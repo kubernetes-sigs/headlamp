@@ -85,6 +85,8 @@ export interface PluginCommandCapability {
   clusterRegistrationProviders: string[];
   /** Present and true only when this plugin identity may use GitHub OAuth. */
   githubOAuth?: boolean;
+  /** Named private main-process capabilities granted to this plugin identity. */
+  privateCapabilities?: string[];
 }
 
 interface PluginCommandCapabilitiesBridge {

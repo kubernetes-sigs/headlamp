@@ -102,6 +102,8 @@ export interface ProductPluginCommandPolicy {
   }>;
   /** Whether this exact plugin identity may use the product's GitHub OAuth client. */
   githubOAuth?: boolean;
+  /** Named private main-process capabilities granted to this verified plugin identity. */
+  privateCapabilities?: string[];
 }
 
 // Keep these IPC contract interfaces in sync with frontend/src/plugin/commandCapabilities.ts.
@@ -171,6 +173,8 @@ export interface PluginCommandCapability {
   clusterRegistrationProviders: string[];
   /** Present and true only when this plugin identity may use GitHub OAuth. */
   githubOAuth?: boolean;
+  /** Named private main-process capabilities granted to this plugin identity. */
+  privateCapabilities?: string[];
 }
 
 /** Command capability state retained only by Electron's main process. */
@@ -897,6 +901,9 @@ export function createProductCommandCapabilities(
         provider => provider.id
       ),
       ...(policy.githubOAuth === true && { githubOAuth: true }),
+      ...(policy.privateCapabilities !== undefined && {
+        privateCapabilities: [...policy.privateCapabilities],
+      }),
     });
     capabilityRegistry.set(capability, { ...policy, webContentsId });
   }
@@ -1356,6 +1363,14 @@ export interface PrivatePluginCapabilities {
    * main-window document, for asynchronous completions without a live IPC sender.
    */
   isGitHubOAuthCapabilityLive(capability: string): boolean;
+  /** Authenticates a named private capability for this trusted renderer/plugin identity. */
+  authorizePrivateCapability(
+    event: Electron.IpcMainInvokeEvent,
+    capability: string,
+    privateCapability: string
+  ): boolean;
+  /** Reports whether a named private capability remains live for this document. */
+  isPrivateCapabilityLive(capability: string, privateCapability: string): boolean;
 }
 
 /** Returns a 128-bit bearer capability encoded without shell-sensitive characters. */
@@ -1508,6 +1523,35 @@ export function setupRunCmdHandlers(
     isTrustedMainFrameEvent
   );
 
+  const authorizePrivateCapability = (
+    event: Electron.IpcMainInvokeEvent,
+    capability: string,
+    privateCapability: string
+  ) => {
+    const registered =
+      typeof capability === 'string' ? capabilityRegistry.get(capability) : undefined;
+    return (
+      registered?.privateCapabilities?.includes(privateCapability) === true &&
+      registered.webContentsId === event.sender.id &&
+      event.sender === mainWindow.webContents &&
+      event.senderFrame === mainWindow.webContents.mainFrame &&
+      (trustedStartUrl === undefined ||
+        isTrustedDocumentUrl(event.senderFrame.url, trustedStartUrl))
+    );
+  };
+  const isPrivateCapabilityLive = (capability: string, privateCapability: string) => {
+    // Reads the current registry and document; navigation and window close revoke.
+    const registered =
+      typeof capability === 'string' ? capabilityRegistry.get(capability) : undefined;
+    return (
+      registered?.privateCapabilities?.includes(privateCapability) === true &&
+      !mainWindow.isDestroyed() &&
+      registered.webContentsId === mainWindow.webContents.id &&
+      (trustedStartUrl === undefined ||
+        isTrustedDocumentUrl(mainWindow.webContents.mainFrame.url, trustedStartUrl))
+    );
+  };
+
   return {
     authorizeClusterRegistration(event, providerId, capability) {
       const registered = capabilityRegistry.get(capability);
@@ -1536,7 +1580,6 @@ export function setupRunCmdHandlers(
       );
     },
     isGitHubOAuthCapabilityLive(capability) {
-      // Reads the current registry and document; navigation and window close revoke.
       const registered =
         typeof capability === 'string' ? capabilityRegistry.get(capability) : undefined;
       return (
@@ -1547,6 +1590,8 @@ export function setupRunCmdHandlers(
           isTrustedDocumentUrl(mainWindow.webContents.mainFrame.url, trustedStartUrl))
       );
     },
+    authorizePrivateCapability,
+    isPrivateCapabilityLive,
   };
 }
 

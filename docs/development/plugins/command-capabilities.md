@@ -140,14 +140,20 @@ top-level `commandSets` object. A policy can use `commandSets` instead of inline
 ```json
 {
   "commandSets": {
-    "examplectl-read": [{ "tool": "examplectl", "args": ["list"], "allowTrailingArgs": true }],
-    "example-plugin-script": [{ "tool": "scriptjs", "args": ["example-plugin/run.js"] }]
+    "examplectl-read": [
+      { "tool": "examplectl", "args": ["list"], "allowTrailingArgs": true }
+    ],
+    "example-plugin-script": [
+      { "tool": "scriptjs", "args": ["example-plugin/run.js"] }
+    ]
   },
   "runCommands": [
     {
       "environment": "development",
       "pluginLocation": "development",
-      "plugins": [{ "bundleName": "example-plugin", "packageName": "@example/plugin" }],
+      "plugins": [
+        { "bundleName": "example-plugin", "packageName": "@example/plugin" }
+      ],
       "commandSets": ["examplectl-read", "example-plugin-script"]
     }
   ]
@@ -174,11 +180,15 @@ verified plugin command access. The plugin passes the tool and arguments
 at invocation time:
 
 ```ts
-import type { PluginRunCommand } from '@kinvolk/headlamp-plugin/lib';
+import type { PluginRunCommand } from "@kinvolk/headlamp-plugin/lib";
 
 declare const pluginRunCommand: PluginRunCommand;
 
-const process = pluginRunCommand('examplectl', ['project', 'list', '--output', 'json'], {});
+const process = pluginRunCommand(
+  "examplectl",
+  ["project", "list", "--output", "json"],
+  {}
+);
 ```
 
 The empty options object is intentional. Capability-authorized plugins cannot
@@ -285,6 +295,22 @@ regenerated after a main-frame reload and revoked when the window closes. A
 token from another plugin, another window, or a previous load is rejected before
 a process is created.
 
+## Named private capabilities
+
+A product can grant named main-process capabilities to an exact verified plugin
+identity with `runCommands[].privateCapabilities`. Capability names are opaque to
+Headlamp: a trusted Electron integration supplies the behavior associated with
+each name. The grant uses the same provenance-verified token as command
+execution but does not authorize commands by itself.
+
+Names are limited to 64 characters and use a lower-case leading letter followed
+by letters, digits, `.`, `_`, or `-`. Grants are allowed for `shipped` and
+`development` inventories, not user-installed plugins. Product integrations must
+bind a requested name to the returned capability and re-check that the capability
+remains live before asynchronous results are delivered. The reserved
+`githubOAuth` name remains governed exclusively by its dedicated boolean grant
+so a named capability cannot be confused with the existing token-bearing bridge.
+
 ## Private GitHub OAuth
 
 A desktop product can grant GitHub browser authentication to an exact verified
@@ -307,7 +333,9 @@ interface GitHubOAuthResult {
 
 declare const pluginGitHubOAuth: {
   startGitHubOAuth(): Promise<{ success: boolean; error?: string }>;
-  onGitHubOAuthCallback(callback: (result: GitHubOAuthResult) => void): () => void;
+  onGitHubOAuthCallback(
+    callback: (result: GitHubOAuthResult) => void
+  ): () => void;
   refreshGitHubOAuth(refreshToken: string): Promise<GitHubOAuthResult>;
 };
 ```
