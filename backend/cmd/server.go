@@ -73,7 +73,7 @@ func main() {
 	}
 
 	// Open browser if running locally with embedded frontend and not in cluster and no-browser is not set
-	if spa.UseEmbeddedFiles && !conf.NoBrowser && !conf.InCluster {
+	if spa.UseEmbeddedFiles && !conf.NoBrowser && !conf.InCluster && os.Getenv("HEADLAMP_HEADLESS_PAIRING_DIGEST") == "" {
 		go func() {
 			time.Sleep(500 * time.Millisecond) // give server time to start
 
