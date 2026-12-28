@@ -66,6 +66,20 @@ describe('ScaleButton', () => {
     expect(desiredReplicas()).toHaveValue(1);
   });
 
+  it('follows the current replica count while the dialog is open until a count is entered', () => {
+    const { rerender } = render(scaleButton(1));
+    openDialog();
+
+    rerender(scaleButton(5));
+    expect(desiredReplicas()).toHaveValue(5);
+
+    increment();
+    expect(desiredReplicas()).toHaveValue(6);
+
+    rerender(scaleButton(3));
+    expect(desiredReplicas()).toHaveValue(6);
+  });
+
   it('keeps the entered replica count when the resource updates while the dialog is open', () => {
     const { rerender } = render(scaleButton(1));
     openDialog();
