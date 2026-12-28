@@ -18,7 +18,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
-import { KubePod } from '../../../lib/k8s/pod';
+import Pod, { KubePod } from '../../../lib/k8s/pod';
 import { TestContext } from '../../../test';
 import PortForward, { PORT_FORWARD_STOP_STATUS, PORT_FORWARDS_STORAGE_KEY } from './PortForward';
 
@@ -29,7 +29,7 @@ const {
   mockUsePodList,
   mockIsElectron,
   mockIsDockerDesktop,
-  mockGetAuthorization,
+  mockFetchAuthorization,
 } = vi.hoisted(() => ({
   mockListPortForward: vi.fn(),
   mockStartPortForward: vi.fn(),
@@ -40,7 +40,7 @@ const {
   ]),
   mockIsElectron: vi.fn(() => true),
   mockIsDockerDesktop: vi.fn(() => false),
-  mockGetAuthorization: vi.fn(),
+  mockFetchAuthorization: vi.fn(),
 }));
 
 vi.mock('react-i18next', () => ({
@@ -54,9 +54,6 @@ vi.mock('../../../lib/k8s/api/v1/portForward', () => ({
   listPortForward: mockListPortForward,
   startPortForward: mockStartPortForward,
   stopOrDeletePortForward: mockStopOrDeletePortForward,
-}));
-vi.mock('../../../lib/k8s/pod', () => ({
-  default: { useList: mockUsePodList, getAuthorization: mockGetAuthorization },
 }));
 
 const runningPortForward = {
@@ -117,8 +114,9 @@ describe('PortForward stop handler', () => {
     mockIsElectron.mockReturnValue(true);
     mockIsDockerDesktop.mockReturnValue(false);
     mockListPortForward.mockResolvedValue([runningPortForward]);
-    mockGetAuthorization.mockResolvedValue({ status: { allowed: true, reason: '' } });
-    vi.spyOn(KubeObject.prototype, 'getAuthorization').mockImplementation(mockGetAuthorization);
+    mockFetchAuthorization.mockResolvedValue({ status: { allowed: true, reason: '' } });
+    vi.spyOn(Pod, 'useList').mockImplementation(mockUsePodList as unknown as typeof Pod.useList);
+    vi.spyOn(Pod, 'fetchAuthorization').mockImplementation(mockFetchAuthorization);
   });
 
   it('loads service pods from the resource cluster', () => {
@@ -700,7 +698,7 @@ describe('PortForward stop handler', () => {
   });
 
   it('hides start and restart controls when portforward create is unauthorized while keeping stop and delete', async () => {
-    mockGetAuthorization.mockResolvedValue({ status: { allowed: false, reason: 'forbidden' } });
+    mockFetchAuthorization.mockResolvedValue({ status: { allowed: false, reason: 'forbidden' } });
     mockListPortForward.mockResolvedValue([]);
 
     const pod = new KubeObject(makePod(), 'test-cluster');
@@ -711,9 +709,14 @@ describe('PortForward stop handler', () => {
     );
 
     await waitFor(() => {
-      expect(mockGetAuthorization).toHaveBeenCalledWith(
-        'create',
-        { subresource: 'portforward', namespace: 'default' },
+      expect(mockFetchAuthorization).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'my-pod',
+          resource: 'pods',
+          verb: 'create',
+          subresource: 'portforward',
+          namespace: 'default',
+        }),
         'test-cluster'
       );
     });
@@ -744,5 +747,32 @@ describe('PortForward stop handler', () => {
 
     expect(await screen.findByLabelText(/Stop port forward/i)).toBeInTheDocument();
     runningRender.unmount();
+  });
+  it('closes the start dialog when a Service switches to a different Pod', async () => {
+    mockListPortForward.mockResolvedValue([]);
+    const first = makePod();
+    const next = { ...first, metadata: { ...first.metadata, name: 'new-pod', uid: 'pod-2' } };
+    mockUsePodList.mockReturnValue([[first], null]);
+    const service = new KubeObject(
+      {
+        kind: 'Service',
+        metadata: { name: 'my-service', namespace: 'default' },
+        spec: { selector: { app: 'example' } },
+      } as any,
+      'test-cluster'
+    );
+    const view = () => (
+      <TestWrapper>
+        <PortForward containerPort={80} resource={service} />
+      </TestWrapper>
+    );
+    const { rerender } = render(view());
+    fireEvent.click(await screen.findByLabelText(/Start port forward/i));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    mockFetchAuthorization.mockResolvedValue({ status: { allowed: false } });
+    mockUsePodList.mockReturnValue([[next], null]);
+    rerender(view());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mockStartPortForward).not.toHaveBeenCalled();
   });
 });

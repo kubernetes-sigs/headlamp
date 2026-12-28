@@ -181,7 +181,7 @@ function PortForwardView(props: PortForwardViewProps) {
   const [error, setError] = React.useState<string | null>(null);
   const [portForward, setPortForward] = React.useState<PortForwardState | null>(null);
   const [loading, setLoading] = React.useState(false);
-  const [startDialogOpen, setStartDialogOpen] = React.useState(false);
+  const [dialogTarget, setDialogTarget] = React.useState<string | null>(null);
 
   const { t } = useTranslation(['translation', 'resource']);
 
@@ -217,12 +217,23 @@ function PortForwardView(props: PortForwardViewProps) {
   }, [isPod, name, pods]);
 
   const targetPod = isPod ? resource : pods?.[0];
-  const authTarget = targetPod
-    ? typeof (targetPod as KubeObject).getAuthorization === 'function'
-      ? (targetPod as KubeObject)
-      : Pod
+  const podData =
+    (targetPod as KubeObject<KubePod> | undefined)?.jsonData ?? (targetPod as KubePod);
+  const authTarget = podData?.metadata?.name ? new Pod(podData, cluster ?? undefined) : null;
+  const authNamespace = authTarget?.getNamespace() || namespace;
+  const targetKey = authTarget
+    ? JSON.stringify([
+        cluster,
+        authNamespace,
+        authTarget.getName(),
+        podData.metadata.uid,
+        numericContainerPort,
+      ])
     : null;
-  const authNamespace = isPod ? namespace : pods?.[0]?.metadata?.namespace || namespace;
+
+  React.useEffect(() => {
+    setDialogTarget(null);
+  }, [targetKey]);
 
   const shouldRender =
     isElectron() &&
@@ -383,11 +394,11 @@ function PortForwardView(props: PortForwardViewProps) {
   }
 
   function openStartDialog() {
-    setStartDialogOpen(true);
+    setDialogTarget(targetKey);
   }
 
   function closeStartDialog() {
-    setStartDialogOpen(false);
+    setDialogTarget(null);
   }
 
   function portForwardStopHandler() {
@@ -571,19 +582,33 @@ function PortForwardView(props: PortForwardViewProps) {
           )}
         </>
       )}
-      <PortForwardStartDialog
-        open={startDialogOpen}
-        defaultPort={portForward?.port}
-        podName={displayPodName}
-        namespace={namespace}
-        containerPort={numericContainerPort}
-        isDockerDesktop={isDockerDesktop()}
-        onCancel={closeStartDialog}
-        onConfirm={portInput => {
-          closeStartDialog();
-          startPortForwardWithSelection(portInput);
-        }}
-      />
+      {dialogTarget !== null && dialogTarget === targetKey && (
+        <AuthVisible
+          item={authTarget}
+          authVerb="create"
+          subresource="portforward"
+          namespace={authNamespace}
+          cluster={cluster}
+          onAuthResult={result => {
+            if (!result.allowed) closeStartDialog();
+          }}
+          onError={closeStartDialog}
+        >
+          <PortForwardStartDialog
+            open
+            defaultPort={portForward?.port}
+            podName={displayPodName}
+            namespace={authNamespace}
+            containerPort={numericContainerPort}
+            isDockerDesktop={isDockerDesktop()}
+            onCancel={closeStartDialog}
+            onConfirm={portInput => {
+              closeStartDialog();
+              startPortForwardWithSelection(portInput);
+            }}
+          />
+        </AuthVisible>
+      )}
     </Box>
   );
 }
