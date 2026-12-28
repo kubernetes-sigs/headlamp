@@ -65,3 +65,68 @@ describe('StorageClass isDefault', () => {
     expect(makeStorageClass({}).isDefault).toBe(false);
   });
 });
+
+function makeNamedStorageClass(
+  name: string,
+  creationTimestamp: string,
+  isDefault: boolean,
+  cluster = 'cluster-a'
+) {
+  return new StorageClass(
+    {
+      apiVersion: 'storage.k8s.io/v1',
+      kind: 'StorageClass',
+      metadata: {
+        name,
+        uid: name,
+        creationTimestamp,
+        annotations: isDefault ? { 'storageclass.kubernetes.io/is-default-class': 'true' } : {},
+      },
+      provisioner: 'kubernetes.io/no-provisioner',
+      reclaimPolicy: 'Delete',
+      volumeBindingMode: 'Immediate',
+    },
+    cluster
+  );
+}
+
+describe('StorageClass getEffectiveDefaultNames', () => {
+  it('picks the most recently created default class', () => {
+    const defaults = StorageClass.getEffectiveDefaultNames([
+      makeNamedStorageClass('old-default', '2025-01-01T00:00:00Z', true),
+      makeNamedStorageClass('new-default', '2025-03-01T00:00:00Z', true),
+      makeNamedStorageClass('newest-not-default', '2025-05-01T00:00:00Z', false),
+    ]);
+    expect(defaults).toEqual(new Map([['cluster-a', 'new-default']]));
+  });
+
+  it('picks the alphabetically first name when creation times are equal', () => {
+    const defaults = StorageClass.getEffectiveDefaultNames([
+      makeNamedStorageClass('zeta', '2025-01-01T00:00:00Z', true),
+      makeNamedStorageClass('alpha', '2025-01-01T00:00:00Z', true),
+    ]);
+    expect(defaults.get('cluster-a')).toBe('alpha');
+  });
+
+  it('picks one default per cluster', () => {
+    const defaults = StorageClass.getEffectiveDefaultNames([
+      makeNamedStorageClass('standard', '2025-01-01T00:00:00Z', true, 'cluster-a'),
+      makeNamedStorageClass('fast', '2025-02-01T00:00:00Z', true, 'cluster-a'),
+      makeNamedStorageClass('standard', '2025-01-01T00:00:00Z', true, 'cluster-b'),
+    ]);
+    expect(defaults).toEqual(
+      new Map([
+        ['cluster-a', 'fast'],
+        ['cluster-b', 'standard'],
+      ])
+    );
+  });
+
+  it('is empty when no class is marked default', () => {
+    expect(
+      StorageClass.getEffectiveDefaultNames([
+        makeNamedStorageClass('standard', '2025-01-01T00:00:00Z', false),
+      ]).size
+    ).toBe(0);
+  });
+});

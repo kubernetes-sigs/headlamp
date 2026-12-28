@@ -24,7 +24,11 @@ const { mockListView } = vi.hoisted(() => ({
 }));
 
 vi.mock('../../lib/k8s/storageClass', () => ({
-  default: { kind: 'StorageClass' },
+  default: {
+    kind: 'StorageClass',
+    useList: () => ({ items: [] }),
+    getEffectiveDefaultNames: () => new Map([['cluster-a', 'newer']]),
+  },
 }));
 
 vi.mock('../common/Resource/ResourceListView', () => ({
@@ -80,7 +84,7 @@ describe('ClassList (StorageClass)', () => {
     expect(getColumn('reclaimPolicy').getValue(sc)).toBe('Delete');
   });
 
-  it('renders the default column only when the class is the default', () => {
+  it('renders the default column only for the effective default class', () => {
     render(
       <TestContext>
         <ClassList />
@@ -88,9 +92,18 @@ describe('ClassList (StorageClass)', () => {
     );
 
     const defaultCol = getColumn('default');
-    expect(defaultCol.getValue({ isDefault: true } as any)).toBe('true');
-    expect(defaultCol.render({ isDefault: true } as any)).toBe('Yes');
-    expect(defaultCol.render({ isDefault: false } as any)).toBeNull();
+    const newer = { cluster: 'cluster-a', isDefault: true, metadata: { name: 'newer' } } as any;
+    const older = { cluster: 'cluster-a', isDefault: true, metadata: { name: 'older' } } as any;
+    const otherCluster = {
+      cluster: 'cluster-b',
+      isDefault: true,
+      metadata: { name: 'newer' },
+    } as any;
+    expect(defaultCol.getValue(newer)).toBe('true');
+    expect(defaultCol.render(newer)).toBe('Yes');
+    expect(defaultCol.getValue(older)).toBe('false');
+    expect(defaultCol.render(older)).toBeNull();
+    expect(defaultCol.render(otherCluster)).toBeNull();
   });
 
   it('renders the volume expansion column content only when the field value is explicitly specified', () => {

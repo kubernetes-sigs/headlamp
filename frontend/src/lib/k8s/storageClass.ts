@@ -86,6 +86,34 @@ class StorageClass extends KubeObject<KubeStorageClass> {
     return this.jsonData.allowedTopologies;
   }
 
+  static getEffectiveDefaultNames(storageClasses: StorageClass[]): Map<string, string> {
+    const effectiveDefaults = new Map<string, StorageClass>();
+    for (const storageClass of storageClasses) {
+      if (!storageClass.isDefault) {
+        continue;
+      }
+      const current = effectiveDefaults.get(storageClass.cluster);
+      if (!current) {
+        effectiveDefaults.set(storageClass.cluster, storageClass);
+        continue;
+      }
+      const created = new Date(storageClass.metadata.creationTimestamp).getTime();
+      const currentCreated = new Date(current.metadata.creationTimestamp).getTime();
+      if (
+        created > currentCreated ||
+        (created === currentCreated && storageClass.metadata.name < current.metadata.name)
+      ) {
+        effectiveDefaults.set(storageClass.cluster, storageClass);
+      }
+    }
+    return new Map(
+      Array.from(effectiveDefaults, ([cluster, storageClass]) => [
+        cluster,
+        storageClass.metadata.name,
+      ])
+    );
+  }
+
   static get listRoute() {
     return 'storageClasses';
   }

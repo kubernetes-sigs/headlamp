@@ -14,12 +14,20 @@
  * limitations under the License.
  */
 
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import StorageClass from '../../lib/k8s/storageClass';
 import ResourceListView from '../common/Resource/ResourceListView';
 
 export default function ClassList() {
   const { t } = useTranslation('glossary');
+  const { items } = StorageClass.useList();
+  const effectiveDefaults = useMemo(
+    () => StorageClass.getEffectiveDefaultNames(items ?? []),
+    [items]
+  );
+  const isEffectiveDefault = (storageClass: StorageClass) =>
+    !!storageClass && effectiveDefaults.get(storageClass.cluster) === storageClass.metadata.name;
 
   return (
     <ResourceListView
@@ -40,8 +48,8 @@ export default function ClassList() {
           id: 'default',
           label: t('Default'),
           filterVariant: 'checkbox',
-          getValue: resource => String(resource?.isDefault ?? false),
-          render: (resource: StorageClass) => (resource && resource.isDefault ? t('Yes') : null),
+          getValue: resource => String(isEffectiveDefault(resource)),
+          render: (resource: StorageClass) => (isEffectiveDefault(resource) ? t('Yes') : null),
           gridTemplate: 'auto',
         },
         {
