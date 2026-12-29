@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-import { defineConfig } from 'vitest/config';
 import { fileURLToPath } from 'node:url';
 import { svgTestTransform } from './vitest-svg-transform.mjs';
+import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   plugins: [svgTestTransform({ componentByDefault: true })],

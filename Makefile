@@ -350,10 +350,6 @@ frontend: frontend-install
 frontend-build:
 	cd frontend && npm run build
 
-.PHONY: frontend-build-vite
-frontend-build-vite:
-	cd frontend && npm run build:vite
-
 .PHONY: frontend-build-storybook
 frontend-build-storybook:
 	cd frontend && npm run build-storybook

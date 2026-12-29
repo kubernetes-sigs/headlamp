@@ -281,7 +281,6 @@ test('build preserves scoped env values and maintains compressed assets without 
 
 test('watch mode configures source maps, extra-file copying and isolated development destinations', async t => {
   const dir = fixture(t);
-  const destination = path.join(dir, '.fixture-config', 'plugins', 'watched');
   plugin('.', { name: '@example/watched' });
   const result = await run(['start'], {
     outdated: { '@kinvolk/headlamp-plugin': { latest: 'new' } },
@@ -320,7 +319,7 @@ test('collection builds finish sequentially and retain distinct package outputs'
   const visited = [];
   let active = false;
   const result = await run(['build', 'packages'], {
-    async build(config) {
+    async build() {
       assert.equal(active, false);
       active = true;
       const cwd = process.cwd();

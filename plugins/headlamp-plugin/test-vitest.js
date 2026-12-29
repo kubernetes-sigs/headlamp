@@ -20,7 +20,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { createViteTestConfiguration, normalizeTestConfiguration } = require('./bin/test-config');
+const { createTestConfiguration, normalizeTestConfiguration } = require('./bin/test-config');
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp vitest-'));
@@ -172,7 +172,7 @@ test('SDK defaults always exclude dependencies and repository internals', () => 
 
 test('translates portable settings into the Vitest configuration contract', () => {
   const original = { server: { fs: { allow: ['/sdk'] } }, test: { globals: true } };
-  const configuration = createViteTestConfiguration(original, {
+  const configuration = createTestConfiguration(original, {
     include: ['unit/**/*.test.ts'],
     exclude: ['e2e/**'],
     environment: 'node',
@@ -207,7 +207,7 @@ test('SDK file access remains strict while allowing its external installation an
   ) {
     dependencyRoot = path.dirname(dependencyRoot);
   }
-  const configuration = createViteTestConfiguration(
+  const configuration = createTestConfiguration(
     { server: { fs: { allow: ['/existing'], strict: true } } },
     {}
   );

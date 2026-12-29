@@ -14,11 +14,11 @@
  * limitations under the License.
  */
 
+import { defineConfig } from '@rsbuild/core';
 import { pluginNodePolyfill } from '@rsbuild/plugin-node-polyfill';
 import { pluginReact } from '@rsbuild/plugin-react';
 import { pluginSvgr } from '@rsbuild/plugin-svgr';
 import { pluginUmd } from '@rsbuild/plugin-umd';
-import { defineConfig } from '@rsbuild/core';
 import { fileURLToPath } from 'node:url';
 
 const externalModules = {

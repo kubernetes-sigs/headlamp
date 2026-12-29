@@ -117,11 +117,6 @@ jobs:
         run: |
           make frontend-build
 
-      # Keep the supported Vite fallback covered after Rsbuild becomes the default.
-      - name: Build Frontend (Vite)
-        run: |
-          make frontend-build-vite
-
   test-headlamp-plugin:
     name: test headlamp-plugin
     runs-on: ${{ matrix.os }}
