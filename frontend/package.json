@@ -130,6 +130,9 @@
     },
     "storybook": {
       "@vitest/mocker": "4.1.12"
+    },
+    "typedoc": {
+      "minimatch": "^6.2.3"
     }
   },
   "optionalDependencies": {
