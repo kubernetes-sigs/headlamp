@@ -308,6 +308,30 @@ describe('ProjectResourcesTab', () => {
     expect(mockActivityLaunch).toHaveBeenCalledTimes(2);
   });
 
+  it('labels workloads with no ready replicas as Unhealthy when readyReplicas is omitted', () => {
+    render(
+      <ProjectResourcesTab
+        projectResources={[
+          resource('Deployment', 'deployment-none-ready', {
+            category: 'Workloads',
+            spec: { replicas: 3 },
+            status: {},
+          }),
+          resource('StatefulSet', 'stateful-none-ready', {
+            category: 'Workloads',
+            spec: { replicas: 2 },
+            status: {},
+          }),
+        ]}
+        selectedCategoryName="Workloads"
+        setSelectedCategoryName={() => {}}
+      />
+    );
+
+    expect(screen.getAllByText('Unhealthy')).toHaveLength(2);
+    expect(screen.queryByText('Degraded')).not.toBeInTheDocument();
+  });
+
   it('labels the health of a kind without its own text by its status', () => {
     render(
       <ProjectResourcesTab

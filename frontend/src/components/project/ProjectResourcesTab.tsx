@@ -154,13 +154,17 @@ export function ProjectResourcesTab({
             const deployment = resource as Deployment;
             const spec = deployment.spec;
             const status = deployment.status;
-            if (status?.readyReplicas === 0) return 'Unhealthy';
+            // The API omits readyReplicas when it is 0, so read a missing count as 0.
+            if (status !== undefined && status !== null && (status.readyReplicas ?? 0) === 0)
+              return 'Unhealthy';
             if ((status?.readyReplicas || 0) < (spec?.replicas || 0)) return 'Degraded';
           } else if (kind === 'StatefulSet') {
             const statefulSet = resource as StatefulSet;
             const spec = statefulSet.spec;
             const status = statefulSet.status;
-            if (status?.readyReplicas === 0) return 'Unhealthy';
+            // The API omits readyReplicas when it is 0, so read a missing count as 0.
+            if (status !== undefined && status !== null && (status.readyReplicas ?? 0) === 0)
+              return 'Unhealthy';
             if ((status?.readyReplicas || 0) < (spec?.replicas || 0)) return 'Degraded';
           } else if (kind === 'DaemonSet') {
             const daemonSet = resource as DaemonSet;
@@ -190,7 +194,8 @@ export function ProjectResourcesTab({
             const deployment = resource as Deployment;
             const spec = deployment.spec;
             const status = deployment.status;
-            if (status?.readyReplicas === 0) {
+            // The API omits readyReplicas when it is 0, so read a missing count as 0.
+            if (status !== undefined && status !== null && (status.readyReplicas ?? 0) === 0) {
               healthText = 'Unhealthy';
             } else if ((status?.readyReplicas || 0) < (spec?.replicas || 0)) {
               healthText = 'Degraded';
@@ -199,7 +204,8 @@ export function ProjectResourcesTab({
             const statefulSet = resource as StatefulSet;
             const spec = statefulSet.spec;
             const status = statefulSet.status;
-            if (status?.readyReplicas === 0) {
+            // The API omits readyReplicas when it is 0, so read a missing count as 0.
+            if (status !== undefined && status !== null && (status.readyReplicas ?? 0) === 0) {
               healthText = 'Unhealthy';
             } else if ((status?.readyReplicas || 0) < (spec?.replicas || 0)) {
               healthText = 'Degraded';
