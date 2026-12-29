@@ -39,7 +39,7 @@ describe('ErrorComponent', () => {
     expect(screen.getByRole('heading', { name: 'Uh-oh! Something went wrong.' })).toBeVisible();
     expect(container.querySelector('img')).toHaveAttribute(
       'src',
-      expect.stringContaining('headlamp-broken.svg')
+      expect.stringMatching(/headlamp-broken(?:\.[a-f0-9]+)?\.svg$/)
     );
     expect(screen.getByRole('link', { name: 'home' })).toHaveClass('MuiLink-underlineAlways');
   });

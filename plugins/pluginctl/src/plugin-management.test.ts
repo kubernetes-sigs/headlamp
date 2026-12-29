@@ -770,13 +770,15 @@ describe('shared pluginctl behavior', () => {
       // A transient Windows error can occur before the destination is visible to existsSync.
       makePlugin();
       let injectedTransientRename = false;
-      const transientRenameSpy = vi.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
+      const transientRenameSpy = testRunner
+        .spyOn(fs, 'renameSync')
+        .mockImplementation((source, target) => {
         if (!injectedTransientRename && String(target) === lockPath) {
           injectedTransientRename = true;
           throw Object.assign(new Error('transient rename failure'), {
             code: 'EPERM',
             syscall: 'rename',
-          });
+            });
         }
         return realRename(source, target);
       });

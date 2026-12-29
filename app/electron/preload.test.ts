@@ -34,16 +34,22 @@ rstest.mock('electron', () => ({
   },
 }));
 
-const originalElectronDev = process.env.ELECTRON_DEV;
-process.env.ELECTRON_DEV = 'true';
-await import('./preload');
-if (originalElectronDev === undefined) {
-  delete process.env.ELECTRON_DEV;
-} else {
-  process.env.ELECTRON_DEV = originalElectronDev;
-}
+let desktopApi: any;
 
-const desktopApi = electronMocks.exposeInMainWorld.mock.calls[0][1];
+beforeAll(async () => {
+  const originalElectronDev = process.env.ELECTRON_DEV;
+  process.env.ELECTRON_DEV = 'true';
+  try {
+    await import('./preload');
+    desktopApi = electronMocks.exposeInMainWorld.mock.calls[0][1];
+  } finally {
+    if (originalElectronDev === undefined) {
+      delete process.env.ELECTRON_DEV;
+    } else {
+      process.env.ELECTRON_DEV = originalElectronDev;
+    }
+  }
+});
 
 describe('desktop preload API', () => {
   beforeEach(() => {

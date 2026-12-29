@@ -27,7 +27,9 @@ afterEach(() => {
 });
 
 it('shows an error when the tree view fails to load', async () => {
-  rstest.doMock('@mui/x-tree-view/TreeView', () => Promise.reject(new Error('chunk failed')));
+  rstest.doMock('@mui/x-tree-view/TreeView', () => {
+    throw new Error('chunk failed');
+  });
   testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
   render(

@@ -21,6 +21,7 @@ import { Provider } from 'react-redux';
 import { Route, Router } from 'react-router-dom';
 import defaultStore from '../../redux/stores/store';
 import { TestContext } from '../../test';
+import PodDetails, { getPodResourceRows, PodLogViewer } from './Details';
 
 const { mockActivityLaunch, mockDispatchHeadlampEvent } = rstest.hoisted(() => ({
   mockActivityLaunch: testRunner.fn(),
@@ -113,15 +114,15 @@ rstest.mock('./PodDebugAction', () => ({
 }));
 
 rstest.mock('../globalSearch/useLocalStorageState', () => ({
-  useLocalStorageState: () => [false, testRunner.fn()],
+  useLocalStorageState: (key: string, defaultValue: any) => {
+    const stored = localStorage.getItem(key);
+    return [stored === null ? defaultValue : JSON.parse(stored), testRunner.fn()];
+  },
 }));
 
 rstest.mock('@xterm/xterm', () => ({
   Terminal: testRunner.fn(),
 }));
-
-// Must import after mocks are set up
-const { default: PodDetails, getPodResourceRows } = await import('./Details');
 
 const mockPod = {
   metadata: {
@@ -575,17 +576,6 @@ describe('PodLogViewer prettifyLogs persistence', () => {
   it('passes prettifyLogs: true to getLogs when localStorage has true stored', async () => {
     localStorage.setItem('headlamp.logs.prettifyLogs', JSON.stringify(true));
 
-    rstest.resetModules();
-    rstest.doMock('../globalSearch/useLocalStorageState', () => ({
-      useLocalStorageState: (key: string, defaultValue: any) => {
-        const stored = localStorage.getItem(key);
-        const value = stored !== null ? JSON.parse(stored) : defaultValue;
-        return [value, testRunner.fn()];
-      },
-    }));
-
-    const { PodLogViewer } = await import('./Details');
-
     const mockItem = {
       getName: () => 'test-pod',
       spec: {
@@ -613,17 +603,6 @@ describe('PodLogViewer prettifyLogs persistence', () => {
   });
 
   it('passes prettifyLogs: false to getLogs when localStorage has no stored value', async () => {
-    rstest.resetModules();
-    rstest.doMock('../globalSearch/useLocalStorageState', () => ({
-      useLocalStorageState: (key: string, defaultValue: any) => {
-        const stored = localStorage.getItem(key);
-        const value = stored !== null ? JSON.parse(stored) : defaultValue;
-        return [value, testRunner.fn()];
-      },
-    }));
-
-    const { PodLogViewer } = await import('./Details');
-
     const mockItem = {
       getName: () => 'test-pod',
       spec: {

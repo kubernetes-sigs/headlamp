@@ -22,7 +22,15 @@ import { fileURLToPath } from 'node:url';
 export default defineConfig({
   plugins: [
     pluginReact({ swcReactOptions: { throwIfNamespace: false } }),
-    pluginSvgr({ svgrOptions: { prettier: false, svgo: false } }),
+    pluginSvgr({
+      svgrOptions: {
+        exportType: 'default',
+        prettier: false,
+        svgo: false,
+        titleProp: true,
+        ref: true,
+      },
+    }),
   ],
   globals: true,
   testEnvironment: 'jsdom',

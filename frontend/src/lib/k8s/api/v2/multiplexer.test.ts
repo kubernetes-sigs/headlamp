@@ -2985,7 +2985,7 @@ users:
               } as MessageEvent);
           }
         }
-        expect(sockets).toHaveLength(7);
+        await waitFor(() => expect(sockets).toHaveLength(7));
         await new Promise(resolve => setTimeout(resolve, 150));
         expect(sockets).toHaveLength(7);
         expect(onError).toHaveBeenCalledWith(

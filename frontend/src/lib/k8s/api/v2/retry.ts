@@ -26,5 +26,4 @@ export function shouldRetryKubeRequest(failureCount: number, error: unknown) {
   return failureCount < MAX_RETRIES;
 }
 
-export const kubeRequestRetry =
-  import.meta.env.UNDER_TEST === 'true' ? false : shouldRetryKubeRequest;
+export const kubeRequestRetry = import.meta.env.UNDER_TEST ? false : shouldRetryKubeRequest;

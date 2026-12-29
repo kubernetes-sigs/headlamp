@@ -32,7 +32,7 @@ describe('NotFoundComponent', () => {
     expect(screen.getByRole('heading', { name: `Whoops! This page doesn't exist` })).toBeVisible();
     expect(container.querySelector('img')).toHaveAttribute(
       'src',
-      expect.stringContaining('headlamp-404.svg')
+      expect.stringMatching(/headlamp-404(?:\.[a-f0-9]+)?\.svg$/)
     );
   });
 

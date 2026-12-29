@@ -30,12 +30,11 @@ rstest.mock('@apidevtools/swagger-parser', () => ({
 
 describe('getDocDefinitions', () => {
   beforeEach(async () => {
-    rstest.resetModules();
+    resetDocsPromise();
     testRunner.clearAllMocks();
   });
 
   it('should return the correct definition for given apiVersion and kind', async () => {
-    const getDocDefinitions = (await import('./docs')).default;
     const mockDocs = {
       definitions: {
         'io.k8s.api.apps.v1.Deployment': {
@@ -55,7 +54,6 @@ describe('getDocDefinitions', () => {
   });
 
   it('should correctly parse apiVersion when group is missing', async () => {
-    const getDocDefinitions = (await import('./docs')).default;
     const mockDocs = {
       definitions: {
         'io.k8s.api.core.v1.Pod': {
@@ -75,7 +73,6 @@ describe('getDocDefinitions', () => {
   });
 
   it("should return undefined for definitions without 'x-kubernetes-group-version-kind' metadata", async () => {
-    const getDocDefinitions = (await import('./docs')).default;
     const mockDocs = {
       definitions: {
         'io.k8s.api.apps.v1.Deployment': {
@@ -94,7 +91,6 @@ describe('getDocDefinitions', () => {
   });
 
   it('should return undefined for non-existent resources', async () => {
-    const getDocDefinitions = (await import('./docs')).default;
     const mockDocs = {
       definitions: {
         'io.k8s.api.apps.v1.Deployment': {
@@ -110,7 +106,6 @@ describe('getDocDefinitions', () => {
   });
 
   it('should cache the docs and not make multiple requests', async () => {
-    const getDocDefinitions = (await import('./docs')).default;
     const mockDocs = {
       definitions: {
         'io.k8s.api.apps.v1.Deployment': {
@@ -129,7 +124,6 @@ describe('getDocDefinitions', () => {
   });
 
   it('should handle errors from the request', async () => {
-    const getDocDefinitions = (await import('./docs')).default;
     (request as TestMock).mockRejectedValue(new Error('API Request Failed'));
 
     await expect(getDocDefinitions('apps/v1', 'Deployment')).rejects.toThrow('API Request Failed');

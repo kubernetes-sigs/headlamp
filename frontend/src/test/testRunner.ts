@@ -16,9 +16,16 @@
 
 import { expect, rs } from '@rstest/core';
 
-type TestRunner = typeof rs;
+type TestRunner = typeof rs & {
+  /** Wait for dynamic import jobs queued by module evaluation. */
+  dynamicImportSettled(): Promise<void>;
+};
 
 const testRunner = Object.assign(Object.create(rs) as TestRunner, {
+  async dynamicImportSettled() {
+    await new Promise<void>(resolve => process.nextTick(resolve));
+    await Promise.resolve();
+  },
   useFakeTimers(
     options?: Parameters<TestRunner['useFakeTimers']>[0]
   ): ReturnType<TestRunner['useFakeTimers']> {

@@ -104,7 +104,7 @@ window.matchMedia = () => ({
 /**
  * Recursively walks the tree and replaces any usage of useId
  */
-function replaceUseId(node: any) {
+function normalizeSnapshotDom(node: any) {
   const attributesToReplace = [
     'id',
     'for',
@@ -117,6 +117,16 @@ function replaceUseId(node: any) {
   ];
   if (node.nodeType === Node.ELEMENT_NODE) {
     for (const attr of node.attributes) {
+      if (
+        attr.name === 'src' &&
+        typeof attr.value === 'string' &&
+        attr.value.includes('static/svg/')
+      ) {
+        node.setAttribute(
+          attr.name,
+          attr.value.replace(/(\/?static\/svg\/[^/]+)\.[0-9a-f]+\.svg/g, '$1.[hash].svg')
+        );
+      }
       if (attributesToReplace.includes(attr.name)) {
         if (attr.value.includes(':')) {
           // Handle React useId generated IDs
@@ -149,7 +159,7 @@ function replaceUseId(node: any) {
 
   // Recursively update child nodes
   for (const child of node.childNodes) {
-    replaceUseId(child);
+    normalizeSnapshotDom(child);
   }
 }
 
@@ -241,10 +251,9 @@ describe('Storybook Tests', () => {
             for (let i = 0; i < tickSkipCount; i++) {
               // Advance timers enough for stuff to appear
               // but not too much that things like notifications/toasts are hidden
-              act(() => testRunner.advanceTimersByTime(100));
+              await act(() => testRunner.advanceTimersByTimeAsync(100));
               await act(() => new Promise(res => process.nextTick(res)));
             }
-
             // And now we make sure all the requests that have been sent have ended
             await waitFor(() => {
               if (requestsSent !== requestsEnded) {
@@ -290,7 +299,7 @@ describe('Storybook Tests', () => {
             );
 
             // Get rid of random id's in the ouput
-            replaceUseId(document);
+            normalizeSnapshotDom(document);
 
             document.body.removeAttribute('style');
 

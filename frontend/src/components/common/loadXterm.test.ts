@@ -25,7 +25,7 @@ rstest.mock('@xterm/xterm/css/xterm.css', () => ({}));
 
 describe('loadXterm', () => {
   beforeEach(() => {
-    testRunner.resetModules();
+    rstest.resetModules();
   });
 
   it('loads and caches xterm core modules synchronously after first load', async () => {
@@ -53,7 +53,9 @@ describe('loadXterm', () => {
   });
 
   it('tries again after a failed load', async () => {
-    rstest.doMock('@xterm/xterm', () => Promise.reject(new Error('chunk failed')));
+    rstest.doMock('@xterm/xterm', () => {
+      throw new Error('chunk failed');
+    });
     const mod = await import('./loadXterm');
     await expect(mod.loadXtermCore()).rejects.toThrow();
 

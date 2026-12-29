@@ -46,6 +46,7 @@ export default defineConfig({
     },
   },
   resolve: {
+    dedupe: ['react', 'react-dom', 'react-redux'],
     alias: {
       history: fromHere('./src/lib/router/history.ts'),
       'react-router': fromHere('./node_modules/react-router/esm/react-router.js'),
