@@ -50,6 +50,9 @@ vi.mock('../../endpointSlices/Details', () => ({ default: makeDetails('EndpointS
 vi.mock('../../gateway/BackendTLSPolicyDetails', () => ({
   default: makeDetails('BackendTLSPolicy'),
 }));
+vi.mock('../../gateway/BackendTrafficPolicyDetails', () => ({
+  default: makeDetails('BackendTrafficPolicy'),
+}));
 vi.mock('../../gateway/ClassDetails', () => ({ default: makeDetails('GatewayClass') }));
 vi.mock('../../gateway/GatewayDetails', () => ({ default: makeDetails('Gateway') }));
 vi.mock('../../gateway/GRPCRouteDetails', () => ({ default: makeDetails('GRPCRoute') }));
@@ -179,7 +182,7 @@ const dispatchCases = [
   ['UDPRoute', 'UDPRoute'],
   ['ReferenceGrant', 'ReferenceGrant'],
   ['BackendTLSPolicy', 'BackendTLSPolicy'],
-  ['XBackendTrafficPolicy', 'BackendTLSPolicy'],
+  ['XBackendTrafficPolicy', 'BackendTrafficPolicy'],
   ['Workload', 'SchedulingWorkload'],
   ['CompositePodGroup', 'CompositePodGroup'],
   ['PodGroup', 'PodGroup'],

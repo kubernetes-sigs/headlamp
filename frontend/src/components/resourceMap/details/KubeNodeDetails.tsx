@@ -32,6 +32,7 @@ import ResourceSliceDetails from '../../device/ResourceSliceDetails';
 import EndpointDetails from '../../endpoints/Details';
 import EndpointSliceDetails from '../../endpointSlices/Details';
 import BackendTLSPolicyDetails from '../../gateway/BackendTLSPolicyDetails';
+import BackendTrafficPolicyDetails from '../../gateway/BackendTrafficPolicyDetails';
 import GatewayClassDetails from '../../gateway/ClassDetails';
 import GatewayDetails from '../../gateway/GatewayDetails';
 import GRPCRouteDetails from '../../gateway/GRPCRouteDetails';
@@ -175,7 +176,7 @@ const kindComponentMap: Record<
   UDPRoute: UDPRouteDetails,
   ReferenceGrant: ReferenceGrantDetails,
   BackendTLSPolicy: BackendTLSPolicyDetails,
-  XBackendTrafficPolicy: BackendTLSPolicyDetails,
+  XBackendTrafficPolicy: BackendTrafficPolicyDetails,
   Workload: SchedulingWorkloadDetails,
   CompositePodGroup: CompositePodGroupDetails,
   PodGroup: PodGroupDetails,
