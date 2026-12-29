@@ -156,6 +156,7 @@ describe('Storybook Tests', () => {
     await loadXtermWithSearch();
   });
   afterEach(() => {
+    window.history.replaceState({}, '', '/');
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
