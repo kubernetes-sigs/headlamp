@@ -36,9 +36,7 @@ const { mockPost, mockRemove, mockRequest } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('./api/v1/clusterRequests', () => ({
-  ...testRunner.requireActual<typeof import('./api/v1/clusterRequests')>(
-    './api/v1/clusterRequests'
-  ),
+  ...rstest.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
   post: mockPost,
   remove: mockRemove,
   request: mockRequest,

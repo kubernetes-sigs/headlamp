@@ -15,8 +15,7 @@
  */
 
 rstest.mock('react-hotkeys-hook', () => {
-  const actual =
-    testRunner.requireActual<typeof import('react-hotkeys-hook')>('react-hotkeys-hook');
+  const actual = rstest.requireActual<typeof import('react-hotkeys-hook')>('react-hotkeys-hook');
   return { ...actual, useHotkeys: testRunner.fn() };
 });
 

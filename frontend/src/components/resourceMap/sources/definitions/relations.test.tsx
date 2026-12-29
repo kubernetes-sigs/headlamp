@@ -52,7 +52,7 @@ import {
 } from './relations';
 
 rstest.mock('../../../../redux/filterSlice', () => ({
-  ...testRunner.requireActual<typeof import('../../../../redux/filterSlice')>(
+  ...rstest.requireActual<typeof import('../../../../redux/filterSlice')>(
     '../../../../redux/filterSlice'
   ),
   useNamespaces: testRunner.fn(),

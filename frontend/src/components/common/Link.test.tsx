@@ -36,7 +36,7 @@ rstest.mock('../../lib/router/getRoute', () => ({
       : undefined,
 }));
 rstest.mock('../../lib/k8s/api/v2/hooks', () => ({
-  ...testRunner.requireActual<typeof import('../../lib/k8s/api/v2/hooks')>(
+  ...rstest.requireActual<typeof import('../../lib/k8s/api/v2/hooks')>(
     '../../lib/k8s/api/v2/hooks'
   ),
   useEndpoints: () => ({ endpoint: { version: 'v1', resource: 'secrets' } }),

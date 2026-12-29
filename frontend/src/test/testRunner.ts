@@ -16,8 +16,22 @@
 
 import { expect, rs } from '@rstest/core';
 
+type TestRunner = typeof rs;
+
+const testRunner = Object.assign(Object.create(rs) as TestRunner, {
+  useFakeTimers(
+    options?: Parameters<TestRunner['useFakeTimers']>[0]
+  ): ReturnType<TestRunner['useFakeTimers']> {
+    return rs.useFakeTimers(
+      options ?? {
+        toFake: ['Date', 'setTimeout', 'clearTimeout'],
+      }
+    );
+  },
+});
+
 declare global {
-  const testRunner: typeof rs;
+  const testRunner: TestRunner;
   type TestMock<T extends (...args: any[]) => any = (...args: any[]) => any> =
     import('@rstest/core').Mock<T>;
   type TestMocked<T> = import('@rstest/core').Mocked<T>;
@@ -25,6 +39,6 @@ declare global {
     import('@rstest/core').MockInstance<T>;
 }
 
-Object.assign(globalThis, { testRunner: rs });
+Object.assign(globalThis, { testRunner });
 
 export { expect };

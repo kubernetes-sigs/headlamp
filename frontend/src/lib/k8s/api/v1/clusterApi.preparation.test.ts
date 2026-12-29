@@ -46,7 +46,7 @@ rstest.mock('../../../../plugin/clusterPreOpen', () => ({
   runClusterPreOpenHooks: testRunner.fn(),
 }));
 rstest.mock('./clusterRequests', () => ({
-  ...testRunner.requireActual<typeof import('./clusterRequests')>('./clusterRequests'),
+  ...rstest.requireActual<typeof import('./clusterRequests')>('./clusterRequests'),
   request: testRunner.fn(),
 }));
 

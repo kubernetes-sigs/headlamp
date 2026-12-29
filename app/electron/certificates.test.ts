@@ -24,7 +24,7 @@ const { mockReadFileSync } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('node:fs', () => {
-  const actual = testRunner.requireActual<typeof import('node:fs')>('node:fs');
+  const actual = rstest.requireActual<typeof import('node:fs')>('node:fs');
   return {
     ...actual,
     readFileSync: mockReadFileSync,
@@ -38,7 +38,7 @@ const { mockGetCACertificates, mockSetDefaultCACertificates } = rstest.hoisted((
 }));
 
 rstest.mock('node:tls', () => {
-  const actual = testRunner.requireActual<typeof import('node:tls')>('node:tls');
+  const actual = rstest.requireActual<typeof import('node:tls')>('node:tls');
   return {
     ...actual,
     rootCertificates: ['-----BEGIN CERTIFICATE-----\nmock-node-ca\n-----END CERTIFICATE-----'],

@@ -48,7 +48,7 @@ rstest.mock('../common/Resource', () => ({
   AuthVisible: testRunner.fn(({ children }: { children: ReactNode }) => <>{children}</>),
 }));
 rstest.mock('notistack', () => ({
-  ...testRunner.requireActual<typeof import('notistack')>('notistack'),
+  ...rstest.requireActual<typeof import('notistack')>('notistack'),
   useSnackbar: () => ({ enqueueSnackbar }),
 }));
 rstest.mock('react-i18next', () => ({

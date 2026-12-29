@@ -33,7 +33,7 @@ let authProps: any = {};
 let mockWatchedItem: any = null;
 
 rstest.mock('notistack', () => {
-  const actual = testRunner.requireActual<typeof import('notistack')>('notistack') as Record<
+  const actual = rstest.requireActual<typeof import('notistack')>('notistack') as Record<
     string,
     any
   >;
@@ -44,7 +44,7 @@ rstest.mock('notistack', () => {
 });
 
 rstest.mock('../../../redux/headlampEventSlice', () => {
-  const actual = testRunner.requireActual<typeof import('../../../redux/headlampEventSlice')>(
+  const actual = rstest.requireActual<typeof import('../../../redux/headlampEventSlice')>(
     '../../../redux/headlampEventSlice'
   ) as Record<string, any>;
   return {
@@ -54,7 +54,7 @@ rstest.mock('../../../redux/headlampEventSlice', () => {
 });
 
 rstest.mock('../../../redux/clusterActionSlice', () => {
-  const actual = testRunner.requireActual<typeof import('../../../redux/clusterActionSlice')>(
+  const actual = rstest.requireActual<typeof import('../../../redux/clusterActionSlice')>(
     '../../../redux/clusterActionSlice'
   ) as Record<string, any>;
   return {
@@ -131,7 +131,7 @@ const { mockUnverifiedNamespaces } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('../../../lib/k8s/api/v2/useKubeObjectList', () => ({
-  ...(testRunner.requireActual<typeof import('../../../lib/k8s/api/v2/useKubeObjectList')>(
+  ...(rstest.requireActual<typeof import('../../../lib/k8s/api/v2/useKubeObjectList')>(
     '../../../lib/k8s/api/v2/useKubeObjectList'
   ) as Record<string, any>),
   isUnverifiedNamespace: (item: object) => mockUnverifiedNamespaces.has(item),

@@ -37,7 +37,7 @@ rstest.mock('../common/Resource', () => ({
 }));
 
 rstest.mock('react-i18next', () => ({
-  ...testRunner.requireActual<typeof import('react-i18next')>('react-i18next'),
+  ...rstest.requireActual<typeof import('react-i18next')>('react-i18next'),
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 

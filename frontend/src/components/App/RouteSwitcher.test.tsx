@@ -48,7 +48,7 @@ rstest.mock('../../lib/k8s', () => ({
 }));
 
 rstest.mock('../../lib/cluster', () => ({
-  ...(testRunner.requireActual<typeof import('../../lib/cluster')>(
+  ...(rstest.requireActual<typeof import('../../lib/cluster')>(
     '../../lib/cluster'
   ) as typeof import('../../lib/cluster')),
   getCluster: testRunner.fn(() => null),

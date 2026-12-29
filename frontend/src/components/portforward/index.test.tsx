@@ -19,7 +19,7 @@ import React from 'react';
 import { TestContext } from '../../test';
 import PortForwardingList from './index';
 rstest.mock('react-i18next', () => {
-  const actual: any = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
+  const actual: any = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
   const t = (key: string) => key;
   return {
     ...actual,
@@ -57,7 +57,7 @@ rstest.mock('../../lib/k8s/api/v1/portForward', () => ({
 }));
 
 rstest.mock('../../lib/util', () => {
-  const actual = testRunner.requireActual<typeof import('../../lib/util')>('../../lib/util') as any;
+  const actual = rstest.requireActual<typeof import('../../lib/util')>('../../lib/util') as any;
   return {
     ...actual,
     getCluster: () => mockGetCluster(),
@@ -69,7 +69,7 @@ rstest.mock('../../helpers/isDockerDesktop', () => ({
 }));
 
 rstest.mock('notistack', () => {
-  const actual: any = testRunner.requireActual<typeof import('notistack')>('notistack');
+  const actual: any = rstest.requireActual<typeof import('notistack')>('notistack');
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),

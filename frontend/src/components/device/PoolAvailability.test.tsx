@@ -39,7 +39,7 @@ const { mockPost, mockRemove, mockRequest } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('../../lib/k8s/api/v1/clusterRequests', () => ({
-  ...testRunner.requireActual<typeof import('../../lib/k8s/api/v1/clusterRequests')>(
+  ...rstest.requireActual<typeof import('../../lib/k8s/api/v1/clusterRequests')>(
     '../../lib/k8s/api/v1/clusterRequests'
   ),
   post: mockPost,

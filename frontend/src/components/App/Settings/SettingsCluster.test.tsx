@@ -96,7 +96,7 @@ rstest.mock('../../../lib/k8s/allowedNamespaces', () => ({
 
 rstest.mock('../../../lib/k8s/api/v1/clusterApi', () => ({ deleteCluster: mockDeleteCluster }));
 rstest.mock('../../../lib/preparedClusterConnection', () => {
-  const actual = testRunner.requireActual<typeof import('../../../lib/preparedClusterConnection')>(
+  const actual = rstest.requireActual<typeof import('../../../lib/preparedClusterConnection')>(
     '../../../lib/preparedClusterConnection'
   );
   return {
@@ -108,7 +108,7 @@ rstest.mock('../../../lib/preparedClusterConnection', () => {
 });
 rstest.mock('../../../stateless', () => {
   return {
-    ...testRunner.requireActual<typeof import('../../../stateless')>('../../../stateless'),
+    ...rstest.requireActual<typeof import('../../../stateless')>('../../../stateless'),
     fetchStatelessClusterKubeConfigs: mockReloadStored,
   };
 });

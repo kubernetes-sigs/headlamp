@@ -31,7 +31,7 @@ const mockEnqueueSnackbar = testRunner.fn();
 const mockCloseSnackbar = testRunner.fn();
 
 rstest.mock('notistack', () => {
-  const actual = testRunner.requireActual<typeof import('notistack')>('notistack');
+  const actual = rstest.requireActual<typeof import('notistack')>('notistack');
   return {
     ...actual,
     useSnackbar: () => ({

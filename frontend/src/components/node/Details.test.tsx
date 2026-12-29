@@ -81,7 +81,7 @@ const {
 });
 
 rstest.mock('notistack', () => {
-  const actual = testRunner.requireActual<typeof import('notistack')>('notistack') as Record<
+  const actual = rstest.requireActual<typeof import('notistack')>('notistack') as Record<
     string,
     any
   >;
@@ -101,7 +101,7 @@ rstest.mock('../../lib/k8s/api/v1/drainNode', () => ({
 }));
 
 rstest.mock('../../redux/clusterActionSlice', () => {
-  const actual = testRunner.requireActual<typeof import('../../redux/clusterActionSlice')>(
+  const actual = rstest.requireActual<typeof import('../../redux/clusterActionSlice')>(
     '../../redux/clusterActionSlice'
   ) as Record<string, any>;
   return {

@@ -53,7 +53,7 @@ rstest.mock('../common/SectionBox', () => ({
 // getCluster() reads the browser URL rather than the router, which MemoryRouter
 // does not touch.
 rstest.mock('../../lib/cluster', () => ({
-  ...testRunner.requireActual<typeof import('../../lib/cluster')>('../../lib/cluster'),
+  ...rstest.requireActual<typeof import('../../lib/cluster')>('../../lib/cluster'),
   getCluster: () => 'main',
 }));
 

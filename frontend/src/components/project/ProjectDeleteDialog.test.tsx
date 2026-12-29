@@ -47,7 +47,7 @@ rstest.mock('../../lib/k8s/namespace', () => ({
 }));
 
 rstest.mock('../../redux/clusterActionSlice', () => {
-  const actual = testRunner.requireActual<typeof import('../../redux/clusterActionSlice')>(
+  const actual = rstest.requireActual<typeof import('../../redux/clusterActionSlice')>(
     '../../redux/clusterActionSlice'
   );
   return {

@@ -21,7 +21,7 @@ import VPA from './vpa';
 rstest.mock('../util', () => ({ timeAgo: testRunner.fn() }));
 rstest.mock('.', () => ({
   ResourceClasses: {
-    Deployment: testRunner.requireActual<typeof import('./deployment')>('./deployment').default,
+    Deployment: rstest.requireActual<typeof import('./deployment')>('./deployment').default,
   },
 }));
 

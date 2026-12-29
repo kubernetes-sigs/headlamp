@@ -36,7 +36,7 @@ rstest.mock('../activity/Activity', () => ({
 
 rstest.mock('../../redux/headlampEventSlice', () => {
   return {
-    ...testRunner.requireActual<typeof import('../../redux/headlampEventSlice')>(
+    ...rstest.requireActual<typeof import('../../redux/headlampEventSlice')>(
       '../../redux/headlampEventSlice'
     ),
     useEventCallback: () => mockDispatchHeadlampEvent,

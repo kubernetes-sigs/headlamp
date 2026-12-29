@@ -22,7 +22,7 @@ import * as previewAnnotations from '../.storybook/preview';
 import { loadXtermWithSearch } from './components/common/loadXterm';
 
 rstest.mock('./lib/k8s/api/v1/clusterRequests', () => {
-  const actual = testRunner.requireActual<typeof import('./lib/k8s/api/v1/clusterRequests')>(
+  const actual = rstest.requireActual<typeof import('./lib/k8s/api/v1/clusterRequests')>(
     './lib/k8s/api/v1/clusterRequests'
   );
   return {

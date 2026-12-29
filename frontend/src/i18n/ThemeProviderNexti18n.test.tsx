@@ -25,7 +25,7 @@ const mockI18n = rstest.hoisted(() => ({
 }));
 
 rstest.mock('react-i18next', () => {
-  const actual = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
+  const actual = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
 
   return {
     ...actual,

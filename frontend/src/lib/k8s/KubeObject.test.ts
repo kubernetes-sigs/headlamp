@@ -69,7 +69,7 @@ const { actualUseConnectApi } = rstest.hoisted(() => ({
 
 rstest.mock('./api/v1/hooks', () => {
   const actual: typeof import('./api/v1/hooks') =
-    testRunner.requireActual<typeof import('./api/v1/hooks')>('./api/v1/hooks');
+    rstest.requireActual<typeof import('./api/v1/hooks')>('./api/v1/hooks');
   // Keep the real hook reachable through a plain reference: mock implementations
   // are wiped by testRunner.resetAllMocks(), which other suites in this file call.
   actualUseConnectApi.current = actual.useConnectApi;

@@ -29,7 +29,9 @@ const { mockSetting } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('@kinvolk/headlamp-plugin/lib', () => {
-  const actual = testRunner.requireActual<typeof import('@kinvolk/headlamp-plugin/lib')>('@kinvolk/headlamp-plugin/lib');
+  const actual = rstest.requireActual<typeof import('@kinvolk/headlamp-plugin/lib')>(
+    '@kinvolk/headlamp-plugin/lib'
+  );
   return {
     ...actual,
     Settings: {

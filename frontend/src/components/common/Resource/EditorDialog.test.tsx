@@ -99,7 +99,7 @@ rstest.mock('../../../lib/k8s/api/v1/apply', () => ({
 
 rstest.mock('../../../redux/clusterActionSlice', () => {
   return {
-    ...testRunner.requireActual<typeof import('../../../redux/clusterActionSlice')>(
+    ...rstest.requireActual<typeof import('../../../redux/clusterActionSlice')>(
       '../../../redux/clusterActionSlice'
     ),
     clusterAction: mockClusterAction,
@@ -108,7 +108,7 @@ rstest.mock('../../../redux/clusterActionSlice', () => {
 
 rstest.mock('../../../redux/headlampEventSlice', () => {
   return {
-    ...testRunner.requireActual<typeof import('../../../redux/headlampEventSlice')>(
+    ...rstest.requireActual<typeof import('../../../redux/headlampEventSlice')>(
       '../../../redux/headlampEventSlice'
     ),
     useEventCallback: () => mockDispatchCreateEvent,

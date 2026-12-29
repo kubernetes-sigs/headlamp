@@ -25,12 +25,12 @@ const { mockGetCluster } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('react-router-dom', () => ({
-  ...testRunner.requireActual<typeof import('react-router-dom')>('react-router-dom'),
+  ...rstest.requireActual<typeof import('react-router-dom')>('react-router-dom'),
   useHistory: () => ({ push: mockHistoryPush }),
 }));
 
 rstest.mock('../../../lib/cluster', () => ({
-  ...testRunner.requireActual<typeof import('../../../lib/cluster')>('../../../lib/cluster'),
+  ...rstest.requireActual<typeof import('../../../lib/cluster')>('../../../lib/cluster'),
   getCluster: () => mockGetCluster(),
 }));
 

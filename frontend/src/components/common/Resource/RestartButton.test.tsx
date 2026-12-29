@@ -102,7 +102,7 @@ rstest.mock('../../../lib/k8s/daemonSet', () => {
 const mockDispatch = testRunner.fn();
 
 rstest.mock('react-redux', () => {
-  const actual = testRunner.requireActual<typeof import('react-redux')>('react-redux');
+  const actual = rstest.requireActual<typeof import('react-redux')>('react-redux');
   return {
     ...actual,
     useDispatch: Object.assign(() => mockDispatch, {
@@ -112,7 +112,7 @@ rstest.mock('react-redux', () => {
 });
 
 rstest.mock('react-router', () => {
-  const actual = testRunner.requireActual<typeof import('react-router')>('react-router');
+  const actual = rstest.requireActual<typeof import('react-router')>('react-router');
   return {
     ...actual,
     useLocation: () => ({

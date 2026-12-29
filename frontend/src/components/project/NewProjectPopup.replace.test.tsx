@@ -31,14 +31,14 @@ rstest.mock('../../lib/k8s/namespace', () => ({
 rstest.mock('../../lib/k8s/api/v1/apply', () => ({ apply: testRunner.fn() }));
 rstest.mock('../../lib/k8s', () => ({ useClustersConf: testRunner.fn().mockReturnValue({}) }));
 rstest.mock('react-router', () => {
-  const actual = testRunner.requireActual<typeof import('react-router')>('react-router');
+  const actual = rstest.requireActual<typeof import('react-router')>('react-router');
   return {
     ...(actual as object),
     useHistory: () => ({ push: testRunner.fn() }),
   };
 });
 rstest.mock('react-i18next', () => {
-  const actual = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
+  const actual = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...(actual as object),
     useTranslation: () => ({ t: (key: string) => key }),

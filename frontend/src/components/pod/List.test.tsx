@@ -60,8 +60,7 @@ rstest.mock('../common', () => ({
 }));
 
 rstest.mock('../common/Tooltip', () => {
-  const original =
-    testRunner.requireActual<typeof import('../common/Tooltip')>('../common/Tooltip');
+  const original = rstest.requireActual<typeof import('../common/Tooltip')>('../common/Tooltip');
   if (typeof original !== 'object' || original === null) {
     throw new Error('Tooltip module is not an object');
   }

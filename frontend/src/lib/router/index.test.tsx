@@ -24,14 +24,14 @@ const { mockUseCluster } = rstest.hoisted(() => ({
 
 rstest.mock('react-router', () => {
   return {
-    ...testRunner.requireActual<typeof import('react-router')>('react-router'),
+    ...rstest.requireActual<typeof import('react-router')>('react-router'),
     useHistory: () => ({ replace: mockHistoryReplace }),
   };
 });
 
 rstest.mock('../k8s', () => {
   return {
-    ...testRunner.requireActual<typeof import('../k8s')>('../k8s'),
+    ...rstest.requireActual<typeof import('../k8s')>('../k8s'),
     useCluster: () => mockUseCluster(),
   };
 });

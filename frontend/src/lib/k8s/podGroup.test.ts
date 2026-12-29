@@ -21,9 +21,7 @@ import PodGroup, { getDisruptionMode, getSchedulingPolicyKind } from './podGroup
 const { mockRequest } = rstest.hoisted(() => ({ mockRequest: testRunner.fn() }));
 
 rstest.mock('./api/v1/clusterRequests', () => ({
-  ...testRunner.requireActual<typeof import('./api/v1/clusterRequests')>(
-    './api/v1/clusterRequests'
-  ),
+  ...rstest.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
   request: mockRequest,
 }));
 

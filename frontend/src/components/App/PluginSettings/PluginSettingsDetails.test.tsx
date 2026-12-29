@@ -34,7 +34,7 @@ const { mockPush, mockIsElectronRef } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('react-router-dom', () => {
-  const actual = testRunner.requireActual<typeof import('react-router-dom')>(
+  const actual = rstest.requireActual<typeof import('react-router-dom')>(
     'react-router-dom'
   ) as Record<string, any>;
   return {

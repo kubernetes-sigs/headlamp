@@ -35,7 +35,7 @@ const { chartMocks, eventUseList, nodeUseList, nodeUseMetrics, podUseList } = rs
 );
 
 rstest.mock('react-i18next', () => ({
-  ...testRunner.requireActual<typeof import('react-i18next')>('react-i18next'),
+  ...rstest.requireActual<typeof import('react-i18next')>('react-i18next'),
   useTranslation: () => ({
     t: (key: string) => key,
   }),
@@ -66,7 +66,7 @@ rstest.mock('../../lib/util', () => ({
 }));
 
 rstest.mock('../../redux/filterSlice', () => ({
-  ...testRunner.requireActual<typeof import('../../redux/filterSlice')>('../../redux/filterSlice'),
+  ...rstest.requireActual<typeof import('../../redux/filterSlice')>('../../redux/filterSlice'),
   useNamespaces: () => [],
 }));
 

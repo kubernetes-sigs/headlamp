@@ -43,7 +43,7 @@ const { mockActivityLaunch, mockActivityClose, mockUseSelectedClusters } = rstes
 }));
 
 rstest.mock('../../../lib/k8s', () => {
-  const actual = testRunner.requireActual<typeof import('../../../lib/k8s')>(
+  const actual = rstest.requireActual<typeof import('../../../lib/k8s')>(
     '../../../lib/k8s'
   ) as Record<string, any>;
   return {

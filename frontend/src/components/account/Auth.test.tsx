@@ -82,7 +82,7 @@ rstest.mock('../../lib/k8s/api/v1/clusterApi', () => ({
 }));
 
 rstest.mock('../../lib/cluster', () => ({
-  ...testRunner.requireActual<typeof import('../../lib/cluster')>('../../lib/cluster'),
+  ...rstest.requireActual<typeof import('../../lib/cluster')>('../../lib/cluster'),
   getCluster: () => mockGetCluster(),
   getClusterPrefixedPath: () => '/c/:cluster',
 }));

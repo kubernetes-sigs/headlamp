@@ -58,9 +58,10 @@ rstest.mock('../../lib/router/createRouteURL', () => ({
   ),
 }));
 rstest.mock('../../lib/util', () => {
-  const actual = testRunner.requireActual<typeof import('../../lib/util')>(
-    '../../lib/util'
-  ) as Record<string, any>;
+  const actual = rstest.requireActual<typeof import('../../lib/util')>('../../lib/util') as Record<
+    string,
+    any
+  >;
   return {
     ...actual,
     getCluster: testRunner.fn(() => null),

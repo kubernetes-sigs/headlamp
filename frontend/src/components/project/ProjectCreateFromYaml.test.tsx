@@ -41,7 +41,7 @@ rstest.mock('../../lib/k8s', () => ({
 }));
 rstest.mock('../../lib/k8s/namespace', () => {
   const actual =
-    testRunner.requireActual<typeof import('../../lib/k8s/namespace')>('../../lib/k8s/namespace');
+    rstest.requireActual<typeof import('../../lib/k8s/namespace')>('../../lib/k8s/namespace');
   return {
     ...actual,
     default: class extends actual.default {
@@ -51,13 +51,13 @@ rstest.mock('../../lib/k8s/namespace', () => {
 });
 rstest.mock('../../lib/k8s/api/v1/apply', () => ({ apply }));
 rstest.mock('../App/AllowedNamespacesSelectorGate', () => ({
-  ...testRunner.requireActual<typeof import('../App/AllowedNamespacesSelectorGate')>(
+  ...rstest.requireActual<typeof import('../App/AllowedNamespacesSelectorGate')>(
     '../App/AllowedNamespacesSelectorGate'
   ),
   useDiscoveryPendingClusters: pendingClusters,
 }));
 rstest.mock('react-router', () => ({
-  ...testRunner.requireActual<typeof import('react-router')>('react-router'),
+  ...rstest.requireActual<typeof import('react-router')>('react-router'),
   useHistory: () => ({ push }),
 }));
 rstest.mock('../../lib/router/createRouteURL', () => ({

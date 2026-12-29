@@ -31,7 +31,7 @@ const { mockResourceListView, mockUseList } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('react-i18next', () => {
-  const actual: any = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
+  const actual: any = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
 
   return {
     ...actual,
@@ -42,7 +42,7 @@ rstest.mock('react-i18next', () => {
 });
 
 rstest.mock('../../lib/k8s/crd', () => {
-  const actual = testRunner.requireActual<typeof import('../../lib/k8s/crd')>('../../lib/k8s/crd');
+  const actual = rstest.requireActual<typeof import('../../lib/k8s/crd')>('../../lib/k8s/crd');
   actual.default.useList = mockUseList;
   return actual;
 });

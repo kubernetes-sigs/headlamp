@@ -20,7 +20,7 @@ import { TestContext } from '../../test';
 import { DateLabel } from './Label';
 
 rstest.mock('../../lib/util', () => {
-  const actual = testRunner.requireActual<typeof import('../../lib/util')>('../../lib/util');
+  const actual = rstest.requireActual<typeof import('../../lib/util')>('../../lib/util');
 
   return {
     ...actual,

@@ -30,7 +30,7 @@ const _dont_delete_me = App;
 
 rstest.mock('./api/v1/streamingApi', () => {
   return {
-    ...testRunner.requireActual<typeof import('./api/v1/streamingApi')>('./api/v1/streamingApi'),
+    ...rstest.requireActual<typeof import('./api/v1/streamingApi')>('./api/v1/streamingApi'),
     stream: testRunner.fn(),
   };
 });

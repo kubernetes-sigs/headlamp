@@ -33,7 +33,7 @@ rstest.mock('../../lib/k8s/crd', () => ({
 
 rstest.mock('../../redux/filterSlice', () => {
   const actual: any =
-    testRunner.requireActual<typeof import('../../redux/filterSlice')>('../../redux/filterSlice');
+    rstest.requireActual<typeof import('../../redux/filterSlice')>('../../redux/filterSlice');
   return {
     ...actual,
     useNamespaces: () => [] as string[],
@@ -41,7 +41,7 @@ rstest.mock('../../redux/filterSlice', () => {
 });
 
 rstest.mock('react-i18next', () => {
-  const actual: any = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
+  const actual: any = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({
@@ -59,7 +59,7 @@ let latestColumns: Array<any> = [];
 // Mock heavy presentational components so the test focuses on branch logic
 // rather than re-rendering MUI/theme internals.
 rstest.mock('../common/', () => {
-  const actual: any = testRunner.requireActual<typeof import('../common/')>('../common/');
+  const actual: any = rstest.requireActual<typeof import('../common/')>('../common/');
   return {
     ...actual,
     Loader: ({ title }: { title: string }) => <div data-testid="mock-loader">{title}</div>,

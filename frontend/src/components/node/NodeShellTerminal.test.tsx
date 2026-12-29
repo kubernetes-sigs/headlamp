@@ -51,7 +51,7 @@ const {
 }));
 
 rstest.mock('notistack', () => {
-  const actual = testRunner.requireActual<typeof import('notistack')>('notistack') as Record<
+  const actual = rstest.requireActual<typeof import('notistack')>('notistack') as Record<
     string,
     any
   >;
@@ -62,7 +62,7 @@ rstest.mock('notistack', () => {
 });
 
 rstest.mock('../../lib/cluster', () => {
-  const actual = testRunner.requireActual<typeof import('../../lib/cluster')>(
+  const actual = rstest.requireActual<typeof import('../../lib/cluster')>(
     '../../lib/cluster'
   ) as Record<string, any>;
   return {
@@ -84,7 +84,7 @@ rstest.mock('../../lib/k8s/api/v1/streamingApi', () => ({
 }));
 
 rstest.mock('../../lib/k8s/useTerminalStream', () => {
-  const actual = testRunner.requireActual<typeof import('../../lib/k8s/useTerminalStream')>(
+  const actual = rstest.requireActual<typeof import('../../lib/k8s/useTerminalStream')>(
     '../../lib/k8s/useTerminalStream'
   ) as Record<string, any>;
   return {

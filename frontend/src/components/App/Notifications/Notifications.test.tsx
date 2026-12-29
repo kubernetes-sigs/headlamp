@@ -30,7 +30,7 @@ const mockPush = testRunner.fn();
 let mockWarnings: Record<string, { warnings: any[] }> = {};
 
 rstest.mock('react-router', () => {
-  const actual = testRunner.requireActual<typeof import('react-router')>('react-router') as Record<
+  const actual = rstest.requireActual<typeof import('react-router')>('react-router') as Record<
     string,
     any
   >;
@@ -41,7 +41,7 @@ rstest.mock('react-router', () => {
 });
 
 rstest.mock('../../../lib/k8s/event', () => {
-  const actual = testRunner.requireActual<typeof import('../../../lib/k8s/event')>(
+  const actual = rstest.requireActual<typeof import('../../../lib/k8s/event')>(
     '../../../lib/k8s/event'
   ) as Record<string, any>;
   return {

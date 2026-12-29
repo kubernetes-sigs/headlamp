@@ -18,7 +18,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 rstest.mock('react-i18next', () => {
-  const actual = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
+  const actual = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({

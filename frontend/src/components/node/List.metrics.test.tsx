@@ -27,7 +27,7 @@ const theme = createMuiTheme({ base: 'light', name: 'light' });
 
 // Recharts has no size in jsdom, so show the numbers the bar is given instead.
 rstest.mock('../common/Chart', () => ({
-  ...testRunner.requireActual<typeof import('../common/Chart')>('../common/Chart'),
+  ...rstest.requireActual<typeof import('../common/Chart')>('../common/Chart'),
   PercentageBar: ({ data, total }: { data: { value: number }[]; total: number }) => (
     <span data-testid="usage">{`${data[0].value}/${total}`}</span>
   ),

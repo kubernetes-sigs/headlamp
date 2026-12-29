@@ -28,7 +28,7 @@ rstest.mock('./useProjectResources', () => ({
 // ProjectList wraps itself in its own selector provider, so a cluster waiting for discovery
 // is stubbed here rather than provided around it.
 rstest.mock('../App/AllowedNamespacesSelectorGate', () => ({
-  ...testRunner.requireActual<typeof import('../App/AllowedNamespacesSelectorGate')>(
+  ...rstest.requireActual<typeof import('../App/AllowedNamespacesSelectorGate')>(
     '../App/AllowedNamespacesSelectorGate'
   ),
   useDiscoveryPendingClusters: () => mockPendingClusters(),

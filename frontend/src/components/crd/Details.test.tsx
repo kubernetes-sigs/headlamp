@@ -20,7 +20,7 @@ import CustomResourceDefinitionDetails from './Details';
 import { mockCRD } from './storyHelper';
 
 rstest.mock('react-i18next', () => {
-  const actual: any = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
+  const actual: any = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
 
   return {
     ...actual,

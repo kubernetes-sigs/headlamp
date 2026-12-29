@@ -92,7 +92,7 @@ rstest.mock('../resourceMap/GraphView', () => ({
 
 rstest.mock('./ProjectResourcesTab', () => {
   const actual =
-    testRunner.requireActual<typeof import('./ProjectResourcesTab')>('./ProjectResourcesTab');
+    rstest.requireActual<typeof import('./ProjectResourcesTab')>('./ProjectResourcesTab');
   return {
     ...actual,
     ProjectResourcesTab: ({ selectedCategoryName }: { selectedCategoryName?: string }) => (
@@ -104,7 +104,7 @@ rstest.mock('./ProjectResourcesTab', () => {
 // Let tests choose a resource's health through `jsonData.testStatus`.
 rstest.mock('../resourceMap/nodes/KubeObjectStatus', () => {
   return {
-    ...testRunner.requireActual<typeof import('../resourceMap/nodes/KubeObjectStatus')>(
+    ...rstest.requireActual<typeof import('../resourceMap/nodes/KubeObjectStatus')>(
       '../resourceMap/nodes/KubeObjectStatus'
     ),
     getStatus: (item: any) => item.jsonData?.testStatus ?? 'success',

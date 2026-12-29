@@ -28,7 +28,7 @@ const _dont_delete_me = App;
 const capturedPatchBodies: any[] = [];
 
 rstest.mock('./api/v1/clusterRequests', () => {
-  const actual = testRunner.requireActual<typeof import('./api/v1/clusterRequests')>(
+  const actual = rstest.requireActual<typeof import('./api/v1/clusterRequests')>(
     './api/v1/clusterRequests'
   );
   return {
@@ -42,7 +42,7 @@ rstest.mock('./api/v1/clusterRequests', () => {
 
 rstest.mock('./api/v1/streamingApi', () => {
   const actual =
-    testRunner.requireActual<typeof import('./api/v1/streamingApi')>('./api/v1/streamingApi');
+    rstest.requireActual<typeof import('./api/v1/streamingApi')>('./api/v1/streamingApi');
   return {
     ...actual,
     stream: testRunner.fn(() => ({ cancel: testRunner.fn(), failed: () => false })),

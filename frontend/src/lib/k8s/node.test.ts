@@ -28,14 +28,12 @@ import { NODE_POOL_LABEL_KEYS } from './nodeConstants';
 const _dont_delete_me = App;
 
 rstest.mock('./api/v2/fetch', () => ({
-  ...testRunner.requireActual<typeof import('./api/v2/fetch')>('./api/v2/fetch'),
+  ...rstest.requireActual<typeof import('./api/v2/fetch')>('./api/v2/fetch'),
   clusterFetch: testRunner.fn(),
 }));
 
 rstest.mock('./api/v1/clusterRequests', () => ({
-  ...testRunner.requireActual<typeof import('./api/v1/clusterRequests')>(
-    './api/v1/clusterRequests'
-  ),
+  ...rstest.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
   clusterRequest: testRunner.fn(),
 }));
 

@@ -46,7 +46,7 @@ rstest.mock('../../lib/cluster', () => ({
 }));
 
 rstest.mock('../../lib/storage', () => {
-  const actual = testRunner.requireActual<typeof import('../../lib/storage')>(
+  const actual = rstest.requireActual<typeof import('../../lib/storage')>(
     '../../lib/storage'
   ) as Record<string, any>;
   return {
@@ -56,7 +56,7 @@ rstest.mock('../../lib/storage', () => {
 });
 
 rstest.mock('../../lib/themes', () => {
-  const actual = testRunner.requireActual<typeof import('../../lib/themes')>(
+  const actual = rstest.requireActual<typeof import('../../lib/themes')>(
     '../../lib/themes'
   ) as Record<string, any>;
   return {
@@ -66,7 +66,7 @@ rstest.mock('../../lib/themes', () => {
 });
 
 rstest.mock('../../stateless/', () => {
-  const actual = testRunner.requireActual<typeof import('../../stateless/')>(
+  const actual = rstest.requireActual<typeof import('../../stateless/')>(
     '../../stateless/'
   ) as Record<string, any>;
   return {
@@ -96,7 +96,7 @@ rstest.mock('../Sidebar', () => ({
 
 rstest.mock('./TopBar', () => ({ default: () => <div data-testid="topbar" /> }));
 rstest.mock('./RouteSwitcher', () => {
-  const ReactModule = testRunner.requireActual<typeof import('react')>('react');
+  const ReactModule = rstest.requireActual<typeof import('react')>('react');
   return {
     default: function MockRouteSwitcher({ requiresToken }: { requiresToken: () => boolean }) {
       ReactModule.useEffect(() => mockRouteMount(), []);

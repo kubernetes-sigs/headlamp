@@ -24,7 +24,7 @@ import ReplicaSet from './replicaSet';
 const _dont_delete_me = App;
 
 rstest.mock('./api/v1/clusterRequests', () => {
-  const actual = testRunner.requireActual<typeof import('./api/v1/clusterRequests')>(
+  const actual = rstest.requireActual<typeof import('./api/v1/clusterRequests')>(
     './api/v1/clusterRequests'
   );
   return {

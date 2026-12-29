@@ -31,7 +31,7 @@ import { TestContext } from '../../test';
 import KubeConfigLoader, { PureKubeConfigLoader, Step } from './KubeConfigLoader';
 
 rstest.mock('../../lib/k8s/api/v1/clusterApi', () => ({
-  ...testRunner.requireActual<typeof import('../../lib/k8s/api/v1/clusterApi')>(
+  ...rstest.requireActual<typeof import('../../lib/k8s/api/v1/clusterApi')>(
     '../../lib/k8s/api/v1/clusterApi'
   ),
   setCluster: testRunner.fn(),
@@ -42,7 +42,7 @@ const { mockGetAccepted, mockRememberImported } = rstest.hoisted(() => ({
   mockRememberImported: testRunner.fn(),
 }));
 rstest.mock('../../lib/preparedClusterConnection', () => ({
-  ...testRunner.requireActual<typeof import('../../lib/preparedClusterConnection')>(
+  ...rstest.requireActual<typeof import('../../lib/preparedClusterConnection')>(
     '../../lib/preparedClusterConnection'
   ),
   getAcceptedStoredKubeconfigs: mockGetAccepted,

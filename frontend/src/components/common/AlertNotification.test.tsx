@@ -20,7 +20,7 @@ import { TestContext } from '../../test';
 import { PureAlertNotification } from './AlertNotification';
 
 rstest.mock('../../lib/cluster', () => ({
-  ...testRunner.requireActual<typeof import('../../lib/cluster')>('../../lib/cluster'),
+  ...rstest.requireActual<typeof import('../../lib/cluster')>('../../lib/cluster'),
   getCluster: () => 'test-cluster',
 }));
 

@@ -40,6 +40,8 @@ export default defineConfig({
   source: {
     define: {
       global: 'globalThis',
+      'import.meta.env.DEV': 'true',
+      'import.meta.env.NODE_ENV': '"test"',
       'import.meta.env.UNDER_TEST': 'true',
     },
   },

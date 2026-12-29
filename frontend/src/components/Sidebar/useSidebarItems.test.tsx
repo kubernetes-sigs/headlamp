@@ -39,7 +39,7 @@ import { useSidebarItems } from './useSidebarItems';
 const DontDeleteMe = App;
 
 rstest.mock('../../lib/k8s/api/v1/hooks', () => {
-  const actual = testRunner.requireActual<typeof import('../../lib/k8s/api/v1/hooks')>(
+  const actual = rstest.requireActual<typeof import('../../lib/k8s/api/v1/hooks')>(
     '../../lib/k8s/api/v1/hooks'
   );
   return { ...actual, useSelectedClusters: testRunner.fn(actual.useSelectedClusters) };
@@ -50,7 +50,7 @@ const { servedSchedulingVersions } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('../../lib/k8s/api/v1/clusterRequests', () => {
-  const actual = testRunner.requireActual<typeof import('../../lib/k8s/api/v1/clusterRequests')>(
+  const actual = rstest.requireActual<typeof import('../../lib/k8s/api/v1/clusterRequests')>(
     '../../lib/k8s/api/v1/clusterRequests'
   );
   return {

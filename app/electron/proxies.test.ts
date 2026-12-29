@@ -34,7 +34,7 @@ const PROXY_CAPABILITY = '0123456789abcdef0123456789abcdef';
 const createdProxyChildren: ChildProcessWithoutNullStreams[] = [];
 
 rstest.mock('child_process', () => ({
-  ...testRunner.requireActual<typeof import('child_process')>('child_process'),
+  ...rstest.requireActual<typeof import('child_process')>('child_process'),
   execFile: execFileMock,
   spawn: spawnMock,
 }));
@@ -44,7 +44,7 @@ rstest.mock('net', () => ({
   createServer: createServerMock,
 }));
 rstest.mock('fs/promises', () => ({
-  ...testRunner.requireActual<typeof import('fs/promises')>('fs/promises'),
+  ...rstest.requireActual<typeof import('fs/promises')>('fs/promises'),
   stat: statMock,
 }));
 

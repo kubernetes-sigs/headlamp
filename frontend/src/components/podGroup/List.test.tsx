@@ -28,7 +28,7 @@ rstest.mock('../../lib/k8s/podGroup', () => ({
 
 // Render the severity where a test can read it, as the real label only turns it into colors.
 rstest.mock('../common/Label', () => ({
-  ...testRunner.requireActual<typeof import('../common/Label')>('../common/Label'),
+  ...rstest.requireActual<typeof import('../common/Label')>('../common/Label'),
   StatusLabel: ({ status, children }: { status: string; children: React.ReactNode }) => (
     <span data-status={status}>{children}</span>
   ),
