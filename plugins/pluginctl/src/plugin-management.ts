@@ -1187,13 +1187,14 @@ function recoverPluginStaging(
   stagingRoot: string,
   operation: 'install' | 'update',
   signal: AbortSignal | null = null,
-  removeReceiptMarkers = true
-): void {
+  removeReceiptMarkers = true,
+  preserveRestoredBundle = false
+): boolean {
   if (signal?.aborted) throw pluginLifecycleAbortError();
   const rawEntries = readStagingEntries(stagingRoot);
   if (rawEntries.length === 0) {
     removeStagingRootIfEmpty(stagingRoot);
-    return;
+    return false;
   }
   const bundleName = path.basename(bundlePath);
   const entries = rawEntries
@@ -1220,7 +1221,8 @@ function recoverPluginStaging(
   const shouldRestoreBackup =
     latestBackup !== undefined && (!latestCommit || !hasCorePluginFiles(bundlePath));
 
-  if (shouldRestoreBackup || uncommittedFirstInstall) {
+  let restoredBackup = false;
+  if (!preserveRestoredBundle && (shouldRestoreBackup || uncommittedFirstInstall)) {
     const recoveryReceipt = shouldRestoreBackup
       ? latestReceipt
       : latestBegin
@@ -1240,6 +1242,7 @@ function recoverPluginStaging(
         fs.rmSync(path.join(stagingRoot, entry.name), { force: true });
       }
       renameWithRetry(path.join(stagingRoot, latestBackup.name), bundlePath);
+      restoredBackup = true;
     }
   }
   if (signal?.aborted) throw pluginLifecycleAbortError();
@@ -1255,6 +1258,7 @@ function recoverPluginStaging(
     }
   }
   removeStagingRootIfEmpty(stagingRoot);
+  return restoredBackup;
 }
 
 function discardPluginStaging(
@@ -2074,7 +2078,7 @@ export class PluginManager {
       if (signal?.aborted) {
         throw new Error('Download cancelled');
       }
-      recoverPluginStaging(
+      const restoredFromUpdate = recoverPluginStaging(
         pluginDir,
         path.join(destinationFolder, '.headlamp-plugin-updates'),
         'update',
@@ -2084,7 +2088,9 @@ export class PluginManager {
         pluginDir,
         path.join(destinationFolder, '.headlamp-plugin-installs'),
         'install',
-        signal
+        signal,
+        true,
+        restoredFromUpdate
       );
       // read the package.json of the plugin
       const packageJsonPath = path.join(pluginDir, 'package.json');
@@ -2240,11 +2246,17 @@ export class PluginManager {
       }
       const releaseLifecycleLock = acquireDiskPluginLifecycleLockSync(pluginDir);
       try {
+        if (resolvedFromStaging && fs.existsSync(pluginDir)) {
+          const liveName = readPluginPackageName(pluginDir);
+          if (liveName !== undefined && liveName !== name) {
+            throw new Error('Plugin not found');
+          }
+        }
         if (!checkValidPluginFolder(pluginDir, true)) {
           if (!hasStagedPluginEntries(folder, folderName)) {
             throw new Error('Invalid plugin folder');
           }
-          recoverPluginStaging(
+          const restoredFromUpdate = recoverPluginStaging(
             pluginDir,
             path.join(folder, '.headlamp-plugin-updates'),
             'update',
@@ -2256,7 +2268,8 @@ export class PluginManager {
             path.join(folder, '.headlamp-plugin-installs'),
             'install',
             null,
-            false
+            false,
+            restoredFromUpdate
           );
           if (fs.existsSync(pluginDir) && !checkValidPluginFolder(pluginDir)) {
             throw new Error('Invalid plugin folder');

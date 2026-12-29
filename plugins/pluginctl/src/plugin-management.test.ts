@@ -3058,6 +3058,197 @@ describe('installation receipts', () => {
     expect(fs.existsSync(updateRoot)).toBe(false);
   });
 
+  test('does not delete a partial live bundle belonging to a different plugin before recovery', async () => {
+    const liveDir = path.join(destination, 'shared-folder');
+    fs.mkdirSync(liveDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(liveDir, 'package.json'),
+      JSON.stringify({ name: '@other/my-plugin', version: '1.0.0', isManagedByHeadlampPlugin: true })
+    );
+
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    const backupDir = path.join(updateRoot, 'shared-folder.update-backup-tok1');
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.writeFileSync(path.join(backupDir, 'main.js'), '// @example/my-plugin');
+    fs.writeFileSync(
+      path.join(backupDir, 'package.json'),
+      JSON.stringify({
+        name: '@example/my-plugin',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    pluginManagement.setPluginDataPath(path.dirname(receiptFile));
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(liveDir, {
+        repository: 'other',
+        package: 'my-plugin',
+        packageId,
+        repositoryId,
+      });
+
+      const beforeRemoveCalls: string[] = [];
+      expect(() =>
+        PluginManager.uninstall('@example/my-plugin', destination, null, folderName =>
+          beforeRemoveCalls.push(folderName)
+        )
+      ).toThrow('Plugin not found');
+
+      expect(beforeRemoveCalls).toEqual([]);
+      expect(fs.existsSync(path.join(liveDir, 'package.json'))).toBe(true);
+      expect(JSON.parse(fs.readFileSync(path.join(liveDir, 'package.json'), 'utf8')).name).toBe(
+        '@other/my-plugin'
+      );
+      expect(fs.existsSync(backupDir)).toBe(true);
+      expect(
+        pluginManagement.readPluginInstallationReceipt(liveDir, {
+          repository: 'other',
+          package: 'my-plugin',
+          packageId,
+          repositoryId,
+        })
+      ).toBeDefined();
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+    }
+  });
+
+  test('does not delete an update-restored bundle when a leftover install-begin marker exists', async () => {
+    const targetDir = path.join(destination, 'mixed-recovery');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'main.js'), '// restored 1.0.0');
+    fs.writeFileSync(
+      path.join(targetDir, 'package.json'),
+      JSON.stringify({
+        name: 'mixed-recovery',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    const backupDir = path.join(updateRoot, 'mixed-recovery.update-backup-u1');
+    fs.mkdirSync(updateRoot, { recursive: true });
+
+    const installRoot = path.join(destination, '.headlamp-plugin-installs');
+    fs.mkdirSync(installRoot, { recursive: true });
+    fs.writeFileSync(
+      path.join(installRoot, 'mixed-recovery.install-begin-i1'),
+      JSON.stringify({ pid: process.pid })
+    );
+
+    pluginManagement.setPluginDataPath(path.dirname(receiptFile));
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(targetDir, {
+        repository: 'example',
+        package: 'mixed-recovery',
+        packageId,
+        repositoryId,
+      });
+      fs.renameSync(targetDir, backupDir);
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.writeFileSync(path.join(targetDir, 'partial.tmp'), 'broken');
+
+      const beforeRemoveCalls: string[] = [];
+      const progressEvents: unknown[] = [];
+      PluginManager.uninstall(
+        'mixed-recovery',
+        destination,
+        event => progressEvents.push(event),
+        folderName => {
+          beforeRemoveCalls.push(folderName);
+          expect(fs.readFileSync(path.join(targetDir, 'main.js'), 'utf8')).toBe('// restored 1.0.0');
+        }
+      );
+
+      expect(beforeRemoveCalls).toEqual(['mixed-recovery']);
+      expect(progressEvents).toContainEqual({
+        type: 'success',
+        message: 'Plugin Uninstalled',
+      });
+      expect(fs.existsSync(targetDir)).toBe(false);
+      expect(fs.existsSync(updateRoot)).toBe(false);
+      expect(fs.existsSync(installRoot)).toBe(false);
+      const receipts = JSON.parse(
+        fs.readFileSync(pluginManagement.pluginInstallationReceiptsPath(), 'utf8')
+      ).receipts;
+      expect(receipts.some(r => r.bundleName === 'mixed-recovery')).toBe(false);
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+    }
+  });
+
+  test('preserves update-restored bundle and receipts for retry when beforeRemove throws alongside install-begin', async () => {
+    const targetDir = path.join(destination, 'mixed-retry');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'main.js'), '// restored 1.0.0');
+    fs.writeFileSync(
+      path.join(targetDir, 'package.json'),
+      JSON.stringify({
+        name: 'mixed-retry',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    const backupDir = path.join(updateRoot, 'mixed-retry.update-backup-u1');
+    fs.mkdirSync(updateRoot, { recursive: true });
+
+    const installRoot = path.join(destination, '.headlamp-plugin-installs');
+    fs.mkdirSync(installRoot, { recursive: true });
+    fs.writeFileSync(
+      path.join(installRoot, 'mixed-retry.install-begin-i1'),
+      JSON.stringify({ pid: process.pid })
+    );
+
+    pluginManagement.setPluginDataPath(path.dirname(receiptFile));
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(targetDir, {
+        repository: 'example',
+        package: 'mixed-retry',
+        packageId,
+        repositoryId,
+      });
+      fs.renameSync(targetDir, backupDir);
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.writeFileSync(path.join(targetDir, 'partial.tmp'), 'broken');
+
+      expect(() =>
+        PluginManager.uninstall('mixed-retry', destination, null, () => {
+          throw new Error('cleanup failed');
+        })
+      ).toThrow('cleanup failed');
+
+      expect(fs.readFileSync(path.join(targetDir, 'main.js'), 'utf8')).toBe('// restored 1.0.0');
+      expect(
+        pluginManagement.readPluginInstallationReceipt(targetDir, {
+          repository: 'example',
+          package: 'mixed-retry',
+          packageId,
+          repositoryId,
+        })
+      ).toBeDefined();
+
+      const retryCalls: string[] = [];
+      PluginManager.uninstall('mixed-retry', destination, null, folderName =>
+        retryCalls.push(folderName)
+      );
+      expect(retryCalls).toEqual(['mixed-retry']);
+      expect(fs.existsSync(targetDir)).toBe(false);
+      const receipts = JSON.parse(
+        fs.readFileSync(pluginManagement.pluginInstallationReceiptsPath(), 'utf8')
+      ).receipts;
+      expect(receipts.some(r => r.bundleName === 'mixed-retry')).toBe(false);
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+    }
+  });
+
   test('propagates unrelated filesystem errors when listing or uninstalling', () => {
     const brokenDir = path.join(destination, 'eisdir-plugin');
     fs.mkdirSync(brokenDir, { recursive: true });
