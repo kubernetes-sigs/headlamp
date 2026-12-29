@@ -31,6 +31,7 @@
     "./src/*.ts",
     "./src/lib/**/*",
     "./src/plugin/**/*",
-    "./src/additional.d.ts"
+    "./src/additional.d.ts",
+    "./config/svg.d.ts"
   ]
 }

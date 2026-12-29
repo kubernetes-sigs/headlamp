@@ -53,7 +53,7 @@ const nativeDependency = { '@typescript/native': 'npm:typescript@^7.0.2' };
 
 const templateOverrides = { typescript: '5.6.2', vitest: '^5.0.4' };
 
-test('shared plugin config provides ES2022 and iterable DOM APIs', t => {
+test('shared plugin config provides platform and Rsbuild types', t => {
   const directory = fixture(t);
   const scope = path.join(directory, 'node_modules', '@kinvolk');
   fs.mkdirSync(scope);
@@ -67,21 +67,38 @@ test('shared plugin config provides ES2022 and iterable DOM APIs', t => {
     JSON.stringify({
       ...template,
       // Avoid third-party ambient libraries masking the shared lib defaults.
-      compilerOptions: { ...template.compilerOptions, types: [], noEmit: true },
+      compilerOptions: {
+        ...template.compilerOptions,
+        module: 'ESNext',
+        types: [],
+        noEmit: true,
+      },
     })
   );
   fs.mkdirSync(path.join(directory, 'src'));
   fs.writeFileSync(
     path.join(directory, 'src', 'index.ts'),
     `import Logo from './logo.svg';
+import ReactLogo from './logo.svg?react';
+import workerUrl from './worker.js?url';
+
 const component: React.FunctionComponent<React.SVGAttributes<SVGElement>> = Logo;
+const reactComponent: React.FunctionComponent<React.SVGAttributes<SVGElement>> = ReactLogo;
 const last: number | undefined = [1, 2, 3].at(-1);
 const letter: string | undefined = 'plugin'.at(-1);
+const development: boolean = import.meta.env.DEV;
+const environment: string = import.meta.env.NODE_ENV;
+const modules = import.meta.glob('./modules/*.ts');
 for (const element of document.querySelectorAll('div')) {
   element.dataset.last = String(last);
   element.textContent = letter ?? '';
 }
 void component;
+void reactComponent;
+workerUrl.startsWith('/');
+String(development);
+environment.toLowerCase();
+Object.keys(modules);
 export {};
 `
   );

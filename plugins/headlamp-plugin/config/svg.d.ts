@@ -15,8 +15,28 @@
  */
 
 /*
- * Declare SVG imports as React components, matching the plugin build configuration.
+ * Declare asset and environment types matching the plugin build configuration.
  */
+
+interface ImportMetaEnv {
+  /** Whether the bundler is running in development mode. */
+  readonly DEV: boolean;
+  /** Build environment set by the plugin command. */
+  readonly NODE_ENV: string;
+  /** Public environment values explicitly injected by the plugin command. */
+  readonly [key: string]: any;
+}
+
+interface ImportMeta {
+  /** Values injected by the plugin bundler. */
+  readonly env: ImportMetaEnv;
+  /** Resolve modules matching a build-time glob. */
+  glob<T = unknown>(
+    glob: string | string[],
+    options?: { eager?: boolean; import?: string; query?: string | Record<string, unknown> }
+  ): Record<string, T>;
+}
+
 declare module '*.svg' {
   import * as React from 'react';
   const content: React.FunctionComponent<React.SVGAttributes<SVGElement>>;
@@ -33,3 +53,5 @@ declare module '*?url' {
   const url: string;
   export default url;
 }
+
+declare module '*.css';
