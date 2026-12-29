@@ -161,6 +161,12 @@ source revision used to assemble the package:
 | ------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `HEADLAMP_BUILD_MANIFEST` | `app/app-build-manifest.json`     | Path to the JSON build manifest. The checked-in default configures both Electron packaging and generated frontend metadata.          |
 | `HEADLAMP_SOURCE_COMMIT`  | Current Git revision or `unknown` | Source revision written to `REACT_APP_HEADLAMP_GIT_VERSION`. Set this when building from packaged source without its Git repository. |
+| `HEADLAMP_WINDOWS_SIGNER` | None                              | Absolute path to a CommonJS module that signs the Windows executables, used instead of the built-in ESRP signing.                    |
+
+The `HEADLAMP_WINDOWS_SIGNER` module must export a `sign(filePath)` function that
+signs the file in place; it can be async. Electron Builder calls it once for each
+Windows executable: those packed into the installer, then the uninstaller and the
+installer itself. Packaging stops if it throws.
 
 The manifest's `product.productName` and `product.version` fields configure the
 identity displayed by the frontend as well as the packaged desktop app.

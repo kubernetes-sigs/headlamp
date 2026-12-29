@@ -17,6 +17,13 @@
 const { sign, SIGN_OPS } = require('../scripts/esrp');
 
 exports.default = async function (configuration) {
+  // Products built from Headlamp can sign with their own tooling.
+  const productSigner = process.env.HEADLAMP_WINDOWS_SIGNER;
+  if (productSigner) {
+    await require(productSigner).sign(configuration.path);
+    return;
+  }
+
   const esrpTool = process.env.ESRP_PATH;
   if (!esrpTool) {
     // Ignore if the signing tool is not available.
