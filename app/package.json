@@ -149,7 +149,10 @@
       },
       "extraResources": [
         {
-          "from": "../backend/headlamp-server.exe"
+          "from": "../backend",
+          "filter": [
+            "headlamp-server.exe"
+          ]
         }
       ]
     },

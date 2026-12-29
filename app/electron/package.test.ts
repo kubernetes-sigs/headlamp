@@ -30,6 +30,9 @@ const packageJson = JSON.parse(
     linux: {
       executableName?: string;
     };
+    win: {
+      extraResources: { from: string; filter?: string[] }[];
+    };
   };
   /** Dependency lifecycle scripts explicitly approved by npm. */
   allowScripts?: Record<string, boolean>;
@@ -182,6 +185,15 @@ describe('desktop package configuration', () => {
       expect(getWindowsCompliantVersion(version)).toBe('0.47.0.0');
     }
   );
+
+  it('lists no Windows executable individually, so that Electron Builder signs them', () => {
+    // It signs executables copied from a directory, but not files listed individually.
+    const individualFiles = packageJson.build.win.extraResources.filter(({ from }) =>
+      from.endsWith('.exe')
+    );
+
+    expect(individualFiles).toEqual([]);
+  });
 
   it('derives the Linux executable name from package metadata', () => {
     expect(packageJson.build.linux.executableName).toBeUndefined();
