@@ -181,7 +181,7 @@ export default function ConfigDetails(props: {
         item && [
           {
             id: 'headlamp.configmap-data',
-            section: () => <ConfigMapDataSection key={getResourceKey(item)} item={item} />,
+            section: <ConfigMapDataSection key={getResourceKey(item)} item={item} />,
           },
         ]
       }

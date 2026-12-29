@@ -157,7 +157,7 @@ export default function SecretDetails(props: {
         item && [
           {
             id: 'headlamp.secrets-data',
-            section: () => <SecretDataSection key={getResourceKey(item)} item={item} />,
+            section: <SecretDataSection key={getResourceKey(item)} item={item} />,
           },
         ]
       }

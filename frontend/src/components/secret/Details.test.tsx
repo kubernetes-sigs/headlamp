@@ -33,11 +33,13 @@ vi.mock('../common/Resource', () => ({
     const sections = extraSections(mockCurrentSecret) || [];
     return (
       <>
-        {sections.map((section: any) => (
-          <React.Fragment key={section.id}>
-            {typeof section.section === 'function' ? section.section() : section.section}
-          </React.Fragment>
-        ))}
+        {sections.map((section: any) => {
+          if (typeof section.section === 'function') {
+            const SectionComponent = section.section;
+            return <SectionComponent key={section.id} resource={mockCurrentSecret} />;
+          }
+          return <React.Fragment key={section.id}>{section.section}</React.Fragment>;
+        })}
       </>
     );
   },
