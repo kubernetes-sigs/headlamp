@@ -69,14 +69,29 @@ function CrInstancesView({ classified }: { classified: ClassifiedCrd[] }) {
   });
   const allFailed = queries.length > 0 && crdsFailedToLoad.length === queries.length;
 
-  // Create a map to be able to link to CRD by CR kind
-  const crKindToCRDMap = queries.reduce((acc, { items }, index) => {
-    if (items?.[0]) {
-      acc[items[0].kind] = crds[index];
+  // Map each CR instance (and its cluster/group/kind) to its originating CRD
+  // so multiple CRDs sharing the same kind don't overwrite each other.
+  const crInstanceToCRDMap = new WeakMap<KubeObject, CRD>();
+  const crKeyToCRDMap = new Map<string, CRD>();
+  queries.forEach(({ items }, index) => {
+    const crd = crds[index];
+    if (!crd) return;
+    const group = crd.jsonData?.spec?.group;
+    const kind = crd.jsonData?.spec?.names?.kind;
+    if (group !== undefined && kind !== undefined) {
+      crKeyToCRDMap.set(`${crd.cluster ?? ''}\0${group}\0${kind}`, crd);
     }
-    return acc;
-  }, {} as Record<string, CRD>);
-  const getCRDForCR = (cr: KubeObject) => crKindToCRDMap[cr.kind];
+    items?.forEach(item => {
+      crInstanceToCRDMap.set(item, crd);
+    });
+  });
+  const getCRDForCR = (cr: KubeObject): CRD | undefined => {
+    const direct = crInstanceToCRDMap.get(cr);
+    if (direct) return direct;
+    const apiVersion = cr.jsonData?.apiVersion ?? '';
+    const group = apiVersion.includes('/') ? apiVersion.slice(0, apiVersion.indexOf('/')) : '';
+    return crKeyToCRDMap.get(`${cr.cluster ?? ''}\0${group}\0${cr.kind}`);
+  };
 
   if (isLoading) {
     return <Loader title={t('translation|Loading custom resource instances')} />;
@@ -141,7 +156,7 @@ function CrInstancesView({ classified }: { classified: ClassifiedCrd[] }) {
                   routeName="customresource"
                   params={{
                     crName: cr.metadata.name,
-                    crd: getCRDForCR(cr).metadata.name,
+                    crd: getCRDForCR(cr)?.metadata.name,
                     namespace: cr.metadata.namespace ?? '-',
                   }}
                   activeCluster={cr.cluster}
@@ -160,7 +175,7 @@ function CrInstancesView({ classified }: { classified: ClassifiedCrd[] }) {
                 <Link
                   routeName="crd"
                   params={{
-                    name: getCRDForCR(cr).metadata.name,
+                    name: getCRDForCR(cr)?.metadata.name,
                   }}
                   activeCluster={cr.cluster}
                 >
@@ -173,7 +188,7 @@ function CrInstancesView({ classified }: { classified: ClassifiedCrd[] }) {
           {
             label: t('translation|Categories'),
             getValue: cr => {
-              const categories = getCRDForCR(cr).jsonData.status?.acceptedNames?.categories;
+              const categories = getCRDForCR(cr)?.jsonData?.status?.acceptedNames?.categories;
               return categories !== undefined ? categories.toString().split(',').join(', ') : '';
             },
           },
