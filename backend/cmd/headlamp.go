@@ -1182,6 +1182,10 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 		networkpolicy.SetDenialObserver(config.recordDynamicDestinationDenial)
 	}
 
+	// A forward on 0.0.0.0 is only allowed outside the cluster, for the
+	// Docker Desktop extension.
+	portforward.SetAllInterfacesAllowed(!config.UseInCluster)
+
 	kubeConfigPath := config.KubeConfigPath
 
 	config.ServerCtx = ctx
