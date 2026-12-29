@@ -14,11 +14,13 @@
  * limitations under the License.
  */
 
+import { composeStories, setProjectAnnotations } from '@storybook/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { FixedSizeList } from 'react-window';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as previewAnnotations from '../../../.storybook/preview';
 import App from '../../App';
 import { getDefaultRoutes } from '../../lib/router/getDefaultRoutes';
 import { setConfig } from '../../redux/configSlice';
@@ -30,10 +32,22 @@ import {
   flattenAutocompleteOptions,
   GlobalSearchContent,
 } from './GlobalSearchContent';
+import * as stories from './GlobalSearchContent.stories';
 
 // cyclic imports fix
 // eslint-disable-next-line no-unused-vars
 const _dont_delete_me = App;
+
+vi.mock('@iconify/react', () => ({
+  Icon: () => null,
+  InlineIcon: () => null,
+  addCollection: () => {},
+}));
+
+const annotations = setProjectAnnotations([previewAnnotations, { testingLibraryRender: render }]);
+beforeAll(annotations.beforeAll!);
+
+const { FoundSomeResults } = composeStories(stories);
 
 const PREFERRED_DARK_THEME_KEY = 'headlampPreferredDarkTheme';
 const REMEMBER_THEME_CHOICES_KEY = 'headlampRememberThemeChoices';
@@ -170,5 +184,57 @@ describe('GlobalSearchContent virtualized navigation', () => {
 
     expect(findRenderedOptionIndex(renderedOptions, renderedOptions[2])).toBe(2);
     expect(findRenderedOptionIndex(renderedOptions, { ...renderedOptions[2] })).toBe(0);
+  });
+});
+
+describe('GlobalSearchContent keyboard focus', () => {
+  it('lets keyboard users focus the results list without focus returning to the input', async () => {
+    const user = userEvent.setup();
+    await FoundSomeResults.run();
+
+    const input = await screen.findByRole('combobox', {
+      name: 'Search resources, pages, clusters by name',
+    });
+    const results = await screen.findByRole('group', {}, { timeout: 10000 });
+
+    input.focus();
+    for (let i = 0; i < 5 && document.activeElement !== results; i++) {
+      await user.tab();
+    }
+
+    await waitFor(() => expect(document.activeElement).toBe(results));
+    expect(results.tabIndex).toBe(0);
+  });
+
+  it('clears the query when the Clear button is activated with Enter', async () => {
+    const user = userEvent.setup();
+    await FoundSomeResults.run();
+
+    const input = await screen.findByPlaceholderText<HTMLInputElement>(
+      'Search resources, pages, clusters by name'
+    );
+    const clear = await screen.findByRole('button', { name: 'Clear' });
+    await waitFor(() => expect(input.value).not.toBe(''));
+
+    clear.focus();
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(input.value).toBe(''));
+  });
+
+  it('still closes the popup when Escape is pressed on the Clear button', async () => {
+    const user = userEvent.setup();
+    await FoundSomeResults.run();
+
+    const input = await screen.findByRole('combobox', {
+      name: 'Search resources, pages, clusters by name',
+    });
+    const clear = await screen.findByRole('button', { name: 'Clear' });
+    await waitFor(() => expect(input.getAttribute('aria-expanded')).toBe('true'));
+
+    clear.focus();
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(input.getAttribute('aria-expanded')).toBe('false'));
   });
 });
