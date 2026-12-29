@@ -777,6 +777,24 @@ describe('shared pluginctl behavior', () => {
       expect(fs.existsSync(pluginDir)).toBe(false);
       renameSpy.mockRestore();
 
+      // A transient Windows error can occur before the destination is visible to existsSync.
+      makePlugin();
+      let injectedTransientRename = false;
+      const transientRenameSpy = vi.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
+        if (!injectedTransientRename && String(target) === lockPath) {
+          injectedTransientRename = true;
+          throw Object.assign(new Error('transient rename failure'), {
+            code: 'EPERM',
+            syscall: 'rename',
+          });
+        }
+        return realRename(source, target);
+      });
+      PluginManager.uninstall('plugin', destination);
+      expect(injectedTransientRename).toBe(true);
+      expect(fs.existsSync(pluginDir)).toBe(false);
+      transientRenameSpy.mockRestore();
+
       // ENOENT during lock directory creation retries cleanly and acquires.
       makePlugin();
       const realMkdir = fs.mkdirSync.bind(fs);

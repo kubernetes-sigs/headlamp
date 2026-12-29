@@ -1535,9 +1535,10 @@ type DiskLockAttempt =
 
 function isLockContentionError(error: unknown, lock: string): boolean {
   const code = errorCode(error);
+  const syscall = (error as NodeJS.ErrnoException | null)?.syscall;
   return (
     LOCK_CONTENTION_CODES.has(code) ||
-    (WINDOWS_LOCK_CONTENTION_CODES.has(code) && fs.existsSync(lock))
+    (WINDOWS_LOCK_CONTENTION_CODES.has(code) && (syscall === 'rename' || fs.existsSync(lock)))
   );
 }
 
@@ -1583,6 +1584,13 @@ function tryAcquireDiskLockOnce(bundlePath: string, createdDirs: string[]): Disk
       fs.rmSync(claimDir, { recursive: true, force: true });
     }
     if (errorCode(error) === 'ENOENT') return { status: 'retry', error };
+    if (
+      WINDOWS_LOCK_CONTENTION_CODES.has(errorCode(error)) &&
+      (error as NodeJS.ErrnoException | null)?.syscall === 'rename' &&
+      !fs.existsSync(lock)
+    ) {
+      return { status: 'retry', error };
+    }
     if (!lock || !isLockContentionError(error, lock)) throw error;
     return tryReclaimStaleLock(lock) ? { status: 'retry' } : { status: 'contended' };
   }
