@@ -216,3 +216,38 @@ describe('Node stats hooks', () => {
     ]);
   });
 });
+
+describe('Node.getRoles', () => {
+  it('has no roles without labels', () => {
+    expect(makeNode().getRoles()).toEqual([]);
+    expect(makeNode({ 'kubernetes.io/os': 'linux' }).getRoles()).toEqual([]);
+  });
+
+  it('reads the role from the node-role.kubernetes.io/<role> label name', () => {
+    expect(
+      makeNode({
+        'node-role.kubernetes.io/worker': '',
+        'node-role.kubernetes.io/control-plane': '',
+      }).getRoles()
+    ).toEqual(['control-plane', 'worker']);
+  });
+
+  it('reads the role from the value of the kubernetes.io/role label', () => {
+    expect(makeNode({ 'kubernetes.io/role': 'node' }).getRoles()).toEqual(['node']);
+  });
+
+  it('lists a role once when both labels name it', () => {
+    expect(
+      makeNode({
+        'kubernetes.io/role': 'master',
+        'node-role.kubernetes.io/master': '',
+      }).getRoles()
+    ).toEqual(['master']);
+  });
+
+  it('ignores empty role names', () => {
+    expect(
+      makeNode({ 'kubernetes.io/role': '', 'node-role.kubernetes.io/': '' }).getRoles()
+    ).toEqual([]);
+  });
+});
