@@ -19,7 +19,7 @@ import ListItemButton from '@mui/material/ListItemButton';
 import ListItemIcon from '@mui/material/ListItemIcon';
 import ListItemText from '@mui/material/ListItemText';
 import { styled } from '@mui/material/styles';
-import Tooltip from '@mui/material/Tooltip';
+import Tooltip, { tooltipClasses } from '@mui/material/Tooltip';
 import { alpha } from '@mui/system/colorManipulator';
 import React from 'react';
 import { Link as RouterLink, LinkProps as RouterLinkProps } from 'react-router-dom';
@@ -108,14 +108,20 @@ export default function ListItemLink(props: ListItemLinkProps) {
       <Tooltip
         title={name}
         placement="right-start"
-        sx={{
-          backgroundColor: '#474747',
-          color: '#fff',
-          minWidth: 60,
-          padding: '0.5rem',
-          fontSize: '0.8rem',
-          border: '1px solid #474747',
-          marginLeft: '1rem',
+        slotProps={{
+          tooltip: {
+            sx: {
+              backgroundColor: '#474747',
+              color: '#fff',
+              minWidth: 60,
+              padding: '0.5rem',
+              fontSize: '0.8rem',
+              border: '1px solid #474747',
+              [`.${tooltipClasses.popper}[data-popper-placement*="right"] &`]: {
+                marginLeft: '1rem',
+              },
+            },
+          },
         }}
       >
         {listItemLink}
