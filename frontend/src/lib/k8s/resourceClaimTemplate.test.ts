@@ -14,15 +14,16 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as __rstestActual0 from './api/v1/clusterRequests' with { rstest: 'importActual' };
+
 import App from '../../App';
 import type { KubeResourceClaimTemplate } from './resourceClaimTemplate';
 import ResourceClaimTemplate from './resourceClaimTemplate';
 
-const { mockRequest } = vi.hoisted(() => ({ mockRequest: vi.fn() }));
+const { mockRequest } = rstest.hoisted(() => ({ mockRequest: testRunner.fn() }));
 
-vi.mock('./api/v1/clusterRequests', async importOriginal => ({
-  ...(await importOriginal<typeof import('./api/v1/clusterRequests')>()),
+rstest.mock('./api/v1/clusterRequests', () => ({
+  ...(__rstestActual0),
   request: mockRequest,
 }));
 

@@ -41,7 +41,7 @@ describe('clusterSettings', () => {
 
   describe('storeClusterSettings', () => {
     it('subscribes to cross-tab namespace settings and cache changes, filters unrelated storage, and cleans up', () => {
-      const listener = vi.fn();
+      const listener = testRunner.fn();
       const unsubscribe = subscribeToClusterSettings(listener);
       const storageEvent = (key: string | null, storageArea: Storage = localStorage) => {
         const event = new StorageEvent('storage', { key });
@@ -178,7 +178,7 @@ describe('clusterSettings', () => {
     it('returns empty object and logs console warning when the stored payload is not valid JSON', () => {
       localStorage.setItem('cluster_settings.prod', '{not json');
 
-      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const consoleWarnSpy = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
 
       const result = loadClusterSettings('prod');
 
@@ -188,7 +188,7 @@ describe('clusterSettings', () => {
     });
 
     it('returns empty object and logs console warning when the stored payload is not an object', () => {
-      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const consoleWarnSpy = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
 
       // Test null
       localStorage.setItem('cluster_settings.prod', 'null');
@@ -345,7 +345,7 @@ describe('clusterSettings', () => {
     });
 
     it('notifies subscribers on changes only', () => {
-      const listener = vi.fn();
+      const listener = testRunner.fn();
       const unsubscribe = subscribeDiscoveredNamespaces(listener);
       const version = getDiscoveredNamespacesVersion();
 

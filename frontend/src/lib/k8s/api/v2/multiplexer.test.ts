@@ -18,8 +18,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { createElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, Mock, vi } from 'vitest';
-import WS from 'vitest-websocket-mock';
+
+import WS from '../../../../test/webSocketMock';
 import { encodeBase64 } from '../../../../helpers/base64';
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
 import { setConfig, setStatelessConfig } from '../../../../redux/configSlice';
@@ -45,29 +45,29 @@ import {
 import { BASE_WS_URL } from './webSocket';
 
 // Mock dependencies
-vi.mock('../../../cluster', () => ({
-  getCluster: vi.fn(),
+rstest.mock('../../../cluster', () => ({
+  getCluster: testRunner.fn(),
   getSelectedClusters: () => [],
 }));
 
-vi.mock('./fetch', () => ({
+rstest.mock('./fetch', () => ({
   clusterFetch: (...args: any[]) => mockClusterFetch(...args),
 }));
 
-vi.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
-  findKubeconfigByClusterName: vi.fn(),
+rstest.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
+  findKubeconfigByClusterName: testRunner.fn(),
 }));
 
-vi.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
-  getUserIdFromLocalStorage: vi.fn(),
+rstest.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
+  getUserIdFromLocalStorage: testRunner.fn(),
 }));
 
-vi.mock('../../../auth', () => ({
-  getToken: vi.fn(),
+rstest.mock('../../../auth', () => ({
+  getToken: testRunner.fn(),
 }));
 
-vi.mock('./makeUrl', () => ({
-  makeUrl: vi.fn((paths: string[] | string, query = {}) => {
+rstest.mock('./makeUrl', () => ({
+  makeUrl: testRunner.fn((paths: string[] | string, query = {}) => {
     const url = Array.isArray(paths) ? paths.filter(Boolean).join('/') : paths;
     const queryString = new URLSearchParams(query).toString();
     const fullUrl = queryString ? `${url}?${queryString}` : url;
@@ -85,7 +85,7 @@ const fleetResource = {
   name: 'fleet',
   uid: '123',
 };
-const mockClusterFetch = vi.fn();
+const mockClusterFetch = testRunner.fn();
 
 async function receiveAckedWatch(server: WS) {
   const request = JSON.parse((await server.nextMessage) as string);
@@ -102,27 +102,27 @@ function closeSocket(socket: WebSocket, code = 1013) {
 
 describe('WebSocket Multiplexer', () => {
   let mockServer: WS;
-  let onMessage: Mock<(data: any) => void>;
-  let onError: Mock<(error: any) => void>;
+  let onMessage: TestMock<(data: any) => void>;
+  let onError: TestMock<(error: any) => void>;
   let originalConsoleError: typeof console.error;
 
   beforeEach(() => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
-    vi.clearAllMocks();
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.clearAllMocks();
     resetPreparedClusterConnections();
     mockClusterFetch.mockResolvedValue({
       headers: new Headers({ 'X-Headlamp-Multiplexer-Auth': 'cookie' }),
     });
     setBackendToken(null);
-    onMessage = vi.fn();
-    onError = vi.fn();
-    (getCluster as ReturnType<typeof vi.fn>).mockReturnValue(clusterName);
-    (getUserIdFromLocalStorage as ReturnType<typeof vi.fn>).mockReturnValue(localUserId);
-    (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    onMessage = testRunner.fn();
+    onError = testRunner.fn();
+    (getCluster as ReturnType<typeof testRunner.fn>).mockReturnValue(clusterName);
+    (getUserIdFromLocalStorage as ReturnType<typeof testRunner.fn>).mockReturnValue(localUserId);
+    (findKubeconfigByClusterName as ReturnType<typeof testRunner.fn>).mockResolvedValue(null);
 
     // Mock console.error for all tests
     originalConsoleError = console.error;
-    console.error = vi.fn();
+    console.error = testRunner.fn();
 
     mockServer = new WS(`${BASE_WS_URL}${MULTIPLEXER_ENDPOINT}`);
   });
@@ -138,9 +138,9 @@ describe('WebSocket Multiplexer', () => {
     console.error = originalConsoleError;
 
     WS.clean();
-    vi.restoreAllMocks();
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
+    testRunner.restoreAllMocks();
+    testRunner.unstubAllEnvs();
+    testRunner.unstubAllGlobals();
     setBackendToken(null);
     WebSocketManager.socketMultiplexer = null;
     WebSocketManager.connecting = false;
@@ -194,7 +194,7 @@ describe('WebSocket Multiplexer', () => {
             return { headers: new Headers({ 'X-Headlamp-Multiplexer-Auth': 'cookie' }) };
           });
         } else {
-          vi.mocked(findKubeconfigByClusterName).mockImplementationOnce(async () => {
+          testRunner.mocked(findKubeconfigByClusterName).mockImplementationOnce(async () => {
             await gate;
             return 'browser-kubeconfig';
           });
@@ -259,7 +259,7 @@ users:
             : change === 'credentials'
             ? kubeconfig('old.example', 'new-token')
             : old;
-        vi.mocked(findKubeconfigByClusterName).mockResolvedValue(old);
+        testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(old);
         const firstCapability = `connection-${'a'.repeat(64)}`;
         const nextCapability = `connection-${'b'.repeat(64)}`;
         rememberClusterConnectionCapability(clusterName, old, firstCapability);
@@ -276,7 +276,7 @@ users:
         const initial = await receiveAckedWatch(mockServer);
         expect(initial).toMatchObject({ userId: firstCapability, query });
         completeClusterConnectionPreparation(clusterName, { stored: true, kubeconfig: next });
-        vi.mocked(findKubeconfigByClusterName).mockResolvedValue(next);
+        testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(next);
         if (change === 'unchanged')
           rememberClusterConnectionCapability(clusterName, old, nextCapability);
         closeSocket(WebSocketManager.socketMultiplexer!);
@@ -375,7 +375,7 @@ users:
           statelessClusters: { [clusterName]: browserCluster },
         })
       );
-      vi.mocked(findKubeconfigByClusterName).mockResolvedValue('browser-kubeconfig');
+      testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue('browser-kubeconfig');
       const stop = observeDiscoveryRouteChanges(resetAccessibleNamespacesLocally);
       const watch = () =>
         WebSocketManager.subscribe(
@@ -391,7 +391,7 @@ users:
         expect(await receiveAckedWatch(mockServer)).toMatchObject({ userId: localUserId });
         const browserSocket = WebSocketManager.socketMultiplexer;
 
-        vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
+        testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
         store.dispatch(setStatelessConfig({ statelessClusters: {} }));
         await waitFor(() =>
           expect(onMessage).toHaveBeenCalledWith(
@@ -466,7 +466,7 @@ users:
           })
         );
         store.dispatch(setConfig({ clusters: { [hub.name]: hub, member } }));
-        const second = vi.fn();
+        const second = testRunner.fn();
         const stopSecond = await watch(second);
         expect(JSON.parse((await mockServer.nextMessage) as string)).toMatchObject({
           type: 'CLOSE',
@@ -523,7 +523,7 @@ users:
         setConfig({ clusters: { [clusterName]: hub, member }, isDynamicClusterEnabled: true })
       );
       store.dispatch(setStatelessConfig({ statelessClusters: {} }));
-      vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
+      testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
       const watch = (listener: typeof onMessage) =>
         WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', listener, onError, {
           retryWatch: true,
@@ -533,7 +533,7 @@ users:
         const initial = await receiveAckedWatch(mockServer);
         expect(initial).toMatchObject({ userId: '', serverContext: true });
         store.dispatch(setConfig({ clusters: { [clusterName]: hub } }));
-        const replacementListener = vi.fn();
+        const replacementListener = testRunner.fn();
         const stopReplacement = await watch(replacementListener);
         const close = JSON.parse((await mockServer.nextMessage) as string);
         const replacement = await receiveAckedWatch(mockServer);
@@ -617,8 +617,8 @@ users:
         })
       );
       store.dispatch(setStatelessConfig({ statelessClusters: {} }));
-      vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
-      const list = vi.fn(() =>
+      testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
+      const list = testRunner.fn(() =>
         Response.json({
           apiVersion: 'v1',
           kind: 'PodList',
@@ -710,12 +710,12 @@ users:
         setConfig({ clusters: { [hub.name]: hub, member }, isDynamicClusterEnabled: true })
       );
       store.dispatch(setStatelessConfig({ statelessClusters: {} }));
-      vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
+      testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
       let release!: () => void;
       const gate = new Promise<void>(resolve => {
         release = resolve;
       });
-      const list = vi
+      const list = rs
         .fn()
         .mockImplementationOnce(async () =>
           Response.json({
@@ -820,8 +820,8 @@ users:
             : change === 'credentials'
             ? kubeconfig('old.example', 'new-token')
             : old;
-        vi.mocked(findKubeconfigByClusterName).mockResolvedValue(old);
-        vi.mocked(getUserIdFromLocalStorage).mockReturnValue('desktop-user');
+        testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(old);
+        testRunner.mocked(getUserIdFromLocalStorage).mockReturnValue('desktop-user');
         const query = 'watch=1&resourceVersion=7';
         const stop = await WebSocketManager.subscribe(
           clusterName,
@@ -834,10 +834,10 @@ users:
         const initial = await receiveAckedWatch(mockServer);
         expect(initial.userId).toBe('desktop-user');
         stop();
-        vi.mocked(findKubeconfigByClusterName).mockResolvedValue(next);
+        testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(next);
         completeClusterConnectionPreparation(clusterName, { stored: true, kubeconfig: next });
         WebSocketManager.credentialsChanged(clusterName);
-        const listener = vi.fn();
+        const listener = testRunner.fn();
         const stopNext = await WebSocketManager.subscribe(
           clusterName,
           '/pods',
@@ -874,7 +874,7 @@ users:
         })
       );
       store.dispatch(setStatelessConfig({ statelessClusters: {} }));
-      vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
+      testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
 
       let releaseRelist!: () => void;
       const relistGate = new Promise<void>(resolve => {
@@ -887,7 +887,7 @@ users:
           metadata: { resourceVersion: '7' },
           items: [],
         });
-      const list = vi
+      const list = rs
         .fn()
         .mockImplementationOnce(async () => snapshotResponse())
         .mockImplementation(async () => {
@@ -960,10 +960,10 @@ users:
     });
 
     it('uses the desktop user route when a kubeconfig has no connection capability', async () => {
-      (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue(
+      (findKubeconfigByClusterName as ReturnType<typeof testRunner.fn>).mockResolvedValue(
         'desktop-kubeconfig'
       );
-      (getUserIdFromLocalStorage as ReturnType<typeof vi.fn>).mockReturnValue('desktop-user');
+      (getUserIdFromLocalStorage as ReturnType<typeof testRunner.fn>).mockReturnValue('desktop-user');
 
       await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', onMessage, onError);
 
@@ -1034,7 +1034,7 @@ users:
     it('keeps a multiplexed watch bound to its accepted capability after a cookie replacement', async () => {
       const capability = `connection-${'a'.repeat(64)}`;
       const acceptedKubeconfig = 'accepted-kubeconfig';
-      (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue(
+      (findKubeconfigByClusterName as ReturnType<typeof testRunner.fn>).mockResolvedValue(
         acceptedKubeconfig
       );
       rememberClusterConnectionCapability(clusterName, acceptedKubeconfig, capability);
@@ -1066,7 +1066,7 @@ users:
     it('bootstraps a capability before watching a newly accepted replacement', async () => {
       const capability = `connection-${'b'.repeat(64)}`;
       const replacementKubeconfig = 'replacement-kubeconfig';
-      (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue(
+      (findKubeconfigByClusterName as ReturnType<typeof testRunner.fn>).mockResolvedValue(
         replacementKubeconfig
       );
       mockClusterFetch
@@ -1091,11 +1091,11 @@ users:
       const firstCapability = `connection-${'a'.repeat(64)}`;
       const nextCapability = `connection-${'b'.repeat(64)}`;
       const acceptedKubeconfig = 'accepted-kubeconfig';
-      (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue(
+      (findKubeconfigByClusterName as ReturnType<typeof testRunner.fn>).mockResolvedValue(
         acceptedKubeconfig
       );
       rememberClusterConnectionCapability(clusterName, acceptedKubeconfig, firstCapability);
-      const nextListener = vi.fn();
+      const nextListener = testRunner.fn();
       await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', onMessage, onError);
       await receiveAckedWatch(mockServer);
       rememberClusterConnectionCapability(clusterName, acceptedKubeconfig, nextCapability);
@@ -1118,7 +1118,7 @@ users:
       const firstCapability = `connection-${'d'.repeat(64)}`;
       const nextCapability = `connection-${'e'.repeat(64)}`;
       const acceptedKubeconfig = 'accepted-kubeconfig';
-      (findKubeconfigByClusterName as ReturnType<typeof vi.fn>).mockResolvedValue(
+      (findKubeconfigByClusterName as ReturnType<typeof testRunner.fn>).mockResolvedValue(
         acceptedKubeconfig
       );
       rememberClusterConnectionCapability(clusterName, acceptedKubeconfig, firstCapability);
@@ -1135,8 +1135,8 @@ users:
       const initial = JSON.parse((await mockServer.nextMessage) as string);
       stopFirst();
       rememberClusterConnectionCapability(clusterName, acceptedKubeconfig, nextCapability);
-      const nextListener = vi.fn();
-      const ready = vi.fn();
+      const nextListener = testRunner.fn();
+      const ready = testRunner.fn();
       const stop = await WebSocketManager.subscribe(
         clusterName,
         '/pods',
@@ -1266,7 +1266,7 @@ users:
         retryWatch: true,
       });
       await receiveAckedWatch(mockServer);
-      const reconnect = vi
+      const reconnect = rs
         .spyOn(WebSocketManager, 'reconnectForCredentials')
         .mockImplementation(() => {});
 
@@ -1279,7 +1279,7 @@ users:
     it('coalesces credential bursts while a replacement socket is connecting', () => {
       WebSocketManager.connecting = true;
       WebSocketManager.overloadRecoveries = 3;
-      const close = vi.spyOn(WebSocketManager, 'handleWebSocketClose');
+      const close = testRunner.spyOn(WebSocketManager, 'handleWebSocketClose');
 
       WebSocketManager.reconnectForCredentials(clusterName);
       WebSocketManager.reconnectForCredentials(clusterName);
@@ -1304,7 +1304,7 @@ users:
         readyListeners: new Set(),
       });
       WebSocketManager.overloadRecoveries = 3;
-      const connect = vi.spyOn(WebSocketManager, 'connect').mockResolvedValue({} as WebSocket);
+      const connect = testRunner.spyOn(WebSocketManager, 'connect').mockResolvedValue({} as WebSocket);
 
       WebSocketManager.reconnectForCredentials(clusterName);
       await waitFor(() => expect(connect).toHaveBeenCalledOnce());
@@ -1325,7 +1325,7 @@ users:
         configurable: true,
         value: WebSocket.CLOSING,
       });
-      const recoverWatches = vi.spyOn(WebSocketManager, 'recoverWatches');
+      const recoverWatches = testRunner.spyOn(WebSocketManager, 'recoverWatches');
       const attempt = WebSocketManager.connect();
       const sharedPromise = WebSocketManager.connectionPromise;
       staleClose.call(old, { code: 1006 } as CloseEvent);
@@ -1350,8 +1350,8 @@ users:
     it('queues a fresh same-key request when subscribe runs between handshake ERROR and ACK', async () => {
       const path = '/api/v1/pods';
       const query = 'watch=1';
-      const retry = vi.fn(() => {
-        void WebSocketManager.subscribe(clusterName, path, query, vi.fn(), onError, {
+      const retry = testRunner.fn(() => {
+        void WebSocketManager.subscribe(clusterName, path, query, testRunner.fn(), onError, {
           retryWatch: true,
         });
       });
@@ -1400,9 +1400,9 @@ users:
           }),
         })
       );
-      const send = vi.spyOn(WebSocketManager.socketMultiplexer!, 'send');
+      const send = testRunner.spyOn(WebSocketManager.socketMultiplexer!, 'send');
       stop();
-      await WebSocketManager.subscribe(clusterName, path, query, vi.fn(), onError, {
+      await WebSocketManager.subscribe(clusterName, path, query, testRunner.fn(), onError, {
         retryWatch: true,
       });
       expect(send).not.toHaveBeenCalled();
@@ -1446,8 +1446,8 @@ users:
       expect(JSON.parse((await mockServer.nextMessage) as string).path).toBe('/pods');
       expect(WebSocketManager.inFlightWatchRequest).toBeNull();
       expect(WebSocketManager.watchRequestTimeout).toBeNull();
-      const send = vi.spyOn(WebSocketManager.socketMultiplexer!, 'send');
-      await WebSocketManager.subscribe(clusterName, '/events', queries[0], vi.fn(), onError, {
+      const send = testRunner.spyOn(WebSocketManager.socketMultiplexer!, 'send');
+      await WebSocketManager.subscribe(clusterName, '/events', queries[0], testRunner.fn(), onError, {
         retryWatch: true,
       });
       expect(send).not.toHaveBeenCalled();
@@ -1476,7 +1476,7 @@ users:
           })
         );
       }
-      await WebSocketManager.subscribe(clusterName, path, query, vi.fn(), onError, {
+      await WebSocketManager.subscribe(clusterName, path, query, testRunner.fn(), onError, {
         retryWatch: true,
       });
       const reopened = await receiveAckedWatch(mockServer);
@@ -1503,18 +1503,18 @@ users:
           data: JSON.stringify({ state: 'connected' }),
         })
       );
-      const send = vi.spyOn(WebSocketManager.socketMultiplexer!, 'send');
-      vi.useFakeTimers();
+      const send = testRunner.spyOn(WebSocketManager.socketMultiplexer!, 'send');
+      testRunner.useFakeTimers();
       try {
         stop();
-        await WebSocketManager.subscribe(clusterName, path, query, vi.fn(), onError, {
+        await WebSocketManager.subscribe(clusterName, path, query, testRunner.fn(), onError, {
           retryWatch: true,
         });
-        await vi.advanceTimersByTimeAsync(100);
+        await testRunner.advanceTimersByTimeAsync(100);
         expect(send).not.toHaveBeenCalled();
         expect(WebSocketManager.pendingUnsubscribes.size).toBe(0);
       } finally {
-        vi.useRealTimers();
+        testRunner.useRealTimers();
       }
     });
 
@@ -1543,7 +1543,7 @@ users:
           }),
         })
       );
-      const remounted = vi.fn();
+      const remounted = testRunner.fn();
       await WebSocketManager.subscribe(clusterName, path, query, remounted, onError, {
         retryWatch: true,
       });
@@ -1563,7 +1563,7 @@ users:
       const initial = JSON.parse((await mockServer.nextMessage) as string);
       stop();
       expect(JSON.parse((await mockServer.nextMessage) as string).type).toBe('CLOSE');
-      await WebSocketManager.subscribe(clusterName, path, query, vi.fn(), onError, {
+      await WebSocketManager.subscribe(clusterName, path, query, testRunner.fn(), onError, {
         retryWatch: true,
       });
       expect(WebSocketManager.pendingWatchRequests.size).toBe(1);
@@ -1583,7 +1583,7 @@ users:
     it.each([1000, 1001, 1006])(
       'automatically recovers watches after close %s without replaying generic or exec streams',
       async code => {
-        const finiteError = vi.fn();
+        const finiteError = testRunner.fn();
         await WebSocketManager.subscribe(
           clusterName,
           '/api/v1/pods/p/exec',
@@ -1697,17 +1697,17 @@ users:
     });
 
     it('bounds missing ACKs with watch-only recovery and finite-stream error notification', async () => {
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       try {
-        const finiteError = vi.fn();
+        const finiteError = testRunner.fn();
         const finite = WebSocketManager.subscribe(
           clusterName,
           '/exec',
           'command=probe',
-          vi.fn(),
+          testRunner.fn(),
           finiteError
         );
-        await vi.advanceTimersByTimeAsync(20);
+        await testRunner.advanceTimersByTimeAsync(20);
         await finite;
         const subscription = WebSocketManager.subscribe(
           clusterName,
@@ -1717,13 +1717,13 @@ users:
           onError,
           { retryWatch: true }
         );
-        await vi.advanceTimersByTimeAsync(20);
+        await testRunner.advanceTimersByTimeAsync(20);
         await subscription;
         const original = WebSocketManager.socketMultiplexer!;
         // Recovery must start even if the browser never reports the close.
         original.onclose = null;
-        await vi.advanceTimersByTimeAsync(60_000);
-        await vi.advanceTimersByTimeAsync(20);
+        await testRunner.advanceTimersByTimeAsync(60_000);
+        await testRunner.advanceTimersByTimeAsync(20);
         expect(onError).toHaveBeenCalledWith(
           expect.objectContaining({
             message: expect.stringContaining('timed out'),
@@ -1734,16 +1734,16 @@ users:
         expect(WebSocketManager.socketMultiplexer?.readyState).toBe(WebSocket.OPEN);
         expect(WebSocketManager.inFlightWatchRequest?.message.path).toBe('/first');
       } finally {
-        vi.useRealTimers();
+        testRunner.useRealTimers();
       }
     });
 
     it('keeps the missing-ACK budget across snapshot-driven route replacements', async () => {
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       try {
         let query = 'watch=1&resourceVersion=1';
         let stop: () => void;
-        const snapshots = vi.fn((update: { type: string }) => {
+        const snapshots = testRunner.fn((update: { type: string }) => {
           if (update.type !== 'ERROR') return;
           stop();
           query = `watch=1&resourceVersion=${
@@ -1763,7 +1763,7 @@ users:
           onError,
           { retryWatch: true }
         );
-        await vi.advanceTimersByTimeAsync(20);
+        await testRunner.advanceTimersByTimeAsync(20);
         stop = await initial;
         for (let attempt = 1; attempt <= 4; attempt++) {
           WebSocketManager.handleWebSocketMessage(
@@ -1782,8 +1782,8 @@ users:
               }),
             })
           );
-          await vi.advanceTimersByTimeAsync(60_000);
-          await vi.advanceTimersByTimeAsync(20);
+          await testRunner.advanceTimersByTimeAsync(60_000);
+          await testRunner.advanceTimersByTimeAsync(20);
           expect(WebSocketManager.overloadRecoveries).toBe(Math.min(attempt, 3));
         }
         expect(WebSocketManager.socketMultiplexer).toBeNull();
@@ -1795,25 +1795,25 @@ users:
           })
         );
       } finally {
-        vi.useRealTimers();
+        testRunner.useRealTimers();
       }
     });
 
     it('forwards error statuses to only their route and clears the warning through readiness', async () => {
       const path = '/api/v1/pods';
       const query = 'watch=1&fieldSelector=metadata.name%3Dfirst';
-      const ready = vi.fn();
+      const ready = testRunner.fn();
       await WebSocketManager.subscribe(clusterName, path, query, onMessage, onError, {
         retryWatch: true,
         onReady: ready,
       });
       const request = await receiveAckedWatch(mockServer);
-      const otherError = vi.fn();
+      const otherError = testRunner.fn();
       await WebSocketManager.subscribe(
         clusterName,
         path,
         'watch=1&fieldSelector=metadata.name%3Dother',
-        vi.fn(),
+        testRunner.fn(),
         otherError,
         { retryWatch: true }
       );
@@ -1851,7 +1851,7 @@ users:
         'watch=1&fieldSelector=reason%3DUpgrade',
         'watch=1&fieldSelector=reason%3DSurge',
       ];
-      const callbacks = queries.map(() => vi.fn());
+      const callbacks = queries.map(() => testRunner.fn());
       for (let index = 0; index < queries.length; index++) {
         await WebSocketManager.subscribe(
           clusterName,
@@ -1901,8 +1901,8 @@ users:
         });
         const originalSocket = WebSocketManager.socketMultiplexer!;
         const initial = await receiveAckedWatch(mockServer);
-        const send = vi.spyOn(originalSocket, 'send');
-        (getUserIdFromLocalStorage as ReturnType<typeof vi.fn>).mockReturnValue('changed-user');
+        const send = testRunner.spyOn(originalSocket, 'send');
+        (getUserIdFromLocalStorage as ReturnType<typeof testRunner.fn>).mockReturnValue('changed-user');
         const connected = {
           clusterId: clusterName,
           path,
@@ -1974,7 +1974,7 @@ users:
     ])('does not retry generic/exec requests ($path)', async ({ path, query, options }) => {
       await WebSocketManager.subscribe(clusterName, path, query, onMessage, onError, options);
       await receiveAckedWatch(mockServer);
-      const send = vi.spyOn(WebSocketManager.socketMultiplexer!, 'send');
+      const send = testRunner.spyOn(WebSocketManager.socketMultiplexer!, 'send');
       mockServer.send(
         JSON.stringify({
           clusterId: clusterName,
@@ -2011,7 +2011,7 @@ users:
         { retryWatch: true }
       );
       await receiveAckedWatch(mockServer);
-      const send = vi.spyOn(WebSocketManager.socketMultiplexer!, 'send');
+      const send = testRunner.spyOn(WebSocketManager.socketMultiplexer!, 'send');
       mockServer.send(
         JSON.stringify({
           clusterId: clusterName,
@@ -2066,11 +2066,11 @@ users:
         }
       );
       await receiveAckedWatch(mockServer);
-      const send = vi.spyOn(WebSocketManager.socketMultiplexer!, 'send');
-      vi.useFakeTimers();
+      const send = testRunner.spyOn(WebSocketManager.socketMultiplexer!, 'send');
+      testRunner.useFakeTimers();
       try {
         stopOld();
-        await vi.advanceTimersByTimeAsync(100);
+        await testRunner.advanceTimersByTimeAsync(100);
         expect(send).toHaveBeenCalledOnce();
         expect(JSON.parse(String(send.mock.calls[0][0]))).toEqual({
           clusterId: clusterName,
@@ -2080,7 +2080,7 @@ users:
           type: 'CLOSE',
         });
         stopNew();
-        await vi.advanceTimersByTimeAsync(100);
+        await testRunner.advanceTimersByTimeAsync(100);
         expect(send).toHaveBeenCalledTimes(2);
         expect(JSON.parse(String(send.mock.calls[1][0]))).toEqual({
           clusterId: clusterName,
@@ -2090,7 +2090,7 @@ users:
           type: 'CLOSE',
         });
       } finally {
-        vi.useRealTimers();
+        testRunner.useRealTimers();
       }
     });
 
@@ -2099,7 +2099,7 @@ users:
         retryWatch: true,
       });
       await receiveAckedWatch(mockServer);
-      const send = vi.spyOn(WebSocketManager.socketMultiplexer!, 'send');
+      const send = testRunner.spyOn(WebSocketManager.socketMultiplexer!, 'send');
       mockServer.send(
         JSON.stringify({
           clusterId: clusterName,
@@ -2113,7 +2113,7 @@ users:
     });
 
     it('paces a burst of 96 distinct list watches without losing an active subscription', async () => {
-      const callbacks = Array.from({ length: 96 }, () => vi.fn());
+      const callbacks = Array.from({ length: 96 }, () => testRunner.fn());
       await Promise.all(
         callbacks.map((callback, index) =>
           WebSocketManager.subscribe(
@@ -2215,14 +2215,14 @@ users:
         retryWatch: true,
       });
       await receiveAckedWatch(mockServer);
-      const execError = vi.fn(() => {
+      const execError = testRunner.fn(() => {
         throw new Error('subscriber callback failed');
       });
       await WebSocketManager.subscribe(
         clusterName,
         '/pods/p/exec',
         'command=probe',
-        vi.fn(),
+        testRunner.fn(),
         execError
       );
       await mockServer.nextMessage;
@@ -2273,7 +2273,7 @@ users:
         expect(WebSocketManager.socketMultiplexer?.readyState).toBe(WebSocket.OPEN)
       );
       expect(WebSocketManager.inFlightWatchRequest).toBeNull();
-      const joined = vi.fn();
+      const joined = testRunner.fn();
       await WebSocketManager.subscribe(clusterName, path, query, joined, onError, {
         retryWatch: true,
       });
@@ -2282,7 +2282,7 @@ users:
         object: expect.objectContaining({ code: 410 }),
       });
       expect(WebSocketManager.inFlightWatchRequest).toBeNull();
-      const fresh = vi.fn();
+      const fresh = testRunner.fn();
       await WebSocketManager.subscribe(
         clusterName,
         path,
@@ -2312,7 +2312,7 @@ users:
     it.each([false, true])(
       'backs off after a failed recovery handshake (unsubscribe=%s)',
       async unsubscribe => {
-        const onReady = vi.fn();
+        const onReady = testRunner.fn();
         const stop = await WebSocketManager.subscribe(
           clusterName,
           '/api/v1/pods',
@@ -2325,7 +2325,7 @@ users:
           }
         );
         await receiveAckedWatch(mockServer);
-        const connect = vi
+        const connect = rs
           .spyOn(WebSocketManager, 'connect')
           .mockRejectedValueOnce(new Error('Recovery handshake failed'));
         closeSocket(WebSocketManager.socketMultiplexer!);
@@ -2412,7 +2412,7 @@ users:
           request = JSON.parse((await mockServer.nextMessage) as string);
           expect(WebSocketManager.overloadRecoveries).toBe(attempt);
         }
-        vi.useFakeTimers();
+        testRunner.useFakeTimers();
         try {
           mockServer.send(
             JSON.stringify({
@@ -2421,12 +2421,12 @@ users:
               data: JSON.stringify({ state: 'connected' }),
             })
           );
-          await vi.advanceTimersByTimeAsync(59_999);
+          await testRunner.advanceTimersByTimeAsync(59_999);
           expect(WebSocketManager.overloadRecoveries).toBe(3);
-          await vi.advanceTimersByTimeAsync(1);
+          await testRunner.advanceTimersByTimeAsync(1);
           expect(WebSocketManager.overloadRecoveries).toBe(0);
         } finally {
-          vi.useRealTimers();
+          testRunner.useRealTimers();
         }
         closeSocket(WebSocketManager.socketMultiplexer!);
         await mockServer.nextMessage;
@@ -2458,14 +2458,14 @@ users:
         onerror: null,
         onclose: null,
       };
-      const WebSocketMock = vi.fn(function () {
+      const WebSocketMock = testRunner.fn(function () {
         return socket;
       });
       Object.assign(WebSocketMock, {
         CONNECTING: WebSocket.CONNECTING,
         OPEN: WebSocket.OPEN,
       });
-      vi.stubGlobal('WebSocket', WebSocketMock);
+      testRunner.stubGlobal('WebSocket', WebSocketMock);
       setBackendToken(testCase.token);
 
       const connection = WebSocketManager.connect();
@@ -2486,14 +2486,14 @@ users:
 
     it('clears the connecting state when socket construction fails', async () => {
       const error = new Error('socket construction failed');
-      const WebSocketMock = vi.fn(function () {
+      const WebSocketMock = testRunner.fn(function () {
         throw error;
       });
       Object.assign(WebSocketMock, {
         CONNECTING: WebSocket.CONNECTING,
         OPEN: WebSocket.OPEN,
       });
-      vi.stubGlobal('WebSocket', WebSocketMock);
+      testRunner.stubGlobal('WebSocket', WebSocketMock);
 
       await expect(WebSocketManager.connect()).rejects.toThrow(error);
       expect(WebSocketManager.connecting).toBe(false);
@@ -2533,7 +2533,7 @@ users:
       await mockServer.send(JSON.stringify(serverMessage));
 
       // Wait for message processing
-      await vi.waitFor(() => {
+      await testRunner.waitFor(() => {
         expect(onMessage).toHaveBeenCalledWith(podData);
       });
     });
@@ -2580,7 +2580,7 @@ users:
       }
 
       // Verify all messages were received
-      await vi.waitFor(() => {
+      await testRunner.waitFor(() => {
         expect(onMessage).toHaveBeenCalledTimes(2);
       });
     });
@@ -2624,7 +2624,7 @@ users:
       cleanup();
 
       // Wait for unsubscribe message (after debounce)
-      await vi.waitFor(async () => {
+      await testRunner.waitFor(async () => {
         const msg = JSON.parse((await mockServer.nextMessage) as string);
         expect(msg).toEqual({
           clusterId: clusterName,
@@ -2659,7 +2659,7 @@ users:
       const query = 'watch=true';
 
       // Create two subscriptions with the same parameters
-      const onMessage2 = vi.fn();
+      const onMessage2 = testRunner.fn();
       await WebSocketManager.subscribe(clusterName, path, query, onMessage);
       await WebSocketManager.subscribe(clusterName, path, query, onMessage2);
 
@@ -2682,7 +2682,7 @@ users:
       );
 
       // Both handlers should receive the message
-      await vi.waitFor(() => {
+      await testRunner.waitFor(() => {
         expect(onMessage).toHaveBeenCalledWith(podData);
         expect(onMessage2).toHaveBeenCalledWith(podData);
       });
@@ -2705,7 +2705,7 @@ users:
       await WebSocketManager.subscribe(clusterName, path, query, onMessage);
 
       // Wait for potential unsubscribe message
-      await vi.waitFor(() => {
+      await testRunner.waitFor(() => {
         const key = WebSocketManager.createKey(clusterName, path, query);
         expect(WebSocketManager.activeSubscriptions.has(key)).toBe(true);
       });
@@ -2727,7 +2727,7 @@ users:
       const capabilityA = `connection-${'a'.repeat(64)}`;
       const capabilityB = `connection-${'b'.repeat(64)}`;
       let current = a;
-      vi.mocked(findKubeconfigByClusterName).mockImplementation(async () => current);
+      testRunner.mocked(findKubeconfigByClusterName).mockImplementation(async () => current);
       rememberClusterConnectionCapability(clusterName, a, capabilityA);
       rememberClusterConnectionCapability(clusterName, b, capabilityB);
       let release!: () => void;
@@ -2740,8 +2740,8 @@ users:
         return response;
       });
       const url = () => '/api/v1/pods?watch=1';
-      const oldMessage = vi.fn();
-      const newMessage = vi.fn();
+      const oldMessage = testRunner.fn();
+      const newMessage = testRunner.fn();
       const old = renderHook(() =>
         useWebSocket({ cluster: clusterName, url, retryWatch: true, onMessage: oldMessage })
       );
@@ -2768,7 +2768,7 @@ users:
     it('reconnects scoped object watches after an all-cluster identity reset', async () => {
       const OriginalWebSocket = globalThis.WebSocket;
       const sockets: WebSocket[] = [];
-      vi.stubGlobal(
+      testRunner.stubGlobal(
         'WebSocket',
         class extends OriginalWebSocket {
           constructor(url: string | URL, protocols?: string | string[]) {
@@ -2801,7 +2801,7 @@ users:
     it('reconnects the multiplexer when a dynamic owner session is established', async () => {
       const OriginalWebSocket = globalThis.WebSocket;
       const sockets: WebSocket[] = [];
-      vi.stubGlobal(
+      testRunner.stubGlobal(
         'WebSocket',
         class extends OriginalWebSocket {
           constructor(url: string | URL, protocols?: string | string[]) {
@@ -2832,7 +2832,7 @@ users:
     it('isolates renewed sessions by owner and generation while retaining shared observers and siblings', async () => {
       const OriginalWebSocket = globalThis.WebSocket;
       const sockets: WebSocket[] = [];
-      vi.stubGlobal(
+      testRunner.stubGlobal(
         'WebSocket',
         class extends OriginalWebSocket {
           constructor(url: string | URL, protocols?: string | string[]) {
@@ -2843,11 +2843,11 @@ users:
       );
       const owner = {};
       const url = () => '/api/v1/pods?watch=1&resourceVersion=';
-      const firstMessage = vi.fn();
-      const siblingMessage = vi.fn();
-      const joinedMessage = vi.fn();
-      const otherMessage = vi.fn();
-      const ready = vi.fn();
+      const firstMessage = testRunner.fn();
+      const siblingMessage = testRunner.fn();
+      const joinedMessage = testRunner.fn();
+      const otherMessage = testRunner.fn();
+      const ready = testRunner.fn();
       const first = renderHook(
         ({ generation }) =>
           useWebSocket({
@@ -2932,7 +2932,7 @@ users:
     it('keeps renewed-session recovery bounded across generation changes without an acknowledged watch', async () => {
       const OriginalWebSocket = globalThis.WebSocket;
       const sockets: WebSocket[] = [];
-      vi.stubGlobal(
+      testRunner.stubGlobal(
         'WebSocket',
         class extends OriginalWebSocket {
           constructor(url: string | URL, protocols?: string | string[]) {
@@ -3032,7 +3032,7 @@ users:
         })
       );
 
-      await vi.waitFor(() => {
+      await testRunner.waitFor(() => {
         expect(onMessage).toHaveBeenCalledWith(podData);
       });
     }, 10000);
@@ -3053,7 +3053,7 @@ users:
         })
       );
 
-      await vi.waitFor(() => {
+      await testRunner.waitFor(() => {
         expect(onError).toHaveBeenCalled();
       });
     });
@@ -3077,7 +3077,7 @@ users:
       // Unmount and wait for cleanup
       unmount();
 
-      await vi.waitFor(
+      await testRunner.waitFor(
         async () => {
           const msg = JSON.parse((await mockServer.nextMessage) as string);
           expect(msg.type).toBe('CLOSE');
@@ -3088,9 +3088,9 @@ users:
 
     it('should cleanup when unmounted before subscription resolves', async () => {
       const fullUrl = `${BASE_WS_URL}api/v1/pods`;
-      const cleanup = vi.fn();
+      const cleanup = testRunner.fn();
       let resolveSubscribe: (cleanup: () => void) => void = () => {};
-      const subscribeSpy = vi.spyOn(WebSocketManager, 'subscribe').mockReturnValue(
+      const subscribeSpy = testRunner.spyOn(WebSocketManager, 'subscribe').mockReturnValue(
         new Promise<() => void>(resolve => {
           resolveSubscribe = resolve;
         })
@@ -3106,7 +3106,7 @@ users:
         })
       );
 
-      await vi.waitFor(() => {
+      await testRunner.waitFor(() => {
         expect(subscribeSpy).toHaveBeenCalledWith(
           clusterName,
           '/api/v1/pods',
@@ -3120,7 +3120,7 @@ users:
       unmount();
       resolveSubscribe(cleanup);
 
-      await vi.waitFor(() => {
+      await testRunner.waitFor(() => {
         expect(cleanup).toHaveBeenCalledTimes(1);
       });
     });
@@ -3129,7 +3129,7 @@ users:
       const fullUrl = `${BASE_WS_URL}api/v1/pods`;
       const key = WebSocketManager.createKey(clusterName, '/api/v1/pods', '');
       let rejectConnect: (error: Error) => void = () => {};
-      vi.spyOn(WebSocketManager, 'connect').mockReturnValue(
+      testRunner.spyOn(WebSocketManager, 'connect').mockReturnValue(
         new Promise<WebSocket>((_, reject) => {
           rejectConnect = reject;
         })
@@ -3145,7 +3145,7 @@ users:
         })
       );
 
-      await vi.waitFor(() => {
+      await testRunner.waitFor(() => {
         expect(WebSocketManager.activeSubscriptions.has(key)).toBe(true);
         expect(WebSocketManager.listeners.get(key)?.size).toBe(1);
       });
@@ -3153,7 +3153,7 @@ users:
       unmount();
       rejectConnect(new Error('WebSocket connection failed'));
 
-      await vi.waitFor(() => {
+      await testRunner.waitFor(() => {
         expect(WebSocketManager.listeners.has(key)).toBe(false);
         expect(WebSocketManager.activeSubscriptions.has(key)).toBe(false);
         expect(onError).not.toHaveBeenCalled();
@@ -3170,14 +3170,14 @@ users:
         onclose: null,
         onmessage: null,
       };
-      const constructor = vi.fn(function () {
+      const constructor = testRunner.fn(function () {
         return socket;
       });
       Object.assign(constructor, {
         OPEN: WebSocket.OPEN,
         CONNECTING: WebSocket.CONNECTING,
       });
-      vi.stubGlobal('WebSocket', constructor);
+      testRunner.stubGlobal('WebSocket', constructor);
       const first = WebSocketManager.connect();
       const concurrent = WebSocketManager.connect();
       const rejected = Promise.all([
@@ -3195,15 +3195,15 @@ users:
       const OriginalWebSocket = window.WebSocket;
 
       // Mock WebSocket that triggers an error immediately after construction
-      vi.stubGlobal('WebSocket', function (this: any) {
+      testRunner.stubGlobal('WebSocket', function (this: any) {
         const ws = {
           readyState: WebSocket.CONNECTING,
           onopen: null as any,
           onclose: null as any,
           onerror: null as any,
           onmessage: null as any,
-          send: vi.fn(),
-          close: vi.fn(),
+          send: testRunner.fn(),
+          close: testRunner.fn(),
         };
         setTimeout(() => ws.onerror?.(new Event('error')), 0);
         return ws;
@@ -3216,7 +3216,7 @@ users:
         `Cannot read properties of null (reading 'send')`
       );
 
-      vi.stubGlobal('WebSocket', OriginalWebSocket);
+      testRunner.stubGlobal('WebSocket', OriginalWebSocket);
     });
 
     it('automatically reconnects and resubscribes a mounted watch', async () => {
@@ -3281,7 +3281,7 @@ users:
       const path = '/api/v1/pods';
       const query = 'watch=true';
       const error = new Error('Message processing failed');
-      const errorCallback = vi.fn().mockImplementation(() => {
+      const errorCallback = testRunner.fn().mockImplementation(() => {
         throw error;
       });
 
@@ -3289,7 +3289,7 @@ users:
       await mockServer.connected;
       await mockServer.nextMessage; // Skip subscription message
 
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
       // Send message that will trigger error in callback
       await mockServer.send(
@@ -3340,7 +3340,7 @@ users:
         })
       );
 
-      await vi.waitFor(() => {
+      await testRunner.waitFor(() => {
         expect(onMessage).toHaveBeenCalledWith({
           type: 'ERROR',
           object: {
@@ -3378,7 +3378,7 @@ users:
         })
       );
 
-      await vi.waitFor(() => {
+      await testRunner.waitFor(() => {
         expect(onMessage).toHaveBeenCalledWith({
           type: 'ERROR',
           object: {
@@ -3402,7 +3402,7 @@ users:
       const path = '/api/v1/pods';
       const query = 'watch=true';
 
-      const errorCallback = vi.fn();
+      const errorCallback = testRunner.fn();
       await WebSocketManager.subscribe(clusterName, path, query, onMessage, errorCallback);
       await mockServer.connected;
       await mockServer.nextMessage;
@@ -3417,7 +3417,7 @@ users:
         })
       );
 
-      await vi.waitFor(() => {
+      await testRunner.waitFor(() => {
         expect(errorCallback).toHaveBeenCalledWith(expect.any(Error));
         expect(errorCallback.mock.calls[0][0].message).toBe('dedicated error message');
         expect(onMessage).not.toHaveBeenCalled();
@@ -3426,7 +3426,7 @@ users:
 
     it('should handle message callback errors in useWebSocket', async () => {
       const errorMessage = 'Message processing failed';
-      const errorFn = vi.fn().mockImplementation(() => {
+      const errorFn = testRunner.fn().mockImplementation(() => {
         throw new Error(errorMessage);
       });
 

@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
-import { vi } from 'vitest';
+
 
 // Breaks mocker → KubeObject → util → node → KubeObject circular dep at module-load time.
-vi.mock('../lib/k8s/KubeObject', () => {
+rstest.mock('../lib/k8s/KubeObject', () => {
   class KubeObject {
     metadata: any;
     constructor(data: any) {
@@ -28,7 +28,7 @@ vi.mock('../lib/k8s/KubeObject', () => {
 });
 
 // node.ts imports the k8s barrel, re-triggering the same cycle.
-vi.mock('../lib/k8s', () => ({}));
+rstest.mock('../lib/k8s', () => ({}));
 
 import { generateK8sResourceList } from './mocker';
 

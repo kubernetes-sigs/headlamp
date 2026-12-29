@@ -26,12 +26,12 @@ import {
 import { useAllowedNamespacesFromSelector } from './allowedNamespaces';
 import Namespace from './namespace';
 
-// vi.mock is hoisted above the imports by vitest, so Namespace resolves to this mock.
-vi.mock('./namespace', () => ({
-  default: { useList: vi.fn() },
+// rstest.mock is hoisted above the imports by rstest, so Namespace resolves to this mock.
+rstest.mock('./namespace', () => ({
+  default: { useList: testRunner.fn() },
 }));
 
-const mockUseList = Namespace.useList as unknown as ReturnType<typeof vi.fn>;
+const mockUseList = Namespace.useList as unknown as ReturnType<typeof testRunner.fn>;
 
 function ns(name: string) {
   return { metadata: { name } };

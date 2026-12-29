@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from './lib/k8s/api/v1/clusterRequests' with { rstest: 'importActual' };
 import { composeStories, type Meta, setProjectAnnotations, type StoryFn } from '@storybook/react';
 import { act, render as testingLibraryRender, waitFor } from '@testing-library/react';
 import { getWorker } from 'msw-storybook-addon';
@@ -21,11 +22,11 @@ import path from 'path';
 import * as previewAnnotations from '../.storybook/preview';
 import { loadXtermWithSearch } from './components/common/loadXterm';
 
-vi.mock('./lib/k8s/api/v1/clusterRequests', async () => {
-  const actual = await vi.importActual('./lib/k8s/api/v1/clusterRequests');
+rstest.mock('./lib/k8s/api/v1/clusterRequests', () => {
+  const actual = __rstestActual0;
   return {
     ...(actual as any),
-    clusterRequest: vi.fn((url, ...args) => {
+    clusterRequest: testRunner.fn((url, ...args) => {
       if (url === '/version') {
         return Promise.resolve({ gitVersion: 'v1.2.3' });
       }
@@ -75,13 +76,13 @@ const options = {
   snapshotExtension: '.stories.storyshot',
 };
 
-vi.mock('@iconify/react', () => ({
+rstest.mock('@iconify/react', () => ({
   Icon: () => null,
   InlineIcon: () => null,
   addCollection: () => {},
 }));
 
-vi.mock('@monaco-editor/react', () => ({
+rstest.mock('@monaco-editor/react', () => ({
   Editor: () => <div className="mock-monaco-editor" />,
   DiffEditor: () => <div className="mock-monaco-diff-editor" />,
   useMonaco: () => null,
@@ -156,8 +157,8 @@ describe('Storybook Tests', () => {
     await loadXtermWithSearch();
   });
   afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
+    testRunner.useRealTimers();
+    testRunner.restoreAllMocks();
   });
 
   getAllStoryFiles().forEach(({ storyFile, componentName, storyDir }) => {
@@ -188,7 +189,7 @@ describe('Storybook Tests', () => {
           name,
           async () => {
             if (story.parameters?.storyshots?.fakeAnimationFrames) {
-              vi.useFakeTimers({
+              testRunner.useFakeTimers({
                 toFake: [
                   'Date',
                   'setTimeout',
@@ -198,7 +199,7 @@ describe('Storybook Tests', () => {
                 ],
               });
             } else {
-              vi.useFakeTimers();
+              testRunner.useFakeTimers();
             }
 
             // Keep track of sent requests to wait for the to finish
@@ -229,7 +230,7 @@ describe('Storybook Tests', () => {
             });
             if (story.parameters?.storyshots?.waitForDynamicImports) {
               await act(async () => {
-                await vi.dynamicImportSettled();
+                await testRunner.dynamicImportSettled();
               });
             }
 
@@ -239,7 +240,7 @@ describe('Storybook Tests', () => {
             for (let i = 0; i < tickSkipCount; i++) {
               // Advance timers enough for stuff to appear
               // but not too much that things like notifications/toasts are hidden
-              act(() => vi.advanceTimersByTime(100));
+              act(() => testRunner.advanceTimersByTime(100));
               await act(() => new Promise(res => process.nextTick(res)));
             }
 

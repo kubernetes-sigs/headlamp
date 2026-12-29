@@ -14,31 +14,31 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 
 const {
   areDevelopmentPluginsEnabled,
   revokeRunCmdCapabilities,
   setDevelopmentPluginsEnabled,
   showMessageBoxSync,
-} = vi.hoisted(() => ({
-  areDevelopmentPluginsEnabled: vi.fn(),
-  revokeRunCmdCapabilities: vi.fn(),
-  setDevelopmentPluginsEnabled: vi.fn(),
-  showMessageBoxSync: vi.fn(),
+} = rstest.hoisted(() => ({
+  areDevelopmentPluginsEnabled: testRunner.fn(),
+  revokeRunCmdCapabilities: testRunner.fn(),
+  setDevelopmentPluginsEnabled: testRunner.fn(),
+  showMessageBoxSync: testRunner.fn(),
 }));
 
-vi.mock('electron', () => ({
+rstest.mock('electron', () => ({
   dialog: { showMessageBoxSync },
 }));
 
-vi.mock('./i18next.config', () => ({
+rstest.mock('./i18next.config', () => ({
   default: { t: (message: string) => message },
 }));
 
-vi.mock('./runCmd', () => ({ revokeRunCmdCapabilities }));
+rstest.mock('./runCmd', () => ({ revokeRunCmdCapabilities }));
 
-vi.mock('./settings', () => ({
+rstest.mock('./settings', () => ({
   areDevelopmentPluginsEnabled,
   setDevelopmentPluginsEnabled,
 }));
@@ -87,28 +87,28 @@ describe('setupDevelopmentPluginsHandlers', () => {
   const handlers = new Map<string, (...args: any[]) => void>();
   const startUrl = 'file:///headlamp/index.html';
   const mainFrame = { url: startUrl };
-  const webContents = { mainFrame, reload: vi.fn(), send: vi.fn() };
+  const webContents = { mainFrame, reload: testRunner.fn(), send: testRunner.fn() };
   const mainWindow = { webContents } as any;
   const ipcMain = {
-    off: vi.fn((channel: string, handler: (...args: any[]) => void) => {
+    off: testRunner.fn((channel: string, handler: (...args: any[]) => void) => {
       if (handlers.get(channel) === handler) {
         handlers.delete(channel);
       }
     }),
-    on: vi.fn((channel: string, handler: (...args: any[]) => void) => {
+    on: testRunner.fn((channel: string, handler: (...args: any[]) => void) => {
       handlers.set(channel, handler);
     }),
-    handle: vi.fn((channel: string, handler: (...args: any[]) => void) => {
+    handle: testRunner.fn((channel: string, handler: (...args: any[]) => void) => {
       handlers.set(channel, handler);
     }),
-    removeHandler: vi.fn((channel: string) => {
+    removeHandler: testRunner.fn((channel: string) => {
       handlers.delete(channel);
     }),
   } as any;
 
   beforeEach(() => {
     handlers.clear();
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     mainFrame.url = startUrl;
     areDevelopmentPluginsEnabled.mockReturnValue(false);
     setupDevelopmentPluginsHandlers(mainWindow, ipcMain, startUrl);
@@ -192,7 +192,7 @@ describe('setupDevelopmentPluginsHandlers', () => {
   });
 
   it('restores the persisted state when saving fails', () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     showMessageBoxSync.mockReturnValueOnce(0);
     setDevelopmentPluginsEnabled.mockImplementationOnce(() => {
       throw new Error('read-only settings');
@@ -214,7 +214,7 @@ describe('setupDevelopmentPluginsHandlers', () => {
     const previousRequestHandler = handlers.get('request-development-plugins')!;
     const previousSetHandler = handlers.get('set-development-plugins')!;
     const replacementWindow = {
-      webContents: { mainFrame: { url: startUrl }, reload: vi.fn(), send: vi.fn() },
+      webContents: { mainFrame: { url: startUrl }, reload: testRunner.fn(), send: testRunner.fn() },
     } as any;
 
     setupDevelopmentPluginsHandlers(replacementWindow, ipcMain, startUrl);

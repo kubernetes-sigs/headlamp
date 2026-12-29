@@ -22,7 +22,7 @@ import {
 
 describe('Headlamp backend token transports', () => {
   afterEach(() => {
-    vi.unstubAllEnvs();
+    testRunner.unstubAllEnvs();
     delete (window as Partial<Window>).desktopApi;
     window.headlampBackendPort = undefined;
     setBackendToken(null);
@@ -57,7 +57,7 @@ describe('Headlamp backend token transports', () => {
   });
 
   it('prefers the development environment token', () => {
-    vi.stubEnv('REACT_APP_HEADLAMP_BACKEND_TOKEN', 'environment-token');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_BACKEND_TOKEN', 'environment-token');
     setBackendToken('renderer-token');
 
     expect(getHeadlampAPIHeaders()).toEqual({

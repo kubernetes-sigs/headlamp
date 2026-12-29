@@ -24,15 +24,15 @@ function mockDesktopApi(config: {
 }) {
   (window as any).desktopApi = {
     receive: (_channel: string, cb: (cfg: typeof config) => void) => cb(config),
-    send: vi.fn(),
+    send: testRunner.fn(),
   };
 }
 
 describe('ReleaseNotes', () => {
   afterEach(() => {
     delete (window as any).desktopApi;
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
+    testRunner.unstubAllGlobals();
+    testRunner.restoreAllMocks();
     localStorage.clear();
   });
 
@@ -43,8 +43,8 @@ describe('ReleaseNotes', () => {
   // check regresses, the update flow would run unconditionally again.
   it('does not check for updates when disable_update_check is set', async () => {
     localStorage.setItem('disable_update_check', 'true');
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
+    const fetchMock = testRunner.fn();
+    testRunner.stubGlobal('fetch', fetchMock);
     mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: true });
 
     render(<ReleaseNotes />);
@@ -56,8 +56,8 @@ describe('ReleaseNotes', () => {
   });
 
   it('does not check for updates when checkForUpdates is false', async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
+    const fetchMock = testRunner.fn();
+    testRunner.stubGlobal('fetch', fetchMock);
     mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: false });
 
     render(<ReleaseNotes />);
@@ -68,7 +68,7 @@ describe('ReleaseNotes', () => {
   });
 
   it('checks for updates when neither is disabled', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
+    const fetchMock = testRunner.fn().mockResolvedValue({
       ok: true,
       json: async () => [
         {
@@ -80,7 +80,7 @@ describe('ReleaseNotes', () => {
         },
       ],
     });
-    vi.stubGlobal('fetch', fetchMock);
+    testRunner.stubGlobal('fetch', fetchMock);
     mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: true });
 
     render(<ReleaseNotes />);
@@ -89,8 +89,8 @@ describe('ReleaseNotes', () => {
   });
 
   it('prefers the highest stable version over newer prereleases and backports', async () => {
-    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
-    const fetchMock = vi.fn().mockResolvedValue({
+    const open = testRunner.spyOn(window, 'open').mockImplementation(() => null);
+    const fetchMock = testRunner.fn().mockResolvedValue({
       ok: true,
       json: async () => [
         {
@@ -116,7 +116,7 @@ describe('ReleaseNotes', () => {
         },
       ],
     });
-    vi.stubGlobal('fetch', fetchMock);
+    testRunner.stubGlobal('fetch', fetchMock);
     mockDesktopApi({ appVersion: '1.9.0', checkForUpdates: true });
 
     render(<ReleaseNotes />);
@@ -141,14 +141,14 @@ describe('ReleaseNotes', () => {
     'reads updates and release notes from $repository when releaseRepository is $releaseRepository',
     async ({ releaseRepository, repository }) => {
       localStorage.setItem('app_version', '1.0.0');
-      const fetchMock = vi.fn().mockImplementation(async (url: string) => ({
+      const fetchMock = testRunner.fn().mockImplementation(async (url: string) => ({
         ok: true,
         json: async () =>
           url.endsWith('/releases')
             ? [{ name: 'v2.0.0', tag_name: 'v2.0.0', html_url: 'https://example.com', body: '' }]
             : { body: 'Fixes #1234.' },
       }));
-      vi.stubGlobal('fetch', fetchMock);
+      testRunner.stubGlobal('fetch', fetchMock);
       mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: true, releaseRepository });
 
       render(<ReleaseNotes />);
@@ -177,7 +177,7 @@ describe('ReleaseNotes', () => {
   // mock directly.
   it('renders the fetched release notes when app_version is stale', async () => {
     localStorage.setItem('app_version', '1.0.0');
-    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+    const fetchMock = testRunner.fn().mockImplementation(async (url: string) => {
       if (url.endsWith('/releases')) {
         return {
           ok: true,
@@ -194,7 +194,7 @@ describe('ReleaseNotes', () => {
       }
       throw new Error(`Unexpected fetch: ${url}`);
     });
-    vi.stubGlobal('fetch', fetchMock);
+    testRunner.stubGlobal('fetch', fetchMock);
     mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: true });
 
     render(<ReleaseNotes />);
@@ -212,7 +212,7 @@ describe('ReleaseNotes', () => {
   // to be exclusive.
   it('does not show the update Snackbar while the release notes dialog is open', async () => {
     localStorage.setItem('app_version', '1.0.0');
-    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+    const fetchMock = testRunner.fn().mockImplementation(async (url: string) => {
       if (url.endsWith('/releases')) {
         return {
           ok: true,
@@ -224,7 +224,7 @@ describe('ReleaseNotes', () => {
       }
       throw new Error(`Unexpected fetch: ${url}`);
     });
-    vi.stubGlobal('fetch', fetchMock);
+    testRunner.stubGlobal('fetch', fetchMock);
     mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: true });
 
     render(<ReleaseNotes />);
@@ -252,10 +252,10 @@ describe('ReleaseNotes', () => {
   // the guard would immediately let a new fetchRelease() through — silently
   // restarting the exact thing the user just tried to stop.
   it('actually stops the update check when Skip is clicked', async () => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     try {
-      const fetchMock = vi.fn().mockReturnValue(new Promise(() => {})); // never resolves
-      vi.stubGlobal('fetch', fetchMock);
+      const fetchMock = testRunner.fn().mockReturnValue(new Promise(() => {})); // never resolves
+      testRunner.stubGlobal('fetch', fetchMock);
       mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: true });
 
       render(<ReleaseNotes />);
@@ -264,17 +264,17 @@ describe('ReleaseNotes', () => {
       // fetchingRelease only flips true after 5s, which is when the "Skip"
       // action becomes visible. The extra 300ms lets the Snackbar's Grow
       // transition settle so it doesn't warn about an unflushed update.
-      await vi.advanceTimersByTimeAsync(5300);
+      await testRunner.advanceTimersByTimeAsync(5300);
       const skipButton = screen.getByRole('button', { name: /skip/i });
 
       act(() => {
         skipButton.click();
       });
-      await vi.advanceTimersByTimeAsync(300);
+      await testRunner.advanceTimersByTimeAsync(300);
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
     } finally {
-      vi.useRealTimers();
+      testRunner.useRealTimers();
     }
   });
 
@@ -286,10 +286,10 @@ describe('ReleaseNotes', () => {
   // all — abort() on it silently did nothing to the real in-flight
   // request's signal.
   it('actually aborts the in-flight fetch when Skip is clicked', async () => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     try {
       let capturedSignal: AbortSignal | undefined;
-      const fetchMock = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      const fetchMock = testRunner.fn().mockImplementation((_url: string, init?: RequestInit) => {
         capturedSignal = init?.signal ?? undefined;
         return new Promise((_resolve, reject) => {
           capturedSignal?.addEventListener('abort', () => {
@@ -297,19 +297,19 @@ describe('ReleaseNotes', () => {
           });
         });
       });
-      vi.stubGlobal('fetch', fetchMock);
+      testRunner.stubGlobal('fetch', fetchMock);
       mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: true });
 
       render(<ReleaseNotes />);
       expect(capturedSignal?.aborted).toBe(false);
 
-      await vi.advanceTimersByTimeAsync(5300);
+      await testRunner.advanceTimersByTimeAsync(5300);
       const skipButton = screen.getByRole('button', { name: /skip/i });
 
       act(() => {
         skipButton.click();
       });
-      await vi.advanceTimersByTimeAsync(300);
+      await testRunner.advanceTimersByTimeAsync(300);
 
       expect(capturedSignal?.aborted).toBe(true);
       // Regression: an aborted fetch used to be treated the same as a real
@@ -317,16 +317,16 @@ describe('ReleaseNotes', () => {
       // "Failed to fetch release information" instead of just dismissing it.
       expect(screen.queryByText(/Failed to fetch release information/)).not.toBeInTheDocument();
     } finally {
-      vi.useRealTimers();
+      testRunner.useRealTimers();
     }
   });
 
   it('does not mark release notes as seen when their fetch is aborted', async () => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     try {
       localStorage.setItem('app_version', '1.0.0');
       let notesSignal: AbortSignal | undefined;
-      const fetchMock = vi
+      const fetchMock = rs
         .fn()
         .mockResolvedValueOnce({
           ok: true,
@@ -340,24 +340,24 @@ describe('ReleaseNotes', () => {
             });
           });
         });
-      vi.stubGlobal('fetch', fetchMock);
+      testRunner.stubGlobal('fetch', fetchMock);
       mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: true });
 
       render(<ReleaseNotes />);
-      await vi.advanceTimersByTimeAsync(0);
+      await testRunner.advanceTimersByTimeAsync(0);
       expect(fetchMock).toHaveBeenCalledTimes(2);
 
-      await vi.advanceTimersByTimeAsync(5300);
+      await testRunner.advanceTimersByTimeAsync(5300);
       act(() => {
         screen.getByRole('button', { name: /skip/i }).click();
       });
-      await vi.advanceTimersByTimeAsync(300);
+      await testRunner.advanceTimersByTimeAsync(300);
 
       expect(notesSignal?.aborted).toBe(true);
       expect(localStorage.getItem('app_version')).toBe('1.0.0');
       expect(screen.queryByText(/Failed to fetch release information/)).not.toBeInTheDocument();
     } finally {
-      vi.useRealTimers();
+      testRunner.useRealTimers();
     }
   });
 
@@ -369,7 +369,7 @@ describe('ReleaseNotes', () => {
   // never came back for the rest of the session.
   it('lets the update Snackbar show again after the dialog is closed', async () => {
     localStorage.setItem('app_version', '1.0.0');
-    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+    const fetchMock = testRunner.fn().mockImplementation(async (url: string) => {
       if (url.endsWith('/releases')) {
         return {
           ok: true,
@@ -381,7 +381,7 @@ describe('ReleaseNotes', () => {
       }
       throw new Error(`Unexpected fetch: ${url}`);
     });
-    vi.stubGlobal('fetch', fetchMock);
+    testRunner.stubGlobal('fetch', fetchMock);
     mockDesktopApi({ appVersion: '1.9.9', checkForUpdates: true });
 
     render(<ReleaseNotes />);

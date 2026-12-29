@@ -20,9 +20,9 @@ import { fetchLatestKubeObject } from './fetchLatestKubeObject';
 describe('fetchLatestKubeObject', () => {
   it('fetches the resource by name and namespace and preserves its cluster', async () => {
     const latestItem = { cluster: '' } as KubeObject;
-    const cancel = vi.fn();
-    const request = vi.fn(() => Promise.resolve(cancel));
-    const apiGet = vi.fn((onGet: (item: KubeObject) => void) => {
+    const cancel = testRunner.fn();
+    const request = testRunner.fn(() => Promise.resolve(cancel));
+    const apiGet = testRunner.fn((onGet: (item: KubeObject) => void) => {
       onGet(latestItem);
       return request;
     });
@@ -63,13 +63,13 @@ describe('partial Secret list-only RBAC', () => {
       getName: () => 'token',
       getNamespace: () => 'team',
     } as KubeObject;
-    const getCancel = vi.fn();
-    const listCancel = vi.fn();
-    const apiGet = vi.fn((_onGet, _name, _namespace, onError) => {
+    const getCancel = testRunner.fn();
+    const listCancel = testRunner.fn();
+    const apiGet = testRunner.fn((_onGet, _name, _namespace, onError) => {
       onError({ status });
       return () => Promise.resolve(getCancel);
     });
-    const apiList = vi.fn((onList, onError) => {
+    const apiList = testRunner.fn((onList, onError) => {
       if (listError) onError(listError);
       else onList(listItems ?? [latest]);
       return () => Promise.resolve(listCancel);

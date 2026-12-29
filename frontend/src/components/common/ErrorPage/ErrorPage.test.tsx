@@ -18,18 +18,18 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ErrorComponent from './ErrorPage';
 
-const { mockEnqueueSnackbar } = vi.hoisted(() => ({
-  mockEnqueueSnackbar: vi.fn(),
+const { mockEnqueueSnackbar } = rstest.hoisted(() => ({
+  mockEnqueueSnackbar: testRunner.fn(),
 }));
 
-vi.mock('notistack', () => ({
+rstest.mock('notistack', () => ({
   useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
 }));
 
 describe('ErrorComponent', () => {
   afterEach(() => {
-    vi.unstubAllEnvs();
-    vi.restoreAllMocks();
+    testRunner.unstubAllEnvs();
+    testRunner.restoreAllMocks();
     mockEnqueueSnackbar.mockReset();
   });
 
@@ -45,8 +45,8 @@ describe('ErrorComponent', () => {
   });
 
   it('shows product-specific error content', () => {
-    vi.stubEnv('REACT_APP_HEADLAMP_ERROR_PAGE_TITLE', 'Product error');
-    vi.stubEnv('REACT_APP_HEADLAMP_ERROR_PAGE_GRAPHIC', '/product/error.svg');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_ERROR_PAGE_TITLE', 'Product error');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_ERROR_PAGE_GRAPHIC', '/product/error.svg');
 
     const { container } = render(<ErrorComponent />);
 
@@ -55,8 +55,8 @@ describe('ErrorComponent', () => {
   });
 
   it('prefers explicit content over product defaults', () => {
-    vi.stubEnv('REACT_APP_HEADLAMP_ERROR_PAGE_TITLE', 'Product error');
-    vi.stubEnv('REACT_APP_HEADLAMP_ERROR_PAGE_GRAPHIC', '/product/error.svg');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_ERROR_PAGE_TITLE', 'Product error');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_ERROR_PAGE_GRAPHIC', '/product/error.svg');
 
     const { container } = render(
       <ErrorComponent title="Request error" graphic="/request/error.svg" />
@@ -90,7 +90,7 @@ describe('ErrorComponent', () => {
 
   it('copies error details', async () => {
     const user = userEvent.setup();
-    const writeText = vi.fn().mockResolvedValue(undefined);
+    const writeText = testRunner.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText },
@@ -114,7 +114,7 @@ describe('ErrorComponent', () => {
     const user = userEvent.setup();
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
-      value: { writeText: vi.fn().mockRejectedValue(new Error('Clipboard unavailable')) },
+      value: { writeText: testRunner.fn().mockRejectedValue(new Error('Clipboard unavailable')) },
     });
     const error = new Error('Request failed');
     error.stack = 'Request stack';
@@ -132,7 +132,7 @@ describe('ErrorComponent', () => {
 
   it('reports a truncated error during isolated navigation returning null', async () => {
     const user = userEvent.setup();
-    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const open = testRunner.spyOn(window, 'open').mockReturnValue(null);
     const error = new Error(`Request\n${'failed'.repeat(20)}`);
     error.stack = 'x'.repeat(1001);
 
@@ -154,7 +154,7 @@ describe('ErrorComponent', () => {
 
   it('warns when opening the issue window throws', async () => {
     const user = userEvent.setup();
-    vi.spyOn(window, 'open').mockImplementation(() => {
+    testRunner.spyOn(window, 'open').mockImplementation(() => {
       throw new Error('popup blocked');
     });
     const error = new Error('Popup error');
@@ -171,9 +171,9 @@ describe('ErrorComponent', () => {
 
   it('opens an issue with fallback error text and configured versions', async () => {
     const user = userEvent.setup();
-    const open = vi.spyOn(window, 'open').mockReturnValue(null);
-    vi.stubEnv('REACT_APP_HEADLAMP_VERSION', '1.2.3');
-    vi.stubEnv('REACT_APP_HEADLAMP_GIT_VERSION', 'abc123');
+    const open = testRunner.spyOn(window, 'open').mockReturnValue(null);
+    testRunner.stubEnv('REACT_APP_HEADLAMP_VERSION', '1.2.3');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_GIT_VERSION', 'abc123');
     const error = new Error('');
     error.stack = 'Short stack';
 
@@ -193,8 +193,8 @@ describe('ErrorComponent', () => {
     'warns instead of opening an invalid product issue URL: %s',
     async issueUrl => {
       const user = userEvent.setup();
-      const open = vi.spyOn(window, 'open').mockReturnValue(window);
-      vi.stubEnv('REACT_APP_HEADLAMP_ERROR_REPORT_GITHUB_URL', issueUrl);
+      const open = testRunner.spyOn(window, 'open').mockReturnValue(window);
+      testRunner.stubEnv('REACT_APP_HEADLAMP_ERROR_REPORT_GITHUB_URL', issueUrl);
       const error = new Error('Product failed');
       error.stack = 'Product stack';
 
@@ -212,12 +212,12 @@ describe('ErrorComponent', () => {
 
   it('uses the product-configured GitHub issue URL and button label', async () => {
     const user = userEvent.setup();
-    const open = vi.spyOn(window, 'open').mockReturnValue(null);
-    vi.stubEnv(
+    const open = testRunner.spyOn(window, 'open').mockReturnValue(null);
+    testRunner.stubEnv(
       'REACT_APP_HEADLAMP_ERROR_REPORT_GITHUB_URL',
       'https://github.com/example/product/issues/new?labels=product-bug&template=crash.yml'
     );
-    vi.stubEnv('REACT_APP_HEADLAMP_ERROR_REPORT_BUTTON_LABEL', 'Contact us');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_ERROR_REPORT_BUTTON_LABEL', 'Contact us');
     const error = new Error('Product failed');
     error.stack = 'Product stack';
 
@@ -238,7 +238,7 @@ describe('ErrorComponent', () => {
 
   it('opens the issue reporting URL with noopener and noreferrer', async () => {
     const user = userEvent.setup();
-    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const open = testRunner.spyOn(window, 'open').mockReturnValue(null);
     const error = new Error('Security test error');
 
     render(<ErrorComponent error={error} />);

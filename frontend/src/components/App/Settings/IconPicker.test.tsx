@@ -15,23 +15,23 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+
 import IconPicker, { PRESET_ICONS } from './IconPicker';
 
 // Mock i18n
-vi.mock('react-i18next', () => ({
+rstest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.split('|')[1] || key,
   }),
 }));
 
 describe('IconPicker Component', () => {
-  let onClose: Mock<() => void>;
-  let onSelectIcon: Mock<(icon: string) => void>;
+  let onClose: TestMock<() => void>;
+  let onSelectIcon: TestMock<(icon: string) => void>;
 
   beforeEach(() => {
-    onClose = vi.fn();
-    onSelectIcon = vi.fn();
+    onClose = testRunner.fn();
+    onSelectIcon = testRunner.fn();
   });
 
   const renderComponent = (props = {}) =>

@@ -14,12 +14,13 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '../../lib/cluster' with { rstest: 'importActual' };
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { TestContext } from '../../test';
 import AuthToken, { PureAuthToken, PureAuthTokenProps } from './Auth';
 
-// vi.hoisted runs before imports, making values available to vi.mock factories
-const { MockKubeObject, mockSetToken, mockTestAuth, mockGetCluster } = vi.hoisted(() => {
+// testRunner.hoisted runs before imports, making values available to rstest.mock factories
+const { MockKubeObject, mockSetToken, mockTestAuth, mockGetCluster } = rstest.hoisted(() => {
   class MockKubeObject {
     jsonData: any;
     constructor(data: any) {
@@ -28,78 +29,78 @@ const { MockKubeObject, mockSetToken, mockTestAuth, mockGetCluster } = vi.hoiste
   }
   return {
     MockKubeObject,
-    mockSetToken: vi.fn(),
-    mockTestAuth: vi.fn(),
-    mockGetCluster: vi.fn(() => 'test-cluster'),
+    mockSetToken: testRunner.fn(),
+    mockTestAuth: testRunner.fn(),
+    mockGetCluster: testRunner.fn(() => 'test-cluster'),
   };
 });
 
 // --- K8s module mocks ---
 
-vi.mock('../../lib/k8s/KubeObject', () => ({
+rstest.mock('../../lib/k8s/KubeObject', () => ({
   KubeObject: MockKubeObject,
 }));
 
-vi.mock('../../lib/k8s/deployment', () => ({
+rstest.mock('../../lib/k8s/deployment', () => ({
   default: class Deployment extends MockKubeObject {},
   __esModule: true,
 }));
 
-vi.mock('../../lib/k8s/pod', () => ({
+rstest.mock('../../lib/k8s/pod', () => ({
   default: class Pod extends MockKubeObject {},
   __esModule: true,
 }));
 
-vi.mock('../../lib/k8s/daemonSet', () => ({
+rstest.mock('../../lib/k8s/daemonSet', () => ({
   default: class DaemonSet extends MockKubeObject {},
   __esModule: true,
 }));
 
-vi.mock('../../lib/k8s/replicaSet', () => ({
+rstest.mock('../../lib/k8s/replicaSet', () => ({
   default: class ReplicaSet extends MockKubeObject {},
   __esModule: true,
 }));
 
-vi.mock('../../lib/k8s', () => ({
+rstest.mock('../../lib/k8s', () => ({
   useClustersConf: () => ({ 'test-cluster': {} }),
 }));
 
 // --- Theme mock (AppLogo → useNavBarMode reads theme.palette.navbar, which is undefined without a ThemeProvider) ---
 
-vi.mock('../../lib/themes', () => ({
+rstest.mock('../../lib/themes', () => ({
   useNavBarMode: () => 'light',
   getThemeName: () => 'light',
 }));
 
 // --- Auth-specific mocks ---
 
-vi.mock('../../lib/auth', () => ({
+rstest.mock('../../lib/auth', () => ({
   setToken: (...args: any[]) => mockSetToken(...args),
 }));
 
-vi.mock('../../lib/k8s/api/v1/clusterApi', () => ({
+rstest.mock('../../lib/k8s/api/v1/clusterApi', () => ({
   testAuth: (...args: any[]) => mockTestAuth(...args),
 }));
 
-vi.mock('../../lib/cluster', async importOriginal => ({
-  ...(await importOriginal()),
+rstest.mock('../../lib/cluster', () => ({
+  ...(__rstestActual0),
   getCluster: () => mockGetCluster(),
   getClusterPrefixedPath: () => '/c/:cluster',
 }));
 
 // --- Helpers ---
 
-/** Returns default props for PureAuthToken, with vi.fn() callbacks. */
+/** Returns default props for PureAuthToken, with testRunner.fn() callbacks. */
 function defaultProps(overrides: Partial<PureAuthTokenProps> = {}): PureAuthTokenProps {
   return {
     title: 'Authentication',
     token: '',
     showError: false,
     showActions: false,
-    onCancel: vi.fn(),
-    onChangeToken: vi.fn(),
-    onAuthClicked: vi.fn(),
-    onCloseError: vi.fn(),
+    onCancel: testRunner.fn(),
+    onChangeToken: testRunner.fn(),
+    onAuthClicked: testRunner.fn(),
+    onCloseError: testRunner.fn(),
     ...overrides,
   };
 }

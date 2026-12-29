@@ -15,18 +15,18 @@
  */
 
 import path from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const runtimeApp = vi.hoisted(() => ({
-  commandLine: { hasSwitch: vi.fn(() => false) },
-  getName: vi.fn(() => 'Headlamp'),
-  getPath: vi.fn(() => ''),
+
+const runtimeApp = rstest.hoisted(() => ({
+  commandLine: { hasSwitch: testRunner.fn(() => false) },
+  getName: testRunner.fn(() => 'Headlamp'),
+  getPath: testRunner.fn(() => ''),
   isPackaged: false,
-  setName: vi.fn(),
-  setPath: vi.fn(),
+  setName: testRunner.fn(),
+  setPath: testRunner.fn(),
 }));
 
-vi.mock('electron', () => ({ app: runtimeApp }));
+rstest.mock('electron', () => ({ app: runtimeApp }));
 
 import {
   applyRuntimeProductIdentity,

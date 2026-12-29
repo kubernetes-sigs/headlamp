@@ -18,7 +18,7 @@ import '../../../lib/router';
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import { clusterFetch } from '../../../lib/k8s/api/v2/fetch';
 import { kubeObjectQueryKey } from '../../../lib/k8s/api/v2/hooks';
@@ -27,25 +27,25 @@ import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';
 import { DetailsGrid } from './Resource';
 
-const { mockUseWebSocket } = vi.hoisted(() => ({ mockUseWebSocket: vi.fn() }));
+const { mockUseWebSocket } = rstest.hoisted(() => ({ mockUseWebSocket: testRunner.fn() }));
 
-vi.mock('../../../lib/k8s/api/v2/fetch', () => ({ clusterFetch: vi.fn() }));
-vi.mock('../../../lib/k8s/api/v2/multiplexer', () => ({
+rstest.mock('../../../lib/k8s/api/v2/fetch', () => ({ clusterFetch: testRunner.fn() }));
+rstest.mock('../../../lib/k8s/api/v2/multiplexer', () => ({
   useWebSocket: mockUseWebSocket,
-  WebSocketManager: { subscribe: vi.fn().mockResolvedValue(() => {}) },
+  WebSocketManager: { subscribe: testRunner.fn().mockResolvedValue(() => {}) },
 }));
-vi.mock('../../../lib/k8s/api/v2/webSocket', () => ({
-  useWebSockets: vi.fn(),
+rstest.mock('../../../lib/k8s/api/v2/webSocket', () => ({
+  useWebSockets: testRunner.fn(),
   BASE_WS_URL: 'http://localhost:3000',
 }));
 
 afterEach(() => {
-  vi.clearAllMocks();
-  vi.unstubAllEnvs();
+  testRunner.clearAllMocks();
+  testRunner.unstubAllEnvs();
 });
 
 it('keeps loaded resource details visible beside a watch recovery error', async () => {
-  vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+  testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
   const configMap = {
     apiVersion: 'v1',
     kind: 'ConfigMap',
@@ -57,7 +57,7 @@ it('keeps loaded resource details visible beside a watch recovery error', async 
     },
     data: { setting: 'retained-setting' },
   };
-  vi.mocked(clusterFetch).mockResolvedValue({
+  testRunner.mocked(clusterFetch).mockResolvedValue({
     json: async () => configMap,
   } as Response);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -82,7 +82,7 @@ it('keeps loaded resource details visible beside a watch recovery error', async 
     const forbidden = new ApiError('User cannot list configmaps in namespace default', {
       status: 403,
     });
-    vi.mocked(clusterFetch).mockRejectedValue(forbidden);
+    testRunner.mocked(clusterFetch).mockRejectedValue(forbidden);
     act(() => {
       mockUseWebSocket.mock.calls.at(-1)![0].onMessage({
         type: 'ERROR',
@@ -94,7 +94,7 @@ it('keeps loaded resource details visible beside a watch recovery error', async 
     expect(screen.getByText('retained-setting')).toBeInTheDocument();
     expect(mockUseWebSocket.mock.calls.at(-1)![0].enabled).toBe(false);
 
-    vi.mocked(clusterFetch).mockResolvedValue({
+    testRunner.mocked(clusterFetch).mockResolvedValue({
       json: async () => ({ items: [configMap], metadata: { resourceVersion: '20' } }),
     } as Response);
     await act(async () => {

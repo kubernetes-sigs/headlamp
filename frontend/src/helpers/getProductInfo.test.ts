@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+
 import {
   getDisplayVersion,
   getErrorReportButtonLabel,
@@ -25,11 +25,11 @@ import {
 
 describe('getProductName', () => {
   afterEach(() => {
-    vi.unstubAllEnvs();
+    testRunner.unstubAllEnvs();
   });
 
   it('returns the configured product name', () => {
-    vi.stubEnv('REACT_APP_HEADLAMP_PRODUCT_NAME', 'AKS Desktop');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_PRODUCT_NAME', 'AKS Desktop');
 
     expect(getProductName()).toBe('AKS Desktop');
   });
@@ -37,11 +37,11 @@ describe('getProductName', () => {
 
 describe('getProductVersion', () => {
   afterEach(() => {
-    vi.unstubAllEnvs();
+    testRunner.unstubAllEnvs();
   });
 
   it('returns the configured product version', () => {
-    vi.stubEnv('REACT_APP_HEADLAMP_PRODUCT_VERSION', '1.2.3');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_PRODUCT_VERSION', '1.2.3');
 
     expect(getProductVersion()).toBe('1.2.3');
   });
@@ -53,39 +53,39 @@ describe('getProductVersion', () => {
 
 describe('getDisplayVersion', () => {
   afterEach(() => {
-    vi.unstubAllEnvs();
+    testRunner.unstubAllEnvs();
   });
 
   it('prefers the configured product version', () => {
-    vi.stubEnv('REACT_APP_HEADLAMP_PRODUCT_VERSION', '1.2.3');
-    vi.stubEnv('REACT_APP_HEADLAMP_VERSION', '0.35.0');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_PRODUCT_VERSION', '1.2.3');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_VERSION', '0.35.0');
 
     expect(getDisplayVersion()).toBe('1.2.3');
   });
 
   it('trims the configured product version', () => {
-    vi.stubEnv('REACT_APP_HEADLAMP_PRODUCT_VERSION', ' 1.2.3\t');
-    vi.stubEnv('REACT_APP_HEADLAMP_VERSION', '0.35.0');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_PRODUCT_VERSION', ' 1.2.3\t');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_VERSION', '0.35.0');
 
     expect(getDisplayVersion()).toBe('1.2.3');
   });
 
   it('falls back to the Headlamp version', () => {
-    vi.stubEnv('REACT_APP_HEADLAMP_VERSION', '0.35.0');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_VERSION', '0.35.0');
 
     expect(getDisplayVersion()).toBe('0.35.0');
   });
 
   it('falls back to the Headlamp version when the product version is empty', () => {
-    vi.stubEnv('REACT_APP_HEADLAMP_PRODUCT_VERSION', '');
-    vi.stubEnv('REACT_APP_HEADLAMP_VERSION', '0.35.0');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_PRODUCT_VERSION', '');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_VERSION', '0.35.0');
 
     expect(getDisplayVersion()).toBe('0.35.0');
   });
 
   it('falls back to the Headlamp version when the product version is whitespace', () => {
-    vi.stubEnv('REACT_APP_HEADLAMP_PRODUCT_VERSION', ' \t\n');
-    vi.stubEnv('REACT_APP_HEADLAMP_VERSION', '0.35.0');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_PRODUCT_VERSION', ' \t\n');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_VERSION', '0.35.0');
 
     expect(getDisplayVersion()).toBe('0.35.0');
   });
@@ -93,15 +93,15 @@ describe('getDisplayVersion', () => {
 
 describe('error reporting configuration', () => {
   afterEach(() => {
-    vi.unstubAllEnvs();
+    testRunner.unstubAllEnvs();
   });
 
   it('returns the configured GitHub issue URL and button label', () => {
-    vi.stubEnv(
+    testRunner.stubEnv(
       'REACT_APP_HEADLAMP_ERROR_REPORT_GITHUB_URL',
       'https://github.com/example/product/issues/new?labels=bug'
     );
-    vi.stubEnv('REACT_APP_HEADLAMP_ERROR_REPORT_BUTTON_LABEL', 'Contact support');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_ERROR_REPORT_BUTTON_LABEL', 'Contact support');
 
     expect(getErrorReportGitHubUrl()).toBe(
       'https://github.com/example/product/issues/new?labels=bug'

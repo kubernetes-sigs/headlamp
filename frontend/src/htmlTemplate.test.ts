@@ -16,7 +16,7 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+
 
 describe('HTML template', () => {
   it('leaves the title empty until the backend inserts the product name', () => {

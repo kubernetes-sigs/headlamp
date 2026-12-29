@@ -15,22 +15,22 @@
  */
 
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { useClustersServing } from '../../lib/k8s/resourceAvailability';
 import { TestContext } from '../../test';
 import DeviceClassList from './DeviceClassList';
 
-const { mockListView } = vi.hoisted(() => ({ mockListView: vi.fn() }));
+const { mockListView } = rstest.hoisted(() => ({ mockListView: testRunner.fn() }));
 
-vi.mock('../../lib/k8s/deviceClass', () => ({
+rstest.mock('../../lib/k8s/deviceClass', () => ({
   default: { kind: 'DeviceClass', apiName: 'deviceclasses' },
 }));
 
-vi.mock('../../lib/k8s/resourceAvailability', () => ({
-  useClustersServing: vi.fn(),
+rstest.mock('../../lib/k8s/resourceAvailability', () => ({
+  useClustersServing: testRunner.fn(),
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rstest.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;
@@ -49,7 +49,7 @@ function renderList() {
 describe('DeviceClassList', () => {
   beforeEach(() => {
     mockListView.mockReset();
-    vi.mocked(useClustersServing).mockReturnValue(['dra']);
+    testRunner.mocked(useClustersServing).mockReturnValue(['dra']);
   });
 
   it('renders the expected columns', () => {
@@ -68,13 +68,13 @@ describe('DeviceClassList', () => {
   });
 
   it('asks only the clusters that serve the API, not every selected one', () => {
-    vi.mocked(useClustersServing).mockReturnValue(['dra', 'other-dra']);
+    testRunner.mocked(useClustersServing).mockReturnValue(['dra', 'other-dra']);
 
     expect(renderList().clusters).toEqual(['dra', 'other-dra']);
   });
 
   it('asks every selected cluster, and offers no create action, until the probe has answered', () => {
-    vi.mocked(useClustersServing).mockReturnValue(undefined);
+    testRunner.mocked(useClustersServing).mockReturnValue(undefined);
     const props = renderList();
 
     expect(props.clusters).toBeUndefined();
@@ -82,13 +82,13 @@ describe('DeviceClassList', () => {
   });
 
   it('leaves the create action to the list once the probe has answered', () => {
-    vi.mocked(useClustersServing).mockReturnValue(['dra']);
+    testRunner.mocked(useClustersServing).mockReturnValue(['dra']);
 
     expect(renderList().headerProps).toBeUndefined();
   });
 
   it('asks no cluster once the probe finds that none serves the API', () => {
-    vi.mocked(useClustersServing).mockReturnValue([]);
+    testRunner.mocked(useClustersServing).mockReturnValue([]);
 
     expect(renderList().clusters).toEqual([]);
   });

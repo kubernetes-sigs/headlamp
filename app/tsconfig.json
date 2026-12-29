@@ -10,7 +10,12 @@
     "forceConsistentCasingInFileNames": true,
     "module": "ESNext",
     "moduleResolution": "node",
+    "baseUrl": ".",
+    "paths": {
+      "@rstest/core": ["node_modules/@rstest/core/dist/index.d.ts"]
+    },
     "allowImportingTsExtensions": true,
+    "types": ["node", "@rstest/core/globals"],
     "moduleDetection": "force",
     "noFallthroughCasesInSwitch": true,
     "outDir": "electron/",

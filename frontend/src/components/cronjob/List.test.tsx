@@ -16,7 +16,7 @@
 
 import { render } from '@testing-library/react';
 import cronstrue from 'cronstrue/i18n';
-import { describe, expect, it, vi } from 'vitest';
+
 import { supportedLanguages } from '../../i18n/config';
 import { TestContext } from '../../test';
 import CronJobList, { getCronstrueLocale } from './List';
@@ -46,7 +46,7 @@ describe('getCronstrueLocale', () => {
   });
 
   it('gives cronstrue a known locale for every supported language', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
     for (const language of Object.keys(supportedLanguages)) {
       cronstrue.toString('0 9 * * 1', { locale: getCronstrueLocale(language) });
     }

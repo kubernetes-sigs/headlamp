@@ -54,5 +54,5 @@ For visual behavior, start `npm run frontend:start` and verify the affected
 route at `http://localhost:3000`. For cluster-backed routes, also start
 `npm run backend:start`, or use `npm start` at the root to start both. Use focused
 Playwright coverage from `e2e-tests/` only when the behavior cannot be covered by
-Vitest. Upload needed
+Rstest. Upload needed
 screenshots as PR attachments rather than committing image files.

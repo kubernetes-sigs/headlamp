@@ -14,6 +14,10 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '../../../../lib/k8s/schedulingApis' with { rstest: 'importActual' };
+import * as __rstestActual1 from '../../../../redux/filterSlice' with { rstest: 'importActual' };
+import * as __rstestActual2 from '../../../../lib/k8s/api/v1/hooks' with { rstest: 'importActual' };
+import * as __rstestActual3 from '@tanstack/react-query' with { rstest: 'importActual' };
 import { useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
@@ -37,27 +41,27 @@ import { useNamespaces } from '../../../../redux/filterSlice';
 import { GraphSource } from '../../graph/graphModel';
 import { useGetAllSources } from './sources';
 
-vi.mock('@tanstack/react-query', async importOriginal => ({
-  ...(await importOriginal<typeof import('@tanstack/react-query')>()),
-  useQuery: vi.fn(),
+rstest.mock('@tanstack/react-query', () => ({
+  ...(__rstestActual3),
+  useQuery: testRunner.fn(),
 }));
-vi.mock('../../../../lib/k8s/api/v1/hooks', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../../../lib/k8s/api/v1/hooks')>()),
-  useCluster: vi.fn(),
-  useSelectedClusters: vi.fn(),
+rstest.mock('../../../../lib/k8s/api/v1/hooks', () => ({
+  ...(__rstestActual2),
+  useCluster: testRunner.fn(),
+  useSelectedClusters: testRunner.fn(),
 }));
-vi.mock('../../../../redux/filterSlice', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../../../redux/filterSlice')>()),
-  useNamespaces: vi.fn(),
+rstest.mock('../../../../redux/filterSlice', () => ({
+  ...(__rstestActual1),
+  useNamespaces: testRunner.fn(),
 }));
-vi.mock('../../../../lib/k8s/gatewayL4RouteAvailability', () => ({
-  useGatewayL4RouteAvailability: vi.fn(),
+rstest.mock('../../../../lib/k8s/gatewayL4RouteAvailability', () => ({
+  useGatewayL4RouteAvailability: testRunner.fn(),
 }));
-vi.mock('../../../../lib/k8s/schedulingApis', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../../../lib/k8s/schedulingApis')>()),
-  usePodGroupClustersByVersion: vi.fn(),
-  useSchedulingWorkloadClustersByVersion: vi.fn(),
-  useCompositePodGroupClustersByVersion: vi.fn(),
+rstest.mock('../../../../lib/k8s/schedulingApis', () => ({
+  ...(__rstestActual0),
+  usePodGroupClustersByVersion: testRunner.fn(),
+  useSchedulingWorkloadClustersByVersion: testRunner.fn(),
+  useCompositePodGroupClustersByVersion: testRunner.fn(),
 }));
 
 // Initialize the complete Kubernetes class registry before loading source definitions.
@@ -103,7 +107,7 @@ const crd = (kind: string, group: string, apiName: string) => {
     static get apiGroupName() {
       return group;
     }
-    static useList = vi.fn(() => [null]);
+    static useList = testRunner.fn(() => [null]);
   };
   const apiGroup: [string, string, string] = [group, 'v1', apiName];
   return {
@@ -117,23 +121,23 @@ const crd = (kind: string, group: string, apiName: string) => {
 
 describe('useGetAllSources', () => {
   beforeEach(() => {
-    vi.mocked(useNamespaces).mockReturnValue(['namespace-a']);
-    vi.mocked(useCluster).mockReturnValue('cluster-a');
-    vi.mocked(useSelectedClusters).mockReturnValue(['cluster-a']);
-    vi.mocked(useQuery).mockReturnValue({
+    testRunner.mocked(useNamespaces).mockReturnValue(['namespace-a']);
+    testRunner.mocked(useCluster).mockReturnValue('cluster-a');
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['cluster-a']);
+    testRunner.mocked(useQuery).mockReturnValue({
       data: [],
     } as ReturnType<typeof useQuery>);
-    vi.mocked(useGatewayL4RouteAvailability).mockReturnValue({ data: [] } as unknown as ReturnType<
+    testRunner.mocked(useGatewayL4RouteAvailability).mockReturnValue({ data: [] } as unknown as ReturnType<
       typeof useGatewayL4RouteAvailability
     >);
-    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
-    vi.mocked(usePodGroupClustersByVersion).mockReturnValue({});
-    vi.mocked(useSchedulingWorkloadClustersByVersion).mockReturnValue({});
-    vi.mocked(useCompositePodGroupClustersByVersion).mockReturnValue({});
-    vi.spyOn(VPA, 'isEnabled').mockResolvedValue(false);
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    testRunner.mocked(usePodGroupClustersByVersion).mockReturnValue({});
+    testRunner.mocked(useSchedulingWorkloadClustersByVersion).mockReturnValue({});
+    testRunner.mocked(useCompositePodGroupClustersByVersion).mockReturnValue({});
+    testRunner.spyOn(VPA, 'isEnabled').mockResolvedValue(false);
   });
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => { testRunner.restoreAllMocks(); });
 
   it('returns built-in groups with their default selection settings', () => {
     const { result } = renderHook(() => useGetAllSources());
@@ -155,8 +159,8 @@ describe('useGetAllSources', () => {
   it('includes RBAC and certificate resources in Security as their APIs are available', () => {
     let servingClusters: string[] | undefined;
     const bundleSourceId = 'certificates.k8s.io/ClusterTrustBundle';
-    vi.mocked(useSelectedClusters).mockReturnValue(['cluster-a', 'cluster-b']);
-    vi.mocked(useQuery).mockImplementation(
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['cluster-a', 'cluster-b']);
+    testRunner.mocked(useQuery).mockImplementation(
       ({ queryKey }) =>
         ({
           data:
@@ -192,7 +196,7 @@ describe('useGetAllSources', () => {
       },
       'cluster-b'
     );
-    const useList = vi.spyOn(ClusterTrustBundle, 'useList').mockReturnValue([[bundle]] as any);
+    const useList = testRunner.spyOn(ClusterTrustBundle, 'useList').mockReturnValue([[bundle]] as any);
     const { result: data } = renderHook(() => bundleSource!.useData());
 
     expect(useList).toHaveBeenCalledWith({ namespace: ['namespace-a'], clusters: ['cluster-b'] });
@@ -201,7 +205,7 @@ describe('useGetAllSources', () => {
 
   it('loads leaf data as null and then converts Kubernetes objects to graph nodes', () => {
     const pod = new Pod({ metadata: { uid: 'pod-1', name: 'pod-1' } } as any, 'cluster-a');
-    const useList = vi.spyOn(Pod, 'useList').mockReturnValue([null] as any);
+    const useList = testRunner.spyOn(Pod, 'useList').mockReturnValue([null] as any);
     const { result: sources } = renderHook(() => useGetAllSources());
     const podSource = findLeaf(sources.current, 'Pod')! as Extract<
       GraphSource,
@@ -223,8 +227,8 @@ describe('useGetAllSources', () => {
 
     expect(findGroup(withoutApis.current, 'scheduling')).toBeUndefined();
 
-    vi.mocked(usePodGroupClustersByVersion).mockReturnValue({ [V1BETA1]: ['cluster-a'] });
-    vi.mocked(useCompositePodGroupClustersByVersion).mockReturnValue({ [V1ALPHA3]: ['cluster-a'] });
+    testRunner.mocked(usePodGroupClustersByVersion).mockReturnValue({ [V1BETA1]: ['cluster-a'] });
+    testRunner.mocked(useCompositePodGroupClustersByVersion).mockReturnValue({ [V1ALPHA3]: ['cluster-a'] });
     const { result } = renderHook(() => useGetAllSources());
     const scheduling = findGroup(result.current, 'scheduling');
 
@@ -237,12 +241,12 @@ describe('useGetAllSources', () => {
   });
 
   it('asks each cluster for the PodGroup version it serves', () => {
-    vi.mocked(useSelectedClusters).mockReturnValue(['legacy', 'beta', 'older']);
-    vi.mocked(usePodGroupClustersByVersion).mockReturnValue({
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['legacy', 'beta', 'older']);
+    testRunner.mocked(usePodGroupClustersByVersion).mockReturnValue({
       [V1BETA1]: ['beta'],
       [V1ALPHA2]: ['older'],
     });
-    const useList = vi.spyOn(PodGroup, 'useList').mockReturnValue([null] as any);
+    const useList = testRunner.spyOn(PodGroup, 'useList').mockReturnValue([null] as any);
 
     const { result: sources } = renderHook(() => useGetAllSources());
     const podGroupSource = findLeaf(sources.current, 'scheduling.k8s.io/PodGroup')!;
@@ -256,7 +260,7 @@ describe('useGetAllSources', () => {
   });
 
   it('shows the scheduling kinds with their own icons in the source picker', () => {
-    vi.mocked(usePodGroupClustersByVersion).mockReturnValue({ [V1BETA1]: ['cluster-a'] });
+    testRunner.mocked(usePodGroupClustersByVersion).mockReturnValue({ [V1BETA1]: ['cluster-a'] });
 
     const { result } = renderHook(() => useGetAllSources());
     const podGroupSource = findLeaf(result.current, 'scheduling.k8s.io/PodGroup')!;
@@ -267,7 +271,7 @@ describe('useGetAllSources', () => {
   });
 
   it('leaves CompositePodGroup out while its own feature gate is disabled', () => {
-    vi.mocked(usePodGroupClustersByVersion).mockReturnValue({ [V1BETA1]: ['cluster-a'] });
+    testRunner.mocked(usePodGroupClustersByVersion).mockReturnValue({ [V1BETA1]: ['cluster-a'] });
 
     const { result } = renderHook(() => useGetAllSources());
 
@@ -278,10 +282,10 @@ describe('useGetAllSources', () => {
   });
 
   it('asks the CompositePodGroup source only for the clusters that serve it', () => {
-    vi.mocked(useSelectedClusters).mockReturnValue(['gang', 'composite']);
-    vi.mocked(usePodGroupClustersByVersion).mockReturnValue({ [V1BETA1]: ['gang', 'composite'] });
-    vi.mocked(useCompositePodGroupClustersByVersion).mockReturnValue({ [V1ALPHA3]: ['composite'] });
-    const useList = vi.spyOn(CompositePodGroup, 'useList').mockReturnValue([null] as any);
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['gang', 'composite']);
+    testRunner.mocked(usePodGroupClustersByVersion).mockReturnValue({ [V1BETA1]: ['gang', 'composite'] });
+    testRunner.mocked(useCompositePodGroupClustersByVersion).mockReturnValue({ [V1ALPHA3]: ['composite'] });
+    const useList = testRunner.spyOn(CompositePodGroup, 'useList').mockReturnValue([null] as any);
 
     const { result: sources } = renderHook(() => useGetAllSources());
     const compositeSource = findLeaf(sources.current, 'scheduling.k8s.io/CompositePodGroup')!;
@@ -291,7 +295,7 @@ describe('useGetAllSources', () => {
   });
 
   it('keeps Gateway sources group-gated without adding undiscovered L4 kinds', () => {
-    vi.mocked(useQuery).mockReturnValue({
+    testRunner.mocked(useQuery).mockReturnValue({
       data: [{ groupName: 'gateway.networking.k8s.io' }],
     } as ReturnType<typeof useQuery>);
 
@@ -308,10 +312,10 @@ describe('useGetAllSources', () => {
     ['TCPRoute', 'gateway.networking.k8s.io/TCPRoute', 'gateway.networking.k8s.io/UDPRoute'],
     ['UDPRoute', 'gateway.networking.k8s.io/UDPRoute', 'gateway.networking.k8s.io/TCPRoute'],
   ])('adds only the exactly discovered %s source', (kind, expectedId, absentId) => {
-    vi.mocked(useQuery).mockReturnValue({
+    testRunner.mocked(useQuery).mockReturnValue({
       data: [{ groupName: 'gateway.networking.k8s.io' }],
     } as ReturnType<typeof useQuery>);
-    vi.mocked(useGatewayL4RouteAvailability).mockReturnValue({
+    testRunner.mocked(useGatewayL4RouteAvailability).mockReturnValue({
       data: [kind],
     } as unknown as ReturnType<typeof useGatewayL4RouteAvailability>);
 
@@ -322,10 +326,10 @@ describe('useGetAllSources', () => {
   });
 
   it('adds both translated L4 sources when both exact kinds are discovered', () => {
-    vi.mocked(useQuery).mockReturnValue({
+    testRunner.mocked(useQuery).mockReturnValue({
       data: [{ groupName: 'gateway.networking.k8s.io' }],
     } as ReturnType<typeof useQuery>);
-    vi.mocked(useGatewayL4RouteAvailability).mockReturnValue({
+    testRunner.mocked(useGatewayL4RouteAvailability).mockReturnValue({
       data: ['TCPRoute', 'UDPRoute'],
     } as unknown as ReturnType<typeof useGatewayL4RouteAvailability>);
 
@@ -340,7 +344,7 @@ describe('useGetAllSources', () => {
   });
 
   it('enables the Gateway group when focused discovery finds a safe L4 kind', () => {
-    vi.mocked(useGatewayL4RouteAvailability).mockReturnValue({
+    testRunner.mocked(useGatewayL4RouteAvailability).mockReturnValue({
       data: ['TCPRoute'],
     } as unknown as ReturnType<typeof useGatewayL4RouteAvailability>);
 
@@ -351,7 +355,7 @@ describe('useGetAllSources', () => {
   });
 
   it('adds VPA after its availability check resolves', async () => {
-    vi.spyOn(VPA, 'isEnabled').mockResolvedValue(true);
+    testRunner.spyOn(VPA, 'isEnabled').mockResolvedValue(true);
     const { result } = renderHook(() => useGetAllSources());
 
     await waitFor(() =>
@@ -361,12 +365,12 @@ describe('useGetAllSources', () => {
 
   it('ignores a stale VPA availability result after the cluster changes', async () => {
     const resolvers: ((enabled: boolean) => void)[] = [];
-    vi.spyOn(VPA, 'isEnabled').mockImplementation(
+    testRunner.spyOn(VPA, 'isEnabled').mockImplementation(
       () => new Promise(resolve => resolvers.push(resolve))
     );
     const { result, rerender } = renderHook(() => useGetAllSources());
 
-    vi.mocked(useCluster).mockReturnValue('cluster-b');
+    testRunner.mocked(useCluster).mockReturnValue('cluster-b');
     rerender();
     await act(async () => resolvers[0](true));
 
@@ -374,7 +378,7 @@ describe('useGetAllSources', () => {
   });
 
   it('groups custom resources and filters built-ins according to VPA availability', async () => {
-    vi.spyOn(CRD, 'useList').mockReturnValue({
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({
       items: [
         crd('Widget', 'example.io', 'widgets'),
         crd('Gadget', 'example.io', 'gadgets'),
@@ -386,7 +390,7 @@ describe('useGetAllSources', () => {
         crd('VerticalPodAutoscaler', 'autoscaling.k8s.io', 'verticalpodautoscalers'),
       ],
     } as unknown as ReturnType<typeof CRD.useList>);
-    vi.spyOn(VPA, 'isEnabled').mockResolvedValue(true);
+    testRunner.spyOn(VPA, 'isEnabled').mockResolvedValue(true);
     const { result } = renderHook(() => useGetAllSources());
 
     await waitFor(() =>
@@ -416,7 +420,7 @@ describe('useGetAllSources', () => {
   });
 
   it('keeps a VPA CRD source when built-in VPA is unavailable', () => {
-    vi.spyOn(CRD, 'useList').mockReturnValue({
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({
       items: [crd('VerticalPodAutoscaler', 'autoscaling.k8s.io', 'verticalpodautoscalers')],
     } as unknown as ReturnType<typeof CRD.useList>);
 
@@ -433,14 +437,14 @@ describe('useGetAllSources', () => {
     expect(findLeaf(result.current, 'Pod')?.label).toBe(Pod.apiName);
   });
   it('adds the Devices group, listing only the clusters that serve DRA', () => {
-    vi.mocked(useSelectedClusters).mockReturnValue(['cluster-a', 'cluster-b']);
-    vi.mocked(useQuery).mockImplementation(
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['cluster-a', 'cluster-b']);
+    testRunner.mocked(useQuery).mockImplementation(
       ({ queryKey }) =>
         ({ data: queryKey[0] === 'clustersServing' ? ['cluster-b'] : [] } as ReturnType<
           typeof useQuery
         >)
     );
-    const useList = vi.spyOn(ResourceClaim, 'useList').mockReturnValue([null] as any);
+    const useList = testRunner.spyOn(ResourceClaim, 'useList').mockReturnValue([null] as any);
 
     const { result } = renderHook(() => useGetAllSources());
     const devices = findGroup(result.current, 'devices');

@@ -14,14 +14,14 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { request } from './api/v1/clusterRequests';
 import Event from './event';
 import type { KubeObject } from './KubeObject';
 
-vi.mock('.', () => ({ ResourceClasses: {} }));
-vi.mock('./KubeObject', () => ({ KubeObject: class {} }));
-vi.mock('./api/v1/clusterRequests', () => ({ request: vi.fn() }));
+rstest.mock('.', () => ({ ResourceClasses: {} }));
+rstest.mock('./KubeObject', () => ({ KubeObject: class {} }));
+rstest.mock('./api/v1/clusterRequests', () => ({ request: testRunner.fn() }));
 
 function object(uid?: string, namespace: string | undefined = 'default'): KubeObject {
   return {
@@ -33,8 +33,8 @@ function object(uid?: string, namespace: string | undefined = 'default'): KubeOb
 
 describe('Event.objectEvents resource identity', () => {
   beforeEach(() => {
-    vi.mocked(request).mockReset();
-    vi.mocked(request).mockResolvedValue({ items: [] });
+    testRunner.mocked(request).mockReset();
+    testRunner.mocked(request).mockResolvedValue({ items: [] });
   });
 
   it('selects a namespaced resource by UID as well as name and kind', async () => {
@@ -53,7 +53,7 @@ describe('Event.objectEvents resource identity', () => {
   it('does not return events for an earlier resource with the same name', async () => {
     const oldEvent = { involvedObject: { uid: 'old-uid' } };
     const currentEvent = { involvedObject: { uid: 'current-uid' } };
-    vi.mocked(request).mockImplementation(async (_path, _params, _logout, _cluster, query) => ({
+    testRunner.mocked(request).mockImplementation(async (_path, _params, _logout, _cluster, query) => ({
       items: query?.fieldSelector?.includes('involvedObject.uid=current-uid')
         ? [currentEvent]
         : [oldEvent, currentEvent],

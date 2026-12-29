@@ -27,7 +27,7 @@ function read(): unknown {
 describe('recentClusters', () => {
   beforeEach(() => {
     localStorage.clear();
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   describe('setRecentCluster', () => {
@@ -78,8 +78,8 @@ describe('recentClusters', () => {
     });
 
     it('catches and logs errors when localStorage.setItem throws', () => {
-      const spyError = vi.spyOn(console, 'error').mockImplementation(() => {});
-      vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      const spyError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+      testRunner.spyOn(localStorage, 'setItem').mockImplementation(() => {
         throw new Error('Quota exceeded');
       });
 
@@ -123,7 +123,7 @@ describe('recentClusters', () => {
     // Documents current behaviour: a corrupted payload is caught
     // and returns an empty array, instead of throwing an error.
     it('returns an empty array and logs a warning when the stored payload is not valid JSON', () => {
-      const spyWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const spyWarn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
       localStorage.setItem(STORAGE_KEY, '{not json');
 
       expect(getRecentClusters()).toEqual([]);
@@ -134,8 +134,8 @@ describe('recentClusters', () => {
     });
 
     it('returns an empty array and logs a warning when localStorage.getItem throws', () => {
-      const spyWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+      const spyWarn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
+      testRunner.spyOn(localStorage, 'getItem').mockImplementation(() => {
         throw new Error('Storage disabled');
       });
 

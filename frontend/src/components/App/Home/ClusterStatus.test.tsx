@@ -14,11 +14,13 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '@mui/material/styles' with { rstest: 'importActual' };
+import * as __rstestActual1 from 'react-i18next' with { rstest: 'importActual' };
 import { configureStore } from '@reduxjs/toolkit';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { act, useReducer, useState } from 'react';
 import { Provider } from 'react-redux';
-import { describe, expect, it, vi } from 'vitest';
+
 import clusterProviderReducer, {
   addClusterStatus,
   type ClusterStatusComponent,
@@ -26,19 +28,19 @@ import clusterProviderReducer, {
 } from '../../../redux/clusterProviderSlice';
 import { ClusterStatus } from './ClusterTable';
 
-vi.mock('react-i18next', async importOriginal => {
-  const actual: any = await importOriginal();
+rstest.mock('react-i18next', () => {
+  const actual: any = __rstestActual1;
   return {
     ...actual,
     useTranslation: () => ({
       t: (key: string) => key,
-      i18n: { changeLanguage: vi.fn() },
+      i18n: { changeLanguage: testRunner.fn() },
     }),
   };
 });
 
-vi.mock('@mui/material/styles', async importOriginal => {
-  const actual: any = await importOriginal();
+rstest.mock('@mui/material/styles', () => {
+  const actual: any = __rstestActual0;
   return {
     ...actual,
     useTheme: () => ({
@@ -71,7 +73,7 @@ const mockCluster = { name: 'test-cluster', server: 'https://k8s.example.com' } 
 
 // isConnected=true and error=null bypass the "Not connected" / "Connecting…" states
 // so the callback loop and the default active-status fallback are exercised directly.
-const connectedProps = { isConnected: true, onConnect: vi.fn(), error: null };
+const connectedProps = { isConnected: true, onConnect: testRunner.fn(), error: null };
 
 describe('ClusterStatus — registerClusterStatus callback loop', () => {
   it('first callback returns null, second returns a chip — chip shown', () => {
@@ -113,7 +115,7 @@ describe('ClusterStatus — registerClusterStatus callback loop', () => {
   });
 
   it('first returns a chip, second is a spy — second never called', () => {
-    const secondSpy = vi.fn(() => <span data-testid="second">Second</span>);
+    const secondSpy = testRunner.fn(() => <span data-testid="second">Second</span>);
     const firstReturnsChip: ClusterStatusComponent = () => <span data-testid="first">First</span>;
 
     render(
@@ -177,7 +179,7 @@ describe('ClusterStatus — registerClusterStatus callback loop', () => {
   it('callback throws — next callback chip is shown', () => {
     // ErrorBoundary and React both log the caught error; silence output so the
     // expected failure mode does not spam the test runner.
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleErrorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     const throwingCallback: ClusterStatusComponent = () => {
       throw new Error('callback failed');
@@ -296,7 +298,7 @@ describe('ClusterStatus — registerClusterStatus callback loop', () => {
 
     // The ErrorBoundary would hide a hook-order crash behind the fall-through,
     // so assert that React reported no error at all.
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleErrorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     act(() => {
       store.dispatch({ type: 'test/setStatuses', payload: [TwoHookCb, HookNullCb, HookChipCb] });
     });
@@ -314,7 +316,7 @@ describe('ClusterStatus — registerClusterStatus callback loop', () => {
 
 describe('ClusterStatus — defaultStatus passed to callbacks', () => {
   it('a callback can wrap defaultStatus and Connect still works', () => {
-    const onConnect = vi.fn();
+    const onConnect = testRunner.fn();
     const wrapper: ClusterStatusComponent = ({ defaultStatus }) => (
       <span data-testid="wrapper">
         <span data-testid="marker">🔒</span>
@@ -362,7 +364,7 @@ describe('ClusterStatus — defaultStatus passed to callbacks', () => {
   });
 
   it('a later callback that throws inside defaultStatus falls through without losing the wrapper', () => {
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleErrorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const wrapper: ClusterStatusComponent = ({ defaultStatus }) => (
       <span data-testid="wrapper">
         <span data-testid="marker">🔒</span>
@@ -389,7 +391,7 @@ describe('ClusterStatus — defaultStatus passed to callbacks', () => {
 
   it('a callback that ignores defaultStatus still replaces the rest of the chain', () => {
     const replaces: ClusterStatusComponent = () => <span data-testid="replaced">Mine</span>;
-    const laterSpy = vi.fn(() => <span data-testid="later">Later</span>);
+    const laterSpy = testRunner.fn(() => <span data-testid="later">Later</span>);
 
     render(
       <Provider store={makeStore([replaces, laterSpy])}>

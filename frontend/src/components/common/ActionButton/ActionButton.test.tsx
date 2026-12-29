@@ -31,7 +31,7 @@ function renderActionButton(props: Partial<ComponentProps<typeof ActionButton>> 
 
 describe('ActionButton', () => {
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('keeps enabled icon buttons directly interactive', () => {
@@ -42,10 +42,10 @@ describe('ActionButton', () => {
 
   it('wraps disabled icon buttons so the tooltip can still open', async () => {
     const user = userEvent.setup();
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const onClick = vi.fn();
-    const parentClick = vi.fn();
-    const parentKeyDown = vi.fn();
+    const consoleErrorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    const onClick = testRunner.fn();
+    const parentClick = testRunner.fn();
+    const parentKeyDown = testRunner.fn();
 
     render(
       <ThemeProvider theme={theme}>
@@ -94,7 +94,7 @@ describe('ActionButton', () => {
   });
 
   it('does not activate a disabled menu item via mouse or keyboard', () => {
-    const onClick = vi.fn();
+    const onClick = testRunner.fn();
 
     render(
       <ThemeProvider theme={theme}>

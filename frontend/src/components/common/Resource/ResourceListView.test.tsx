@@ -15,7 +15,7 @@
  */
 
 import { render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import CRD from '../../../lib/k8s/crd';
 import CronJob from '../../../lib/k8s/cronJob';
@@ -47,22 +47,22 @@ import { CreateResourceButton } from '../CreateResourceButton';
 import ResourceListView from './ResourceListView';
 
 const { createButtonProps, lastResourceTablePropsHolder, lastSectionFilterHeaderPropsHolder } =
-  vi.hoisted(() => ({
-    createButtonProps: vi.fn(),
+  rstest.hoisted(() => ({
+    createButtonProps: testRunner.fn(),
     lastResourceTablePropsHolder: { current: null as any },
     lastSectionFilterHeaderPropsHolder: { current: null as any },
   }));
 
-vi.mock('../CreateResourceButton', () => ({
+rstest.mock('../CreateResourceButton', () => ({
   CreateResourceButton: (props: any) => {
     createButtonProps(props);
     return null;
   },
 }));
 
-vi.mock('../../workload/Charts', () => ({ WorkloadCircleChart: () => null }));
+rstest.mock('../../workload/Charts', () => ({ WorkloadCircleChart: () => null }));
 
-vi.mock('../SectionBox', () => {
+rstest.mock('../SectionBox', () => {
   const SectionBox = (props: any) => (
     <>
       {props.title}
@@ -72,7 +72,7 @@ vi.mock('../SectionBox', () => {
   return { default: SectionBox, SectionBox };
 });
 
-vi.mock('../SectionFilterHeader', () => ({
+rstest.mock('../SectionFilterHeader', () => ({
   default: (props: any) => {
     lastSectionFilterHeaderPropsHolder.current = props;
     return <>{props.titleSideActions}</>;
@@ -81,7 +81,7 @@ vi.mock('../SectionFilterHeader', () => ({
 
 // Capture props ResourceListView forwards to ResourceTable, so we can inspect
 // the auto-injected emptyActions without dragging in the whole table stack.
-vi.mock('./ResourceTable', () => ({
+rstest.mock('./ResourceTable', () => ({
   __esModule: true,
   default: (props: any) => {
     lastResourceTablePropsHolder.current = props;
@@ -102,7 +102,7 @@ vi.mock('./ResourceTable', () => ({
 }));
 
 // Mark the EmptyStateActions rendering so we can detect the auto-default.
-vi.mock('./EmptyStateActions', () => ({
+rstest.mock('./EmptyStateActions', () => ({
   EmptyStateActions: ({ resourceClass, cluster }: any) => (
     <div data-testid="empty-state-actions" data-kind={resourceClass?.kind} data-cluster={cluster} />
   ),
@@ -161,7 +161,7 @@ describe('ResourceListView emptyActions defaulting', () => {
   });
 
   describe('direct list consumers', () => {
-    afterEach(() => vi.restoreAllMocks());
+    afterEach(() => { testRunner.restoreAllMocks(); });
 
     function listResponse({
       items,
@@ -238,7 +238,7 @@ describe('ResourceListView emptyActions defaulting', () => {
         JobSet,
         LeaderWorkerSet,
       ]) {
-        vi.spyOn(resourceClass, 'useList').mockReturnValue(
+        testRunner.spyOn(resourceClass, 'useList').mockReturnValue(
           listResponse({
             items: resourceClass === Job ? [job] : [],
             error: resourceClass === Job ? error : null,
@@ -267,7 +267,7 @@ describe('ResourceListView emptyActions defaulting', () => {
           watchErrors: [] as ApiError[],
           isFetching: false,
         };
-        vi.spyOn(resourceClass, 'useList').mockImplementation(() => listResponse(query));
+        testRunner.spyOn(resourceClass, 'useList').mockImplementation(() => listResponse(query));
         const content = () => (
           <TestContext>
             <Page />
@@ -319,7 +319,7 @@ describe('ResourceListView emptyActions defaulting', () => {
       'preserves the initial no-snapshot $name error',
       ({ resourceClass, Page }) => {
         const error = new ApiError('Initial list forbidden', { status: 403 });
-        vi.spyOn(resourceClass, 'useList').mockReturnValue(listResponse({ items: null, error }));
+        testRunner.spyOn(resourceClass, 'useList').mockReturnValue(listResponse({ items: null, error }));
 
         render(
           <TestContext>
@@ -340,10 +340,10 @@ describe('ResourceListView emptyActions defaulting', () => {
       { name: 'ResourceQuota', resourceClass: ResourceQuota, Page: ResourceQuotaList },
     ])('forwards $name watch errors alongside its snapshot', ({ resourceClass, Page }) => {
       const warning = new ApiError('Watch unavailable');
-      vi.spyOn(resourceClass, 'useList').mockReturnValue(
+      testRunner.spyOn(resourceClass, 'useList').mockReturnValue(
         listResponse({ items: [], watchErrors: [warning] })
       );
-      vi.spyOn(PodMetrics, 'useList').mockReturnValue(listResponse({ items: null }));
+      testRunner.spyOn(PodMetrics, 'useList').mockReturnValue(listResponse({ items: null }));
 
       render(
         <TestContext>

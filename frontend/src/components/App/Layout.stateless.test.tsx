@@ -20,7 +20,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import nock from 'nock';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { getAppUrl } from '../../helpers/getAppUrl';
 import { setConfig, setStatelessConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
@@ -31,7 +31,7 @@ import Layout from './Layout';
 describe('Layout stateless read readiness', () => {
   let client: QueryClient;
   beforeEach(() => {
-    vi.stubGlobal('indexedDB', new IDBFactory());
+    testRunner.stubGlobal('indexedDB', new IDBFactory());
     store.dispatch(setConfig({ clusters: null }));
     store.dispatch(setStatelessConfig({ statelessClusters: null }));
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -40,8 +40,8 @@ describe('Layout stateless read readiness', () => {
     cleanup();
     client.clear();
     nock.cleanAll();
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
+    testRunner.restoreAllMocks();
+    testRunner.unstubAllGlobals();
   });
 
   it('open failure releases config fetch; retry rereads and awaits parsing', async () => {
@@ -53,13 +53,13 @@ describe('Layout stateless read readiness', () => {
       oidcAutoLogin: false,
     });
     const blocked = new Error('IndexedDB unavailable');
-    const open = vi.spyOn(indexedDB, 'open').mockImplementationOnce(() => {
+    const open = testRunner.spyOn(indexedDB, 'open').mockImplementationOnce(() => {
       throw blocked;
     });
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const parsing = Promise.withResolvers<Response>();
     const originalFetch = globalThis.fetch;
-    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) =>
+    testRunner.spyOn(globalThis, 'fetch').mockImplementation((url, init) =>
       String(url).endsWith('/parseKubeConfig') ? parsing.promise : originalFetch(url, init)
     );
     render(

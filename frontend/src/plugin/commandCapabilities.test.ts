@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { describe, expect, expectTypeOf, it, vi } from 'vitest';
+
 import { PluginRunCommand } from '../components/App/runCommand';
 import {
   commandCapabilityRegistration,
@@ -93,7 +93,7 @@ describe('findCommandCapability', () => {
   });
 
   it('withholds registration from a same-identity plugin in another inventory', () => {
-    const bridge = vi.fn();
+    const bridge = testRunner.fn();
     expect(getPluginClusterRegistrationArgValues(capabilities, plugin, bridge)).toEqual([
       ['registerCluster'],
       [expect.any(Function)],
@@ -110,7 +110,7 @@ describe('findCommandCapability', () => {
 
 describe('preparePluginCommandCapabilities', () => {
   it('does not hash plugin sources outside Electron', async () => {
-    const sourceDigest = vi.fn();
+    const sourceDigest = testRunner.fn();
 
     await expect(
       preparePluginCommandCapabilities(
@@ -135,7 +135,7 @@ describe('preparePluginCommandCapabilities', () => {
         githubOAuth: true,
       },
     ];
-    const bridge = { register: vi.fn().mockResolvedValue(capabilities) };
+    const bridge = { register: testRunner.fn().mockResolvedValue(capabilities) };
 
     await expect(
       preparePluginCommandCapabilities(
@@ -143,7 +143,7 @@ describe('preparePluginCommandCapabilities', () => {
         [plugin],
         ['static-plugins/example-plugin'],
         ['plugin source'],
-        vi.fn().mockResolvedValue('a'.repeat(64))
+        testRunner.fn().mockResolvedValue('a'.repeat(64))
       )
     ).resolves.toEqual(capabilities);
     expect(bridge.register).toHaveBeenCalledWith([
@@ -158,15 +158,19 @@ describe('preparePluginCommandCapabilities', () => {
 
 describe('createPluginRunCommand', () => {
   it('exposes only command, arguments, and empty options to plugins', () => {
-    expectTypeOf<PluginRunCommand>().parameters.toEqualTypeOf<
-      [command: string, args: string[], options: Record<string, never>]
-    >();
+    const parameters = null as unknown as Parameters<PluginRunCommand>;
+    const publicParameters: [
+      command: string,
+      args: string[],
+      options: Record<string, never>,
+    ] = parameters;
+    void publicParameters;
   });
 
   it('forwards the private capability through the captured bridge', () => {
-    const internalRunCommand = vi.fn(() => ({ stdout: {}, stderr: {}, on: vi.fn() }));
-    const send = vi.fn();
-    const receive = vi.fn();
+    const internalRunCommand = testRunner.fn(() => ({ stdout: {}, stderr: {}, on: testRunner.fn() }));
+    const send = testRunner.fn();
+    const receive = testRunner.fn();
     const pluginRunCommand = createPluginRunCommand(
       'secret',
       internalRunCommand as any,
@@ -189,6 +193,6 @@ describe('createPluginRunCommand', () => {
   });
 
   it('does not create a bridge without a product capability', () => {
-    expect(createPluginRunCommand(undefined, vi.fn() as any, {}, vi.fn(), vi.fn())).toBeUndefined();
+    expect(createPluginRunCommand(undefined, testRunner.fn() as any, {}, testRunner.fn(), testRunner.fn())).toBeUndefined();
   });
 });

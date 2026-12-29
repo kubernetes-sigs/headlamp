@@ -27,7 +27,7 @@ import nock from 'nock';
 import os from 'os';
 import path from 'path';
 import * as tar from 'tar';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
 import {
   defaultKubeConfigsDir,
   defaultPluginsDir,
@@ -320,7 +320,7 @@ describe('default plugin directories', () => {
   afterEach(() => {
     Object.defineProperty(process, 'platform', { value: ORIGINAL_PLATFORM });
     setAppConfigDirName('Headlamp');
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it.each([
@@ -330,7 +330,7 @@ describe('default plugin directories', () => {
     const appName = 'Example Desktop';
     const paths = envPaths(appName, { suffix: '' });
     setAppConfigDirName(appName);
-    vi.spyOn(fs, 'existsSync').mockReturnValue(true);
+    testRunner.spyOn(fs, 'existsSync').mockReturnValue(true);
 
     expect(getDirectory()).toBe(path.join(paths.data, subdirectory));
   });
@@ -342,7 +342,7 @@ describe('default plugin directories', () => {
     const appName = 'Example Desktop';
     const paths = envPaths(appName, { suffix: '' });
     setAppConfigDirName(appName);
-    vi.spyOn(fs, 'existsSync').mockReturnValue(false);
+    testRunner.spyOn(fs, 'existsSync').mockReturnValue(false);
 
     expect(getDirectory()).toBe(path.join(paths.config, subdirectory));
   });
@@ -357,7 +357,7 @@ describe('default plugin directories', () => {
       const appName = 'Example Desktop';
       Object.defineProperty(process, 'platform', { value: platform });
       const paths = envPaths(appName, { suffix: '' });
-      const existsSync = vi.spyOn(fs, 'existsSync').mockReturnValue(true);
+      const existsSync = testRunner.spyOn(fs, 'existsSync').mockReturnValue(true);
       setAppConfigDirName(appName);
 
       expect(defaultKubeConfigsDir()).toBe(path.join(paths[baseDirectory], 'kubeconfigs'));
@@ -388,12 +388,12 @@ describe('plugin bin directories', () => {
 
 describe('plugin management loading', () => {
   it('defers installation-only dependencies', async () => {
-    const tarFactory = vi.fn(() => ({}));
-    const semverFactory = vi.fn(() => ({}));
+    const tarFactory = testRunner.fn(() => ({}));
+    const semverFactory = testRunner.fn(() => ({}));
 
-    vi.resetModules();
-    vi.doMock('tar', tarFactory);
-    vi.doMock('semver', semverFactory);
+    rstest.resetModules();
+    rstest.doMock('tar', tarFactory);
+    rstest.doMock('semver', semverFactory);
 
     try {
       await import('./plugin-management');
@@ -401,8 +401,8 @@ describe('plugin management loading', () => {
       expect(tarFactory).not.toHaveBeenCalled();
       expect(semverFactory).not.toHaveBeenCalled();
     } finally {
-      vi.doUnmock('tar');
-      vi.doUnmock('semver');
+      rstest.doUnmock('tar');
+      rstest.doUnmock('semver');
     }
   });
 });
@@ -582,14 +582,14 @@ describe('PluginManager', () => {
 
     mockArtifactHubAPI(testDataDir, '0.2.0');
     const remove = fs.rmSync.bind(fs);
-    const removeSpy = vi.spyOn(fs, 'rmSync').mockImplementation((target, options) => {
+    const removeSpy = testRunner.spyOn(fs, 'rmSync').mockImplementation((target, options) => {
       if (String(target).includes('.update-backup-')) {
         throw new Error('backup is busy');
       }
       return remove(target, options);
     });
-    const renameSpy = vi.spyOn(fs, 'renameSync');
-    const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const renameSpy = testRunner.spyOn(fs, 'renameSync');
+    const consoleWarn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
 
     await expect(
       PluginManager.update('headlamp_minikube', pluginDestDir, HEADLAMP_VERSION, null, null)
@@ -660,7 +660,7 @@ describe('PluginManager', () => {
       packageJsonPath,
       JSON.stringify({ ...packageJson, name: '@example/minikube' })
     );
-    const beforeRemove = vi.fn((folderName: string) => {
+    const beforeRemove = testRunner.fn((folderName: string) => {
       // Called while the bundle can still be found, so its cleanup can be retried
       expect(fs.existsSync(path.join(pluginDestDir, folderName))).toBe(true);
     });
@@ -708,7 +708,7 @@ describe('PluginManager', () => {
     expect(fs.existsSync(pluginDir)).toBe(true);
 
     // A retry still finds the bundle, so its cleanup runs again.
-    const beforeRemove = vi.fn();
+    const beforeRemove = testRunner.fn();
     progress.length = 0;
     PluginManager.uninstall(
       'headlamp_minikube',
@@ -792,7 +792,7 @@ async function createPlatformSpecificTarball(testDataDir: string) {
   // Create a mock minikube binary
   const platform = os.platform();
   const minikubeBinary = platform === 'win32' ? 'minikube.exe' : 'minikube';
-  fs.writeFileSync(path.join(tempDir, minikubeBinary), '#!/bin/sh\necho "Mock minikube binary"');
+  fs.writeFileSync(path.join(tempDir, minikubeBinary), '#!/bin/sh\necho "TestMock minikube binary"');
 
   if (platform !== 'win32') {
     // Make it executable
@@ -814,7 +814,7 @@ async function createPlatformSpecificTarball(testDataDir: string) {
 }
 
 /**
- * Mock the ArtifactHub API responses for testing.
+ * TestMock the ArtifactHub API responses for testing.
  *
  * @param testDataDir - Directory containing the mocked plugin archives.
  * @param version - Artifact Hub package version returned by the mock.
@@ -898,7 +898,7 @@ function mockArtifactHubAPI(testDataDir: string, version = '0.1.0') {
 }
 
 /**
- * Mock the ArtifactHub API without platform-specific archives
+ * TestMock the ArtifactHub API without platform-specific archives
  */
 function mockArtifactHubAPIWithoutPlatformSpecific(
   testDataDir: string,
@@ -1179,7 +1179,7 @@ describe('TLS error detection', () => {
       code: 'SELF_SIGNED_CERT_IN_CHAIN',
     });
     try {
-      global.fetch = vi.fn().mockRejectedValue(tlsError);
+      global.fetch = testRunner.fn().mockRejectedValue(tlsError);
 
       const installPromise = PluginManager.install(
         pluginURL,
@@ -1217,7 +1217,7 @@ describe('TLS error detection', () => {
 
     const originalFetch = global.fetch;
     try {
-      global.fetch = vi.fn().mockRejectedValue(
+      global.fetch = testRunner.fn().mockRejectedValue(
         Object.assign(new Error('TLS verification failed'), {
           cause: { code: 'CERT_UNTRUSTED' },
         })
@@ -1250,7 +1250,7 @@ describe('TLS error detection', () => {
 
     const originalFetch = global.fetch;
     try {
-      global.fetch = vi.fn().mockRejectedValue(
+      global.fetch = testRunner.fn().mockRejectedValue(
         Object.assign(new Error('Network error'), {
           code: 'ENOTFOUND',
         })
@@ -1284,7 +1284,7 @@ describe('TLS error detection', () => {
     const originalFetch = global.fetch;
     try {
       // Let the metadata fetch through so the failure happens on the archive download.
-      global.fetch = vi.fn((...args: Parameters<typeof fetch>) => {
+      global.fetch = testRunner.fn((...args: Parameters<typeof fetch>) => {
         const [url, init] = args;
         if (url.toString().includes('artifacthub.io')) {
           return originalFetch(url, init);

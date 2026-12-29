@@ -18,13 +18,13 @@ import { render, screen } from '@testing-library/react';
 import { GraphNode } from '../graph/graphModel';
 import { GraphNodeDetails } from './GraphNodeDetails';
 
-const kubeObjectDetailsMock = vi.fn(({ resource, customResourceDefinition }: any) => (
+const kubeObjectDetailsMock = testRunner.fn(({ resource, customResourceDefinition }: any) => (
   <div data-testid="kube-object-details">
     {resource.metadata.name}:{customResourceDefinition ?? 'built-in'}
   </div>
 ));
 
-vi.mock('./KubeNodeDetails', () => ({
+rstest.mock('./KubeNodeDetails', () => ({
   KubeObjectDetails: (props: any) => kubeObjectDetailsMock(props),
 }));
 

@@ -19,7 +19,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { Provider } from 'react-redux';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { ApiError } from '../lib/k8s/api/v2/ApiError';
 import { clusterFetch } from '../lib/k8s/api/v2/fetch';
 import adminSettingsReducer, {
@@ -31,7 +31,7 @@ import adminSettingsReducer, {
 import { useClusterDefinedSettings } from './fetchClusterSettings';
 import { applyAdminSettings, parseAdminSettings } from './parseAdminSettings';
 
-vi.mock('../lib/k8s/api/v2/fetch', () => ({ clusterFetch: vi.fn() }));
+rstest.mock('../lib/k8s/api/v2/fetch', () => ({ clusterFetch: testRunner.fn() }));
 
 const queryClients: QueryClient[] = [];
 const response = (data: unknown) =>
@@ -66,7 +66,7 @@ function renderSettings(
   return { ...hook, store, queryClient };
 }
 
-beforeEach(() => vi.mocked(clusterFetch).mockReset());
+beforeEach(() => { testRunner.mocked(clusterFetch).mockReset(); });
 
 afterEach(async () => {
   cleanup();
@@ -74,7 +74,7 @@ afterEach(async () => {
     await client.cancelQueries();
     client.clear();
   }
-  vi.useRealTimers();
+  testRunner.useRealTimers();
 });
 
 describe('cluster settings sources', () => {
@@ -96,7 +96,7 @@ describe('cluster settings sources', () => {
   });
 
   it('fetches declared ConfigMaps with cluster credentials and the conventional namespace', async () => {
-    vi.mocked(clusterFetch).mockResolvedValue(response({ timezone: 'UTC' }));
+    testRunner.mocked(clusterFetch).mockResolvedValue(response({ timezone: 'UTC' }));
     const { store } = renderSettings();
 
     await waitFor(() =>
@@ -112,7 +112,7 @@ describe('cluster settings sources', () => {
   });
 
   it('fetches settings for a browser-imported cluster', async () => {
-    vi.mocked(clusterFetch).mockResolvedValue(response({ timezone: 'UTC' }));
+    testRunner.mocked(clusterFetch).mockResolvedValue(response({ timezone: 'UTC' }));
     const { store } = renderSettings(['*'], [], ['browser-cluster']);
 
     await waitFor(() =>
@@ -131,7 +131,7 @@ describe('cluster settings sources', () => {
 
   it('decodes UTF-8 Secret settings', async () => {
     const settings = { plugins: { example: { message: '你好 🌍' } } };
-    vi.mocked(clusterFetch).mockResolvedValue(
+    testRunner.mocked(clusterFetch).mockResolvedValue(
       new Response(
         JSON.stringify({
           data: { 'settings.json': Buffer.from(JSON.stringify(settings)).toString('base64') },
@@ -152,7 +152,7 @@ describe('cluster settings sources', () => {
   });
 
   it('merges wildcard sources before cluster-specific sources without modifying another cluster', async () => {
-    vi.mocked(clusterFetch).mockImplementation(async url =>
+    testRunner.mocked(clusterFetch).mockImplementation(async url =>
       String(url).endsWith('/specific')
         ? response({ plugins: { example: { endpoint: 'prod', list: [2] } } })
         : response({ plugins: { example: { endpoint: 'shared', keep: true, list: [1] } } })
@@ -173,7 +173,7 @@ describe('cluster settings sources', () => {
   it.each([null, [], ['not-settings'], 'not-settings', 42, true])(
     'treats non-object JSON (%j) as a failed source',
     async invalid => {
-      vi.mocked(clusterFetch)
+      testRunner.mocked(clusterFetch)
         .mockResolvedValueOnce(response(invalid))
         .mockResolvedValueOnce(response({ timezone: 'UTC' }));
       const { store, queryClient } = renderSettings({
@@ -191,7 +191,7 @@ describe('cluster settings sources', () => {
     new Response(JSON.stringify({ data: {} })),
     new Response(JSON.stringify({ data: { 'settings.json': '{invalid' } })),
   ])('falls back when a ConfigMap has missing or malformed settings', async invalidResponse => {
-    vi.mocked(clusterFetch).mockResolvedValue(invalidResponse);
+    testRunner.mocked(clusterFetch).mockResolvedValue(invalidResponse);
     const { store, queryClient } = renderSettings();
 
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
@@ -199,7 +199,7 @@ describe('cluster settings sources', () => {
   });
 
   it('falls back when Secret data is not base64', async () => {
-    vi.mocked(clusterFetch).mockResolvedValue(
+    testRunner.mocked(clusterFetch).mockResolvedValue(
       new Response(JSON.stringify({ data: { 'settings.json': '!!!invalid!!!' } }))
     );
     const { store, queryClient } = renderSettings({ prod: [{ name: 'policy', type: 'Secret' }] });
@@ -209,7 +209,7 @@ describe('cluster settings sources', () => {
   });
 
   it('rejects malformed UTF-8 Secret data', async () => {
-    vi.mocked(clusterFetch).mockResolvedValue(
+    testRunner.mocked(clusterFetch).mockResolvedValue(
       new Response(
         JSON.stringify({
           data: { 'settings.json': Buffer.from([0xc3, 0x28]).toString('base64') },
@@ -226,7 +226,7 @@ describe('cluster settings sources', () => {
   });
 
   it('marks an authoritative empty source result ready without creating settings', async () => {
-    vi.mocked(clusterFetch).mockResolvedValue(new Response(JSON.stringify({ data: {} })));
+    testRunner.mocked(clusterFetch).mockResolvedValue(new Response(JSON.stringify({ data: {} })));
     const { store, queryClient } = renderSettings();
 
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
@@ -235,7 +235,7 @@ describe('cluster settings sources', () => {
   });
 
   it('does not become ready after the initial configured source fetch fails', async () => {
-    vi.mocked(clusterFetch).mockResolvedValue(
+    testRunner.mocked(clusterFetch).mockResolvedValue(
       new Response(JSON.stringify({ data: { 'settings.json': '!!!invalid!!!' } }))
     );
     const { store, queryClient } = renderSettings({
@@ -250,7 +250,7 @@ describe('cluster settings sources', () => {
   it.each(['constructor', '__proto__'])(
     'marks the prototype-named configured cluster %s as ready',
     async clusterName => {
-      vi.mocked(clusterFetch).mockResolvedValue(response({ timezone: 'UTC' }));
+      testRunner.mocked(clusterFetch).mockResolvedValue(response({ timezone: 'UTC' }));
       const sources = Object.fromEntries([[clusterName, [{ name: 'policy' }]]]);
       const { store } = renderSettings(sources, [clusterName]);
 
@@ -268,7 +268,7 @@ describe('cluster settings sources', () => {
   );
 
   it('publishes a healthy cluster without waiting for an unrelated hanging fetch', async () => {
-    vi.mocked(clusterFetch).mockImplementation((_url, init) => {
+    testRunner.mocked(clusterFetch).mockImplementation((_url, init) => {
       const cluster = (init as (RequestInit & { cluster?: string }) | undefined)?.cluster;
       return cluster === 'slow'
         ? (new Promise(() => {}) as Promise<Response>)
@@ -286,7 +286,7 @@ describe('cluster settings sources', () => {
   });
 
   it('does not apply partial settings after an RBAC denial', async () => {
-    vi.mocked(clusterFetch)
+    testRunner.mocked(clusterFetch)
       .mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }))
       .mockResolvedValueOnce(response({ timezone: 'UTC' }));
     const { store } = renderSettings({
@@ -298,27 +298,27 @@ describe('cluster settings sources', () => {
   });
 
   it('polls updates and removes settings when a source is deleted', async () => {
-    vi.useFakeTimers({
+    testRunner.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
     });
-    vi.mocked(clusterFetch)
+    testRunner.mocked(clusterFetch)
       .mockResolvedValueOnce(response({ timezone: 'UTC' }))
       .mockResolvedValueOnce(response({ timezone: 'Asia/Tokyo' }))
       .mockRejectedValueOnce(new ApiError('Not Found', { status: 404 }));
     const { store } = renderSettings();
 
-    await act(() => vi.advanceTimersByTimeAsync(100));
+    await act(() => testRunner.advanceTimersByTimeAsync(100));
     expect(store.getState().adminSettings.clusterSettings).toEqual({ prod: { timezone: 'UTC' } });
-    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    await act(() => testRunner.advanceTimersByTimeAsync(60_000));
     expect(store.getState().adminSettings.clusterSettings).toEqual({
       prod: { timezone: 'Asia/Tokyo' },
     });
-    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    await act(() => testRunner.advanceTimersByTimeAsync(60_000));
     expect(store.getState().adminSettings.clusterSettings).toEqual({});
   });
 
   it('clears fetched values when sources are removed', async () => {
-    vi.mocked(clusterFetch).mockResolvedValue(response({ timezone: 'UTC' }));
+    testRunner.mocked(clusterFetch).mockResolvedValue(response({ timezone: 'UTC' }));
     const { store } = renderSettings();
 
     await waitFor(() =>
@@ -332,7 +332,7 @@ describe('cluster settings sources', () => {
   });
 
   it('clears stale cluster settings when a cluster source changes and the new source fails', async () => {
-    vi.mocked(clusterFetch)
+    testRunner.mocked(clusterFetch)
       .mockResolvedValueOnce(response({ timezone: 'UTC' }))
       .mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }));
     const { store } = renderSettings({ prod: [{ name: 'source-a' }] });
@@ -362,7 +362,7 @@ describe('cluster settings sources', () => {
   });
 
   it('retains cached values when an equivalent effective source list is re-applied', async () => {
-    vi.mocked(clusterFetch).mockResolvedValue(response({ timezone: 'UTC' }));
+    testRunner.mocked(clusterFetch).mockResolvedValue(response({ timezone: 'UTC' }));
     const { store } = renderSettings({ prod: [{ name: 'source-a' }] });
 
     await waitFor(() =>
@@ -386,7 +386,7 @@ describe('cluster settings sources', () => {
   });
 
   it('clears cached values when a wildcard source changes', async () => {
-    vi.mocked(clusterFetch)
+    testRunner.mocked(clusterFetch)
       .mockResolvedValueOnce(response({ timezone: 'UTC' }))
       .mockResolvedValueOnce(response({ locale: 'en-US' }))
       .mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }));

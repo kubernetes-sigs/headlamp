@@ -14,18 +14,18 @@
  * limitations under the License.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { PluginManager } from './pluginManager';
 
 describe('PluginManager', () => {
   let handleResponse: (response: string) => void;
-  const send = vi.fn();
-  const receive = vi.fn();
-  const unsubscribe = vi.fn();
-  const removeListener = vi.fn();
+  const send = testRunner.fn();
+  const receive = testRunner.fn();
+  const unsubscribe = testRunner.fn();
+  const removeListener = testRunner.fn();
 
   beforeEach(() => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     send.mockReset();
     receive.mockReset();
     receive.mockImplementation((_channel, listener) => {
@@ -43,7 +43,7 @@ describe('PluginManager', () => {
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    testRunner.useRealTimers();
   });
 
   it.each([
@@ -137,7 +137,7 @@ describe('PluginManager', () => {
     const response = PluginManager.getStatus('operation-1');
     const rejection = expect(response).rejects.toThrow('Timeout exceeded');
 
-    await vi.advanceTimersByTimeAsync(10000);
+    await testRunner.advanceTimersByTimeAsync(10000);
 
     await rejection;
     expect(unsubscribe).toHaveBeenCalledOnce();
@@ -150,7 +150,7 @@ describe('PluginManager', () => {
     const response = PluginManager.getStatus('operation-1');
     const rejection = expect(response).rejects.toThrow('Timeout exceeded');
 
-    await vi.advanceTimersByTimeAsync(10000);
+    await testRunner.advanceTimersByTimeAsync(10000);
 
     await rejection;
   });

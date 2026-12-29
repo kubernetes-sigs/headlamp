@@ -15,20 +15,19 @@
  */
 
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import ClassList from './ClassList';
 
-const { mockListView, mockUseList } = vi.hoisted(() => ({
-  mockListView: vi.fn(),
-  mockUseList: vi.fn(),
+const { mockListView, mockUseList } = rstest.hoisted(() => ({
+  mockListView: testRunner.fn(),
+  mockUseList: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/storageClass', () => ({
+rstest.mock('../../lib/k8s/storageClass', () => ({
   default: { kind: 'StorageClass', useList: mockUseList },
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rstest.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

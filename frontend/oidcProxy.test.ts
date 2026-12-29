@@ -14,18 +14,18 @@
  * limitations under the License.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+
 
 afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
+  testRunner.unstubAllEnvs();
+  testRunner.unstubAllGlobals();
 });
 
 describe.each(['', '/headlamp/'])('OIDC development proxy with base %s', base => {
   it('keeps Rsbuild login landing pages outside the backend proxy', async () => {
-    vi.stubEnv('PUBLIC_URL', base);
-    vi.stubEnv('BASE_URL', '');
-    vi.resetModules();
+    testRunner.stubEnv('PUBLIC_URL', base);
+    testRunner.stubEnv('BASE_URL', '');
+    rstest.resetModules();
     const { default: config } = await import('./rsbuild.config');
     const proxies = config.server?.proxy;
     if (!Array.isArray(proxies)) {

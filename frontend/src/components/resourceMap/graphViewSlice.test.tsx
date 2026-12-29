@@ -28,7 +28,7 @@ describe('graphViewSlice', () => {
 
   it('adds graph sources and rejects duplicate IDs', () => {
     const source = { id: 'workloads', label: 'Workloads', useData: () => null };
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     const withSource = graphViewSlice.reducer(undefined, addGraphSource(source));
     const withDuplicate = graphViewSlice.reducer(

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { describe, expect, it, vi } from 'vitest';
+
 import { createPluginSecureStorage, getPluginSecureStorageNamespace } from './secureStorage';
 
 describe('getPluginSecureStorageNamespace', () => {
@@ -54,9 +54,9 @@ describe('getPluginSecureStorageNamespace', () => {
 describe('createPluginSecureStorage', () => {
   it('binds every operation to the plugin capability', async () => {
     const bridge = {
-      save: vi.fn().mockResolvedValue({ success: true }),
-      load: vi.fn().mockResolvedValue({ success: true, value: 'value' }),
-      delete: vi.fn().mockResolvedValue({ success: true }),
+      save: testRunner.fn().mockResolvedValue({ success: true }),
+      load: testRunner.fn().mockResolvedValue({ success: true, value: 'value' }),
+      delete: testRunner.fn().mockResolvedValue({ success: true }),
     };
     const storage = createPluginSecureStorage('capability', bridge);
 

@@ -16,15 +16,15 @@
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { TestContext } from '../../../test';
 import CopyButton from './CopyButton';
 
 describe('CopyButton', () => {
-  let writeTextMock: ReturnType<typeof vi.fn>;
+  let writeTextMock: ReturnType<typeof testRunner.fn>;
 
   beforeEach(() => {
-    writeTextMock = vi.fn().mockResolvedValue(undefined);
+    writeTextMock = testRunner.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: writeTextMock },
@@ -32,8 +32,8 @@ describe('CopyButton', () => {
   });
 
   afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
+    testRunner.useRealTimers();
+    testRunner.restoreAllMocks();
   });
 
   it.each([
@@ -51,8 +51,8 @@ describe('CopyButton', () => {
   });
 
   it('copies text to clipboard, invokes onClick, announces Copied!, and resets after 1500ms', async () => {
-    vi.useFakeTimers();
-    const onClick = vi.fn();
+    testRunner.useFakeTimers();
+    const onClick = testRunner.fn();
 
     render(
       <TestContext>
@@ -75,7 +75,7 @@ describe('CopyButton', () => {
     expect(statusRegion).toHaveTextContent('Copied!');
 
     act(() => {
-      vi.advanceTimersByTime(1500);
+      testRunner.advanceTimersByTime(1500);
     });
 
     expect(screen.getByRole('button', { name: 'Copy to clipboard' })).toBeInTheDocument();
@@ -119,7 +119,7 @@ describe('CopyButton', () => {
   it('handles clipboard write failures gracefully without marking as copied', async () => {
     const error = new Error('Clipboard access denied');
     writeTextMock.mockRejectedValueOnce(error);
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleErrorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     render(
       <TestContext>
@@ -138,7 +138,7 @@ describe('CopyButton', () => {
   });
 
   it('clears the pending reset timer when unmounted', async () => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
 
     const { unmount } = render(
       <TestContext>
@@ -151,8 +151,8 @@ describe('CopyButton', () => {
       await Promise.resolve();
     });
 
-    expect(vi.getTimerCount()).toBe(1);
+    expect(testRunner.getTimerCount()).toBe(1);
     unmount();
-    expect(vi.getTimerCount()).toBe(0);
+    expect(testRunner.getTimerCount()).toBe(0);
   });
 });

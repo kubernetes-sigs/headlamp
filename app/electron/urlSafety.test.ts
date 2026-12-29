@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from 'vitest';
+
 import { isAppUrl, isSafeExternalUrl } from './urlSafety';
 
 /** The startUrl of a packaged build, where the frontend is loaded from disk. */

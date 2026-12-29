@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from 'notistack' with { rstest: 'importActual' };
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Terminal } from '@xterm/xterm';
@@ -21,14 +22,14 @@ import React from 'react';
 import { TestContext } from '../../test';
 import { LogViewer } from './LogViewer';
 
-vi.mock('react-i18next', () => ({
+rstest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key,
   }),
 }));
 
 // Fake xterm buffer; tests set `active` to exercise the buffer-backed copy path.
-const mockBuffer = vi.hoisted(() => ({
+const mockBuffer = rstest.hoisted(() => ({
   active: undefined as
     | undefined
     | {
@@ -42,46 +43,46 @@ const mockBuffer = vi.hoisted(() => ({
       },
 }));
 
-vi.mock('@xterm/xterm', () => ({
-  Terminal: vi.fn().mockImplementation(function () {
+rstest.mock('@xterm/xterm', () => ({
+  Terminal: testRunner.fn().mockImplementation(function () {
     return {
       buffer: mockBuffer,
-      open: vi.fn(),
-      clear: vi.fn(),
-      write: vi.fn(),
-      focus: vi.fn(),
-      onData: vi.fn(),
-      onResize: vi.fn(),
-      attachCustomKeyEventHandler: vi.fn(),
-      dispose: vi.fn(),
-      loadAddon: vi.fn(),
+      open: testRunner.fn(),
+      clear: testRunner.fn(),
+      write: testRunner.fn(),
+      focus: testRunner.fn(),
+      onData: testRunner.fn(),
+      onResize: testRunner.fn(),
+      attachCustomKeyEventHandler: testRunner.fn(),
+      dispose: testRunner.fn(),
+      loadAddon: testRunner.fn(),
     };
   }),
 }));
 
-vi.mock('@xterm/addon-fit', () => ({
-  FitAddon: vi.fn().mockImplementation(function () {
+rstest.mock('@xterm/addon-fit', () => ({
+  FitAddon: testRunner.fn().mockImplementation(function () {
     return {
-      fit: vi.fn(),
-      activate: vi.fn(),
+      fit: testRunner.fn(),
+      activate: testRunner.fn(),
     };
   }),
 }));
 
-vi.mock('@xterm/addon-search', () => ({
-  SearchAddon: vi.fn().mockImplementation(function () {
+rstest.mock('@xterm/addon-search', () => ({
+  SearchAddon: testRunner.fn().mockImplementation(function () {
     return {
-      activate: vi.fn(),
-      findNext: vi.fn(),
-      findPrevious: vi.fn(),
-      dispose: vi.fn(),
+      activate: testRunner.fn(),
+      findNext: testRunner.fn(),
+      findPrevious: testRunner.fn(),
+      dispose: testRunner.fn(),
     };
   }),
 }));
 
-const mockEnqueueSnackbar = vi.fn();
-vi.mock('notistack', async importOriginal => {
-  const actual = await importOriginal<typeof import('notistack')>();
+const mockEnqueueSnackbar = testRunner.fn();
+rstest.mock('notistack', () => {
+  const actual = __rstestActual0;
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
@@ -96,7 +97,7 @@ describe('LogViewer copy action', () => {
     mockEnqueueSnackbar.mockClear();
     Object.assign(navigator, {
       clipboard: {
-        writeText: vi.fn().mockResolvedValue(undefined),
+        writeText: testRunner.fn().mockResolvedValue(undefined),
       },
     });
   });

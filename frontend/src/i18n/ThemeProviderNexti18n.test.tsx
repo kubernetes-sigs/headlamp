@@ -14,19 +14,20 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { createTheme } from '@mui/material/styles';
 import { act, render, screen } from '@testing-library/react';
-import { vi } from 'vitest';
+
 import ThemeProviderNexti18n from './ThemeProviderNexti18n';
 
-const mockI18n = vi.hoisted(() => ({
+const mockI18n = rstest.hoisted(() => ({
   language: undefined as string | undefined,
-  on: vi.fn(),
-  off: vi.fn(),
+  on: testRunner.fn(),
+  off: testRunner.fn(),
 }));
 
-vi.mock('react-i18next', async () => {
-  const actual = await vi.importActual<typeof import('react-i18next')>('react-i18next');
+rstest.mock('react-i18next', () => {
+  const actual = __rstestActual0;
 
   return {
     ...actual,

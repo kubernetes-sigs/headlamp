@@ -135,7 +135,7 @@
     "build": "cross-env NODE_OPTIONS=--max-old-space-size=768 rsbuild build",
     "postbuild": "tsx ./scripts/precompress-build.ts build",
     "pretest": "npm run make-version",
-    "test": "vitest",
+    "test": "rstest",
     "test:a11y": "npm run build-storybook && node test-a11y-with-baseline.mjs",
     "start-without-multiplexer": "cross-env REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER=false npm run start",
     "lint": "eslint --cache --rulesdir eslint-rules -c package.json --ext .js,.ts,.tsx src/ ../app/electron ../plugins/headlamp-plugin --ignore-pattern ../plugins/headlamp-plugin/template --ignore-pattern ../plugins/headlamp-plugin/lib/ --ignore-pattern ../plugins/headlamp-plugin/examples --ignore-pattern ../plugins/headlamp-plugin/official-plugins",
@@ -242,7 +242,6 @@
     "@testing-library/jest-dom": "^6.4.8",
     "@testing-library/user-event": "^14.5.2",
     "esbuild": "^0.25.12",
-    "@vitest/coverage-istanbul": "4.1.12",
     "fast-check": "^4.5.3",
     "husky": "^4.3.8",
     "i18next-cli": "1.99.2",
@@ -258,9 +257,10 @@
     "typedoc": "^0.28.0",
     "typedoc-plugin-markdown": "^4.5.0",
     "typedoc-plugin-rename-defaults": "^0.7.3",
-    "vitest": "4.1.12",
-    "vitest-canvas-mock": "^0.3.3",
-    "vitest-websocket-mock": "^0.4.0"
+    "@rstest/core": "1.0.0-rc.1",
+    "@rstest/coverage-istanbul": "1.0.0-rc.1",
+    "jest-canvas-mock": "^2.5.2",
+    "mock-socket": "^9.2.1"
   },
   "msw": {
     "workerDirectory": [

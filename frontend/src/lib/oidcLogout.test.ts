@@ -30,28 +30,28 @@
  * limitations under the License.
  */
 
-import { afterEach, expect, it, vi } from 'vitest';
+
 import { getAppUrl } from '../helpers/getAppUrl';
 import { backendFetch } from './k8s/api/v2/fetch';
 import { redirectToOIDCLogout } from './oidcLogout';
 
-vi.mock('../helpers/getAppUrl', () => ({ getAppUrl: vi.fn() }));
-vi.mock('./k8s/api/v2/fetch', () => ({ backendFetch: vi.fn() }));
-afterEach(() => vi.unstubAllGlobals());
+rstest.mock('../helpers/getAppUrl', () => ({ getAppUrl: testRunner.fn() }));
+rstest.mock('./k8s/api/v2/fetch', () => ({ backendFetch: testRunner.fn() }));
+afterEach(() => { testRunner.unstubAllGlobals(); });
 
 it('uses trusted desktop IPC rather than navigating the file renderer', async () => {
-  const oidcLogout = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal('desktopApi', { oidcLogout });
+  const oidcLogout = testRunner.fn().mockResolvedValue(undefined);
+  testRunner.stubGlobal('desktopApi', { oidcLogout });
   await redirectToOIDCLogout('team/cluster');
   expect(oidcLogout).toHaveBeenCalledWith('team/cluster');
   expect(backendFetch).not.toHaveBeenCalled();
 });
 
 it('resolves a backend-relative transition against the application backend origin', async () => {
-  vi.stubGlobal('desktopApi', undefined);
-  vi.stubGlobal('location', { href: '' });
-  vi.mocked(getAppUrl).mockReturnValue('https://headlamp.example/base/');
-  vi.mocked(backendFetch).mockResolvedValue({
+  testRunner.stubGlobal('desktopApi', undefined);
+  testRunner.stubGlobal('location', { href: '' });
+  testRunner.mocked(getAppUrl).mockReturnValue('https://headlamp.example/base/');
+  testRunner.mocked(backendFetch).mockResolvedValue({
     json: async () => ({
       redirectURL: '/base/encoded-clusters/bWFpbg/oidc-logout/redirect?state=signed',
     }),
@@ -63,10 +63,10 @@ it('resolves a backend-relative transition against the application backend origi
 });
 
 it('rejects redirect URLs with unsupported protocols', async () => {
-  vi.stubGlobal('desktopApi', undefined);
-  vi.stubGlobal('location', { href: '' });
-  vi.mocked(getAppUrl).mockReturnValue('https://headlamp.example/base/');
-  vi.mocked(backendFetch).mockResolvedValue({
+  testRunner.stubGlobal('desktopApi', undefined);
+  testRunner.stubGlobal('location', { href: '' });
+  testRunner.mocked(getAppUrl).mockReturnValue('https://headlamp.example/base/');
+  testRunner.mocked(backendFetch).mockResolvedValue({
     json: async () => ({
       redirectURL: 'javascript:alert(1)',
     }),
@@ -79,10 +79,10 @@ it('rejects redirect URLs with unsupported protocols', async () => {
 });
 
 it('accepts valid https redirect URLs', async () => {
-  vi.stubGlobal('desktopApi', undefined);
-  vi.stubGlobal('location', { href: '' });
-  vi.mocked(getAppUrl).mockReturnValue('https://headlamp.example/base/');
-  vi.mocked(backendFetch).mockResolvedValue({
+  testRunner.stubGlobal('desktopApi', undefined);
+  testRunner.stubGlobal('location', { href: '' });
+  testRunner.mocked(getAppUrl).mockReturnValue('https://headlamp.example/base/');
+  testRunner.mocked(backendFetch).mockResolvedValue({
     json: async () => ({
       redirectURL: 'https://idp.example.com/logout',
     }),

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from 'vitest';
+
 import { getResourceRowId } from './getResourceRowId';
 
 describe('getResourceRowId', () => {

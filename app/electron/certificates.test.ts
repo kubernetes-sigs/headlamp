@@ -18,29 +18,31 @@
  * Tests for certificate handling module.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as __rstestActual0 from 'node:tls' with { rstest: 'importActual' };
+import * as __rstestActual1 from 'node:fs' with { rstest: 'importActual' };
 
-// Mock fs module using vi.hoisted for proper hoisting
-const { mockReadFileSync } = vi.hoisted(() => ({
-  mockReadFileSync: vi.fn(),
+
+// Mock fs module using testRunner.hoisted for proper hoisting
+const { mockReadFileSync } = rstest.hoisted(() => ({
+  mockReadFileSync: testRunner.fn(),
 }));
 
-vi.mock('node:fs', async importOriginal => {
-  const actual = await importOriginal<typeof import('node:fs')>();
+rstest.mock('node:fs', () => {
+  const actual = __rstestActual1;
   return {
     ...actual,
     readFileSync: mockReadFileSync,
   };
 });
 
-// Mock the tls module using vi.hoisted for proper hoisting
-const { mockGetCACertificates, mockSetDefaultCACertificates } = vi.hoisted(() => ({
-  mockGetCACertificates: vi.fn(),
-  mockSetDefaultCACertificates: vi.fn(),
+// Mock the tls module using testRunner.hoisted for proper hoisting
+const { mockGetCACertificates, mockSetDefaultCACertificates } = rstest.hoisted(() => ({
+  mockGetCACertificates: testRunner.fn(),
+  mockSetDefaultCACertificates: testRunner.fn(),
 }));
 
-vi.mock('node:tls', async importOriginal => {
-  const actual = await importOriginal<typeof import('node:tls')>();
+rstest.mock('node:tls', () => {
+  const actual = __rstestActual0;
   return {
     ...actual,
     rootCertificates: ['-----BEGIN CERTIFICATE-----\nmock-node-ca\n-----END CERTIFICATE-----'],
@@ -58,7 +60,7 @@ import {
 
 describe('certificates', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     mockGetCACertificates.mockReset();
     mockSetDefaultCACertificates.mockReset();
     mockReadFileSync.mockReset();
@@ -142,7 +144,7 @@ describe('certificates', () => {
       mockGetCACertificates.mockImplementation(() => {
         throw new Error('System CA retrieval failed');
       });
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
       setupSystemCAs({ useSystemCAs: true });
 
@@ -158,7 +160,7 @@ describe('certificates', () => {
       mockSetDefaultCACertificates.mockImplementationOnce(() => {
         throw new Error('setDefaultCACertificates failed');
       });
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
       setupSystemCAs({ useSystemCAs: true });
 
@@ -185,7 +187,7 @@ describe('certificates', () => {
       mockReadFileSync.mockImplementation(() => {
         throw new Error('File not found');
       });
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
       const caCerts = loadCustomCAs('/path/to/nonexistent.crt');
 
@@ -234,7 +236,7 @@ describe('certificates', () => {
       mockSetDefaultCACertificates.mockImplementationOnce(() => {
         throw new Error('setDefaultCACertificates failed');
       });
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
       setupCustomCAs('/path/to/ca-bundle.crt');
 
@@ -247,7 +249,7 @@ describe('certificates', () => {
         '-----BEGIN CERTIFICATE-----\nmock-node-ca\n-----END CERTIFICATE-----',
       ]);
       mockReadFileSync.mockReturnValue('');
-      const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const consoleSpy = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
 
       setupCustomCAs('/path/to/empty.crt');
 

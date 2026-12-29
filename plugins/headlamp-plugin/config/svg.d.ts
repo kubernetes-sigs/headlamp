@@ -37,6 +37,15 @@ interface ImportMeta {
   ): Record<string, T>;
 }
 
+declare const rs: typeof import('@rstest/core').rs;
+/** SDK-owned test runtime shared with generated plugin tests. */
+declare const testRunner: typeof import('@rstest/core').rs;
+type Mock<T extends (...args: any[]) => any = (...args: any[]) => any> =
+  import('@rstest/core').Mock<T>;
+type Mocked<T> = import('@rstest/core').Mocked<T>;
+type MockInstance<T extends (...args: any[]) => any = (...args: any[]) => any> =
+  import('@rstest/core').MockInstance<T>;
+
 declare module '*.svg' {
   import * as React from 'react';
   type SvgComponentProps = React.SVGAttributes<SVGElement> & {

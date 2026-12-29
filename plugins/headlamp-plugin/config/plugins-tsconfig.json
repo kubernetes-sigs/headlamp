@@ -9,7 +9,7 @@
     "esModuleInterop": true,
     "allowJs": true,
     "checkJs": true,
-    "types": ["vitest/globals", "@testing-library/jest-dom/vitest", "lodash"],
+    "types": ["@rstest/core/globals", "@testing-library/jest-dom", "lodash"],
     "paths": {
       "@iconify/react": [
         "../../../../node_modules/@kinvolk/headlamp-plugin/node_modules/@iconify/react/src/icon.js"

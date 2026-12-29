@@ -23,7 +23,7 @@ const { test } = require('node:test');
 const { createTestConfiguration, normalizeTestConfiguration } = require('./bin/test-config');
 
 function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp vitest-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp rstest-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const project = path.join(root, 'first plugin');
   const sdk = path.join(project, 'node_modules', '@kinvolk', 'headlamp-plugin');
@@ -44,7 +44,7 @@ function fixture(t) {
   );
   fs.writeFileSync(
     path.join(project, 'package.json'),
-    JSON.stringify({ name: 'vitest-consumer', version: '0.1.0' })
+    JSON.stringify({ name: 'rstest-consumer', version: '0.1.0' })
   );
   return { root, project, cli: path.join(sdk, 'bin', 'headlamp-plugin.js') };
 }
@@ -76,19 +76,19 @@ function run(fixture, args, status = 0, target = fixture.project) {
   return output;
 }
 
-const defaultTest = `import { expect, it, vi } from 'vitest';
+const defaultTest = `
 it('uses the SDK runner and browser defaults', () => {
   expect(typeof document).toBe('object');
-  expect(globalThis.jest).toBe(vi);
+  expect(globalThis.jest).toBe(rs);
   expect(process.env.UNDER_TEST).toBe('true');
   expect(process.env.PWD).toBe(process.cwd());
 });
 `;
 
-test('runs the SDK-owned Vitest without a consumer installation or binary', t => {
+test('runs the SDK-owned Rstest without a consumer installation or binary', t => {
   const consumer = fixture(t);
   write(consumer.project, 'src/default.test.ts', defaultTest);
-  assert.equal(fs.existsSync(path.join(consumer.project, 'node_modules', 'vitest')), false);
+  assert.equal(fs.existsSync(path.join(consumer.project, 'node_modules', '@rstest', 'core')), false);
   assert.equal(fs.existsSync(path.join(consumer.project, 'node_modules', '.bin')), false);
   run(consumer, ['--run']);
 });
@@ -170,14 +170,14 @@ test('SDK defaults always exclude dependencies and repository internals', () => 
   );
 });
 
-test('translates portable settings into the Vitest configuration contract', () => {
-  const original = { server: { fs: { allow: ['/sdk'] } }, test: { globals: true } };
+test('translates portable settings into the Rstest configuration contract', () => {
+  const original = { globals: true };
   const configuration = createTestConfiguration(original, {
     include: ['unit/**/*.test.ts'],
     exclude: ['e2e/**'],
     environment: 'node',
   });
-  assert.deepEqual(configuration.test, {
+  assert.deepEqual(configuration, {
     globals: true,
     include: ['unit/**/*.test.ts'],
     exclude: [
@@ -188,32 +188,20 @@ test('translates portable settings into the Vitest configuration contract', () =
       '**/.{idea,cache,output,temp}/**',
       'e2e/**',
     ],
-    environment: 'node',
+    testEnvironment: 'node',
   });
-  assert.deepEqual(configuration.server.fs.allow.slice(0, 2), [
-    path.resolve('/sdk'),
-    path.resolve(process.cwd()),
-  ]);
-  assert.ok(configuration.server.fs.allow.includes(path.resolve(__dirname)));
-  assert.notEqual(configuration.server.fs.strict, false);
 });
 
-test('SDK file access remains strict while allowing its external installation and dependencies', () => {
-  const sdkRoot = path.resolve(__dirname);
-  let dependencyRoot = path.dirname(require.resolve('vitest/package.json'));
-  while (
-    path.basename(dependencyRoot) !== 'node_modules' &&
-    dependencyRoot !== path.dirname(dependencyRoot)
-  ) {
-    dependencyRoot = path.dirname(dependencyRoot);
-  }
-  const configuration = createTestConfiguration(
-    { server: { fs: { allow: ['/existing'], strict: true } } },
-    {}
-  );
-  assert.deepEqual(configuration.server.fs, {
-    allow: [path.resolve('/existing'), sdkRoot, dependencyRoot],
-    strict: true,
+test('preserves unrelated Rstest options from the SDK base configuration', () => {
+  const base = { globals: true, restoreMocks: true, source: { define: { test: 'true' } } };
+  const configuration = createTestConfiguration(base, {});
+  assert.equal(configuration.globals, true);
+  assert.equal(configuration.restoreMocks, true);
+  assert.deepEqual(configuration.source, { define: { test: 'true' } });
+  assert.deepEqual(base, {
+    globals: true,
+    restoreMocks: true,
+    source: { define: { test: 'true' } },
   });
 });
 
@@ -228,35 +216,34 @@ test('excludes node_modules without a caller-supplied flag', t => {
   run(consumer, ['--run']);
 });
 
-test('ignores a competing consumer Vitest binary', t => {
+test('ignores a competing consumer Rstest binary', t => {
   const consumer = fixture(t);
   write(consumer.project, 'src/default.test.ts', defaultTest);
   write(
     consumer.project,
-    'node_modules/vitest/package.json',
+    'node_modules/@rstest/core/package.json',
     JSON.stringify({
-      name: 'vitest',
+      name: 'rstest',
       version: '3.0.0',
       type: 'module',
       exports: { '.': './wrong.mjs', './package.json': './package.json' },
-      bin: { vitest: './wrong.mjs' },
+      bin: { rstest: './wrong.mjs' },
     })
   );
   write(
     consumer.project,
-    'node_modules/vitest/wrong.mjs',
-    "throw new Error('Consumer Vitest must not run');\n"
+    'node_modules/@rstest/core/wrong.mjs',
+    "throw new Error('Consumer Rstest must not run');\n"
   );
   write(
     consumer.project,
-    process.platform === 'win32' ? 'node_modules/.bin/vitest.cmd' : 'node_modules/.bin/vitest',
+    process.platform === 'win32' ? 'node_modules/.bin/rstest.cmd' : 'node_modules/.bin/rstest',
     process.platform === 'win32'
       ? '@echo off\r\nexit /b 88\r\n'
       : '#!/usr/bin/env node\nprocess.exit(88);\n'
   );
-  if (process.platform !== 'win32') {
-    fs.chmodSync(path.join(consumer.project, 'node_modules', '.bin', 'vitest'), 0o755);
-  }
+  if (process.platform !== 'win32')
+    fs.chmodSync(path.join(consumer.project, 'node_modules', '.bin', 'rstest'), 0o755);
   run(consumer, ['--run']);
 });
 
@@ -289,7 +276,7 @@ test('exclude options do not consume a following package folder', t => {
   if (result.error) throw result.error;
   const output = result.stdout + result.stderr;
   assert.equal(result.status, 0, output);
-  assert.match(output, /1 passed/);
+  assert.match(output, /"passedTests": 1|Tests\s+1 passed/);
 });
 
 test('uses portable package settings and appends SDK exclude options', t => {
@@ -314,22 +301,22 @@ test('uses portable package settings and appends SDK exclude options', t => {
   write(
     consumer.project,
     'unit tests/selected test.test.ts',
-    `import { expect, it } from 'vitest';
+    `
 it('test with spaces & punctuation', () => {
   expect(typeof document).toBe('undefined');
 });
 `
   );
   const output = run(consumer, ['--exclude', 'unit tests/cli & excluded.test.ts']);
-  assert.match(output, /--run/);
+  assert.match(output, /\brun\b/);
 });
 
 test('run-once CLI mode overrides configured watch mode', t => {
   const consumer = fixture(t);
   configure(consumer.project, { watch: true });
   write(consumer.project, 'src/default.test.ts', defaultTest);
-  assert.match(run(consumer, ['--run']), /--run/);
-  assert.match(run(consumer, ['--no-watch']), /--run/);
+  assert.match(run(consumer, ['--run']), /\brun\b/);
+  assert.match(run(consumer, ['--no-watch']), /\brun\b/);
 });
 
 test('runs each package in a folder using the SDK configuration', t => {
@@ -348,7 +335,7 @@ test('uses each package configuration without leaking settings between packages'
   write(
     consumer.project,
     'unit/config.test.ts',
-    "import { expect, it } from 'vitest';\nit('uses its own config', () => expect(typeof document).toBe('undefined'));\n"
+    "\nit('uses its own config', () => expect(typeof document).toBe('undefined'));\n"
   );
   const second = path.join(consumer.root, 'second plugin');
   write(second, 'package.json', JSON.stringify({ name: 'second-consumer', version: '0.1.0' }));
@@ -357,7 +344,7 @@ test('uses each package configuration without leaking settings between packages'
   write(
     second,
     'unit/config.test.ts',
-    "import { expect, it } from 'vitest';\nit('uses its own config', () => expect(typeof document).toBe('object'));\n"
+    "\nit('uses its own config', () => expect(typeof document).toBe('object'));\n"
   );
   run(consumer, ['--run'], 0, consumer.root);
 });
@@ -367,10 +354,10 @@ test('propagates failed tests and rejects runner-specific options', t => {
   write(
     consumer.project,
     'src/failing.test.ts',
-    `import { expect, it } from 'vitest';\nit('fails', () => expect(true).toBe(false));\n`
+    `\nit('fails', () => expect(true).toBe(false));\n`
   );
   assert.match(run(consumer, ['--run'], 1), /Problem running test/);
-  assert.match(run(consumer, ['--config', 'vitest.config.ts'], 1), /Unknown argument/);
+  assert.match(run(consumer, ['--config', 'rstest.config.ts'], 1), /Unknown argument/);
   assert.match(run(consumer, ['--', '--reporter=json'], 1), /runner arguments are not supported/);
   assert.match(run(consumer, ['--run', '--watch'], 1), /mutually exclusive/);
 });
@@ -390,7 +377,7 @@ for (const configuration of [
   { exclude: [1] },
   { environment: 'jsdom' },
   { watch: 'yes' },
-  { setupFiles: ['vitest.setup.ts'] },
+  { setupFiles: ['rstest.setup.ts'] },
 ]) {
   test(`rejects invalid or runner-specific configuration ${JSON.stringify(configuration)}`, t => {
     const consumer = fixture(t);

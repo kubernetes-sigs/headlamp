@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from 'vitest';
+
 import App from '../../App';
 import type { IngressBackend } from './ingress';
 import Ingress from './ingress';

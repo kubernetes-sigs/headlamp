@@ -18,31 +18,31 @@
 import '../../lib/router';
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import EndpointDetails from './Details';
 
-const { endpoints, mockActivityLaunch } = vi.hoisted(() => ({
+const { endpoints, mockActivityLaunch } = rstest.hoisted(() => ({
   endpoints: { current: {} as any },
-  mockActivityLaunch: vi.fn(),
+  mockActivityLaunch: testRunner.fn(),
 }));
 
 // Importing the real k8s classes here runs into the lib/k8s import cycle, so only stub what
 // this page imports from there.
-vi.mock('../../lib/k8s', () => ({
+rstest.mock('../../lib/k8s', () => ({
   ResourceClasses: { Pod: { detailsRoute: 'Pod' } },
   getResourceClass: (kind: string) => (kind === 'Pod' ? { detailsRoute: 'Pod' } : null),
 }));
-vi.mock('../../lib/k8s/endpoints', () => ({ default: { kind: 'Endpoints' } }));
+rstest.mock('../../lib/k8s/endpoints', () => ({ default: { kind: 'Endpoints' } }));
 
 // With the details drawer on (the default), Link opens the Pod through Activity.launch.
-vi.mock('../activity/Activity', () => ({
+rstest.mock('../activity/Activity', () => ({
   Activity: { launch: (...args: any[]) => mockActivityLaunch(...args) },
 }));
 
 // DetailsGrid normally fetches the Endpoints. Render its extra sections for a fixed item.
-vi.mock('../common/Resource', () => ({
+rstest.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => (
     <div>
       {props.extraSections(endpoints.current).map((section: any) => (

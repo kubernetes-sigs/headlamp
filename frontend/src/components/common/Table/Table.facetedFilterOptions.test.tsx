@@ -26,11 +26,11 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+
 import { createMuiTheme } from '../../../lib/themes';
 import Table, { TableColumn, TableProps } from './Table';
 
-vi.mock('react-i18next', () => ({
+rstest.mock('react-i18next', () => ({
   useTranslation: () => ({
     // Keys stand in for their translation, with the interpolation i18next would do.
     t: (key: string, values?: Record<string, unknown>) =>
@@ -39,17 +39,17 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('../../../lib/useShortcut', () => ({ useShortcut: vi.fn() }));
-vi.mock('../../../lib/util', () => ({
-  useURLState: (_key: string, options: { defaultValue: number }) => [options.defaultValue, vi.fn()],
+rstest.mock('../../../lib/useShortcut', () => ({ useShortcut: testRunner.fn() }));
+rstest.mock('../../../lib/util', () => ({
+  useURLState: (_key: string, options: { defaultValue: number }) => [options.defaultValue, testRunner.fn()],
 }));
-vi.mock('../../../helpers/tablesRowsPerPage', () => ({
+rstest.mock('../../../helpers/tablesRowsPerPage', () => ({
   getTablesRowsPerPage: () => 10,
-  setTablesRowsPerPage: vi.fn(),
+  setTablesRowsPerPage: testRunner.fn(),
 }));
-vi.mock('../../App/Settings/hook', () => ({ useSettings: () => [10] }));
-vi.mock('../../resourceMap/useQueryParamsState', () => ({
-  useQueryParamsState: (_key: string, initialValue: unknown) => [initialValue, vi.fn()],
+rstest.mock('../../App/Settings/hook', () => ({ useSettings: () => [10] }));
+rstest.mock('../../resourceMap/useQueryParamsState', () => ({
+  useQueryParamsState: (_key: string, initialValue: unknown) => [initialValue, testRunner.fn()],
 }));
 
 const theme = createMuiTheme({ base: 'light', name: 'light' });
@@ -377,7 +377,7 @@ describe('Table select filter options with real MRT', { timeout: 30_000 }, () =>
   });
 
   it('walks the rows only once the filter UI becomes visible', () => {
-    const accessorFn = vi.fn((row: StatusRow) => row.status);
+    const accessorFn = testRunner.fn((row: StatusRow) => row.status);
     renderStatusTable({ accessorFn, showColumnFilters: false });
 
     // MRT's header filter label reads the faceted values on every render even

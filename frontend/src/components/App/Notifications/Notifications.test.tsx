@@ -14,9 +14,11 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '../../../lib/k8s/event' with { rstest: 'importActual' };
+import * as __rstestActual1 from 'react-router' with { rstest: 'importActual' };
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { getDefaultRoutes, setDefaultRoutes } from '../../../lib/router/getDefaultRoutes';
 import { createMuiTheme } from '../../../lib/themes';
 import { setConfig } from '../../../redux/configSlice';
@@ -27,26 +29,26 @@ import NotificationList from './List/List';
 import Notifications from './Notifications';
 import { Notification, setNotifications } from './notificationsSlice';
 
-const mockPush = vi.fn();
+const mockPush = testRunner.fn();
 let mockWarnings: Record<string, { warnings: any[] }> = {};
 
-vi.mock('react-router', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rstest.mock('react-router', () => {
+  const actual = (__rstestActual1) as Record<string, any>;
   return {
     ...actual,
     useHistory: () => ({ push: mockPush, location: { search: '' } }),
   };
 });
 
-vi.mock('../../../lib/k8s/event', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rstest.mock('../../../lib/k8s/event', () => {
+  const actual = (__rstestActual0) as Record<string, any>;
   return {
     ...actual,
     useEventWarningList: () => mockWarnings,
   };
 });
 
-vi.mock('react-window', () => ({
+rstest.mock('react-window', () => ({
   FixedSizeList: ({ itemCount, children: Row }: any) => (
     <div data-testid="notifications-list">
       {Array.from({ length: itemCount }).map((_, index) => (
@@ -70,7 +72,7 @@ describe('Notifications', () => {
         component: () => null,
       },
     });
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     mockWarnings = {};
     localStorage.clear();
     store.dispatch(setNotifications([]));

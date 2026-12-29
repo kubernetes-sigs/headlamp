@@ -17,7 +17,7 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
-import { describe, expect, it } from 'vitest';
+
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import { RuleMatches } from './HTTPRouteDetails';

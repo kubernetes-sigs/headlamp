@@ -105,7 +105,7 @@ describe('ProjectOverviewSectionCard', () => {
   });
 
   it('hides the card and keeps rendering when the plugin section throws', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     const { container } = render(
       <TestContext>

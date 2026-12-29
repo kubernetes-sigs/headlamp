@@ -14,17 +14,17 @@
  * limitations under the License.
  */
 
-import { afterEach, expect, it, vi } from 'vitest';
+
 import { fetchPluginResource } from './fetchPluginResource';
 
 afterEach(() => {
-  vi.useRealTimers();
-  vi.restoreAllMocks();
+  testRunner.useRealTimers();
+  testRunner.restoreAllMocks();
 });
 
 it('aborts a stalled plugin resource request after the timeout', async () => {
-  vi.useFakeTimers();
-  vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => {
+  testRunner.useFakeTimers();
+  testRunner.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => {
     return new Promise((_resolve, reject) => {
       init?.signal?.addEventListener('abort', () =>
         reject(new DOMException('Aborted', 'AbortError'))
@@ -39,24 +39,24 @@ it('aborts a stalled plugin resource request after the timeout', async () => {
     100
   );
   const rejection = expect(request).rejects.toMatchObject({ name: 'AbortError' });
-  await vi.advanceTimersByTimeAsync(100);
+  await testRunner.advanceTimersByTimeAsync(100);
 
   await rejection;
 });
 
 it('clears the timeout after a plugin resource loads', async () => {
-  vi.useFakeTimers();
-  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('plugin source'));
+  testRunner.useFakeTimers();
+  testRunner.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('plugin source'));
 
   await expect(
     fetchPluginResource('/plugins/ready/main.js', {}, response => response.text(), 100)
   ).resolves.toBe('plugin source');
-  expect(vi.getTimerCount()).toBe(0);
+  expect(testRunner.getTimerCount()).toBe(0);
 });
 
 it('aborts when response headers arrive but the body stalls', async () => {
-  vi.useFakeTimers();
-  vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => {
+  testRunner.useFakeTimers();
+  testRunner.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => {
     const body = new ReadableStream({
       start(controller) {
         init?.signal?.addEventListener('abort', () =>
@@ -74,7 +74,7 @@ it('aborts when response headers arrive but the body stalls', async () => {
     100
   );
   const rejection = expect(request).rejects.toMatchObject({ name: 'AbortError' });
-  await vi.advanceTimersByTimeAsync(100);
+  await testRunner.advanceTimersByTimeAsync(100);
 
   await rejection;
 });

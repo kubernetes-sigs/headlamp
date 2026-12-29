@@ -17,18 +17,18 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+
 import MCPClient from './MCPClient';
 
-vi.mock('electron', () => ({
+rstest.mock('electron', () => ({
   app: {
-    getPath: vi.fn().mockReturnValue('/tmp'),
+    getPath: testRunner.fn().mockReturnValue('/tmp'),
   },
   dialog: {
-    showMessageBox: vi.fn(),
+    showMessageBox: testRunner.fn(),
   },
   ipcMain: {
-    handle: vi.fn(),
+    handle: testRunner.fn(),
   },
 }));
 
@@ -38,14 +38,14 @@ function tmpPath(): string {
 
 describe('MCPClient', () => {
   let client: MCPClient;
-  let infoSpy: Mock;
-  let logSpy: Mock;
+  let infoSpy: TestMock;
+  let logSpy: TestMock;
 
   let cfgPath: string;
   let settingsPath: string;
 
   beforeEach(() => {
-    vi.stubEnv('HEADLAMP_MCP_DEBUG', undefined);
+    testRunner.stubEnv('HEADLAMP_MCP_DEBUG', undefined);
     cfgPath = tmpPath();
     settingsPath = tmpPath();
     try {
@@ -61,7 +61,7 @@ describe('MCPClient', () => {
   });
 
   afterEach(() => {
-    vi.unstubAllEnvs();
+    testRunner.unstubAllEnvs();
     try {
       if (fs.existsSync(cfgPath)) fs.unlinkSync(cfgPath);
     } catch {
@@ -77,12 +77,12 @@ describe('MCPClient', () => {
   beforeEach(() => {
     client = new MCPClient(cfgPath, settingsPath);
     // spy on console.info to avoid noisy output and to assert calls
-    infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {}) as unknown as Mock;
-    logSpy = vi.spyOn(console, 'log').mockImplementation(() => {}) as unknown as Mock;
+    infoSpy = testRunner.spyOn(console, 'info').mockImplementation(() => {}) as unknown as TestMock;
+    logSpy = testRunner.spyOn(console, 'log').mockImplementation(() => {}) as unknown as TestMock;
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('throws from handleClustersChange if not initialized', async () => {
@@ -130,7 +130,7 @@ describe('MCPClient', () => {
   });
 
   it('handles malformed tool config update payloads through IPC error handling', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const errorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     try {
       const result = await (client as any).mcpUpdateToolsConfig(null);
@@ -183,21 +183,21 @@ describe('MCPClient', () => {
     const tools = new Promise<Array<{ name: string }>>(resolve => {
       resolveTools = resolve;
     });
-    const close = vi.fn().mockResolvedValue(undefined);
-    const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
+    const close = testRunner.fn().mockResolvedValue(undefined);
+    const MultiServerMCPClientMock = testRunner.fn().mockImplementation(function () {
       return {
-        getTools: vi.fn(() => tools),
+        getTools: testRunner.fn(() => tools),
         close,
       };
     });
 
-    vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    rstest.resetModules();
+    rstest.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    vi.doMock('./MCPSettings', () => ({
-      makeMcpServersFromSettings: vi.fn().mockReturnValue({ serverA: { url: 'http://x' } }),
-      hasClusterDependentServers: vi.fn().mockReturnValue(false),
+    rstest.doMock('./MCPSettings', () => ({
+      makeMcpServersFromSettings: testRunner.fn().mockReturnValue({ serverA: { url: 'http://x' } }),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
 
     const { default: MCPClient } = await import('./MCPClient');
@@ -205,7 +205,7 @@ describe('MCPClient', () => {
     await client.initialize();
 
     const initialization = client.initializeClient();
-    await vi.waitFor(() => expect(MultiServerMCPClientMock).toHaveBeenCalledTimes(1));
+    await testRunner.waitFor(() => expect(MultiServerMCPClientMock).toHaveBeenCalledTimes(1));
     let cleanupFinished = false;
     const cleanup = client.cleanup().then(() => {
       cleanupFinished = true;
@@ -224,20 +224,20 @@ describe('MCPClient', () => {
 
   it('initialize leaves the MCP server client dormant', async () => {
     // Mock MCPSettings to return no servers
-    vi.doMock('./MCPSettings', () => ({
-      makeMcpServersFromSettings: vi.fn().mockReturnValue({}),
-      hasClusterDependentServers: vi.fn().mockReturnValue(false),
+    rstest.doMock('./MCPSettings', () => ({
+      makeMcpServersFromSettings: testRunner.fn().mockReturnValue({}),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
     // Mock MultiServerMCPClient just in case, it should not be constructed
-    const MultiServerMCPClientMock = vi.fn();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    const MultiServerMCPClientMock = testRunner.fn();
+    rstest.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
 
     const { default: MCPClient } = await import('./MCPClient');
     const client = new MCPClient(cfgPath, settingsPath);
 
-    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const infoSpy = testRunner.spyOn(console, 'info').mockImplementation(() => {});
     await client.initialize();
 
     expect((client as any).isInitialized).toBe(false);
@@ -246,16 +246,16 @@ describe('MCPClient', () => {
   });
 
   it('does not load the MCP adapter when configured servers are unused', async () => {
-    const ensureCertificates = vi.fn();
-    const adapterFactory = vi.fn(() => ({
-      MultiServerMCPClient: vi.fn(),
+    const ensureCertificates = testRunner.fn();
+    const adapterFactory = testRunner.fn(() => ({
+      MultiServerMCPClient: testRunner.fn(),
     }));
 
-    vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', adapterFactory);
-    vi.doMock('./MCPSettings', () => ({
-      makeMcpServersFromSettings: vi.fn().mockReturnValue({ serverA: { url: 'http://x' } }),
-      hasClusterDependentServers: vi.fn().mockReturnValue(false),
+    rstest.resetModules();
+    rstest.doMock('@langchain/mcp-adapters', adapterFactory);
+    rstest.doMock('./MCPSettings', () => ({
+      makeMcpServersFromSettings: testRunner.fn().mockReturnValue({ serverA: { url: 'http://x' } }),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
 
     const { default: MCPClient } = await import('./MCPClient');
@@ -268,23 +268,23 @@ describe('MCPClient', () => {
   });
 
   it('constructs the MCP client when a tool is first used', async () => {
-    const ensureCertificates = vi.fn();
-    const invoke = vi.fn().mockResolvedValue({ ok: true });
+    const ensureCertificates = testRunner.fn();
+    const invoke = testRunner.fn().mockResolvedValue({ ok: true });
     const fakeTools = [{ name: 'serverA.t1', schema: {}, invoke }];
-    const getTools = vi.fn().mockResolvedValue(fakeTools);
-    const close = vi.fn().mockResolvedValue(undefined);
-    const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
+    const getTools = testRunner.fn().mockResolvedValue(fakeTools);
+    const close = testRunner.fn().mockResolvedValue(undefined);
+    const MultiServerMCPClientMock = testRunner.fn().mockImplementation(function () {
       return { getTools, close };
     });
-    const makeMcpServersFromSettings = vi.fn().mockReturnValue({ serverA: { url: 'http://x' } });
+    const makeMcpServersFromSettings = testRunner.fn().mockReturnValue({ serverA: { url: 'http://x' } });
 
-    vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    rstest.resetModules();
+    rstest.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    vi.doMock('./MCPSettings', () => ({
+    rstest.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings,
-      hasClusterDependentServers: vi.fn().mockReturnValue(false),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
 
     const { default: MCPClient } = await import('./MCPClient');
@@ -304,26 +304,26 @@ describe('MCPClient', () => {
   });
 
   it('discovers configured tools when their inventory is first requested', async () => {
-    const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
+    const MultiServerMCPClientMock = testRunner.fn().mockImplementation(function () {
       return {
-        getTools: vi.fn().mockResolvedValue([
+        getTools: testRunner.fn().mockResolvedValue([
           {
             name: 'serverA__tool1',
             schema: { type: 'object' },
             description: 'First tool',
           },
         ]),
-        close: vi.fn().mockResolvedValue(undefined),
+        close: testRunner.fn().mockResolvedValue(undefined),
       };
     });
 
-    vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    rstest.resetModules();
+    rstest.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    vi.doMock('./MCPSettings', () => ({
-      makeMcpServersFromSettings: vi.fn().mockReturnValue({ serverA: { url: 'http://x' } }),
-      hasClusterDependentServers: vi.fn().mockReturnValue(false),
+    rstest.doMock('./MCPSettings', () => ({
+      makeMcpServersFromSettings: testRunner.fn().mockReturnValue({ serverA: { url: 'http://x' } }),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
 
     const { default: MCPClient } = await import('./MCPClient');
@@ -350,27 +350,27 @@ describe('MCPClient', () => {
   });
 
   it('restarts first-use initialization with the latest cluster context', async () => {
-    const makeMcpServersFromSettings = vi
+    const makeMcpServersFromSettings = rs
       .fn()
       .mockImplementation((_settingsPath: string, clusters: string[]) => ({
         serverA: { clusters },
       }));
-    const closeFirst = vi.fn().mockResolvedValue(undefined);
+    const closeFirst = testRunner.fn().mockResolvedValue(undefined);
     const instances = [
-      { getTools: vi.fn().mockResolvedValue([{ name: 'old' }]), close: closeFirst },
-      { getTools: vi.fn().mockResolvedValue([{ name: 'new' }]), close: vi.fn() },
+      { getTools: testRunner.fn().mockResolvedValue([{ name: 'old' }]), close: closeFirst },
+      { getTools: testRunner.fn().mockResolvedValue([{ name: 'new' }]), close: testRunner.fn() },
     ];
-    const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
+    const MultiServerMCPClientMock = testRunner.fn().mockImplementation(function () {
       return instances.shift();
     });
 
-    vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    rstest.resetModules();
+    rstest.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    vi.doMock('./MCPSettings', () => ({
+    rstest.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings,
-      hasClusterDependentServers: vi.fn().mockReturnValue(true),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(true),
     }));
 
     const { default: MCPClient } = await import('./MCPClient');
@@ -397,29 +397,29 @@ describe('MCPClient', () => {
     const firstRestartTools = new Promise<Array<{ name: string }>>(resolve => {
       resolveFirstRestartTools = resolve;
     });
-    const makeMcpServersFromSettings = vi
+    const makeMcpServersFromSettings = rs
       .fn()
       .mockImplementation((_settingsPath: string, clusters: string[]) => ({
         serverA: { clusters },
       }));
-    const closeInitial = vi.fn().mockResolvedValue(undefined);
-    const closeFirstRestart = vi.fn().mockResolvedValue(undefined);
+    const closeInitial = testRunner.fn().mockResolvedValue(undefined);
+    const closeFirstRestart = testRunner.fn().mockResolvedValue(undefined);
     const instances = [
-      { getTools: vi.fn(() => initialTools), close: closeInitial },
-      { getTools: vi.fn(() => firstRestartTools), close: closeFirstRestart },
-      { getTools: vi.fn().mockResolvedValue([{ name: 'final' }]), close: vi.fn() },
+      { getTools: testRunner.fn(() => initialTools), close: closeInitial },
+      { getTools: testRunner.fn(() => firstRestartTools), close: closeFirstRestart },
+      { getTools: testRunner.fn().mockResolvedValue([{ name: 'final' }]), close: testRunner.fn() },
     ];
-    const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
+    const MultiServerMCPClientMock = testRunner.fn().mockImplementation(function () {
       return instances.shift();
     });
 
-    vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    rstest.resetModules();
+    rstest.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    vi.doMock('./MCPSettings', () => ({
+    rstest.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings,
-      hasClusterDependentServers: vi.fn().mockReturnValue(true),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(true),
     }));
 
     const { default: MCPClient } = await import('./MCPClient');
@@ -427,12 +427,12 @@ describe('MCPClient', () => {
     await client.initialize();
 
     const initialization = client.initializeClient();
-    await vi.waitFor(() => expect(MultiServerMCPClientMock).toHaveBeenCalledTimes(1));
+    await testRunner.waitFor(() => expect(MultiServerMCPClientMock).toHaveBeenCalledTimes(1));
     const firstChange = client.handleClustersChange(['first-cluster']);
     const secondChange = client.handleClustersChange(['second-cluster']);
 
     resolveInitialTools([{ name: 'initial' }]);
-    await vi.waitFor(() => expect(MultiServerMCPClientMock).toHaveBeenCalledTimes(2));
+    await testRunner.waitFor(() => expect(MultiServerMCPClientMock).toHaveBeenCalledTimes(2));
     expect(MultiServerMCPClientMock).toHaveBeenCalledTimes(2);
 
     resolveFirstRestartTools([{ name: 'first' }]);
@@ -455,22 +455,22 @@ describe('MCPClient', () => {
     const replacementTools = new Promise<Array<{ name: string }>>(resolve => {
       resolveReplacementTools = resolve;
     });
-    const closeOld = vi.fn(() => oldClose);
-    const closeReplacement = vi.fn().mockResolvedValue(undefined);
-    const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
+    const closeOld = testRunner.fn(() => oldClose);
+    const closeReplacement = testRunner.fn().mockResolvedValue(undefined);
+    const MultiServerMCPClientMock = testRunner.fn().mockImplementation(function () {
       return {
-        getTools: vi.fn(() => replacementTools),
+        getTools: testRunner.fn(() => replacementTools),
         close: closeReplacement,
       };
     });
 
-    vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    rstest.resetModules();
+    rstest.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    vi.doMock('./MCPSettings', () => ({
-      makeMcpServersFromSettings: vi.fn().mockReturnValue({ serverA: {} }),
-      hasClusterDependentServers: vi.fn().mockReturnValue(true),
+    rstest.doMock('./MCPSettings', () => ({
+      makeMcpServersFromSettings: testRunner.fn().mockReturnValue({ serverA: {} }),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(true),
     }));
 
     const { default: MCPClient } = await import('./MCPClient');
@@ -480,14 +480,14 @@ describe('MCPClient', () => {
     client.isInitialized = true;
 
     const clusterChange = client.handleClustersChange(['new-cluster']);
-    await vi.waitFor(() => expect(closeOld).toHaveBeenCalledTimes(1));
+    await testRunner.waitFor(() => expect(closeOld).toHaveBeenCalledTimes(1));
     let cleanupFinished = false;
     const cleanup = client.cleanup().then(() => {
       cleanupFinished = true;
     });
 
     resolveOldClose();
-    await vi.waitFor(() => expect(MultiServerMCPClientMock).toHaveBeenCalledTimes(1));
+    await testRunner.waitFor(() => expect(MultiServerMCPClientMock).toHaveBeenCalledTimes(1));
     await Promise.resolve();
     expect(cleanupFinished).toBe(false);
 
@@ -502,20 +502,20 @@ describe('MCPClient', () => {
   });
 
   it('keeps a newly configured MCP server dormant', async () => {
-    const ensureCertificates = vi.fn();
-    const adapterFactory = vi.fn(() => ({
-      MultiServerMCPClient: vi.fn(),
+    const ensureCertificates = testRunner.fn();
+    const adapterFactory = testRunner.fn(() => ({
+      MultiServerMCPClient: testRunner.fn(),
     }));
-    const saveMCPSettings = vi.fn();
+    const saveMCPSettings = testRunner.fn();
 
-    vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', adapterFactory);
-    vi.doMock('./MCPSettings', () => ({
-      loadMCPSettings: vi.fn().mockReturnValue({ enabled: false, servers: [] }),
+    rstest.resetModules();
+    rstest.doMock('@langchain/mcp-adapters', adapterFactory);
+    rstest.doMock('./MCPSettings', () => ({
+      loadMCPSettings: testRunner.fn().mockReturnValue({ enabled: false, servers: [] }),
       saveMCPSettings,
-      showSettingsChangeDialog: vi.fn().mockResolvedValue(true),
-      makeMcpServersFromSettings: vi.fn().mockReturnValue({ serverA: { url: 'http://x' } }),
-      hasClusterDependentServers: vi.fn().mockReturnValue(false),
+      showSettingsChangeDialog: testRunner.fn().mockResolvedValue(true),
+      makeMcpServersFromSettings: testRunner.fn().mockReturnValue({ serverA: { url: 'http://x' } }),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
 
     const { default: MCPClient } = await import('./MCPClient');
@@ -535,21 +535,21 @@ describe('MCPClient', () => {
   });
 
   it('reconnects an active MCP client after configuration changes', async () => {
-    const saveMCPSettings = vi.fn();
+    const saveMCPSettings = testRunner.fn();
 
-    vi.resetModules();
-    vi.doMock('./MCPSettings', () => ({
-      loadMCPSettings: vi.fn().mockReturnValue({ enabled: true, servers: [] }),
+    rstest.resetModules();
+    rstest.doMock('./MCPSettings', () => ({
+      loadMCPSettings: testRunner.fn().mockReturnValue({ enabled: true, servers: [] }),
       saveMCPSettings,
-      showSettingsChangeDialog: vi.fn().mockResolvedValue(true),
-      makeMcpServersFromSettings: vi.fn().mockReturnValue({}),
-      hasClusterDependentServers: vi.fn().mockReturnValue(false),
+      showSettingsChangeDialog: testRunner.fn().mockResolvedValue(true),
+      makeMcpServersFromSettings: testRunner.fn().mockReturnValue({}),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
 
     const { default: MCPClient } = await import('./MCPClient');
     const client = new MCPClient(cfgPath, settingsPath) as any;
-    const close = vi.fn().mockResolvedValue(undefined);
-    const initializeClient = vi.spyOn(client, 'initializeClient').mockResolvedValue(undefined);
+    const close = testRunner.fn().mockResolvedValue(undefined);
+    const initializeClient = testRunner.spyOn(client, 'initializeClient').mockResolvedValue(undefined);
     client.client = { close };
     client.setMainWindow({} as Electron.BrowserWindow);
 
@@ -567,26 +567,26 @@ describe('MCPClient', () => {
     const firstTools = new Promise<Array<{ name: string }>>(resolve => {
       resolveFirstTools = resolve;
     });
-    const closeFirst = vi.fn().mockResolvedValue(undefined);
+    const closeFirst = testRunner.fn().mockResolvedValue(undefined);
     const instances = [
-      { getTools: vi.fn(() => firstTools), close: closeFirst },
-      { getTools: vi.fn().mockResolvedValue([{ name: 'new' }]), close: vi.fn() },
+      { getTools: testRunner.fn(() => firstTools), close: closeFirst },
+      { getTools: testRunner.fn().mockResolvedValue([{ name: 'new' }]), close: testRunner.fn() },
     ];
-    const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
+    const MultiServerMCPClientMock = testRunner.fn().mockImplementation(function () {
       return instances.shift();
     });
-    const saveMCPSettings = vi.fn();
+    const saveMCPSettings = testRunner.fn();
 
-    vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    rstest.resetModules();
+    rstest.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    vi.doMock('./MCPSettings', () => ({
-      loadMCPSettings: vi.fn().mockReturnValue({ enabled: true, servers: [] }),
+    rstest.doMock('./MCPSettings', () => ({
+      loadMCPSettings: testRunner.fn().mockReturnValue({ enabled: true, servers: [] }),
       saveMCPSettings,
-      showSettingsChangeDialog: vi.fn().mockResolvedValue(true),
-      makeMcpServersFromSettings: vi.fn().mockReturnValue({ serverA: { url: 'http://x' } }),
-      hasClusterDependentServers: vi.fn().mockReturnValue(false),
+      showSettingsChangeDialog: testRunner.fn().mockResolvedValue(true),
+      makeMcpServersFromSettings: testRunner.fn().mockReturnValue({ serverA: { url: 'http://x' } }),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
 
     const { default: MCPClient } = await import('./MCPClient');
@@ -595,7 +595,7 @@ describe('MCPClient', () => {
     client.setMainWindow({} as Electron.BrowserWindow);
 
     const initialization = client.initializeClient();
-    await vi.waitFor(() => expect(instances).toHaveLength(1));
+    await testRunner.waitFor(() => expect(instances).toHaveLength(1));
     const update = client.mcpUpdateConfig({ enabled: true, servers: [{ name: 'new' }] });
     await Promise.resolve();
 
@@ -611,10 +611,10 @@ describe('MCPClient', () => {
   it.each([null, ['old-cluster'], ['z-current', 'a-selected']])(
     'restores cluster context when an MCP restart fails from %j',
     async oldClusters => {
-      vi.resetModules();
-      vi.doMock('./MCPSettings', () => ({
-        makeMcpServersFromSettings: vi.fn().mockReturnValue({}),
-        hasClusterDependentServers: vi.fn().mockReturnValue(true),
+      rstest.resetModules();
+      rstest.doMock('./MCPSettings', () => ({
+        makeMcpServersFromSettings: testRunner.fn().mockReturnValue({}),
+        hasClusterDependentServers: testRunner.fn().mockReturnValue(true),
       }));
 
       const { default: MCPClient } = await import('./MCPClient');
@@ -622,9 +622,9 @@ describe('MCPClient', () => {
       await client.initialize();
       await client.handleClustersChange(oldClusters);
       const oldMembership = client.currentClusters;
-      client.client = { close: vi.fn().mockResolvedValue(undefined) };
-      vi.spyOn(client, 'initializeClient').mockRejectedValue(new Error('restart failed'));
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      client.client = { close: testRunner.fn().mockResolvedValue(undefined) };
+      testRunner.spyOn(client, 'initializeClient').mockRejectedValue(new Error('restart failed'));
+      testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
       await expect(client.handleClustersChange(['new-cluster'])).rejects.toThrow('restart failed');
       expect(client.currentClusters).toEqual(oldMembership);
@@ -651,17 +651,17 @@ describe('MCPClient', () => {
       if (debug) {
         process.env.HEADLAMP_MCP_DEBUG = 'true';
       }
-      const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
-        return { getTools: vi.fn().mockResolvedValue([{ name: 'private-server__private-tool' }]) };
+      const MultiServerMCPClientMock = testRunner.fn().mockImplementation(function () {
+        return { getTools: testRunner.fn().mockResolvedValue([{ name: 'private-server__private-tool' }]) };
       });
 
-      vi.resetModules();
-      vi.doMock('@langchain/mcp-adapters', () => ({
+      rstest.resetModules();
+      rstest.doMock('@langchain/mcp-adapters', () => ({
         MultiServerMCPClient: MultiServerMCPClientMock,
       }));
-      vi.doMock('./MCPSettings', () => ({
-        makeMcpServersFromSettings: vi.fn().mockReturnValue({ privateServer: {} }),
-        hasClusterDependentServers: vi.fn().mockReturnValue(false),
+      rstest.doMock('./MCPSettings', () => ({
+        makeMcpServersFromSettings: testRunner.fn().mockReturnValue({ privateServer: {} }),
+        hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
       }));
 
       const { default: MCPClient } = await import('./MCPClient');
@@ -688,20 +688,20 @@ describe('MCPClient', () => {
   );
 
   it('handleClustersChange logs and returns early when no cluster-dependent servers', async () => {
-    const getTools = vi.fn().mockResolvedValue([]);
-    const close = vi.fn().mockResolvedValue(undefined);
-    const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
+    const getTools = testRunner.fn().mockResolvedValue([]);
+    const close = testRunner.fn().mockResolvedValue(undefined);
+    const MultiServerMCPClientMock = testRunner.fn().mockImplementation(function () {
       return { getTools, close };
     });
 
-    vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    rstest.resetModules();
+    rstest.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     // make servers exist, but indicate no cluster-dependent servers
-    const makeMcpServersFromSettings = vi.fn().mockReturnValue({ serverA: {} });
-    const hasClusterDependentServers = vi.fn().mockReturnValue(false);
-    vi.doMock('./MCPSettings', () => ({
+    const makeMcpServersFromSettings = testRunner.fn().mockReturnValue({ serverA: {} });
+    const hasClusterDependentServers = testRunner.fn().mockReturnValue(false);
+    rstest.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings,
       hasClusterDependentServers,
     }));
@@ -721,19 +721,19 @@ describe('MCPClient', () => {
   });
 
   it('handleClustersChange does nothing when clusters array is identical', async () => {
-    const getTools = vi.fn().mockResolvedValue([]);
-    const close = vi.fn().mockResolvedValue(undefined);
-    const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
+    const getTools = testRunner.fn().mockResolvedValue([]);
+    const close = testRunner.fn().mockResolvedValue(undefined);
+    const MultiServerMCPClientMock = testRunner.fn().mockImplementation(function () {
       return { getTools, close };
     });
 
-    vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    rstest.resetModules();
+    rstest.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    vi.doMock('./MCPSettings', () => ({
-      makeMcpServersFromSettings: vi.fn().mockReturnValue({ serverA: {} }),
-      hasClusterDependentServers: vi.fn().mockReturnValue(true),
+    rstest.doMock('./MCPSettings', () => ({
+      makeMcpServersFromSettings: testRunner.fn().mockReturnValue({ serverA: {} }),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(true),
     }));
 
     const { default: MCPClient } = await import('./MCPClient');
@@ -743,8 +743,8 @@ describe('MCPClient', () => {
     await client.handleClustersChange(['same-cluster']);
     await client['initializeClient']();
 
-    vi.spyOn(console, 'info').mockImplementation(() => {});
-    const closeSpy = vi.spyOn((client as any).client, 'close').mockImplementation(async () => {});
+    testRunner.spyOn(console, 'info').mockImplementation(() => {});
+    const closeSpy = testRunner.spyOn((client as any).client, 'close').mockImplementation(async () => {});
 
     await client.handleClustersChange(['same-cluster']);
 
@@ -759,16 +759,16 @@ describe('MCPClient', () => {
       ['z-current', 'b-selected', 'a-selected'],
     ],
   ])('preserves caller order for lazy MCP configuration after %j', async (...updates) => {
-    const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
+    const MultiServerMCPClientMock = testRunner.fn().mockImplementation(function () {
       return {
-        getTools: vi.fn().mockResolvedValue([]),
-        close: vi.fn().mockResolvedValue(undefined),
+        getTools: testRunner.fn().mockResolvedValue([]),
+        close: testRunner.fn().mockResolvedValue(undefined),
       };
     });
 
-    vi.resetModules();
-    vi.doUnmock('./MCPSettings');
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    rstest.resetModules();
+    rstest.doUnmock('./MCPSettings');
+    rstest.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     fs.writeFileSync(
@@ -808,19 +808,19 @@ describe('MCPClient', () => {
   });
 
   it('does not restart MCP for secondary-cluster reordering', async () => {
-    const getTools = vi.fn().mockResolvedValue([]);
-    const close = vi.fn().mockResolvedValue(undefined);
-    const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
+    const getTools = testRunner.fn().mockResolvedValue([]);
+    const close = testRunner.fn().mockResolvedValue(undefined);
+    const MultiServerMCPClientMock = testRunner.fn().mockImplementation(function () {
       return { getTools, close };
     });
 
-    vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    rstest.resetModules();
+    rstest.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    vi.doMock('./MCPSettings', () => ({
-      makeMcpServersFromSettings: vi.fn().mockReturnValue({ serverA: {} }),
-      hasClusterDependentServers: vi.fn().mockReturnValue(true),
+    rstest.doMock('./MCPSettings', () => ({
+      makeMcpServersFromSettings: testRunner.fn().mockReturnValue({ serverA: {} }),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(true),
     }));
 
     const { default: MCPClient } = await import('./MCPClient');
@@ -839,19 +839,19 @@ describe('MCPClient', () => {
   });
 
   it('restarts MCP when the current cluster changes within the same membership', async () => {
-    const close = vi.fn().mockResolvedValue(undefined);
-    const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
-      return { getTools: vi.fn().mockResolvedValue([]), close };
+    const close = testRunner.fn().mockResolvedValue(undefined);
+    const MultiServerMCPClientMock = testRunner.fn().mockImplementation(function () {
+      return { getTools: testRunner.fn().mockResolvedValue([]), close };
     });
 
-    vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    rstest.resetModules();
+    rstest.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    const makeMcpServersFromSettings = vi.fn().mockReturnValue({ serverA: {} });
-    vi.doMock('./MCPSettings', () => ({
+    const makeMcpServersFromSettings = testRunner.fn().mockReturnValue({ serverA: {} });
+    rstest.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings,
-      hasClusterDependentServers: vi.fn().mockReturnValue(true),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(true),
     }));
 
     const { default: MCPClient } = await import('./MCPClient');
@@ -871,28 +871,28 @@ describe('MCPClient', () => {
   });
 
   it('handleClustersChange restarts client when cluster-dependent servers exist', async () => {
-    const getToolsFirst = vi.fn().mockResolvedValue([{ name: 'a' }]);
-    const closeFirst = vi.fn().mockResolvedValue(undefined);
-    const getToolsSecond = vi.fn().mockResolvedValue([{ name: 'b' }]);
-    const closeSecond = vi.fn().mockResolvedValue(undefined);
+    const getToolsFirst = testRunner.fn().mockResolvedValue([{ name: 'a' }]);
+    const closeFirst = testRunner.fn().mockResolvedValue(undefined);
+    const getToolsSecond = testRunner.fn().mockResolvedValue([{ name: 'b' }]);
+    const closeSecond = testRunner.fn().mockResolvedValue(undefined);
 
     // We'll create a factory to return different instances on subsequent constructions
     const instances: any[] = [
       { getTools: getToolsFirst, close: closeFirst },
       { getTools: getToolsSecond, close: closeSecond },
     ];
-    const MultiServerMCPClientMock = vi.fn().mockImplementation(function () {
+    const MultiServerMCPClientMock = testRunner.fn().mockImplementation(function () {
       return instances.shift();
     });
 
     // Ensure module cache is cleared so our doMock is respected when importing the MCPClient module
-    vi.resetModules();
-    vi.doMock('@langchain/mcp-adapters', () => ({
+    rstest.resetModules();
+    rstest.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    const makeMcpServersFromSettings = vi.fn().mockReturnValue({ serverA: {} });
-    const hasClusterDependentServers = vi.fn().mockReturnValue(true);
-    vi.doMock('./MCPSettings', () => ({
+    const makeMcpServersFromSettings = testRunner.fn().mockReturnValue({ serverA: {} });
+    const hasClusterDependentServers = testRunner.fn().mockReturnValue(true);
+    rstest.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings,
       hasClusterDependentServers,
     }));
@@ -900,7 +900,7 @@ describe('MCPClient', () => {
     const { default: MCPClient } = await import('./MCPClient');
     const client = new MCPClient(cfgPath, settingsPath);
 
-    vi.spyOn(console, 'log').mockImplementation(() => {});
+    testRunner.spyOn(console, 'log').mockImplementation(() => {});
     await client.initialize();
     await (client as any).initializeClient();
 
@@ -927,12 +927,12 @@ describe('MCPClient', () => {
 
 describe('MCPClient logging behavior', () => {
   beforeEach(() => {
-    vi.stubEnv('HEADLAMP_MCP_DEBUG', undefined);
+    testRunner.stubEnv('HEADLAMP_MCP_DEBUG', undefined);
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllEnvs();
+    testRunner.restoreAllMocks();
+    testRunner.unstubAllEnvs();
   });
 
   it.each([false, true])('logs clusters safely (debug=%s)', async debug => {
@@ -942,7 +942,7 @@ describe('MCPClient logging behavior', () => {
     const cfgPath = tmpPath();
     const { default: MCPClientLocal } = await import('./MCPClient');
     const client = new MCPClientLocal(cfgPath, cfgPath);
-    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const infoSpy = testRunner.spyOn(console, 'info').mockImplementation(() => {});
 
     await expect(client.handleClustersChange(['cluster-log'])).rejects.toThrow(
       'MCPClient: not initialized'
@@ -961,8 +961,8 @@ describe('MCPClient#mcpExecuteTool', () => {
   const settingsPath = tmpPath();
 
   beforeEach(() => {
-    expect(vi.isMockFunction(console.log)).toBe(false);
-    vi.stubEnv('HEADLAMP_MCP_DEBUG', undefined);
+    expect(testRunner.isMockFunction(console.log)).toBe(false);
+    testRunner.stubEnv('HEADLAMP_MCP_DEBUG', undefined);
     try {
       if (fs.existsSync(cfgPath)) fs.unlinkSync(cfgPath);
     } catch {}
@@ -972,57 +972,57 @@ describe('MCPClient#mcpExecuteTool', () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllEnvs();
+    testRunner.restoreAllMocks();
+    testRunner.unstubAllEnvs();
   });
 
   it.each([false, true])('executes tools safely (debug=%s)', async debug => {
     if (debug) {
       process.env.HEADLAMP_MCP_DEBUG = 'true';
     }
-    vi.resetModules();
-    vi.doMock('./MCPSettings', () => ({
-      makeMcpServersFromSettings: vi.fn().mockReturnValue({}),
-      hasClusterDependentServers: vi.fn().mockReturnValue(false),
+    rstest.resetModules();
+    rstest.doMock('./MCPSettings', () => ({
+      makeMcpServersFromSettings: testRunner.fn().mockReturnValue({}),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
-    vi.doMock('./MCPToolStateStore', () => ({
-      parseServerNameToolName: vi.fn().mockImplementation((fullName: string) => {
+    rstest.doMock('./MCPToolStateStore', () => ({
+      parseServerNameToolName: testRunner.fn().mockImplementation((fullName: string) => {
         const [serverName, ...rest] = fullName.split('.');
         return { serverName, toolName: rest.join('.') };
       }),
-      validateToolArgs: vi.fn().mockReturnValue({ valid: true }),
-      MCPToolStateStore: vi.fn().mockImplementation(function () {
+      validateToolArgs: testRunner.fn().mockReturnValue({ valid: true }),
+      MCPToolStateStore: testRunner.fn().mockImplementation(function () {
         return {
-          initialize: vi.fn(),
+          initialize: testRunner.fn(),
           // initialize config from client tools is invoked during MCPClient.initialize
           // provide a no-op mock so tests that don't assert this behavior don't fail
-          initConfigFromClientTools: vi.fn(),
+          initConfigFromClientTools: testRunner.fn(),
         };
       }),
     }));
 
     // Ensure initialize can construct a client with getTools/close methods
-    vi.doMock('@langchain/mcp-adapters', () => ({
-      MultiServerMCPClient: vi.fn().mockImplementation(function () {
+    rstest.doMock('@langchain/mcp-adapters', () => ({
+      MultiServerMCPClient: testRunner.fn().mockImplementation(function () {
         return {
-          getTools: vi.fn().mockResolvedValue([]),
-          close: vi.fn().mockResolvedValue(undefined),
+          getTools: testRunner.fn().mockResolvedValue([]),
+          close: testRunner.fn().mockResolvedValue(undefined),
         };
       }),
     }));
 
     const { default: MCPClient } = await import('./MCPClient');
     const client = new MCPClient(cfgPath, settingsPath) as any;
-    const debugLogSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const debugInfoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const debugLogSpy = testRunner.spyOn(console, 'log').mockImplementation(() => {});
+    const debugInfoSpy = testRunner.spyOn(console, 'info').mockImplementation(() => {});
 
     await client.initialize();
 
-    const invoke = vi.fn().mockResolvedValue({ ok: true });
+    const invoke = testRunner.fn().mockResolvedValue({ ok: true });
     client.clientTools = [{ name: 'serverA.tool1', schema: {}, invoke }];
     client.mcpToolState = {
-      isToolEnabled: vi.fn().mockReturnValue(true),
-      recordToolUsage: vi.fn(),
+      isToolEnabled: testRunner.fn().mockReturnValue(true),
+      recordToolUsage: testRunner.fn(),
     };
     client.isInitialized = true;
     client.client = {};
@@ -1049,20 +1049,20 @@ describe('MCPClient#mcpExecuteTool', () => {
   });
 
   it('returns error when parameter validation fails', async () => {
-    vi.resetModules();
-    vi.doMock('./MCPSettings', () => ({
-      makeMcpServersFromSettings: vi.fn().mockReturnValue({}),
-      hasClusterDependentServers: vi.fn().mockReturnValue(false),
+    rstest.resetModules();
+    rstest.doMock('./MCPSettings', () => ({
+      makeMcpServersFromSettings: testRunner.fn().mockReturnValue({}),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
-    vi.doMock('./MCPToolStateStore', () => ({
-      parseServerNameToolName: vi
+    rstest.doMock('./MCPToolStateStore', () => ({
+      parseServerNameToolName: rs
         .fn()
         .mockReturnValue({ serverName: 'serverA', toolName: 'tool1' }),
-      validateToolArgs: vi.fn().mockReturnValue({ valid: false, error: 'bad-params' }),
-      MCPToolStateStore: vi.fn().mockImplementation(function () {
+      validateToolArgs: testRunner.fn().mockReturnValue({ valid: false, error: 'bad-params' }),
+      MCPToolStateStore: testRunner.fn().mockImplementation(function () {
         return {
-          initialize: vi.fn(),
-          initConfigFromClientTools: vi.fn(),
+          initialize: testRunner.fn(),
+          initConfigFromClientTools: testRunner.fn(),
         };
       }),
     }));
@@ -1073,10 +1073,10 @@ describe('MCPClient#mcpExecuteTool', () => {
     // ensure the client is initialized so mcpExecuteTool follows the normal execution path
     await client.initialize();
 
-    client.clientTools = [{ name: 'serverA.tool1', schema: {}, invoke: vi.fn() }];
+    client.clientTools = [{ name: 'serverA.tool1', schema: {}, invoke: testRunner.fn() }];
     client.mcpToolState = {
-      isToolEnabled: vi.fn().mockReturnValue(true),
-      recordToolUsage: vi.fn(),
+      isToolEnabled: testRunner.fn().mockReturnValue(true),
+      recordToolUsage: testRunner.fn(),
     };
     client.isInitialized = true;
     // provide a minimal client object so mcpExecuteTool does not early-return
@@ -1089,21 +1089,21 @@ describe('MCPClient#mcpExecuteTool', () => {
   });
 
   it('returns error when tool is disabled', async () => {
-    vi.resetModules();
-    vi.doMock('./MCPToolStateStore', () => ({
-      parseServerNameToolName: vi.fn().mockReturnValue({ serverName: 's', toolName: 't' }),
-      validateToolArgs: vi.fn().mockReturnValue({ valid: true }),
-      MCPToolStateStore: vi.fn().mockImplementation(function () {
+    rstest.resetModules();
+    rstest.doMock('./MCPToolStateStore', () => ({
+      parseServerNameToolName: testRunner.fn().mockReturnValue({ serverName: 's', toolName: 't' }),
+      validateToolArgs: testRunner.fn().mockReturnValue({ valid: true }),
+      MCPToolStateStore: testRunner.fn().mockImplementation(function () {
         return {};
       }),
     }));
 
     const client = new MCPClient(cfgPath, settingsPath) as any;
 
-    client.clientTools = [{ name: 's.t', schema: {}, invoke: vi.fn() }];
+    client.clientTools = [{ name: 's.t', schema: {}, invoke: testRunner.fn() }];
     client.mcpToolState = {
-      isToolEnabled: vi.fn().mockReturnValue(false),
-      recordToolUsage: vi.fn(),
+      isToolEnabled: testRunner.fn().mockReturnValue(false),
+      recordToolUsage: testRunner.fn(),
     };
     client.isInitialized = true;
     client.client = {};
@@ -1115,11 +1115,11 @@ describe('MCPClient#mcpExecuteTool', () => {
   });
 
   it('returns error when tool not found', async () => {
-    vi.resetModules();
-    vi.doMock('./MCPToolStateStore', () => ({
-      parseServerNameToolName: vi.fn().mockReturnValue({ serverName: 'srv', toolName: 'missing' }),
-      validateToolArgs: vi.fn().mockReturnValue({ valid: true }),
-      MCPToolStateStore: vi.fn().mockImplementation(function () {
+    rstest.resetModules();
+    rstest.doMock('./MCPToolStateStore', () => ({
+      parseServerNameToolName: testRunner.fn().mockReturnValue({ serverName: 'srv', toolName: 'missing' }),
+      validateToolArgs: testRunner.fn().mockReturnValue({ valid: true }),
+      MCPToolStateStore: testRunner.fn().mockImplementation(function () {
         return {};
       }),
     }));
@@ -1127,10 +1127,10 @@ describe('MCPClient#mcpExecuteTool', () => {
     const client = new MCPClient(cfgPath, settingsPath) as any;
 
     // clientTools does not contain the requested tool
-    client.clientTools = [{ name: 'srv.other', schema: {}, invoke: vi.fn() }];
+    client.clientTools = [{ name: 'srv.other', schema: {}, invoke: testRunner.fn() }];
     client.mcpToolState = {
-      isToolEnabled: vi.fn().mockReturnValue(true),
-      recordToolUsage: vi.fn(),
+      isToolEnabled: testRunner.fn().mockReturnValue(true),
+      recordToolUsage: testRunner.fn(),
     };
     client.isInitialized = true;
     // provide a minimal client object so mcpExecuteTool does not early-return
@@ -1143,19 +1143,19 @@ describe('MCPClient#mcpExecuteTool', () => {
   });
 
   it('returns undefined when mcpToolState is not set', async () => {
-    vi.resetModules();
+    rstest.resetModules();
     // Keep default behavior for parse/validate but it's irrelevant here
-    vi.doMock('./MCPToolStateStore', () => ({
-      parseServerNameToolName: vi.fn().mockReturnValue({ serverName: 'x', toolName: 'y' }),
-      validateToolArgs: vi.fn().mockReturnValue({ valid: true }),
-      MCPToolStateStore: vi.fn().mockImplementation(function () {
+    rstest.doMock('./MCPToolStateStore', () => ({
+      parseServerNameToolName: testRunner.fn().mockReturnValue({ serverName: 'x', toolName: 'y' }),
+      validateToolArgs: testRunner.fn().mockReturnValue({ valid: true }),
+      MCPToolStateStore: testRunner.fn().mockImplementation(function () {
         return {};
       }),
     }));
 
     const client = new MCPClient(cfgPath, settingsPath) as any;
 
-    client.clientTools = [{ name: 'x.y', schema: {}, invoke: vi.fn() }];
+    client.clientTools = [{ name: 'x.y', schema: {}, invoke: testRunner.fn() }];
     client.mcpToolState = null;
     client.isInitialized = true;
 
@@ -1172,23 +1172,23 @@ describe('MCPClient#mcpExecuteTool', () => {
     ['allOf allowing null', { allOf: [{}, { type: ['string', 'null'] }] }, null],
     ['oneOf allowing null', { oneOf: [{}, { type: 'string' }] }, null],
   ])('executes a required %s using real validateToolArgs', async (_name, propSchema, value) => {
-    vi.resetModules();
-    vi.doMock('./MCPSettings', () => ({
-      makeMcpServersFromSettings: vi.fn().mockReturnValue({}),
-      hasClusterDependentServers: vi.fn().mockReturnValue(false),
+    rstest.resetModules();
+    rstest.doMock('./MCPSettings', () => ({
+      makeMcpServersFromSettings: testRunner.fn().mockReturnValue({}),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
-    const realStore = await vi.importActual<typeof import('./MCPToolStateStore')>(
+    const realStore = await rstest.importActual<typeof import('./MCPToolStateStore')>(
       './MCPToolStateStore'
     );
-    vi.doMock('./MCPToolStateStore', () => ({
+    rstest.doMock('./MCPToolStateStore', () => ({
       ...realStore,
-      parseServerNameToolName: vi
+      parseServerNameToolName: rs
         .fn()
         .mockReturnValue({ serverName: 'serverA', toolName: 'tool1' }),
-      MCPToolStateStore: vi.fn().mockImplementation(function () {
+      MCPToolStateStore: testRunner.fn().mockImplementation(function () {
         return {
-          initialize: vi.fn(),
-          initConfigFromClientTools: vi.fn(),
+          initialize: testRunner.fn(),
+          initConfigFromClientTools: testRunner.fn(),
         };
       }),
     }));
@@ -1197,7 +1197,7 @@ describe('MCPClient#mcpExecuteTool', () => {
     const client = new MCPClient(cfgPath, settingsPath) as any;
     await client.initialize();
 
-    const invoke = vi.fn().mockResolvedValue({ ok: true });
+    const invoke = testRunner.fn().mockResolvedValue({ ok: true });
     const schema = {
       type: 'object',
       required: ['selector'],
@@ -1207,8 +1207,8 @@ describe('MCPClient#mcpExecuteTool', () => {
     };
     client.clientTools = [{ name: 'serverA.tool1', schema, invoke }];
     client.mcpToolState = {
-      isToolEnabled: vi.fn().mockReturnValue(true),
-      recordToolUsage: vi.fn(),
+      isToolEnabled: testRunner.fn().mockReturnValue(true),
+      recordToolUsage: testRunner.fn(),
     };
     client.isInitialized = true;
     client.client = {};
@@ -1249,23 +1249,23 @@ describe('MCPClient#mcpExecuteTool', () => {
       /got null/,
     ],
   ])('does not invoke the tool for a required %s', async (_name, propSchema, args, error) => {
-    vi.resetModules();
-    vi.doMock('./MCPSettings', () => ({
-      makeMcpServersFromSettings: vi.fn().mockReturnValue({}),
-      hasClusterDependentServers: vi.fn().mockReturnValue(false),
+    rstest.resetModules();
+    rstest.doMock('./MCPSettings', () => ({
+      makeMcpServersFromSettings: testRunner.fn().mockReturnValue({}),
+      hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
-    const realStore = await vi.importActual<typeof import('./MCPToolStateStore')>(
+    const realStore = await rstest.importActual<typeof import('./MCPToolStateStore')>(
       './MCPToolStateStore'
     );
-    vi.doMock('./MCPToolStateStore', () => ({
+    rstest.doMock('./MCPToolStateStore', () => ({
       ...realStore,
-      parseServerNameToolName: vi
+      parseServerNameToolName: rs
         .fn()
         .mockReturnValue({ serverName: 'serverA', toolName: 'tool1' }),
-      MCPToolStateStore: vi.fn().mockImplementation(function () {
+      MCPToolStateStore: testRunner.fn().mockImplementation(function () {
         return {
-          initialize: vi.fn(),
-          initConfigFromClientTools: vi.fn(),
+          initialize: testRunner.fn(),
+          initConfigFromClientTools: testRunner.fn(),
         };
       }),
     }));
@@ -1274,7 +1274,7 @@ describe('MCPClient#mcpExecuteTool', () => {
     const client = new MCPClient(cfgPath, settingsPath) as any;
     await client.initialize();
 
-    const invoke = vi.fn().mockResolvedValue({ ok: true });
+    const invoke = testRunner.fn().mockResolvedValue({ ok: true });
     const schema = {
       type: 'object',
       required: ['selector'],
@@ -1284,8 +1284,8 @@ describe('MCPClient#mcpExecuteTool', () => {
     };
     client.clientTools = [{ name: 'serverA.tool1', schema, invoke }];
     client.mcpToolState = {
-      isToolEnabled: vi.fn().mockReturnValue(true),
-      recordToolUsage: vi.fn(),
+      isToolEnabled: testRunner.fn().mockReturnValue(true),
+      recordToolUsage: testRunner.fn(),
     };
     client.isInitialized = true;
     client.client = {};

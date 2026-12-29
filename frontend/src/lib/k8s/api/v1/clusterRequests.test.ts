@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { afterEach, beforeEach, describe, expect, it, Mock, vi } from 'vitest';
+
 import { addBackstageAuthHeaders } from '../../../../helpers/addBackstageAuthHeaders';
 import { encodeBase64 } from '../../../../helpers/base64';
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
@@ -38,48 +38,48 @@ import {
 import { resetAccessibleNamespaces } from '../../../queryClient';
 import { clusterRequest } from './clusterRequests';
 
-vi.mock('../../../../helpers/addBackstageAuthHeaders', () => ({
-  addBackstageAuthHeaders: vi.fn(headers => headers),
+rstest.mock('../../../../helpers/addBackstageAuthHeaders', () => ({
+  addBackstageAuthHeaders: testRunner.fn(headers => headers),
 }));
 
-vi.mock('../../../../helpers/isBackstage', () => ({
-  isBackstage: vi.fn(() => false),
+rstest.mock('../../../../helpers/isBackstage', () => ({
+  isBackstage: testRunner.fn(() => false),
 }));
 
-vi.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
-  findKubeconfigByClusterName: vi.fn(),
+rstest.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
+  findKubeconfigByClusterName: testRunner.fn(),
 }));
 
-vi.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
-  getUserIdFromLocalStorage: vi.fn(),
+rstest.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
+  getUserIdFromLocalStorage: testRunner.fn(),
 }));
 
-vi.mock('../../../auth', () => ({
-  logout: vi.fn(),
+rstest.mock('../../../auth', () => ({
+  logout: testRunner.fn(),
 }));
 
 describe('clusterRequest transports', () => {
   beforeEach(() => {
     resetPreparedClusterConnections();
-    vi.clearAllMocks();
-    vi.stubGlobal('fetch', vi.fn());
+    testRunner.clearAllMocks();
+    testRunner.stubGlobal('fetch', testRunner.fn());
     setBackendToken('desktop-token');
-    vi.mocked(isBackstage).mockReturnValue(false);
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
-    vi.mocked(getUserIdFromLocalStorage).mockReturnValue('desktop-user');
-    vi.mocked(addBackstageAuthHeaders).mockImplementation(headers => headers ?? {});
+    testRunner.mocked(isBackstage).mockReturnValue(false);
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
+    testRunner.mocked(getUserIdFromLocalStorage).mockReturnValue('desktop-user');
+    testRunner.mocked(addBackstageAuthHeaders).mockImplementation(headers => headers ?? {});
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    testRunner.useRealTimers();
     setBackendToken(null);
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
+    testRunner.unstubAllGlobals();
+    testRunner.restoreAllMocks();
   });
 
   it('preserves caller and stateless headers with the backend token', async () => {
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue('encoded-kubeconfig');
-    (fetch as Mock).mockResolvedValue(
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue('encoded-kubeconfig');
+    (fetch as TestMock).mockResolvedValue(
       new Response(JSON.stringify({ kind: 'PodList' }), {
         status: 200,
         headers: { 'X-Headlamp-Connection-Capability': 'connection-accepted' },
@@ -91,7 +91,7 @@ describe('clusterRequest transports', () => {
       headers: new Headers({ 'X-Caller': 'caller-value' }),
     });
 
-    const [url, init] = (fetch as Mock).mock.lastCall!;
+    const [url, init] = (fetch as TestMock).mock.lastCall!;
     const headers = new Headers(init.headers);
     expect(url).toContain('/clusters/desktop-cluster/api/v1/pods');
     expect(headers.get('X-Caller')).toBe('caller-value');
@@ -104,24 +104,24 @@ describe('clusterRequest transports', () => {
   });
 
   it.each(['%41', '50%off'])('encodes the cluster path segment %s', async cluster => {
-    (fetch as Mock).mockResolvedValue(new Response(JSON.stringify({ kind: 'PodList' })));
+    (fetch as TestMock).mockResolvedValue(new Response(JSON.stringify({ kind: 'PodList' })));
 
     await clusterRequest('/api/v1/pods', { cluster });
 
-    expect(String((fetch as Mock).mock.lastCall![0])).toContain(
+    expect(String((fetch as TestMock).mock.lastCall![0])).toContain(
       `/clusters/${encodeURIComponent(cluster)}/api/v1/pods`
     );
   });
 
   it('discards a capability response from an obsolete identity', async () => {
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue('encoded-kubeconfig');
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue('encoded-kubeconfig');
     let resolveResponse!: (response: Response) => void;
-    (fetch as Mock).mockReturnValueOnce(
+    (fetch as TestMock).mockReturnValueOnce(
       new Promise(resolve => (resolveResponse = resolve)) as Promise<Response>
     );
 
     const pending = clusterRequest('/api/v1/pods', { cluster: 'desktop-cluster' });
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    await testRunner.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
     resetAccessibleNamespaces('desktop-cluster');
     resolveResponse(
       new Response(JSON.stringify({ kind: 'PodList' }), {
@@ -134,8 +134,8 @@ describe('clusterRequest transports', () => {
   });
 
   it('retries a stateless request once after establishing a dynamic owner session', async () => {
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue('encoded-kubeconfig');
-    (fetch as Mock)
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue('encoded-kubeconfig');
+    (fetch as TestMock)
       .mockResolvedValueOnce(
         new Response('authentication required', {
           status: 401,
@@ -154,7 +154,7 @@ describe('clusterRequest transports', () => {
       { kind: 'PodList' }
     );
 
-    const urls = (fetch as Mock).mock.calls.map(([url]) => String(url));
+    const urls = (fetch as TestMock).mock.calls.map(([url]) => String(url));
     expect(urls).toHaveLength(4);
     expect(urls[1]).toMatch(/\/config$/);
     expect(urls[2]).toMatch(/\/clusters\/main\/dynamic-owner-session$/);
@@ -169,11 +169,11 @@ describe('clusterRequest transports', () => {
         kubeconfig: 'prepared-kubeconfig',
       });
       let resolveLookup!: (value: string) => void;
-      vi.mocked(findKubeconfigByClusterName).mockReturnValueOnce(
+      testRunner.mocked(findKubeconfigByClusterName).mockReturnValueOnce(
         new Promise(resolve => (resolveLookup = resolve)) as Promise<string>
       );
       const resolving = resolveClusterRequestKubeconfig('desktop-cluster');
-      await vi.waitFor(() => expect(findKubeconfigByClusterName).toHaveBeenCalledOnce());
+      await testRunner.waitFor(() => expect(findKubeconfigByClusterName).toHaveBeenCalledOnce());
 
       if (guard === 'mutation') {
         beginClusterConnectionKubeconfigMutation(
@@ -244,21 +244,21 @@ describe('clusterRequest transports', () => {
   });
 
   it('adds the backend token to requests without a cluster', async () => {
-    (fetch as Mock).mockResolvedValue(
+    (fetch as TestMock).mockResolvedValue(
       new Response(JSON.stringify({ clusters: [] }), { status: 200 })
     );
 
     await clusterRequest('/config');
 
-    const [url, init] = (fetch as Mock).mock.lastCall!;
+    const [url, init] = (fetch as TestMock).mock.lastCall!;
     const headers = new Headers(init.headers);
     expect(url).toContain('/config');
     expect(headers.get('X-HEADLAMP_BACKEND-TOKEN')).toBe('desktop-token');
   });
 
   it('pins stored kubeconfig requests while replacement preparation is pending or failed', async () => {
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
-    (fetch as Mock).mockResolvedValue(new Response('{}', { status: 200 }));
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
+    (fetch as TestMock).mockResolvedValue(new Response('{}', { status: 200 }));
     completeClusterConnectionPreparation('desktop-cluster', {
       stored: true,
       kubeconfig: 'prepared-kubeconfig',
@@ -268,13 +268,13 @@ describe('clusterRequest transports', () => {
     await clusterRequest('/version', { cluster: 'desktop-cluster' });
 
     expect(findKubeconfigByClusterName).not.toHaveBeenCalled();
-    const headers = new Headers((fetch as Mock).mock.lastCall![1].headers);
+    const headers = new Headers((fetch as TestMock).mock.lastCall![1].headers);
     expect(headers.get('KUBECONFIG')).toBe('prepared-kubeconfig');
   });
 
   it('does not attach replacement stored kubeconfig while backend preparation is pending', async () => {
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
-    (fetch as Mock).mockResolvedValue(new Response('{}', { status: 200 }));
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
+    (fetch as TestMock).mockResolvedValue(new Response('{}', { status: 200 }));
     completeClusterConnectionPreparation('desktop-cluster', {
       stored: false,
       kubeconfig: null,
@@ -289,20 +289,20 @@ describe('clusterRequest transports', () => {
   });
 
   it('does not let polling replace the last successfully prepared connection', async () => {
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
-    (fetch as Mock).mockImplementation(async () => new Response('{}', { status: 200 }));
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
+    (fetch as TestMock).mockImplementation(async () => new Response('{}', { status: 200 }));
     completeClusterConnectionPreparation('desktop-cluster', {
       stored: true,
       kubeconfig: 'prepared-kubeconfig',
     });
 
     await clusterRequest('/version', { cluster: 'desktop-cluster' });
-    let headers = new Headers((fetch as Mock).mock.lastCall![1].headers);
+    let headers = new Headers((fetch as TestMock).mock.lastCall![1].headers);
     expect(headers.get('KUBECONFIG')).toBe('replacement-kubeconfig');
 
     beginClusterConnectionPreparation('desktop-cluster');
     await clusterRequest('/version', { cluster: 'desktop-cluster' });
-    headers = new Headers((fetch as Mock).mock.lastCall![1].headers);
+    headers = new Headers((fetch as TestMock).mock.lastCall![1].headers);
     expect(headers.get('KUBECONFIG')).toBe('prepared-kubeconfig');
   });
 
@@ -312,18 +312,18 @@ describe('clusterRequest transports', () => {
       kubeconfig: 'prepared-kubeconfig',
     });
     const release = retainPreparedClusterConnection('desktop-cluster');
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
-    (fetch as Mock).mockImplementation(async () => new Response('{}', { status: 200 }));
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
+    (fetch as TestMock).mockImplementation(async () => new Response('{}', { status: 200 }));
 
     await clusterRequest('/version', { cluster: 'desktop-cluster' });
 
     expect(findKubeconfigByClusterName).not.toHaveBeenCalled();
-    let headers = new Headers((fetch as Mock).mock.lastCall![1].headers);
+    let headers = new Headers((fetch as TestMock).mock.lastCall![1].headers);
     expect(headers.get('KUBECONFIG')).toBe('prepared-kubeconfig');
 
     release();
     await clusterRequest('/version', { cluster: 'desktop-cluster' });
-    headers = new Headers((fetch as Mock).mock.lastCall![1].headers);
+    headers = new Headers((fetch as TestMock).mock.lastCall![1].headers);
     expect(headers.get('KUBECONFIG')).toBe('replacement-kubeconfig');
   });
 
@@ -342,13 +342,13 @@ describe('clusterRequest transports', () => {
             customName: pretty-cluster
 `)
     );
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
-    (fetch as Mock).mockResolvedValue(new Response('{}', { status: 200 }));
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
+    (fetch as TestMock).mockResolvedValue(new Response('{}', { status: 200 }));
 
     await clusterRequest('/version', { cluster: 'pretty-cluster' });
 
     expect(findKubeconfigByClusterName).not.toHaveBeenCalled();
-    const headers = new Headers((fetch as Mock).mock.lastCall![1].headers);
+    const headers = new Headers((fetch as TestMock).mock.lastCall![1].headers);
     expect(headers.get('KUBECONFIG')).toBe('prepared-kubeconfig');
   });
 
@@ -360,23 +360,23 @@ describe('clusterRequest transports', () => {
     beginClusterConnectionPreparation('desktop-cluster');
     failClusterConnectionPreparation('desktop-cluster');
     releaseClusterConnectionPreparation('desktop-cluster');
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
-    (fetch as Mock).mockResolvedValue(new Response('{}', { status: 200 }));
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
+    (fetch as TestMock).mockResolvedValue(new Response('{}', { status: 200 }));
 
     await clusterRequest('/version', { cluster: 'desktop-cluster' });
 
-    const headers = new Headers((fetch as Mock).mock.lastCall![1].headers);
+    const headers = new Headers((fetch as TestMock).mock.lastCall![1].headers);
     expect(headers.get('KUBECONFIG')).toBe('replacement-kubeconfig');
   });
 
   it('re-resolves a kubeconfig lookup that finishes after replacement preparation begins', async () => {
     let finishLookup!: (value: string) => void;
-    vi.mocked(findKubeconfigByClusterName).mockReturnValueOnce(
+    testRunner.mocked(findKubeconfigByClusterName).mockReturnValueOnce(
       new Promise(resolve => {
         finishLookup = resolve;
       })
     );
-    (fetch as Mock).mockResolvedValue(new Response('{}', { status: 200 }));
+    (fetch as TestMock).mockResolvedValue(new Response('{}', { status: 200 }));
 
     const request = clusterRequest('/version', { cluster: 'desktop-cluster' });
     completeClusterConnectionPreparation('desktop-cluster', {
@@ -387,13 +387,13 @@ describe('clusterRequest transports', () => {
     finishLookup('replacement-kubeconfig');
     await request;
 
-    const headers = new Headers((fetch as Mock).mock.lastCall![1].headers);
+    const headers = new Headers((fetch as TestMock).mock.lastCall![1].headers);
     expect(headers.get('KUBECONFIG')).toBe('prepared-kubeconfig');
     expect(findKubeconfigByClusterName).toHaveBeenCalledOnce();
   });
 
   it('overwrites a caller backend token without creating a duplicate header', async () => {
-    (fetch as Mock).mockResolvedValue(
+    (fetch as TestMock).mockResolvedValue(
       new Response(JSON.stringify({ clusters: [] }), { status: 200 })
     );
 
@@ -401,15 +401,15 @@ describe('clusterRequest transports', () => {
       headers: { 'X-HEADLAMP_BACKEND-TOKEN': 'stale-token' },
     });
 
-    const headers = new Headers((fetch as Mock).mock.lastCall![1].headers);
+    const headers = new Headers((fetch as TestMock).mock.lastCall![1].headers);
     expect(headers.get('X-HEADLAMP_BACKEND-TOKEN')).toBe('desktop-token');
     expect([...headers.keys()].filter(name => name === 'x-headlamp_backend-token')).toHaveLength(1);
   });
 
   it.each([200, 403])('signals refreshed credentials for v1 status %s responses', async status => {
-    const credentialChange = vi.fn();
+    const credentialChange = testRunner.fn();
     window.addEventListener('headlamp-credentials-changed', credentialChange);
-    (fetch as Mock).mockResolvedValue(
+    (fetch as TestMock).mockResolvedValue(
       new Response(JSON.stringify({ message: status === 200 ? 'ok' : 'Denied' }), {
         status,
         headers: { 'X-Headlamp-Auth-Changed': '1' },
@@ -431,17 +431,17 @@ describe('clusterRequest transports', () => {
   });
 
   it('preserves the backend token when Backstage headers are added', async () => {
-    vi.mocked(isBackstage).mockReturnValue(true);
-    vi.mocked(addBackstageAuthHeaders).mockImplementation(headers => {
+    testRunner.mocked(isBackstage).mockReturnValue(true);
+    testRunner.mocked(addBackstageAuthHeaders).mockImplementation(headers => {
       const mergedHeaders = new Headers(headers);
       mergedHeaders.set('X-Backstage', 'backstage-value');
       return Object.fromEntries(mergedHeaders.entries());
     });
-    (fetch as Mock).mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
+    (fetch as TestMock).mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
 
     await clusterRequest('/version', { cluster: 'desktop-cluster' });
 
-    const headers = new Headers((fetch as Mock).mock.lastCall![1].headers);
+    const headers = new Headers((fetch as TestMock).mock.lastCall![1].headers);
     expect(headers.get('X-Backstage')).toBe('backstage-value');
     expect(headers.get('X-HEADLAMP_BACKEND-TOKEN')).toBe('desktop-token');
   });
@@ -449,8 +449,8 @@ describe('clusterRequest transports', () => {
   it('maps an aborted cluster request to a timeout response', async () => {
     const abortError = new Error('aborted');
     abortError.name = 'AbortError';
-    (fetch as Mock).mockRejectedValue(abortError);
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    (fetch as TestMock).mockRejectedValue(abortError);
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     await expect(clusterRequest('/version', { cluster: 'desktop-cluster' })).rejects.toMatchObject({
       status: 408,
@@ -459,10 +459,10 @@ describe('clusterRequest transports', () => {
   });
 
   it('keeps the timeout active while consuming the response body', async () => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     const abortError = new Error('aborted');
     abortError.name = 'AbortError';
-    (fetch as Mock).mockImplementation((_url, init: RequestInit) =>
+    (fetch as TestMock).mockImplementation((_url, init: RequestInit) =>
       Promise.resolve({
         ok: true,
         headers: new Headers(),
@@ -473,14 +473,14 @@ describe('clusterRequest transports', () => {
       } as Response)
     );
 
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     const result = clusterRequest('/config', { timeout: 100 });
     const expectation = expect(result).rejects.toMatchObject({
       status: 408,
       message: expect.stringContaining('Request timed-out'),
     });
-    await vi.advanceTimersByTimeAsync(100);
+    await testRunner.advanceTimersByTimeAsync(100);
 
     await expectation;
   });
@@ -489,7 +489,7 @@ describe('clusterRequest transports', () => {
     const abortError = new Error('aborted');
     abortError.name = 'AbortError';
     const caller = new AbortController();
-    (fetch as Mock).mockImplementation((_url, init: RequestInit) =>
+    (fetch as TestMock).mockImplementation((_url, init: RequestInit) =>
       Promise.resolve({
         ok: true,
         headers: new Headers(),
@@ -534,9 +534,9 @@ describe('clusterRequest transports', () => {
       })
     );
     store.dispatch(setStatelessConfig({ statelessClusters: {} }));
-    (findKubeconfigByClusterName as Mock).mockResolvedValue('browser-kubeconfig');
-    (getUserIdFromLocalStorage as Mock).mockReturnValue('browser-user');
-    (fetch as Mock).mockResolvedValue({
+    (findKubeconfigByClusterName as TestMock).mockResolvedValue('browser-kubeconfig');
+    (getUserIdFromLocalStorage as TestMock).mockReturnValue('browser-user');
+    (fetch as TestMock).mockResolvedValue({
       ok: true,
       headers: new Headers(),
       json: () => Promise.resolve({ ok: true }),
@@ -544,7 +544,7 @@ describe('clusterRequest transports', () => {
 
     try {
       await clusterRequest('/api/v1/pods', { cluster: 'management' });
-      const [, init] = (fetch as Mock).mock.calls[0];
+      const [, init] = (fetch as TestMock).mock.calls[0];
       const headers = new Headers(init.headers);
       expect(headers.get('KUBECONFIG')).toBeNull();
       expect(headers.get('X-HEADLAMP-USER-ID')).toBeNull();

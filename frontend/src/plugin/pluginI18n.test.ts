@@ -17,7 +17,7 @@
 import { render, renderHook, screen, waitFor } from '@testing-library/react';
 import i18next from 'i18next';
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import {
   changePluginLanguage,
   getPluginTranslation,
@@ -32,31 +32,31 @@ const mainI18n: { language: string; resolvedLanguage: string } = {
   resolvedLanguage: 'en',
 };
 
-vi.mock('react-i18next', () => ({
+rstest.mock('react-i18next', () => ({
   useTranslation: () => ({ i18n: mainI18n }),
 }));
 
-function localeUrls(fetchSpy: ReturnType<typeof vi.fn>): string[] {
+function localeUrls(fetchSpy: ReturnType<typeof testRunner.fn>): string[] {
   return fetchSpy.mock.calls
     .map(args => String(args[0]))
     .filter(url => url.includes('/locales/') && url.includes('translation.json'));
 }
 
 describe('pluginI18n', () => {
-  let fetchSpy: ReturnType<typeof vi.fn>;
+  let fetchSpy: ReturnType<typeof testRunner.fn>;
 
   beforeEach(() => {
     // Default: every translation file request 404s, mirroring a plugin (e.g. the
     // Prometheus plugin in #4854) whose locale files are not present.
-    fetchSpy = vi.fn().mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
-    vi.stubGlobal('fetch', fetchSpy);
+    fetchSpy = testRunner.fn().mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
+    testRunner.stubGlobal('fetch', fetchSpy);
     mainI18n.language = 'en';
     mainI18n.resolvedLanguage = 'en';
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.clearAllMocks();
+    testRunner.unstubAllGlobals();
+    testRunner.clearAllMocks();
   });
 
   it('does not fetch translation files for a plugin that does not declare i18n', async () => {

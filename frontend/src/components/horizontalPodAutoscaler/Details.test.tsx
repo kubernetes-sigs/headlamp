@@ -15,31 +15,31 @@
  */
 
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { TestContext } from '../../test';
 import HpaDetails, { scalingPolicyText } from './Details';
 
-const { mockDetailsGrid } = vi.hoisted(() => ({
-  mockDetailsGrid: vi.fn(),
+const { mockDetailsGrid } = rstest.hoisted(() => ({
+  mockDetailsGrid: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/hpa', () => ({
+rstest.mock('../../lib/k8s/hpa', () => ({
   default: { kind: 'HorizontalPodAutoscaler' },
 }));
 
-vi.mock('../common/Link', () => ({
+rstest.mock('../common/Link', () => ({
   default: ({ children }: any) => <a href="/reference">{children}</a>,
 }));
 
-vi.mock('../common/SimpleTable', () => ({
+rstest.mock('../common/SimpleTable', () => ({
   default: () => null,
 }));
 
-vi.mock('../common/SectionBox', () => ({
+rstest.mock('../common/SectionBox', () => ({
   default: () => null,
 }));
 
-vi.mock('../common/Resource', () => ({
+rstest.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;

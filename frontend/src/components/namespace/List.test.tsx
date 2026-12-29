@@ -14,15 +14,16 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { render } from '@testing-library/react';
 import Namespace from '../../lib/k8s/namespace';
 import NamespacesList from './List';
 
-const { mockResourceListView } = vi.hoisted(() => ({
-  mockResourceListView: vi.fn(),
+const { mockResourceListView } = rstest.hoisted(() => ({
+  mockResourceListView: testRunner.fn(),
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rstest.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockResourceListView(props);
 
@@ -30,8 +31,8 @@ vi.mock('../common/Resource/ResourceListView', () => ({
   },
 }));
 
-vi.mock('react-i18next', async importOriginal => ({
-  ...(await importOriginal<typeof import('react-i18next')>()),
+rstest.mock('react-i18next', () => ({
+  ...(__rstestActual0),
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 

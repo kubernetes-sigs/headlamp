@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from './api/v1/streamingApi' with { rstest: 'importActual' };
+import * as __rstestActual1 from './api/v1/clusterRequests' with { rstest: 'importActual' };
 import { Base64 } from 'js-base64';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import App from '../../App';
 import { post } from './api/v1/clusterRequests';
 import { stream } from './api/v1/streamingApi';
@@ -28,20 +30,20 @@ const _dont_delete_me = App;
 // Module-level capture array for addEphemeralContainer patch tests
 const capturedPatchBodies: any[] = [];
 
-vi.mock('./api/v1/clusterRequests', async importOriginal => {
-  const actual = await importOriginal<typeof import('./api/v1/clusterRequests')>();
+rstest.mock('./api/v1/clusterRequests', () => {
+  const actual = __rstestActual1;
   return {
     ...actual,
-    post: vi.fn().mockResolvedValue({}),
-    patch: vi.fn(async (_url: string, body: any) => {
+    post: testRunner.fn().mockResolvedValue({}),
+    patch: testRunner.fn(async (_url: string, body: any) => {
       capturedPatchBodies.push(body);
     }),
   };
 });
 
-vi.mock('./api/v1/streamingApi', async importOriginal => {
-  const actual = await importOriginal<typeof import('./api/v1/streamingApi')>();
-  return { ...actual, stream: vi.fn(() => ({ cancel: vi.fn(), failed: () => false })) };
+rstest.mock('./api/v1/streamingApi', () => {
+  const actual = __rstestActual0;
+  return { ...actual, stream: testRunner.fn(() => ({ cancel: testRunner.fn(), failed: () => false })) };
 });
 
 describe('Pod class', () => {
@@ -316,9 +318,9 @@ describe('Pod class', () => {
     function startLogStream(logsOptions: object = {}) {
       let onResults: (item: string) => void = () => {};
       let onFail: () => void = () => {};
-      const cancelStream = vi.fn();
+      const cancelStream = testRunner.fn();
 
-      vi.mocked(stream).mockImplementation(((
+      testRunner.mocked(stream).mockImplementation(((
         _url: string,
         cb: (item: string) => void,
         args: { failCb?: () => void }
@@ -468,12 +470,12 @@ describe('Pod.addEphemeralContainer targetContainerName', () => {
 
 describe('Pod.getLogs sinceSeconds', () => {
   const getStreamUrl = (logOptions: LogOptions) => {
-    vi.mocked(stream).mockClear();
+    testRunner.mocked(stream).mockClear();
     new Pod({
       kind: 'Pod',
       metadata: { name: 'test-pod', namespace: 'default', uid: 'uid-1' },
     } as any).getLogs('container-1', () => {}, logOptions);
-    return vi.mocked(stream).mock.calls[0][0];
+    return testRunner.mocked(stream).mock.calls[0][0];
   };
 
   it('does not add sinceSeconds by default', () => {
@@ -603,16 +605,16 @@ describe('Pod.getLogs streaming and formatting', () => {
     } as any);
 
   beforeEach(() => {
-    vi.mocked(stream).mockClear();
+    testRunner.mocked(stream).mockClear();
   });
 
   it('supports deprecated 4-argument getLogs signature', () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const onLogs = vi.fn();
+    const warnSpy = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
+    const onLogs = testRunner.fn();
     makePod().getLogs('app', 50, true, onLogs);
 
     expect(warnSpy).toHaveBeenCalled();
-    const url = vi.mocked(stream).mock.calls[0][0];
+    const url = testRunner.mocked(stream).mock.calls[0][0];
     expect(url).toContain('tailLines=50');
     expect(url).toContain('previous=true');
     warnSpy.mockRestore();
@@ -620,18 +622,18 @@ describe('Pod.getLogs streaming and formatting', () => {
 
   it('omits tailLines when tailLines is -1', () => {
     makePod().getLogs('app', () => {}, { tailLines: -1 });
-    expect(vi.mocked(stream).mock.calls[0][0]).not.toContain('tailLines=');
+    expect(testRunner.mocked(stream).mock.calls[0][0]).not.toContain('tailLines=');
   });
 
   it('decodes, prettifies, unescapes JSON logs, and resets on reconnect', () => {
-    const onLogs = vi.fn();
+    const onLogs = testRunner.fn();
     makePod().getLogs('app', onLogs, {
       prettifyLogs: true,
       formatJsonValues: true,
       showTimestamps: true,
     });
 
-    const [, onResults, opts] = vi.mocked(stream).mock.calls[0];
+    const [, onResults, opts] = testRunner.mocked(stream).mock.calls[0];
     // An empty item is ignored
     onResults('');
     expect(onLogs).not.toHaveBeenCalled();
@@ -662,13 +664,13 @@ describe('Pod.getLogs streaming and formatting', () => {
   });
 
   it('prettifies JSON logs without timestamps or formatJsonValues', () => {
-    const onLogs = vi.fn();
+    const onLogs = testRunner.fn();
     makePod().getLogs('app', onLogs, {
       prettifyLogs: true,
       formatJsonValues: false,
       showTimestamps: false,
     });
-    const [, onResults] = vi.mocked(stream).mock.calls[0];
+    const [, onResults] = testRunner.mocked(stream).mock.calls[0];
     onResults(btoa('{"a":1}\n'));
     expect(onLogs).toHaveBeenLastCalledWith({
       logs: ['{\n  "a": 1\n}\n'],
@@ -677,9 +679,9 @@ describe('Pod.getLogs streaming and formatting', () => {
   });
 
   it('calls onReconnectStop once on failCb when follow is true', () => {
-    const onReconnectStop = vi.fn();
+    const onReconnectStop = testRunner.fn();
     makePod().getLogs('app', () => {}, { follow: true, onReconnectStop });
-    const opts = vi.mocked(stream).mock.calls[0][2];
+    const opts = testRunner.mocked(stream).mock.calls[0][2];
     opts.failCb?.();
     opts.failCb?.();
     expect(onReconnectStop).toHaveBeenCalledTimes(1);
@@ -697,13 +699,13 @@ describe('Pod.attach, Pod.exec, and Pod.getBaseObject', () => {
     } as any);
 
   beforeEach(() => {
-    vi.mocked(stream).mockClear();
+    testRunner.mocked(stream).mockClear();
   });
 
   it('calls stream with attach URL and channel protocols', () => {
-    const cb = vi.fn();
+    const cb = testRunner.fn();
     makePod().attach('app', cb);
-    const [url, handler, opts] = vi.mocked(stream).mock.calls[0];
+    const [url, handler, opts] = testRunner.mocked(stream).mock.calls[0];
     expect(url).toBe(
       '/api/v1/namespaces/ns1/pods/exec-pod/attach?container=app&stdin=true&stderr=true&stdout=true&tty=true'
     );
@@ -713,13 +715,13 @@ describe('Pod.attach, Pod.exec, and Pod.getBaseObject', () => {
   });
 
   it('calls stream with exec URL using default and custom options', () => {
-    const cb = vi.fn();
+    const cb = testRunner.fn();
     makePod().exec('app', cb);
-    expect(vi.mocked(stream).mock.calls[0][0]).toBe(
+    expect(testRunner.mocked(stream).mock.calls[0][0]).toBe(
       '/api/v1/namespaces/ns1/pods/exec-pod/exec?container=app&command=sh&stdin=1&stderr=1&stdout=1&tty=1'
     );
 
-    vi.mocked(stream).mockClear();
+    testRunner.mocked(stream).mockClear();
     makePod().exec('app', cb, {
       command: ['ls', '-la'],
       stdin: false,
@@ -727,7 +729,7 @@ describe('Pod.attach, Pod.exec, and Pod.getBaseObject', () => {
       stdout: false,
       tty: false,
     });
-    expect(vi.mocked(stream).mock.calls[0][0]).toBe(
+    expect(testRunner.mocked(stream).mock.calls[0][0]).toBe(
       '/api/v1/namespaces/ns1/pods/exec-pod/exec?container=app&command=ls&command=-la&stdin=0&stderr=0&stdout=0&tty=0'
     );
   });

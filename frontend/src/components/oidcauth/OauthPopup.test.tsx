@@ -23,28 +23,28 @@ import OauthPopup from './OauthPopup';
 describe('OauthPopup', () => {
   afterEach(() => {
     cleanup();
-    vi.restoreAllMocks();
-    vi.useRealTimers();
+    testRunner.restoreAllMocks();
+    testRunner.useRealTimers();
     localStorage.clear();
   });
 
   it('removes the storage listener when the component unmounts', () => {
     const popupWindow = {
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      close: vi.fn(),
+      addEventListener: testRunner.fn(),
+      removeEventListener: testRunner.fn(),
+      close: testRunner.fn(),
     } as unknown as Window;
 
-    const openSpy = vi.spyOn(window, 'open').mockReturnValue(popupWindow);
-    const addEventListenerSpy = vi.spyOn(window, 'addEventListener');
-    const removeEventListenerSpy = vi.spyOn(window, 'removeEventListener');
+    const openSpy = testRunner.spyOn(window, 'open').mockReturnValue(popupWindow);
+    const addEventListenerSpy = testRunner.spyOn(window, 'addEventListener');
+    const removeEventListenerSpy = testRunner.spyOn(window, 'removeEventListener');
 
     const { unmount } = render(
       <OauthPopup
         button={Button}
         url="https://example.com/auth"
         title="Auth Popup"
-        onCode={vi.fn()}
+        onCode={testRunner.fn()}
       >
         Open Auth Popup
       </OauthPopup>
@@ -66,22 +66,22 @@ describe('OauthPopup', () => {
   });
 
   it('removes the storage listener when popup authentication times out', () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    testRunner.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const popupWindow = {
       closed: false,
-      close: vi.fn(),
+      close: testRunner.fn(),
     };
 
-    vi.spyOn(window, 'open').mockReturnValue(popupWindow as unknown as Window);
-    const removeEventListenerSpy = vi.spyOn(window, 'removeEventListener');
-    const onClose = vi.fn();
+    testRunner.spyOn(window, 'open').mockReturnValue(popupWindow as unknown as Window);
+    const removeEventListenerSpy = testRunner.spyOn(window, 'removeEventListener');
+    const onClose = testRunner.fn();
 
     render(
       <OauthPopup
         button={Button}
         url="https://example.com/auth"
         title="Auth Popup"
-        onCode={vi.fn()}
+        onCode={testRunner.fn()}
         onClose={onClose}
       >
         Open Auth Popup
@@ -91,30 +91,30 @@ describe('OauthPopup', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open Auth Popup' }));
 
     popupWindow.closed = true;
-    vi.advanceTimersByTime(250);
+    testRunner.advanceTimersByTime(250);
 
     expect(removeEventListenerSpy).not.toHaveBeenCalledWith('storage', expect.any(Function));
     expect(onClose).not.toHaveBeenCalled();
 
-    vi.advanceTimersByTime(5 * 60 * 1000 - 250);
+    testRunner.advanceTimersByTime(5 * 60 * 1000 - 250);
 
     expect(removeEventListenerSpy).toHaveBeenCalledWith('storage', expect.any(Function));
     expect(onClose).toHaveBeenCalled();
     expect(popupWindow.close).toHaveBeenCalled();
-    expect(vi.getTimerCount()).toBe(0);
+    expect(testRunner.getTimerCount()).toBe(0);
   });
 
   it('removes the storage listener and notifies when the popup is blocked', () => {
-    vi.spyOn(window, 'open').mockReturnValue(null);
-    const removeEventListenerSpy = vi.spyOn(window, 'removeEventListener');
-    const onClose = vi.fn();
+    testRunner.spyOn(window, 'open').mockReturnValue(null);
+    const removeEventListenerSpy = testRunner.spyOn(window, 'removeEventListener');
+    const onClose = testRunner.fn();
 
     render(
       <OauthPopup
         button={Button}
         url="https://example.com/auth"
         title="Auth Popup"
-        onCode={vi.fn()}
+        onCode={testRunner.fn()}
         onClose={onClose}
       >
         Open Auth Popup
@@ -128,16 +128,16 @@ describe('OauthPopup', () => {
   });
 
   it('keeps the completion listener when provider isolation reports the popup as closed', () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    testRunner.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const popupWindow = {
       closed: true,
-      close: vi.fn(),
+      close: testRunner.fn(),
     } as unknown as Window;
 
-    vi.spyOn(window, 'open').mockReturnValue(popupWindow);
-    const removeEventListenerSpy = vi.spyOn(window, 'removeEventListener');
-    const onCode = vi.fn();
-    const onClose = vi.fn();
+    testRunner.spyOn(window, 'open').mockReturnValue(popupWindow);
+    const removeEventListenerSpy = testRunner.spyOn(window, 'removeEventListener');
+    const onCode = testRunner.fn();
+    const onClose = testRunner.fn();
 
     render(
       <OauthPopup
@@ -152,7 +152,7 @@ describe('OauthPopup', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Auth Popup' }));
-    vi.advanceTimersByTime(250);
+    testRunner.advanceTimersByTime(250);
 
     expect(removeEventListenerSpy).not.toHaveBeenCalledWith('storage', expect.any(Function));
     expect(onClose).not.toHaveBeenCalled();
@@ -167,13 +167,13 @@ describe('OauthPopup', () => {
   it('closes the popup and removes listeners when auth completes', () => {
     const popupWindow = {
       closed: false,
-      close: vi.fn(),
+      close: testRunner.fn(),
     } as unknown as Window;
 
-    vi.spyOn(window, 'open').mockReturnValue(popupWindow);
-    const addEventListenerSpy = vi.spyOn(window, 'addEventListener');
-    const removeEventListenerSpy = vi.spyOn(window, 'removeEventListener');
-    const onCode = vi.fn();
+    testRunner.spyOn(window, 'open').mockReturnValue(popupWindow);
+    const addEventListenerSpy = testRunner.spyOn(window, 'addEventListener');
+    const removeEventListenerSpy = testRunner.spyOn(window, 'removeEventListener');
+    const onCode = testRunner.fn();
 
     render(
       <OauthPopup button={Button} url="https://example.com/auth" title="Auth Popup" onCode={onCode}>

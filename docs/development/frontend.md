@@ -92,7 +92,7 @@ Sidebar hook tests mock CRD listing and resource availability rather than
 contacting a backend. They assert that no fetch requests escape, unmount hook
 consumers, and cancel and clear React Query work before restoring mocks. Keep
 these boundaries when adding sidebar cases so pending requests cannot log after
-the Vitest worker starts shutting down.
+the Rstest worker starts shutting down.
 
 For large dropdowns, scope option assertions to the listbox and inspect its
 option nodes directly. Role queries compute visibility for every option, which

@@ -17,16 +17,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  type MockedFunction,
-  onTestFinished,
-  vi,
-} from 'vitest';
+
 import { captureObjectIdentityGeneration, resetAccessibleNamespaces } from '../../../queryClient';
 import { ApiError } from './ApiError';
 import { clusterFetch } from './fetch';
@@ -36,32 +27,32 @@ import type { KubeObjectEndpoint } from './KubeObjectEndpoint';
 type MultiplexerModule = typeof import('./multiplexer');
 type WebSocketModule = typeof import('./webSocket');
 
-vi.mock('./fetch', () => ({
-  backendFetch: vi.fn().mockResolvedValue({}),
-  clusterFetch: vi.fn(),
+rstest.mock('./fetch', () => ({
+  backendFetch: testRunner.fn().mockResolvedValue({}),
+  clusterFetch: testRunner.fn(),
 }));
 
-const mockUseWebSocket = vi.fn();
-const mockUseWebSockets = vi.fn();
+const mockUseWebSocket = testRunner.fn();
+const mockUseWebSockets = testRunner.fn();
 
-vi.mock('./multiplexer', () => ({
+rstest.mock('./multiplexer', () => ({
   useWebSocket: (...args: any[]) => mockUseWebSocket(...args),
   WebSocketManager: {
-    subscribe: vi.fn().mockImplementation(() => Promise.resolve(() => {})),
+    subscribe: testRunner.fn().mockImplementation(() => Promise.resolve(() => {})),
   },
 }));
 
-vi.mock('./webSocket', () => ({
+rstest.mock('./webSocket', () => ({
   useWebSockets: (...args: any[]) => mockUseWebSockets(...args),
   BASE_WS_URL: 'http://localhost:3000',
   getBaseWsUrl: () => 'ws://localhost:3000/',
 }));
 
-vi.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
-  findKubeconfigByClusterName: vi.fn().mockResolvedValue(null),
+rstest.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
+  findKubeconfigByClusterName: testRunner.fn().mockResolvedValue(null),
 }));
 
-const mockClusterFetch = clusterFetch as MockedFunction<typeof clusterFetch>;
+const mockClusterFetch = clusterFetch as TestMocked<typeof clusterFetch>;
 
 const mockJsonResponse = (data: unknown) =>
   ({
@@ -91,7 +82,7 @@ const createWrapper = (providedQueryClient?: QueryClient) => {
 
 describe('useEndpoints', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
   });
 
   it('returns a single endpoint without probing', () => {
@@ -443,13 +434,13 @@ function renderWatchedPod(
 
 describe('useKubeObject watch wiring', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     mockUseWebSocket.mockReset();
     mockUseWebSockets.mockReset();
   });
   afterEach(() => {
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
+    testRunner.unstubAllEnvs();
+    testRunner.unstubAllGlobals();
   });
 
   describe.each([true, false])('ordered watch reconciliation (multiplexer=%s)', multiplexer => {
@@ -462,7 +453,7 @@ describe('useKubeObject watch wiring', () => {
     it.each(['fetched', 'cached', 'seeded'])(
       'reconciles an absent %s object after the empty-cursor watch connects',
       async source => {
-        vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+        testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
         mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
         const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
         const object = new MockPod(watchPod('1'), 'test');
@@ -520,7 +511,7 @@ describe('useKubeObject watch wiring', () => {
     it.each(['DELETED', 'MODIFIED'])(
       'does not let a successful GET overwrite an intervening %s event',
       async type => {
-        vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+        testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
         mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
         const hook = renderWatchedPod();
         const watch = () => watchFor(hook);
@@ -564,7 +555,7 @@ describe('useKubeObject watch wiring', () => {
     );
 
     it('keeps a deletion authoritative across BOOKMARK events', async () => {
-      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+      testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
       mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
       const hook = renderWatchedPod();
       const watch = () => watchFor(hook);
@@ -585,7 +576,7 @@ describe('useKubeObject watch wiring', () => {
     });
 
     it('does not let BOOKMARK discard an in-flight full GET', async () => {
-      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+      testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
       mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
       const hook = renderWatchedPod();
       const watch = () => watchFor(hook);
@@ -620,7 +611,7 @@ describe('useKubeObject watch wiring', () => {
     });
 
     it('retains the cached object and surfaces a failed post-watch check', async () => {
-      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+      testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
       mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
       const hook = renderWatchedPod();
       const watch = () => watchFor(hook);
@@ -642,7 +633,7 @@ describe('useKubeObject watch wiring', () => {
     });
 
     it('keeps an initialized watch after GET reports 404 before DELETED arrives', async () => {
-      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+      testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
       mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
       const hook = renderWatchedPod();
       const watch = () => watchFor(hook);
@@ -672,7 +663,7 @@ describe('useKubeObject watch wiring', () => {
     it.each(['ADDED', 'MODIFIED'])(
       'retires queued %s after a newly absent GET without renewing repeated absence',
       async type => {
-        vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+        testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
         mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('opaque-before')));
         const hook = renderWatchedPod();
         const watch = () => watchFor(hook);
@@ -705,7 +696,7 @@ describe('useKubeObject watch wiring', () => {
     it.each(['cached', 'seeded'])(
       'renews a changed %s post-connect snapshot without watching its compacted last-write RV',
       async source => {
-        vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+        testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
         const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
         const queryKey = kubeObjectQueryKey({
           cluster: 'test',
@@ -758,7 +749,7 @@ describe('useKubeObject watch wiring', () => {
     it.each(['pending', 'failed'])(
       'does not let a joining seed overwrite a %s post-connect check',
       async phase => {
-        vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+        testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
         mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('loaded')));
         const first = renderWatchedPod();
         const watch = () => watchFor(first);
@@ -811,9 +802,9 @@ describe('useKubeObject watch wiring', () => {
     it.each(['absent', 'changed'])(
       'fences real transport sessions after an empty-cursor GET is %s',
       async snapshot => {
-        vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
-        const realMultiplexer = await vi.importActual<MultiplexerModule>('./multiplexer');
-        const realLegacy = await vi.importActual<WebSocketModule>('./webSocket');
+        testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+        const realMultiplexer = await rstest.importActual<MultiplexerModule>('./multiplexer');
+        const realLegacy = await rstest.importActual<WebSocketModule>('./webSocket');
         mockUseWebSocket.mockImplementation(realMultiplexer.useWebSocket);
         mockUseWebSockets.mockImplementation(realLegacy.useWebSockets);
         const created: ControlledSocket[] = [];
@@ -867,7 +858,7 @@ describe('useKubeObject watch wiring', () => {
             this.dispatchEvent(event);
           }
         }
-        vi.stubGlobal('WebSocket', ControlledSocket);
+        testRunner.stubGlobal('WebSocket', ControlledSocket);
         mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('seed')));
         const hook = renderWatchedPod();
         const open = async (socket: ControlledSocket) => {
@@ -933,7 +924,7 @@ describe('useKubeObject watch wiring', () => {
     );
 
     it('renews a stream after GET accepts a newer snapshot during backoff', async () => {
-      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+      testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
       mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
       const hook = renderWatchedPod();
       const watch = () => watchFor(hook);
@@ -966,7 +957,7 @@ describe('useKubeObject watch wiring', () => {
   });
 
   it('shares an in-flight post-connect check across observers without cancelling it', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
     const first = renderWatchedPod();
     await waitFor(() => expect(first.watch().enabled).toBe(true));
@@ -1001,7 +992,7 @@ describe('useKubeObject watch wiring', () => {
   it.each([false, true])(
     'recovers an opaque legacy handshake failure with a fresh LIST (failure=%s)',
     async failure => {
-      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+      testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
       mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
       const hook = renderWatchedPod();
       const watch = () => {
@@ -1043,7 +1034,7 @@ describe('useKubeObject watch wiring', () => {
   );
 
   it('pins the opening object version, reconciles snapshots/deletion, and relists on expiry', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     const pod = (version: string) => ({
       apiVersion: 'v1',
       kind: 'Pod',
@@ -1090,7 +1081,7 @@ describe('useKubeObject watch wiring', () => {
   it.each(['true', 'false'])(
     'recovers an expired unchanged object with a collection cursor (multiplexer=%s)',
     async enabled => {
-      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', enabled);
+      testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', enabled);
       const pod = { metadata: { name: 'my-pod', namespace: 'my-ns', resourceVersion: '1' } };
       mockClusterFetch.mockImplementation(url =>
         Promise.resolve(
@@ -1181,7 +1172,7 @@ describe('useKubeObject watch wiring', () => {
   );
 
   it('shares expiry recovery with other observers after the fetching observer unmounts', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     const pod = (version: string) => ({
       metadata: { name: 'my-pod', namespace: 'my-ns', resourceVersion: version },
     });
@@ -1263,7 +1254,7 @@ describe('useKubeObject watch wiring', () => {
   );
 
   it('keeps watching when an expiry snapshot finds the object deleted', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     mockClusterFetch.mockResolvedValue(
       mockJsonResponse({
         metadata: { name: 'my-pod', namespace: 'my-ns', resourceVersion: '1' },
@@ -1306,7 +1297,7 @@ describe('useKubeObject watch wiring', () => {
   it.each(['true', 'false'])(
     'retains the last object and reports a failed recovery snapshot (multiplexer=%s)',
     async enabled => {
-      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', enabled);
+      testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', enabled);
       mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
       const { result, client } = renderWatchedPod();
       const watch = () =>
@@ -1373,7 +1364,7 @@ describe('useKubeObject watch wiring', () => {
   });
 
   it('does not repin the shared cursor when a cancelled fetch settles late', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     const pod = (version: string) => ({
       metadata: { name: 'my-pod', resourceVersion: version },
     });
@@ -1423,7 +1414,7 @@ describe('useKubeObject watch wiring', () => {
   });
 
   it('opens at current state with cached data after all observers unmount', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     const pod = (version: string) => ({
       metadata: { name: 'my-pod', resourceVersion: version },
     });
@@ -1458,7 +1449,7 @@ describe('useKubeObject watch wiring', () => {
   });
 
   it('accepts an event before callback replacement after an unchanged live snapshot', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
     const hook = renderWatchedPod();
     await waitFor(() => expect(hook.result.current.data).not.toBeNull());
@@ -1474,7 +1465,7 @@ describe('useKubeObject watch wiring', () => {
   });
 
   it('processes consecutive legacy updates, deletion and expiry before a render', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
     mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
     const hook = renderWatchedPod();
     await waitFor(() => expect(mockUseWebSockets.mock.calls.at(-1)![0].enabled).toBe(true));
@@ -1504,7 +1495,7 @@ describe('useKubeObject watch wiring', () => {
   it.each(['deletion', 'empty relist'])(
     'preserves a recreation watch through a GET 404 after %s',
     async missingSource => {
-      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+      testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
       mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
       const hook = renderWatchedPod();
       await waitFor(() => expect(hook.watch().enabled).toBe(true));
@@ -1540,7 +1531,7 @@ describe('useKubeObject watch wiring', () => {
   it.each([true, false])(
     'preserves recreation when a missing-object GET settles with a late 404 (multiplexer=%s)',
     async multiplexer => {
-      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+      testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
       mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
       const hook = renderWatchedPod();
       const watch = () => {
@@ -1589,7 +1580,7 @@ describe('useKubeObject watch wiring', () => {
   );
 
   it('keeps the shared recovery error and last object when a seeded observer joins', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('5')));
     const hook = renderWatchedPod();
     await waitFor(() => expect(hook.watch().enabled).toBe(true));
@@ -1616,7 +1607,7 @@ describe('useKubeObject watch wiring', () => {
   it.each([true, false])(
     'keeps a loaded object successful while reporting a stopped watch (multiplexer=%s)',
     async multiplexer => {
-      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+      testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
       mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
       const hook = renderWatchedPod();
       const watch = () => {
@@ -1642,7 +1633,7 @@ describe('useKubeObject watch wiring', () => {
   );
 
   it('does not let a transport warning hide an authoritative deletion', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
     const hook = renderWatchedPod();
     await waitFor(() => expect(hook.watch().enabled).toBe(true));
@@ -1657,7 +1648,7 @@ describe('useKubeObject watch wiring', () => {
   });
 
   it('keeps the synthesized deletion error stable across parent renders', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
     const hook = renderWatchedPod();
     await waitFor(() => expect(hook.watch().enabled).toBe(true));
@@ -1669,7 +1660,7 @@ describe('useKubeObject watch wiring', () => {
   });
 
   it('restores object type metadata omitted from a recovery list item', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
     const hook = renderWatchedPod();
     await waitFor(() => expect(hook.watch().enabled).toBe(true));
@@ -1690,7 +1681,7 @@ describe('useKubeObject watch wiring', () => {
   it.each([true, false])(
     'remounts a cached deletion without LIST permission (multiplexer=%s)',
     async multiplexer => {
-      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
+      testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
       mockClusterFetch.mockResolvedValue(mockJsonResponse(watchPod('1')));
       const first = renderWatchedPod();
       const watch = (hook: ReturnType<typeof renderWatchedPod>) => {
@@ -1858,7 +1849,7 @@ describe('useKubeObject watch wiring', () => {
   });
 
   it('disables multiplexer WebSocket when feature flag is off', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
     mockClusterFetch.mockResolvedValue(
       mockJsonResponse({
         apiVersion: 'v1',
@@ -1891,7 +1882,7 @@ describe('useKubeObject watch wiring', () => {
   });
 
   it('disables legacy WebSockets when feature flag is on', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     mockClusterFetch.mockResolvedValue(
       mockJsonResponse({
         apiVersion: 'v1',
@@ -1924,7 +1915,7 @@ describe('useKubeObject watch wiring', () => {
   });
 
   it('includes namespace in multiplexer watch URL when data is loaded', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     mockClusterFetch.mockResolvedValue(
       mockJsonResponse({
         apiVersion: 'v1',
@@ -1954,7 +1945,7 @@ describe('useKubeObject watch wiring', () => {
   });
 
   it('keeps the requested cluster when a watch update replaces the object', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
     mockClusterFetch.mockResolvedValue(
       mockJsonResponse({
         apiVersion: 'v1',
@@ -2002,7 +1993,7 @@ describe('useKubeObject watch wiring', () => {
   });
 
   it('re-subscribes to the new resource when navigating between resources of the same kind', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
     mockClusterFetch.mockResolvedValue(
       mockJsonResponse({
         apiVersion: 'v1',

@@ -14,12 +14,13 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '../../lib/cluster' with { rstest: 'importActual' };
 import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { MemoryRouter, Route, Switch, useLocation } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { encodeBase64 } from '../../helpers/base64';
 import { getCluster } from '../../lib/cluster';
 import { useCluster, useClustersConf, useSelectedClusters } from '../../lib/k8s';
@@ -40,34 +41,34 @@ import store from '../../redux/stores/store';
 import { findKubeconfigByClusterName } from '../../stateless/findKubeconfigByClusterName';
 import { TestContext } from '../../test';
 
-vi.mock('../../lib/k8s', () => ({
-  useCluster: vi.fn(() => null),
-  useClustersConf: vi.fn(() => ({})),
-  useClustersVersion: vi.fn(() => [{}, {}]),
-  useConnectApi: vi.fn(),
-  useSelectedClusters: vi.fn(() => []),
+rstest.mock('../../lib/k8s', () => ({
+  useCluster: testRunner.fn(() => null),
+  useClustersConf: testRunner.fn(() => ({})),
+  useClustersVersion: testRunner.fn(() => [{}, {}]),
+  useConnectApi: testRunner.fn(),
+  useSelectedClusters: testRunner.fn(() => []),
 }));
 
-vi.mock('../../lib/cluster', async importOriginal => ({
-  ...((await importOriginal()) as typeof import('../../lib/cluster')),
-  getCluster: vi.fn(() => null),
-  getSelectedClusters: vi.fn(() => []),
+rstest.mock('../../lib/cluster', () => ({
+  ...((__rstestActual0) as typeof import('../../lib/cluster')),
+  getCluster: testRunner.fn(() => null),
+  getSelectedClusters: testRunner.fn(() => []),
 }));
-vi.mock('../../stateless/findKubeconfigByClusterName', () => ({
-  findKubeconfigByClusterName: vi.fn(),
-}));
-
-vi.mock('../authchooser/testAuthWithRetry', () => ({
-  testAuthWithRetry: vi.fn(() => Promise.resolve(true)),
+rstest.mock('../../stateless/findKubeconfigByClusterName', () => ({
+  findKubeconfigByClusterName: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/event', () => ({
+rstest.mock('../authchooser/testAuthWithRetry', () => ({
+  testAuthWithRetry: testRunner.fn(() => Promise.resolve(true)),
+}));
+
+rstest.mock('../../lib/k8s/event', () => ({
   default: class Event {},
-  useEventWarningList: vi.fn(() => ({})),
+  useEventWarningList: testRunner.fn(() => ({})),
 }));
-vi.mock('../common/AlertNotification', () => ({ default: () => null }));
-vi.mock('../common/ObjectEventList', () => ({ default: () => null }));
-vi.mock('./Home', () => ({ default: () => null }));
+rstest.mock('../common/AlertNotification', () => ({ default: () => null }));
+rstest.mock('../common/ObjectEventList', () => ({ default: () => null }));
+rstest.mock('./Home', () => ({ default: () => null }));
 
 import '../../lib/router/index';
 import { testAuthWithRetry } from '../authchooser/testAuthWithRetry';
@@ -82,18 +83,18 @@ function CurrentPath() {
 
 describe('RouteSwitcher', () => {
   afterEach(() => {
-    vi.mocked(useCluster).mockReturnValue(null);
-    vi.mocked(useClustersConf).mockReturnValue({});
-    vi.mocked(getCluster).mockReturnValue(null);
-    vi.mocked(testAuthWithRetry).mockReset();
-    vi.unstubAllEnvs();
+    testRunner.mocked(useCluster).mockReturnValue(null);
+    testRunner.mocked(useClustersConf).mockReturnValue({});
+    testRunner.mocked(getCluster).mockReturnValue(null);
+    testRunner.mocked(testAuthWithRetry).mockReset();
+    testRunner.unstubAllEnvs();
     window.history.pushState({}, '', '/');
     resetPreparedClusterConnections();
   });
 
   it('assigns unique keys to all rendered AuthRoute components', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     try {
       render(
@@ -140,9 +141,9 @@ describe('RouteSwitcher', () => {
       client = new QueryClient({
         defaultOptions: { queries: { retry: false, staleTime: 180_000 } },
       });
-      vi.mocked(useCluster).mockReturnValue('sample');
-      vi.mocked(getCluster).mockReturnValue('sample');
-      vi.mocked(testAuthWithRetry).mockReset().mockResolvedValue({ current: true });
+      testRunner.mocked(useCluster).mockReturnValue('sample');
+      testRunner.mocked(getCluster).mockReturnValue('sample');
+      testRunner.mocked(testAuthWithRetry).mockReset().mockResolvedValue({ current: true });
       store.dispatch(setConfig({ clusters: config() }));
       store.dispatch(setStatelessConfig({ statelessClusters: {} }));
       store.dispatch(
@@ -158,7 +159,7 @@ describe('RouteSwitcher', () => {
     afterEach(() => {
       cleanup();
       client.clear();
-      vi.mocked(useCluster).mockReturnValue(null);
+      testRunner.mocked(useCluster).mockReturnValue(null);
     });
 
     function mount(fetchConfig?: () => Promise<unknown>) {
@@ -192,7 +193,7 @@ describe('RouteSwitcher', () => {
         mount();
         await screen.findByText('Protected content');
         const finishes: ReturnType<typeof deferred>[] = [];
-        vi.mocked(testAuthWithRetry).mockImplementation(() => {
+        testRunner.mocked(testAuthWithRetry).mockImplementation(() => {
           const pending = deferred();
           finishes.push(pending);
           return pending.promise;
@@ -261,7 +262,7 @@ describe('RouteSwitcher', () => {
       store.dispatch(setConfig({ clusters: null }));
       sessionStorage.setItem('oidc-login-attempted.sample', 'true');
       const loading = deferred();
-      vi.mocked(testAuthWithRetry).mockRejectedValueOnce(
+      testRunner.mocked(testAuthWithRetry).mockRejectedValueOnce(
         Object.assign(new Error('Unavailable'), { status: 503 })
       );
       const first = mount(() => loading.promise);
@@ -298,7 +299,7 @@ describe('RouteSwitcher', () => {
 
   it('includes the configured product name in the document title', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    vi.stubEnv('REACT_APP_HEADLAMP_PRODUCT_NAME', 'AKS Desktop');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_PRODUCT_NAME', 'AKS Desktop');
 
     render(
       <QueryClientProvider client={queryClient}>
@@ -313,8 +314,8 @@ describe('RouteSwitcher', () => {
 
   it('includes the cluster and fallback product names in the document title', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    vi.mocked(useCluster).mockReturnValue('cluster-a');
-    vi.stubEnv('REACT_APP_HEADLAMP_PRODUCT_NAME', '');
+    testRunner.mocked(useCluster).mockReturnValue('cluster-a');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_PRODUCT_NAME', '');
 
     render(
       <QueryClientProvider client={queryClient}>
@@ -351,15 +352,15 @@ describe('RouteSwitcher', () => {
     async (status, usesServiceAccountToken, expectedSuffix) => {
       const error: any = new Error(`HTTP ${status}`);
       error.status = status;
-      vi.mocked(useCluster).mockReturnValue('cluster-a');
-      vi.mocked(getCluster).mockReturnValue('cluster-a');
-      vi.mocked(useClustersConf).mockReturnValue({
+      testRunner.mocked(useCluster).mockReturnValue('cluster-a');
+      testRunner.mocked(getCluster).mockReturnValue('cluster-a');
+      testRunner.mocked(useClustersConf).mockReturnValue({
         'cluster-a': {
           auth_type: '',
           uses_service_account_token: usesServiceAccountToken,
         } as any,
       });
-      vi.mocked(testAuthWithRetry).mockRejectedValue(error);
+      testRunner.mocked(testAuthWithRetry).mockRejectedValue(error);
       window.history.pushState({}, '', '/c/cluster-a/workloads');
       const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false } },
@@ -403,17 +404,17 @@ describe('AuthRoute pre-open hooks', () => {
 
   beforeEach(() => {
     resetClusterPreOpenHooksForTests();
-    vi.mocked(useCluster).mockReturnValue('test-cluster');
-    vi.mocked(useClustersConf).mockReturnValue({ 'test-cluster': {} } as any);
-    vi.mocked(useSelectedClusters).mockReturnValue(['test-cluster']);
-    vi.mocked(testAuthWithRetry)
+    testRunner.mocked(useCluster).mockReturnValue('test-cluster');
+    testRunner.mocked(useClustersConf).mockReturnValue({ 'test-cluster': {} } as any);
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['test-cluster']);
+    testRunner.mocked(testAuthWithRetry)
       .mockClear()
       .mockResolvedValue(true as any);
   });
 
   afterEach(() => {
     resetClusterPreOpenHooksForTests();
-    vi.mocked(useCluster).mockReturnValue(null);
+    testRunner.mocked(useCluster).mockReturnValue(null);
   });
 
   /**
@@ -482,7 +483,7 @@ describe('AuthRoute pre-open hooks', () => {
   }
 
   it('shows the connecting dialog while a pre-open hook is pending', async () => {
-    const hook = vi.fn(() => new Promise<void>(() => {})); // never settles
+    const hook = testRunner.fn(() => new Promise<void>(() => {})); // never settles
     renderAuthRoute(hook);
 
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
@@ -493,15 +494,15 @@ describe('AuthRoute pre-open hooks', () => {
   });
 
   it('waits for cluster config before running and caching pre-open hooks', async () => {
-    vi.mocked(useClustersConf).mockReturnValue(null as any);
-    const hook = vi.fn<ClusterPreOpenHook>(() => Promise.resolve());
+    testRunner.mocked(useClustersConf).mockReturnValue(null as any);
+    const hook = testRunner.fn<ClusterPreOpenHook>(() => Promise.resolve());
     const { navigate } = renderAuthRoute(hook);
 
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     expect(hook).not.toHaveBeenCalled();
     expect(testAuthWithRetry).not.toHaveBeenCalled();
 
-    vi.mocked(useClustersConf).mockReturnValue({ 'test-cluster': { source: 'loaded' } } as any);
+    testRunner.mocked(useClustersConf).mockReturnValue({ 'test-cluster': { source: 'loaded' } } as any);
     navigate('config-loaded');
 
     await waitFor(() => expect(hook).toHaveBeenCalledTimes(1));
@@ -519,8 +520,8 @@ describe('AuthRoute pre-open hooks', () => {
         isDynamicClusterEnabled: true,
       })
     );
-    vi.mocked(useClustersConf).mockReturnValue({ 'normal-cluster': {} } as any);
-    const hook = vi.fn<ClusterPreOpenHook>(() => Promise.resolve());
+    testRunner.mocked(useClustersConf).mockReturnValue({ 'normal-cluster': {} } as any);
+    const hook = testRunner.fn<ClusterPreOpenHook>(() => Promise.resolve());
     registerClusterPreOpenHook(hook);
     store.dispatch(clusterPreOpenHooksChanged());
     const { navigate } = renderAuthRoute(hook, undefined, store);
@@ -546,8 +547,8 @@ users:
     token: accepted
 `);
     rememberAcceptedStoredKubeconfigs(0, [kubeconfig]);
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue(kubeconfig);
-    vi.mocked(useClustersConf).mockReturnValue({
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(kubeconfig);
+    testRunner.mocked(useClustersConf).mockReturnValue({
       'normal-cluster': {},
       'test-cluster': { source: 'stateless' },
     } as any);
@@ -562,7 +563,7 @@ users:
 
   it('shows an error with a Retry that refetches when a hook rejects', async () => {
     let reject!: (err: Error) => void;
-    const hook = vi.fn(() => new Promise<void>((_resolve, rej) => (reject = rej)));
+    const hook = testRunner.fn(() => new Promise<void>((_resolve, rej) => (reject = rej)));
     renderAuthRoute(hook);
 
     await screen.findByRole('dialog');
@@ -583,7 +584,7 @@ users:
     // connecting dialog rather than sitting on the error page. Locked down here
     // because the branch order below reads as if the error would win.
     let reject!: (err: Error) => void;
-    const hook = vi
+    const hook = rs
       .fn<() => Promise<void>>()
       .mockImplementationOnce(() => new Promise<void>((_resolve, rej) => (reject = rej)))
       .mockImplementationOnce(() => new Promise<void>(() => {})); // the retry stays pending
@@ -606,7 +607,7 @@ users:
     // is therefore observed above the route switch: a route unmounting — including
     // with a gap before the next one mounts, as a suspended route gives — must not
     // evict the result and re-run every hook.
-    const hook = vi.fn(() => Promise.resolve());
+    const hook = testRunner.fn(() => Promise.resolve());
     const { navigate, navigateWithGap } = renderAuthRoute(hook, 'pods');
     await screen.findByText('cluster-content');
     expect(hook).toHaveBeenCalledTimes(1);
@@ -625,16 +626,16 @@ users:
   });
 
   it('prepares again after leaving a cluster for a multi-cluster view', async () => {
-    const hook = vi.fn(() => Promise.resolve());
+    const hook = testRunner.fn(() => Promise.resolve());
     const { navigate } = renderAuthRoute(hook, 'pods');
     await screen.findByText('cluster-content');
     expect(hook).toHaveBeenCalledTimes(1);
 
-    vi.mocked(useSelectedClusters).mockReturnValue(['test-cluster', 'other-cluster']);
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['test-cluster', 'other-cluster']);
     navigate('combined');
     await new Promise(resolve => setTimeout(resolve, 20));
 
-    vi.mocked(useSelectedClusters).mockReturnValue(['test-cluster']);
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['test-cluster']);
     navigate('pods-again');
     await waitFor(() => expect(hook).toHaveBeenCalledTimes(2));
   });
@@ -644,7 +645,7 @@ users:
     // consuming the query's AbortSignal a reopened cluster would reattach to the
     // abandoned run — leaving the connecting dialog up with no way forward.
     let abortedDuringFirstRun = false;
-    const hook = vi.fn(
+    const hook = testRunner.fn(
       ({ signal }: any) =>
         new Promise<void>(() => {
           // Never settles; record that the app told us to stop.
@@ -668,7 +669,7 @@ users:
   });
 
   it('clears preparation after unmount when a hook ignores abort', async () => {
-    const hook = vi.fn(() => new Promise<void>(() => {}));
+    const hook = testRunner.fn(() => new Promise<void>(() => {}));
     const view = renderAuthRoute(hook, 'pods');
     await screen.findByRole('dialog');
     expect(view.store.getState().clusterProvider.preparing['test-cluster']).toBeDefined();
@@ -685,7 +686,7 @@ users:
       context: { reportProgress?: (message: string) => void };
       resolve: () => void;
     }> = [];
-    const hook = vi.fn(
+    const hook = testRunner.fn(
       (context: { reportProgress?: (message: string) => void }) =>
         new Promise<void>(resolve => {
           runs.push({ context, resolve });
@@ -712,10 +713,10 @@ users:
   });
 
   it('clears progress before running the next hook', async () => {
-    const firstHook = vi.fn<ClusterPreOpenHook>(async ({ reportProgress }) => {
+    const firstHook = testRunner.fn<ClusterPreOpenHook>(async ({ reportProgress }) => {
       reportProgress?.('Refreshing credentials');
     });
-    const secondHook = vi.fn<ClusterPreOpenHook>(() => new Promise<void>(() => {}));
+    const secondHook = testRunner.fn<ClusterPreOpenHook>(() => new Promise<void>(() => {}));
     const store = createTestStore();
     registerClusterPreOpenHook(firstHook);
     registerClusterPreOpenHook(secondHook);
@@ -730,7 +731,7 @@ users:
 
   it('does not probe auth until pre-open hooks succeed', async () => {
     let resolve!: () => void;
-    const hook = vi.fn(() => new Promise<void>(res => (resolve = res)));
+    const hook = testRunner.fn(() => new Promise<void>(res => (resolve = res)));
     renderAuthRoute(hook);
 
     await screen.findByRole('dialog');

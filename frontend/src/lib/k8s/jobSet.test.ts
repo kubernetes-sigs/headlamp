@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import App from '../../App';
 import { request } from './api/v1/clusterRequests';
 import JobSet from './jobSet';
@@ -23,11 +23,11 @@ import JobSet from './jobSet';
 // eslint-disable-next-line no-unused-vars
 const _dont_delete_me = App;
 
-vi.mock('./api/v1/clusterRequests', () => ({
-  request: vi.fn(),
+rstest.mock('./api/v1/clusterRequests', () => ({
+  request: testRunner.fn(),
 }));
 
-const mockedRequest = vi.mocked(request);
+const mockedRequest = testRunner.mocked(request);
 
 describe('JobSet class', () => {
   describe('isEnabled', () => {

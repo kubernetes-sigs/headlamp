@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { runCommand } from './runCommand';
 
 describe('runCommand', () => {
@@ -25,7 +25,7 @@ describe('runCommand', () => {
   it('requires Headlamp app mode', () => {
     Reflect.set(window, 'desktopApi', undefined);
 
-    expect(() => runCommand('gh', [], {}, {}, vi.fn(), vi.fn())).toThrow(
+    expect(() => runCommand('gh', [], {}, {}, testRunner.fn(), testRunner.fn())).toThrow(
       'runCommand only works in Headlamp app mode.'
     );
   });
@@ -36,8 +36,8 @@ describe('runCommand', () => {
 
   it('sends the command and forwards events for its command ID', () => {
     const listeners = new Map<string, (id: string, data: string | number) => void>();
-    const send = vi.fn();
-    const receive = vi.fn(
+    const send = testRunner.fn();
+    const receive = testRunner.fn(
       (channel: string, listener: (id: string, data: string | number) => void) => {
         listeners.set(channel, listener);
       }
@@ -51,9 +51,9 @@ describe('runCommand', () => {
       receive
     );
     const commandId = send.mock.calls[0][1].id;
-    const stdout = vi.fn();
-    const stderr = vi.fn();
-    const exit = vi.fn();
+    const stdout = testRunner.fn();
+    const stderr = testRunner.fn();
+    const exit = testRunner.fn();
 
     command.stdout.on('data', stdout);
     command.stderr.on('data', stderr);
@@ -83,11 +83,11 @@ describe('runCommand', () => {
 
   it('removes command listeners after the matching command exits', () => {
     const listeners = new Map<string, (id: string, data: string | number) => void>();
-    const removers = new Map<string, ReturnType<typeof vi.fn>>();
-    const send = vi.fn();
-    const receive = vi.fn(
+    const removers = new Map<string, ReturnType<typeof testRunner.fn>>();
+    const send = testRunner.fn();
+    const receive = testRunner.fn(
       (channel: string, listener: (id: string, data: string | number) => void) => {
-        const remove = vi.fn();
+        const remove = testRunner.fn();
         listeners.set(channel, listener);
         removers.set(channel, remove);
         return remove;
@@ -107,17 +107,17 @@ describe('runCommand', () => {
 
   it('keeps listeners for another command exit', () => {
     const listeners = new Map<string, (id: string, data: string | number) => void>();
-    const removers: Array<ReturnType<typeof vi.fn>> = [];
-    const receive = vi.fn(
+    const removers: Array<ReturnType<typeof testRunner.fn>> = [];
+    const receive = testRunner.fn(
       (channel: string, listener: (id: string, data: string | number) => void) => {
-        const remove = vi.fn();
+        const remove = testRunner.fn();
         listeners.set(channel, listener);
         removers.push(remove);
         return remove;
       }
     );
 
-    runCommand('gh', ['auth', 'status'], {}, {}, vi.fn(), receive);
+    runCommand('gh', ['auth', 'status'], {}, {}, testRunner.fn(), receive);
     listeners.get('command-exit')?.('another-command', 0);
 
     for (const remove of removers) {

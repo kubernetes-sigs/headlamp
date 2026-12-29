@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from 'vitest';
+
 import type { CRDSpecLike } from './crdSpec';
 import { resolveCRDApiGroup, selectMainAPIGroup, validateCRDSpec } from './crdSpec';
 

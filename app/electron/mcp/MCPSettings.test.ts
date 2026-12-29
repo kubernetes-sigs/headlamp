@@ -15,27 +15,27 @@
  */
 
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+
 import { loadSettings, saveSettings } from '../settings';
 import { expandEnvAndResolvePaths, loadMCPSettings, saveMCPSettings } from './MCPSettings';
 import * as MCP from './MCPSettings';
 
-vi.mock('electron', () => ({
+rstest.mock('electron', () => ({
   app: {
-    getPath: vi.fn().mockReturnValue('/tmp'),
+    getPath: testRunner.fn().mockReturnValue('/tmp'),
   },
   dialog: {
-    showMessageBox: vi.fn(),
+    showMessageBox: testRunner.fn(),
   },
 }));
 
-vi.mock('../settings', () => ({
-  loadSettings: vi.fn(),
-  saveSettings: vi.fn(),
+rstest.mock('../settings', () => ({
+  loadSettings: testRunner.fn(),
+  saveSettings: testRunner.fn(),
 }));
 
 beforeEach(() => {
-  vi.resetAllMocks();
+  testRunner.resetAllMocks();
 });
 
 describe('MCPSettings', () => {
@@ -44,7 +44,7 @@ describe('MCPSettings', () => {
       enabled: true,
       servers: [{ name: 's1', command: 'cmd', args: ['-v'], enabled: true }],
     };
-    (loadSettings as Mock).mockReturnValue({ mcp: expected });
+    (loadSettings as TestMock).mockReturnValue({ mcp: expected });
 
     const result = loadMCPSettings('/path/to/settings.json');
 
@@ -53,7 +53,7 @@ describe('MCPSettings', () => {
   });
 
   it('loadMCPSettings returns null when no mcp settings', () => {
-    (loadSettings as Mock).mockReturnValue({ other: 123 });
+    (loadSettings as TestMock).mockReturnValue({ other: 123 });
 
     const result = loadMCPSettings('/settings');
 
@@ -63,7 +63,7 @@ describe('MCPSettings', () => {
 
   it('saveMCPSettings sets mcp on loaded settings and calls saveSettings', () => {
     const existing = { someKey: 'value' };
-    (loadSettings as Mock).mockReturnValue(existing);
+    (loadSettings as TestMock).mockReturnValue(existing);
 
     const newMCP = {
       enabled: false,
@@ -146,31 +146,31 @@ describe('expandEnvAndResolvePaths', () => {
 
 describe('MultiServerMCPClient', () => {
   beforeEach(() => {
-    vi.stubEnv('HEADLAMP_MCP_DEBUG', undefined);
-    vi.resetAllMocks();
+    testRunner.stubEnv('HEADLAMP_MCP_DEBUG', undefined);
+    testRunner.resetAllMocks();
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllEnvs();
+    testRunner.restoreAllMocks();
+    testRunner.unstubAllEnvs();
   });
 
   it('returns empty when no mcp settings', () => {
-    vi.spyOn(MCP, 'loadMCPSettings').mockReturnValue(null);
+    testRunner.spyOn(MCP, 'loadMCPSettings').mockReturnValue(null);
 
     const result = MCP.makeMcpServersFromSettings('/cfg', ['cluster1']);
 
     // Cannot reliably assert the internal call to loadMCPSettings when both functions
-    // are in the same module (vi.spyOn does not intercept internal local references),
+    // are in the same module (testRunner.spyOn does not intercept internal local references),
     // so only assert the returned result.
     expect(result).toEqual({});
   });
 
   it('returns empty when mcp is disabled or has no servers', () => {
-    vi.spyOn(MCP, 'loadMCPSettings').mockReturnValue({ enabled: false, servers: [] });
+    testRunner.spyOn(MCP, 'loadMCPSettings').mockReturnValue({ enabled: false, servers: [] });
     expect(MCP.makeMcpServersFromSettings('/cfg', ['c'])).toEqual({});
 
-    vi.spyOn(MCP, 'loadMCPSettings').mockReturnValue({ enabled: true, servers: [] });
+    testRunner.spyOn(MCP, 'loadMCPSettings').mockReturnValue({ enabled: true, servers: [] });
     expect(MCP.makeMcpServersFromSettings('/cfg', ['c'])).toEqual({});
   });
 
@@ -208,7 +208,7 @@ describe('MultiServerMCPClient', () => {
       ],
     };
 
-    (loadSettings as Mock).mockReturnValue({ mcp: mcpSettings });
+    (loadSettings as TestMock).mockReturnValue({ mcp: mcpSettings });
 
     const result = MCP.makeMcpServersFromSettings('/cfg', ['clusterA']);
 
@@ -243,7 +243,7 @@ describe('MultiServerMCPClient', () => {
       ],
     };
 
-    (loadSettings as Mock).mockReturnValue({ mcp: mcpSettings });
+    (loadSettings as TestMock).mockReturnValue({ mcp: mcpSettings });
 
     const result = MCP.makeMcpServersFromSettings('/cfg', ['clusterA']);
 
@@ -252,9 +252,9 @@ describe('MultiServerMCPClient', () => {
   });
 
   it('keeps explicit string overrides without inheriting unrelated parent variables', () => {
-    vi.stubEnv('HEADLAMP_MCP_TEST_SECRET', 'parent-only');
-    vi.stubEnv('HEADLAMP_MCP_TEST_OVERRIDE', 'parent-value');
-    (loadSettings as Mock).mockReturnValue({
+    testRunner.stubEnv('HEADLAMP_MCP_TEST_SECRET', 'parent-only');
+    testRunner.stubEnv('HEADLAMP_MCP_TEST_OVERRIDE', 'parent-value');
+    (loadSettings as TestMock).mockReturnValue({
       mcp: {
         enabled: true,
         servers: [
@@ -277,8 +277,8 @@ describe('MultiServerMCPClient', () => {
   });
 
   it('reports and removes non-string environment values without discarding valid entries', () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    (loadSettings as Mock).mockReturnValue({
+    const errorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    (loadSettings as TestMock).mockReturnValue({
       mcp: {
         enabled: true,
         servers: [
@@ -299,7 +299,7 @@ describe('MultiServerMCPClient', () => {
   });
 
   it('normalizes Windows overrides so Path replaces the SDK baseline PATH', () => {
-    (loadSettings as Mock).mockReturnValue({
+    (loadSettings as TestMock).mockReturnValue({
       mcp: {
         enabled: true,
         servers: [
@@ -327,9 +327,9 @@ describe('MultiServerMCPClient', () => {
   it.each([false, true])(
     'isolates a real child process (explicit env=%s)',
     async grant => {
-      vi.stubEnv('HEADLAMP_MCP_TEST_SECRET', 'parent-only');
-      vi.stubEnv('HEADLAMP_MCP_TEST_OVERRIDE', 'parent-value');
-      (loadSettings as Mock).mockReturnValue({
+      testRunner.stubEnv('HEADLAMP_MCP_TEST_SECRET', 'parent-only');
+      testRunner.stubEnv('HEADLAMP_MCP_TEST_OVERRIDE', 'parent-value');
+      (loadSettings as TestMock).mockReturnValue({
         mcp: {
           enabled: true,
           servers: [
@@ -376,7 +376,7 @@ describe('MultiServerMCPClient', () => {
       };
       try {
         await transport.start();
-        await vi.waitFor(
+        await testRunner.waitFor(
           () =>
             expect(observed).toEqual({
               parentLeaked: false,
@@ -393,7 +393,7 @@ describe('MultiServerMCPClient', () => {
   );
 
   it('does not throw when server env is null or not a plain object, and drops it', () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const errorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const mcpSettings = {
       enabled: true,
       servers: [
@@ -414,7 +414,7 @@ describe('MultiServerMCPClient', () => {
       ],
     };
 
-    (loadSettings as Mock).mockReturnValue({ mcp: mcpSettings });
+    (loadSettings as TestMock).mockReturnValue({ mcp: mcpSettings });
 
     expect(() => MCP.makeMcpServersFromSettings('/cfg', ['clusterA'])).not.toThrow();
 
@@ -439,7 +439,7 @@ describe('MultiServerMCPClient', () => {
       ],
     };
 
-    (loadSettings as Mock).mockReturnValue({ mcp: mcpSettings });
+    (loadSettings as TestMock).mockReturnValue({ mcp: mcpSettings });
 
     const result = MCP.makeMcpServersFromSettings('/cfg', ['my-current-cluster']);
 
@@ -451,7 +451,7 @@ describe('MultiServerMCPClient', () => {
 
   it('redacts expanded args when MCP debug logging is enabled', () => {
     process.env.HEADLAMP_MCP_DEBUG = 'true';
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const logSpy = testRunner.spyOn(console, 'log').mockImplementation(() => {});
     try {
       const mcpSettings = {
         enabled: true,
@@ -465,7 +465,7 @@ describe('MultiServerMCPClient', () => {
         ],
       };
 
-      (loadSettings as Mock).mockReturnValue({ mcp: mcpSettings });
+      (loadSettings as TestMock).mockReturnValue({ mcp: mcpSettings });
 
       MCP.makeMcpServersFromSettings('/cfg', ['prod-cluster']);
 

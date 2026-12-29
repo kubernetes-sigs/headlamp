@@ -18,8 +18,8 @@ import type Namespace from '../../../lib/k8s/namespace';
 import { getGraphForNamespaceSelection } from './graphForNamespaceSelection';
 import { getGraphForSelectedNamespace } from './graphSimplification';
 
-vi.mock('./graphSimplification', () => ({
-  getGraphForSelectedNamespace: vi.fn((_filtered, simplified) => simplified),
+rstest.mock('./graphSimplification', () => ({
+  getGraphForSelectedNamespace: testRunner.fn((_filtered, simplified) => simplified),
 }));
 
 describe('getGraphForNamespaceSelection', () => {
@@ -30,7 +30,7 @@ describe('getGraphForNamespaceSelection', () => {
   const filteredGraph = { nodes: [], edges: [] };
   const simplifiedGraph = { nodes: [], edges: [], simplified: true };
 
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => { testRunner.clearAllMocks(); });
 
   it('passes the namespace name for a selected Namespace UID', () => {
     getGraphForNamespaceSelection(

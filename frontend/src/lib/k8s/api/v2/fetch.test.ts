@@ -15,7 +15,7 @@
  */
 
 import nock from 'nock';
-import { afterEach, beforeEach, describe, expect, it, Mock, vi } from 'vitest';
+
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
 import { setConfig, setStatelessConfig } from '../../../../redux/configSlice';
 import store from '../../../../redux/stores/store';
@@ -32,25 +32,25 @@ import { resetAccessibleNamespaces } from '../../../queryClient';
 import { getClusterAuthType } from '../../clusterAuthType';
 import { backendFetch, BASE_HTTP_URL, clusterFetch } from './fetch';
 
-vi.mock('../../../auth', () => ({
-  getToken: vi.fn(),
-  setToken: vi.fn(),
+rstest.mock('../../../auth', () => ({
+  getToken: testRunner.fn(),
+  setToken: testRunner.fn(),
 }));
 
-vi.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
-  findKubeconfigByClusterName: vi.fn(),
+rstest.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
+  findKubeconfigByClusterName: testRunner.fn(),
 }));
 
-vi.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
-  getUserIdFromLocalStorage: vi.fn(),
+rstest.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
+  getUserIdFromLocalStorage: testRunner.fn(),
 }));
 
-vi.mock('../../clusterAuthType', () => ({
-  getClusterAuthType: vi.fn(),
+rstest.mock('../../clusterAuthType', () => ({
+  getClusterAuthType: testRunner.fn(),
 }));
 
-vi.mock('../v1/tokenApi', () => ({
-  refreshToken: vi.fn(),
+rstest.mock('../v1/tokenApi', () => ({
+  refreshToken: testRunner.fn(),
 }));
 
 describe('clusterFetch', () => {
@@ -62,11 +62,11 @@ describe('clusterFetch', () => {
 
   beforeEach(() => {
     resetPreparedClusterConnections();
-    vi.resetAllMocks();
+    testRunner.resetAllMocks();
     setBackendToken('desktop-token');
-    (findKubeconfigByClusterName as Mock).mockResolvedValue(kubeconfig);
-    (getUserIdFromLocalStorage as Mock).mockReturnValue(userID);
-    (getClusterAuthType as Mock).mockReturnValue('serviceAccount');
+    (findKubeconfigByClusterName as TestMock).mockResolvedValue(kubeconfig);
+    (getUserIdFromLocalStorage as TestMock).mockReturnValue(userID);
+    (getClusterAuthType as TestMock).mockReturnValue('serviceAccount');
   });
 
   afterEach(() => {
@@ -98,13 +98,13 @@ describe('clusterFetch', () => {
 
   it('discards a capability response from an obsolete identity', async () => {
     let resolveResponse!: (response: Response) => void;
-    const fetchMock = vi
+    const fetchMock = rs
       .spyOn(globalThis, 'fetch')
       .mockReturnValueOnce(
         new Promise(resolve => (resolveResponse = resolve)) as Promise<Response>
       );
     const pending = clusterFetch(testUrl, { cluster: clusterName });
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    await testRunner.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
 
     resetAccessibleNamespaces(clusterName);
     resolveResponse(
@@ -157,7 +157,7 @@ describe('clusterFetch', () => {
   });
 
   it('establishes an owner session for proxy-authenticated bootstrap requests', async () => {
-    (findKubeconfigByClusterName as Mock).mockResolvedValue(null);
+    (findKubeconfigByClusterName as TestMock).mockResolvedValue(null);
     const scope = nock(BASE_HTTP_URL)
       .get(`/clusters/${clusterName}${testUrl}`)
       .reply(401, 'authentication required', { 'X-Headlamp-Dynamic-Owner': 'required' })
@@ -175,7 +175,7 @@ describe('clusterFetch', () => {
   });
 
   it('signals a successful OIDC refresh before returning the response', async () => {
-    const credentialChange = vi.fn();
+    const credentialChange = testRunner.fn();
     window.addEventListener('headlamp-credentials-changed', credentialChange);
     nock(BASE_HTTP_URL)
       .get(`/clusters/${clusterName}${testUrl}`)
@@ -192,7 +192,7 @@ describe('clusterFetch', () => {
   });
 
   it('signals a successful OIDC refresh even when the upstream request fails', async () => {
-    const credentialChange = vi.fn();
+    const credentialChange = testRunner.fn();
     window.addEventListener('headlamp-credentials-changed', credentialChange);
     nock(BASE_HTTP_URL)
       .get(`/clusters/${clusterName}${testUrl}`)
@@ -210,7 +210,7 @@ describe('clusterFetch', () => {
   });
 
   it('scopes an inferred credential refresh to the request cluster', async () => {
-    const credentialChange = vi.fn();
+    const credentialChange = testRunner.fn();
     const path = `/clusters/${encodeURIComponent(clusterName)}${testUrl}`;
     window.addEventListener('headlamp-credentials-changed', credentialChange);
     nock(BASE_HTTP_URL).get(path).reply(200, mockResponse, {
@@ -274,7 +274,7 @@ describe('clusterFetch', () => {
       });
       beginClusterConnectionPreparation(clusterName);
       if (state === 'failed') failClusterConnectionPreparation(clusterName);
-      vi.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
+      testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
       nock(BASE_HTTP_URL)
         .get(`/clusters/${clusterName}${testUrl}`)
         .matchHeader('KUBECONFIG', 'prepared-kubeconfig')
@@ -288,7 +288,7 @@ describe('clusterFetch', () => {
 
   it('does not resolve mutable stored config when backend replacement is pending', async () => {
     beginClusterConnectionPreparation(clusterName);
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement-kubeconfig');
     const requestScope = nock(BASE_HTTP_URL).get(`/clusters/${clusterName}${testUrl}`).reply(200);
     await expect(clusterFetch(testUrl, { cluster: clusterName })).rejects.toThrow(
       `Cluster ${clusterName} is still being prepared.`
@@ -396,8 +396,8 @@ describe('clusterFetch', () => {
       })
     );
     store.dispatch(setStatelessConfig({ statelessClusters: {} }));
-    (findKubeconfigByClusterName as Mock).mockResolvedValue(kubeconfig);
-    (getUserIdFromLocalStorage as Mock).mockReturnValue(userID);
+    (findKubeconfigByClusterName as TestMock).mockResolvedValue(kubeconfig);
+    (getUserIdFromLocalStorage as TestMock).mockReturnValue(userID);
 
     let capturedHeaders: Record<string, unknown> = {};
     nock(BASE_HTTP_URL)

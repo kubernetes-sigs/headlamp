@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '../../../stateless' with { rstest: 'importActual' };
+import * as __rstestActual1 from '../../../lib/preparedClusterConnection' with { rstest: 'importActual' };
 import '../../../i18n/config';
 import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
@@ -21,7 +23,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { storeClusterSettings } from '../../../helpers/clusterSettings';
 import i18n from '../../../i18n/config';
 import { createMuiTheme } from '../../../lib/themes';
@@ -56,10 +58,10 @@ const {
   mockCompleteClusterConnectionPreparation,
   mockGetAcceptedStoredKubeconfig,
   mockState,
-} = vi.hoisted(() => ({
-  mockDeleteCluster: vi.fn(),
-  mockReloadStored: vi.fn(),
-  mockNamespaceResolution: vi.fn<
+} = rstest.hoisted(() => ({
+  mockDeleteCluster: testRunner.fn(),
+  mockReloadStored: testRunner.fn(),
+  mockNamespaceResolution: testRunner.fn<
     (
       cluster: string,
       selector?: string
@@ -70,9 +72,9 @@ const {
       error: null;
     }
   >(() => ({ namespaces: [], isFetching: false, isSuccess: false, error: null })),
-  mockRetainPreparedClusterConnection: vi.fn(() => vi.fn()),
-  mockCompleteClusterConnectionPreparation: vi.fn(),
-  mockGetAcceptedStoredKubeconfig: vi.fn(),
+  mockRetainPreparedClusterConnection: testRunner.fn(() => testRunner.fn()),
+  mockCompleteClusterConnectionPreparation: testRunner.fn(),
+  mockGetAcceptedStoredKubeconfig: testRunner.fn(),
   mockState: {
     activeCluster: 'my-cluster' as string | null,
     electron: false,
@@ -81,9 +83,9 @@ const {
   },
 }));
 
-vi.mock('../../../helpers/isElectron', () => ({ isElectron: () => mockState.electron }));
+rstest.mock('../../../helpers/isElectron', () => ({ isElectron: () => mockState.electron }));
 
-vi.mock('../../../lib/k8s', () => ({
+rstest.mock('../../../lib/k8s', () => ({
   useCluster: () => mockState.activeCluster,
   useSelectedClusters: () => (mockState.activeCluster ? [mockState.activeCluster] : []),
   useClustersConf: () => (mockState.backendPending ? null : mockState.clustersConf),
@@ -91,13 +93,13 @@ vi.mock('../../../lib/k8s', () => ({
 
 // Stub the selector resolver so the test does not pull in the real k8s model
 // graph (Namespace -> KubeObject -> ...), matching how lib/k8s is mocked above.
-vi.mock('../../../lib/k8s/allowedNamespaces', () => ({
+rstest.mock('../../../lib/k8s/allowedNamespaces', () => ({
   useAllowedNamespacesFromSelector: mockNamespaceResolution,
 }));
 
-vi.mock('../../../lib/k8s/api/v1/clusterApi', () => ({ deleteCluster: mockDeleteCluster }));
-vi.mock('../../../lib/preparedClusterConnection', async importOriginal => {
-  const actual = await importOriginal<typeof import('../../../lib/preparedClusterConnection')>();
+rstest.mock('../../../lib/k8s/api/v1/clusterApi', () => ({ deleteCluster: mockDeleteCluster }));
+rstest.mock('../../../lib/preparedClusterConnection', () => {
+  const actual = __rstestActual1;
   return {
     ...actual,
     completeClusterConnectionPreparation: mockCompleteClusterConnectionPreparation,
@@ -105,20 +107,20 @@ vi.mock('../../../lib/preparedClusterConnection', async importOriginal => {
     retainPreparedClusterConnection: mockRetainPreparedClusterConnection,
   };
 });
-vi.mock('../../../stateless', async importOriginal => {
+rstest.mock('../../../stateless', () => {
   type StatelessModule = typeof import('../../../stateless');
   return {
-    ...(await importOriginal<StatelessModule>()),
+    ...(__rstestActual0),
     fetchStatelessClusterKubeConfigs: mockReloadStored,
   };
 });
-vi.mock('../../common/ConfirmButton', () => ({
+rstest.mock('../../common/ConfirmButton', () => ({
   default: ({ children, onConfirm }: { children: React.ReactNode; onConfirm: () => void }) => (
     <button onClick={onConfirm}>{children}</button>
   ),
 }));
-vi.mock('./ClusterNameEditor', () => ({ ClusterNameEditor: () => <div>Cluster name editor</div> }));
-vi.mock('./ColorPicker', () => ({
+rstest.mock('./ClusterNameEditor', () => ({ ClusterNameEditor: () => <div>Cluster name editor</div> }));
+rstest.mock('./ColorPicker', () => ({
   default: ({
     open,
     onClose,
@@ -135,7 +137,7 @@ vi.mock('./ColorPicker', () => ({
       </div>
     ) : null,
 }));
-vi.mock('./IconPicker', () => ({
+rstest.mock('./IconPicker', () => ({
   default: ({
     open,
     onClose,
@@ -152,8 +154,8 @@ vi.mock('./IconPicker', () => ({
       </div>
     ) : null,
 }));
-vi.mock('./NodeShellSettings', () => ({ default: () => null }));
-vi.mock('./PodDebugSettings', () => ({ default: () => null }));
+rstest.mock('./NodeShellSettings', () => ({ default: () => null }));
+rstest.mock('./PodDebugSettings', () => ({ default: () => null }));
 
 function renderSettings(
   settings: Record<string, unknown> = {},
@@ -237,7 +239,7 @@ describe('SettingsCluster appearance controls', () => {
     renderSettings();
     await userEvent.click(screen.getByRole('button', { name: 'Remove Cluster' }));
     await waitFor(() => expect(mockDeleteCluster).toHaveBeenCalledTimes(1));
-    const save = vi.fn(async () => {
+    const save = testRunner.fn(async () => {
       expect(store.getState().config.clusters).toEqual({ survivor });
       store.dispatch(
         setConfig({
@@ -284,7 +286,7 @@ describe('SettingsCluster appearance controls', () => {
       failSecond = reject;
     });
     let secondAttempts = 0;
-    const hook = vi.fn(({ cluster }: { cluster: string }) =>
+    const hook = testRunner.fn(({ cluster }: { cluster: string }) =>
       cluster === clusterName ? first : ++secondAttempts === 1 ? second : Promise.resolve()
     );
     registerClusterPreOpenHook(hook);
@@ -327,7 +329,7 @@ describe('SettingsCluster appearance controls', () => {
   it.each([false, true])(
     'never starts namespace work for another cluster with the previous selector (hooks: %s)',
     async hasHooks => {
-      const hook = vi.fn<(context: { cluster: string }) => Promise<void>>(async () => {});
+      const hook = testRunner.fn<(context: { cluster: string }) => Promise<void>>(async () => {});
       if (hasHooks) registerClusterPreOpenHook(hook);
       mockState.clustersConf['other-cluster'] = { name: 'other-cluster', auth_type: '' };
       localStorage.setItem('cluster_settings.other-cluster', JSON.stringify({}));
@@ -357,7 +359,7 @@ describe('SettingsCluster appearance controls', () => {
 
   it('retains the prepared connection for the namespace read lifetime', async () => {
     registerClusterPreOpenHook(async () => {});
-    const release = vi.fn();
+    const release = testRunner.fn();
     mockRetainPreparedClusterConnection.mockReturnValueOnce(release);
     const view = renderSettings({ allowedNamespacesSelector: 'team=first' });
 
@@ -662,7 +664,7 @@ describe('SettingsCluster tags', () => {
   it('disables all tag edits during a delayed save and unlocks the submitted draft on failure', async () => {
     let finish!: (success: boolean) => void;
     const pending = new Promise<boolean>(resolve => (finish = resolve));
-    const storage = vi.spyOn(tagStorage, 'useClusterTagStorage').mockImplementation(() => {
+    const storage = testRunner.spyOn(tagStorage, 'useClusterTagStorage').mockImplementation(() => {
       const [saving, setSaving] = useState(false);
       return {
         saving,
@@ -772,7 +774,7 @@ describe('SettingsCluster tags', () => {
     const pendingSave = new Promise<boolean>(resolve => {
       completeSave = resolve;
     });
-    const storage = vi.spyOn(tagStorage, 'useClusterTagStorage').mockReturnValue({
+    const storage = testRunner.spyOn(tagStorage, 'useClusterTagStorage').mockReturnValue({
       save: () => pendingSave,
       saving: false,
       error: '',

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from 'vitest';
+
 import { localeDate } from '../../lib/util';
 import { getPrinterColumnTime, getPrinterColumnValue } from './printerColumnValue';
 

@@ -17,25 +17,25 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MRT_VisibilityState } from 'material-react-table';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { createMuiTheme } from '../../../lib/themes';
 import Table, { TableProps } from './Table';
 
-const { tableMocks } = vi.hoisted(() => ({
+const { tableMocks } = rstest.hoisted(() => ({
   tableMocks: {
     bodyCellRenders: 0,
     cellContext: 'plain' as 'dialog' | 'plain' | 'switch',
     columnVisibility: {} as Record<string, boolean>,
     forceNoRows: false,
     options: null as any,
-    setColumnVisibility: vi.fn(),
-    setRowSelection: vi.fn(),
-    setTablesRowsPerPage: vi.fn(),
-    setURLState: vi.fn(),
+    setColumnVisibility: testRunner.fn(),
+    setRowSelection: testRunner.fn(),
+    setTablesRowsPerPage: testRunner.fn(),
+    setURLState: testRunner.fn(),
   },
 }));
 
-vi.mock('react-i18next', () => ({
+rstest.mock('react-i18next', () => ({
   useTranslation: () => ({
     // Keys stand in for their translation, with the interpolation i18next would do.
     t: (key: string, values?: Record<string, unknown>) =>
@@ -44,26 +44,26 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('../../../lib/useShortcut', () => ({ useShortcut: vi.fn() }));
-vi.mock('../../../lib/util', () => ({
+rstest.mock('../../../lib/useShortcut', () => ({ useShortcut: testRunner.fn() }));
+rstest.mock('../../../lib/util', () => ({
   useURLState: (_key: string, options: { defaultValue: number }) => [
     options.defaultValue,
     tableMocks.setURLState,
   ],
 }));
-vi.mock('../../../helpers/tablesRowsPerPage', () => ({
+rstest.mock('../../../helpers/tablesRowsPerPage', () => ({
   getTablesRowsPerPage: () => 10,
   setTablesRowsPerPage: tableMocks.setTablesRowsPerPage,
 }));
-vi.mock('../../App/Settings/hook', () => ({ useSettings: () => [10] }));
-vi.mock('../../resourceMap/useQueryParamsState', () => ({
-  useQueryParamsState: (_key: string, initialValue: unknown) => [initialValue, vi.fn()],
+rstest.mock('../../App/Settings/hook', () => ({ useSettings: () => [10] }));
+rstest.mock('../../resourceMap/useQueryParamsState', () => ({
+  useQueryParamsState: (_key: string, initialValue: unknown) => [initialValue, testRunner.fn()],
 }));
-vi.mock('./ColumnVisibilityButton', () => ({
+rstest.mock('./ColumnVisibilityButton', () => ({
   ColumnVisibilityButton: () => <button data-testid="column-visibility" />,
 }));
 
-vi.mock('material-react-table', () => ({
+rstest.mock('material-react-table', () => ({
   MRT_BottomToolbar: () => <div data-testid="bottom-toolbar" />,
   MRT_TableBodyCell: ({ cell }: any) => {
     tableMocks.bodyCellRenders++;
@@ -134,7 +134,7 @@ vi.mock('material-react-table', () => ({
       rows,
       setColumnVisibility: tableMocks.setColumnVisibility,
       setRowSelection: tableMocks.setRowSelection,
-      setShowColumnFilters: vi.fn(),
+      setShowColumnFilters: testRunner.fn(),
     };
   },
   useMRT_Rows: (table: any) => (tableMocks.forceNoRows ? [] : table.rows),
@@ -247,7 +247,7 @@ describe('Table toolbar and selection props', () => {
   });
 
   it('forwards visibility changes so a caller can save and restore its columns', () => {
-    const onColumnVisibilityChange = vi.fn();
+    const onColumnVisibilityChange = testRunner.fn();
     renderTable({ state: { columnVisibility: { detail: false } }, onColumnVisibilityChange });
     tableMocks.options.onColumnVisibilityChange({ detail: true });
     expect(onColumnVisibilityChange).toHaveBeenCalledWith({ detail: true });
@@ -255,7 +255,7 @@ describe('Table toolbar and selection props', () => {
   });
 
   it('treats equal keys in a complete controlled update as explicit assignments', () => {
-    const onColumnVisibilityChange = vi.fn();
+    const onColumnVisibilityChange = testRunner.fn();
     renderTable({
       state: { columnVisibility: { detail: false } },
       onColumnVisibilityChange,
@@ -291,7 +291,7 @@ describe('Table toolbar and selection props', () => {
   });
 
   it('waits for controlled caller acceptance before applying a visibility choice', () => {
-    const onColumnVisibilityChange = vi.fn();
+    const onColumnVisibilityChange = testRunner.fn();
     const props = {
       columns: [{ id: 'detail', accessorKey: 'selected', header: 'Detail' }],
       data: [{ selected: false }],
@@ -367,7 +367,7 @@ describe('Table toolbar and selection props', () => {
   });
 
   it('keeps the caller action columns in a complete controlled update', () => {
-    const onColumnVisibilityChange = vi.fn();
+    const onColumnVisibilityChange = testRunner.fn();
     renderTable({
       enableRowActions: true,
       state: { columnVisibility: { 'mrt-row-actions': false } },
@@ -383,7 +383,7 @@ describe('Table toolbar and selection props', () => {
   });
 
   it('forwards a controlled reset of all visibility keys as visible', () => {
-    const onColumnVisibilityChange = vi.fn();
+    const onColumnVisibilityChange = testRunner.fn();
     renderTable({
       state: { columnVisibility: { detail: false } },
       onColumnVisibilityChange,
@@ -396,7 +396,7 @@ describe('Table toolbar and selection props', () => {
   });
 
   it('uses updated caller visibility over initial visibility with a change callback', () => {
-    const onColumnVisibilityChange = vi.fn();
+    const onColumnVisibilityChange = testRunner.fn();
     const props = {
       columns: [{ accessorKey: 'selected', header: 'Selection' }],
       data: [{ selected: false }],
@@ -422,7 +422,7 @@ describe('Table toolbar and selection props', () => {
       columns: [{ accessorKey: 'selected', header: 'Selection' }],
       data: [{ selected: false }],
       initialState: { columnVisibility: { detail: false } },
-      onColumnVisibilityChange: vi.fn(),
+      onColumnVisibilityChange: testRunner.fn(),
     };
     const { rerender } = renderTable({
       ...props,
@@ -533,8 +533,8 @@ describe('Table responsive visibility and horizontal scrolling', () => {
   let resize: (width: number) => void;
 
   beforeEach(() => {
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(150);
-    vi.stubGlobal(
+    testRunner.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(150);
+    testRunner.stubGlobal(
       'ResizeObserver',
       class {
         constructor(callback: ResizeObserverCallback) {
@@ -548,8 +548,8 @@ describe('Table responsive visibility and horizontal scrolling', () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
+    testRunner.restoreAllMocks();
+    testRunner.unstubAllGlobals();
   });
 
   it('keeps normal responsive hiding and the existing table structure', () => {
@@ -625,7 +625,7 @@ describe('Table responsive visibility and horizontal scrolling', () => {
   });
 
   it('keeps caller control authoritative, including a replacement empty map', () => {
-    const onColumnVisibilityChange = vi.fn();
+    const onColumnVisibilityChange = testRunner.fn();
     const props = { columns, data: [{ selected: false }], onColumnVisibilityChange };
     const { rerender } = renderTable({ ...props, state: { columnVisibility: { name: true } } });
     expect(tableMocks.options.state.columnVisibility.name).toBe(true);
@@ -726,7 +726,7 @@ describe('Table states and options', () => {
   });
 
   it('renders a caller selection toolbar only when rows are selected', () => {
-    const renderRowSelectionToolbar = vi.fn(() => <span>Selected actions</span>);
+    const renderRowSelectionToolbar = testRunner.fn(() => <span>Selected actions</span>);
     renderTable({ enableRowSelection: true, renderRowSelectionToolbar });
 
     const noSelection = tableMocks.options.renderToolbarInternalActions({
@@ -771,7 +771,7 @@ describe('Table states and options', () => {
   });
 
   it('renders additional actions beside the standard toolbar controls', () => {
-    const renderAdditionalToolbarActions = vi.fn(() => <button>Group by label</button>);
+    const renderAdditionalToolbarActions = testRunner.fn(() => <button>Group by label</button>);
     renderTable({ renderAdditionalToolbarActions });
     const table = toolbarTable();
     const toolbar = tableMocks.options.renderToolbarInternalActions({ table });
@@ -846,7 +846,7 @@ describe('Table states and options', () => {
   });
 
   it('skips pagination updates when there are no rows', () => {
-    const updater = vi.fn();
+    const updater = testRunner.fn();
     renderTable({ data: [] });
 
     tableMocks.options.onPaginationChange(updater);
@@ -855,7 +855,7 @@ describe('Table states and options', () => {
   });
 
   it('hides lower-priority columns when the container is narrow', () => {
-    const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(150);
+    const clientWidth = testRunner.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(150);
 
     renderTable({
       columns: [
@@ -880,7 +880,7 @@ describe('Table states and options', () => {
   });
 
   it('keeps columns visible when the container is wide enough', () => {
-    const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
+    const clientWidth = testRunner.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
 
     renderTable({
       columns: [
@@ -895,7 +895,7 @@ describe('Table states and options', () => {
   });
 
   it('does not responsively hide columns that disable hiding', () => {
-    const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(150);
+    const clientWidth = testRunner.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(150);
 
     renderTable({
       columns: [
@@ -917,7 +917,7 @@ describe('Table states and options', () => {
   });
 
   it('does not keep restoring the actions column while responsive layout hides it', () => {
-    const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(150);
+    const clientWidth = testRunner.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(150);
     tableMocks.columnVisibility = { actions: false };
 
     renderTable({
@@ -1254,7 +1254,7 @@ describe('Table select filter faceted values', () => {
     const rows = Array.from({ length: 1001 }, (_, index) => ({ status: `s${index}` }));
     renderTable({ columns: [statusColumn('multi-select')], data: rows as any });
 
-    const accessorFn = vi.fn((row: any) => row.status);
+    const accessorFn = testRunner.fn((row: any) => row.status);
     const columnDef = { ...tableMocks.options.columns[0], accessorFn };
     const column = {
       ...makeFacetedColumn(columnDef, rows),
@@ -1276,7 +1276,7 @@ describe('Table select filter faceted values', () => {
     const rows = Array.from({ length: 1001 }, (_, index) => ({ status: `s${index}` }));
     renderTable({ columns: [statusColumn('multi-select')], data: rows as any });
 
-    const accessorFn = vi.fn((row: any) => row.status);
+    const accessorFn = testRunner.fn((row: any) => row.status);
     const columnDef = { ...tableMocks.options.columns[0], accessorFn };
     const filter: { value: unknown } = { value: undefined };
     const column = {
@@ -1417,7 +1417,7 @@ describe('Table select filter faceted values', () => {
   });
 
   it('skips the computation when the caller provides filter options', () => {
-    const accessorFn = vi.fn((row: any) => row.status);
+    const accessorFn = testRunner.fn((row: any) => row.status);
     renderTable({
       columns: [{ ...statusColumn('multi-select'), filterSelectOptions: ['Running'] }],
       data: statusRows as any,
@@ -1434,7 +1434,7 @@ describe('Table select filter faceted values', () => {
     const rows = Array.from({ length: 50 }, (_, index) => ({ status: `s${index}` }));
     renderTable({ columns: [statusColumn('multi-select')], data: rows as any });
 
-    const accessorFn = vi.fn((row: any) => row.status);
+    const accessorFn = testRunner.fn((row: any) => row.status);
     const readAgain = renderableColumn(rows);
 
     readAgain({ accessorFn });
@@ -1693,7 +1693,7 @@ describe('Table select filter faceted values', () => {
   });
 
   it('keeps a caller-provided getFacetedUniqueValues implementation', () => {
-    const custom = vi.fn();
+    const custom = testRunner.fn();
     renderTable({ getFacetedUniqueValues: custom as any });
 
     expect(tableMocks.options.getFacetedUniqueValues).toBe(custom);

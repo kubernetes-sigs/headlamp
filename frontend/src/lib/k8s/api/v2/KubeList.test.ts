@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { describe, expect, it, vi } from 'vitest';
+
 import { KubeObjectClass, KubeObjectInterface } from '../../KubeObject';
 import { KubeList, KubeListUpdateEvent } from './KubeList';
 
@@ -176,7 +176,7 @@ describe('KubeList.applyUpdate', () => {
   });
 
   it('should log an error on ERROR event', () => {
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleErrorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const updateEvent: KubeListUpdateEvent<MockKubeObject> = {
       type: 'ERROR',
       object: {
@@ -193,7 +193,7 @@ describe('KubeList.applyUpdate', () => {
   });
 
   it('should log an error on unknown event type', () => {
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleErrorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const updateEvent: KubeListUpdateEvent<MockKubeObject> = {
       type: 'UNKNOWN' as any,
       object: {

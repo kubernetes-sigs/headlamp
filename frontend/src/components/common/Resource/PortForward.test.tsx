@@ -27,31 +27,31 @@ const {
   mockUsePodList,
   mockIsElectron,
   mockIsDockerDesktop,
-} = vi.hoisted(() => ({
-  mockListPortForward: vi.fn(),
-  mockStartPortForward: vi.fn(),
-  mockStopOrDeletePortForward: vi.fn(),
-  mockUsePodList: vi.fn<(options: unknown) => [KubePod[] | null, ApiError | null]>(() => [
+} = rstest.hoisted(() => ({
+  mockListPortForward: testRunner.fn(),
+  mockStartPortForward: testRunner.fn(),
+  mockStopOrDeletePortForward: testRunner.fn(),
+  mockUsePodList: testRunner.fn<(options: unknown) => [KubePod[] | null, ApiError | null]>(() => [
     [],
     null,
   ]),
-  mockIsElectron: vi.fn(() => true),
-  mockIsDockerDesktop: vi.fn(() => false),
+  mockIsElectron: testRunner.fn(() => true),
+  mockIsDockerDesktop: testRunner.fn(() => false),
 }));
 
-vi.mock('react-i18next', () => ({
+rstest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
   initReactI18next: { type: '3rdParty', init: () => {} },
 }));
-vi.mock('../../../helpers/isElectron', () => ({ isElectron: mockIsElectron }));
-vi.mock('../../../helpers/isDockerDesktop', () => ({ isDockerDesktop: mockIsDockerDesktop }));
-vi.mock('../../../lib/cluster', () => ({ getCluster: () => 'test-cluster' }));
-vi.mock('../../../lib/k8s/api/v1/portForward', () => ({
+rstest.mock('../../../helpers/isElectron', () => ({ isElectron: mockIsElectron }));
+rstest.mock('../../../helpers/isDockerDesktop', () => ({ isDockerDesktop: mockIsDockerDesktop }));
+rstest.mock('../../../lib/cluster', () => ({ getCluster: () => 'test-cluster' }));
+rstest.mock('../../../lib/k8s/api/v1/portForward', () => ({
   listPortForward: mockListPortForward,
   startPortForward: mockStartPortForward,
   stopOrDeletePortForward: mockStopOrDeletePortForward,
 }));
-vi.mock('../../../lib/k8s/pod', () => ({
+rstest.mock('../../../lib/k8s/pod', () => ({
   default: { useList: mockUsePodList },
 }));
 
@@ -93,7 +93,7 @@ function renderPortForward() {
 describe('PortForward stop handler', () => {
   beforeEach(() => {
     localStorage.clear();
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     mockUsePodList.mockReturnValue([[], null]);
     mockIsElectron.mockReturnValue(true);
     mockIsDockerDesktop.mockReturnValue(false);
@@ -222,7 +222,7 @@ describe('PortForward stop handler', () => {
   it('handles corrupted localStorage JSON safely', async () => {
     localStorage.setItem(PORT_FORWARDS_STORAGE_KEY, 'invalid-json{');
     mockListPortForward.mockResolvedValue([]);
-    const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const consoleWarnSpy = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       renderPortForward();
       await waitFor(() => {
@@ -360,7 +360,7 @@ describe('PortForward stop handler', () => {
 
   it('reports list failures without losing the ability to start a new forward', async () => {
     mockListPortForward.mockRejectedValue(null);
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     try {
       renderPortForward();
       expect(await screen.findByRole('alert')).toHaveTextContent('Failed to list port forwards');
@@ -503,7 +503,7 @@ describe('PortForward stop handler', () => {
       PORT_FORWARDS_STORAGE_KEY,
       JSON.stringify([{ ...runningPortForward, id: 'busy', pod: 'other-pod', port: '30000' }])
     );
-    const random = vi.spyOn(Math, 'random').mockReturnValueOnce(0).mockReturnValue(0.5);
+    const random = testRunner.spyOn(Math, 'random').mockReturnValueOnce(0).mockReturnValue(0.5);
     try {
       renderPortForward();
       await waitFor(() => expect(mockListPortForward).toHaveBeenCalled());

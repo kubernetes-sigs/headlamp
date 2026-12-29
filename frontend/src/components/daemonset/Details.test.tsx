@@ -16,18 +16,18 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
-import { vi } from 'vitest';
+
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import DaemonSetDetails from './Details';
 
 const theme = createMuiTheme({ name: 'light', base: 'light' });
 
-const { mockDetailsGrid } = vi.hoisted(() => ({
-  mockDetailsGrid: vi.fn(),
+const { mockDetailsGrid } = rstest.hoisted(() => ({
+  mockDetailsGrid: testRunner.fn(),
 }));
 
-vi.mock('../common/Resource', () => ({
+rstest.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;
@@ -40,7 +40,7 @@ vi.mock('../common/Resource', () => ({
   RollbackButton: () => null,
 }));
 
-vi.mock('../../lib/k8s/daemonSet', () => ({
+rstest.mock('../../lib/k8s/daemonSet', () => ({
   default: { kind: 'DaemonSet' },
 }));
 

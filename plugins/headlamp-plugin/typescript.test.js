@@ -51,7 +51,11 @@ function installNative(directory, metadata = {}) {
 
 const nativeDependency = { '@typescript/native': 'npm:typescript@^7.0.2' };
 
-const templateOverrides = { typescript: '5.6.2', vitest: '^5.0.4' };
+const templateOverrides = {
+  typescript: '5.6.2',
+  '@rstest/core': '1.0.0',
+  '@rstest/coverage-istanbul': '1.0.0',
+};
 
 test('shared plugin config provides platform and Rsbuild types', t => {
   const directory = fixture(t);
@@ -185,7 +189,8 @@ test('plugin consumers infer the public cluster pre-open hook and context from t
 test('default upgrades retain the full template overrides', () => {
   assert.deepEqual(getUpgradeOverrides({}, templateOverrides), {
     typescript: '5.6.2',
-    vitest: '^5.0.4',
+    '@rstest/core': '1.0.0',
+    '@rstest/coverage-istanbul': '1.0.0',
   });
 });
 
@@ -193,12 +198,20 @@ for (const section of ['dependencies', 'devDependencies']) {
   test(`native upgrades with ${section} omit only the TypeScript template override`, () => {
     const packageJson = { [section]: nativeDependency, overrides: { custom: '1.0.0' } };
     const result = getUpgradeOverrides(packageJson, templateOverrides);
-    assert.deepEqual(result, { vitest: '^5.0.4' });
-    assert.deepEqual(templateOverrides, { typescript: '5.6.2', vitest: '^5.0.4' });
+    assert.deepEqual(result, {
+      '@rstest/core': '1.0.0',
+      '@rstest/coverage-istanbul': '1.0.0',
+    });
+    assert.deepEqual(templateOverrides, {
+      typescript: '5.6.2',
+      '@rstest/core': '1.0.0',
+      '@rstest/coverage-istanbul': '1.0.0',
+    });
     assert.deepEqual(
       getUpgradeOverrides({ ...packageJson, overrides: result }, templateOverrides),
       {
-        vitest: '^5.0.4',
+        '@rstest/core': '1.0.0',
+        '@rstest/coverage-istanbul': '1.0.0',
       }
     );
     assert.deepEqual(packageJson[section], nativeDependency);

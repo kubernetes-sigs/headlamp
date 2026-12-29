@@ -27,13 +27,13 @@ describe('activity overview layout', () => {
     main = document.createElement('main');
     main.id = 'main';
     document.body.appendChild(main);
-    vi.spyOn(main, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 980, 1000));
+    testRunner.spyOn(main, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 980, 1000));
   });
 
   afterEach(() => {
     Activity.reset();
     main.remove();
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('sizes previews in the overview grid and restores their normal layout when overview closes', () => {
@@ -45,7 +45,7 @@ describe('activity overview layout', () => {
       temporary: true,
     };
     Activity.launch(activity);
-    const onClick = vi.fn();
+    const onClick = testRunner.fn();
     const view = (isOverview: boolean) => (
       <TestContext>
         <SingleActivityRenderer

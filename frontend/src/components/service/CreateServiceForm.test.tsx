@@ -16,10 +16,10 @@
 
 import '../../i18n/config';
 import { fireEvent, render } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+
 
 // See CreateResourceForm.test.tsx: avoid the lib/k8s barrel cycle.
-vi.mock('../../lib/k8s/namespace', () => ({
+rstest.mock('../../lib/k8s/namespace', () => ({
   default: { useList: () => [[], null] },
 }));
 
@@ -77,7 +77,7 @@ describe('CreateServiceForm', () => {
         metadata: { name: 'web', namespace: 'default' },
         spec: { ports: [{ name: '', port: 80, protocol: 'TCP', targetPort: 80 }] },
       };
-      const onValidChange = vi.fn();
+      const onValidChange = testRunner.fn();
       function Harness() {
         return (
           <CreateServiceForm

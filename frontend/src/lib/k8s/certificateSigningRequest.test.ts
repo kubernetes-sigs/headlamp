@@ -15,7 +15,7 @@
  */
 
 import { Base64 } from 'js-base64';
-import { describe, expect, it, vi } from 'vitest';
+
 import App from '../../App';
 import type {
   CertificateSigningRequestCondition,
@@ -142,8 +142,8 @@ describe('CertificateSigningRequest', () => {
     });
 
     it('falls back to empty text when a field does not decode', () => {
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const decode = vi.spyOn(Base64, 'decode').mockImplementation(() => {
+      const warn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
+      const decode = testRunner.spyOn(Base64, 'decode').mockImplementation(() => {
         throw new Error('not base64');
       });
 

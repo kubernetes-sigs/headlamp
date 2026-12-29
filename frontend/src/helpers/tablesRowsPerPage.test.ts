@@ -58,7 +58,7 @@ describe('parseTablesRowsPerPage', () => {
 
 describe('getTablesRowsPerPage', () => {
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
     localStorage.clear();
   });
 
@@ -84,10 +84,10 @@ describe('getTablesRowsPerPage', () => {
   );
 
   test('returns the default when localStorage access is blocked', () => {
-    vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+    testRunner.spyOn(localStorage, 'getItem').mockImplementation(() => {
       throw new DOMException('Storage blocked', 'SecurityError');
     });
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    testRunner.spyOn(console, 'warn').mockImplementation(() => {});
 
     expect(getTablesRowsPerPage(25)).toBe(25);
   });
@@ -95,17 +95,17 @@ describe('getTablesRowsPerPage', () => {
 
 describe('setTablesRowsPerPage', () => {
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
     localStorage.clear();
   });
 
   test.each(['SecurityError', 'QuotaExceededError'])(
     'does not throw when localStorage.setItem fails with %s',
     errorName => {
-      vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      testRunner.spyOn(localStorage, 'setItem').mockImplementation(() => {
         throw new DOMException('Storage unavailable', errorName);
       });
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
       expect(() => setTablesRowsPerPage(25)).not.toThrow();
     }

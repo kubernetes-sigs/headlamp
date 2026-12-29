@@ -22,39 +22,39 @@ import * as xtermLoader from '../common/loadXterm';
 import { PodLogViewer } from './Details';
 import { ANSI_BLUE, ANSI_RESET } from './jsonHandling';
 
-vi.mock('../../lib/k8s', () => ({}));
-vi.mock('../../lib/k8s/pod', () => ({ default: vi.fn(), __esModule: true }));
-vi.mock('../../lib/k8s/cluster', () => ({}));
+rstest.mock('../../lib/k8s', () => ({}));
+rstest.mock('../../lib/k8s/pod', () => ({ default: testRunner.fn(), __esModule: true }));
+rstest.mock('../../lib/k8s/cluster', () => ({}));
 
 const logPreferences = new Map<string, unknown>();
-vi.mock('../globalSearch/useLocalStorageState', () => ({
+rstest.mock('../globalSearch/useLocalStorageState', () => ({
   useLocalStorageState: (key: string, defaultValue: unknown) => [
     logPreferences.get(key) ?? defaultValue,
-    vi.fn(),
+    testRunner.fn(),
   ],
 }));
 
-vi.mock('@xterm/xterm', () => ({
-  Terminal: vi.fn().mockImplementation(function () {
+rstest.mock('@xterm/xterm', () => ({
+  Terminal: testRunner.fn().mockImplementation(function () {
     return {
-      open: vi.fn(),
-      clear: vi.fn(),
-      write: vi.fn(),
-      focus: vi.fn(),
-      onData: vi.fn(),
-      onResize: vi.fn(),
-      attachCustomKeyEventHandler: vi.fn(),
-      dispose: vi.fn(),
-      loadAddon: vi.fn(),
+      open: testRunner.fn(),
+      clear: testRunner.fn(),
+      write: testRunner.fn(),
+      focus: testRunner.fn(),
+      onData: testRunner.fn(),
+      onResize: testRunner.fn(),
+      attachCustomKeyEventHandler: testRunner.fn(),
+      dispose: testRunner.fn(),
+      loadAddon: testRunner.fn(),
     };
   }),
 }));
 
-vi.mock('@xterm/addon-fit', () => ({
-  FitAddon: vi.fn().mockImplementation(function () {
+rstest.mock('@xterm/addon-fit', () => ({
+  FitAddon: testRunner.fn().mockImplementation(function () {
     return {
-      fit: vi.fn(),
-      activate: vi.fn(),
+      fit: testRunner.fn(),
+      activate: testRunner.fn(),
     };
   }),
 }));
@@ -79,16 +79,16 @@ describe('PodLogViewer', () => {
   it('filters and colorizes the first batch when it arrives before xterm loads', async () => {
     const modules = await xtermLoader.loadXtermWithSearch();
     const loading = Promise.withResolvers<xtermLoader.XtermWithSearchModules>();
-    vi.spyOn(xtermLoader, 'getLoadedXtermWithSearch').mockReturnValue(null);
-    const loadTerminal = vi
+    testRunner.spyOn(xtermLoader, 'getLoadedXtermWithSearch').mockReturnValue(null);
+    const loadTerminal = testRunner
       .spyOn(xtermLoader, 'loadXtermWithSearch')
       .mockReturnValue(loading.promise);
     logPreferences.set('headlamp.logs.severityFilter', ['error']);
     logPreferences.set('headlamp.logs.prettifyLogs', true);
-    vi.mocked(Terminal).mockClear();
+    rstest.mocked(Terminal).mockClear();
 
     try {
-      const getLogs = vi.fn<
+      const getLogs = testRunner.fn<
         (
           container: string,
           onLogs: (batch: { logs: string[]; hasJsonLogs: boolean }) => void
@@ -114,19 +114,19 @@ describe('PodLogViewer', () => {
 
       await act(async () => loading.resolve(modules));
 
-      const { write } = vi.mocked(Terminal).mock.results[0].value;
+      const { write } = rstest.mocked(Terminal).mock.results[0].value;
       const written = write.mock.calls.flat().join('');
       expect(written).toContain(`${ANSI_BLUE}"message"${ANSI_RESET}:`);
       expect(written.match(/keep me/g)).toHaveLength(1);
       expect(written).not.toContain('hide me');
     } finally {
       logPreferences.clear();
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
     }
   });
 
   describe('terminal content', () => {
-    const getLogs = vi.fn<
+    const getLogs = testRunner.fn<
       (
         container: string,
         onLogs: (batch: { logs: string[]; hasJsonLogs: boolean }) => void,
@@ -137,13 +137,13 @@ describe('PodLogViewer', () => {
 
     beforeEach(async () => {
       await xtermLoader.loadXtermWithSearch();
-      vi.mocked(Terminal).mockClear();
+      rstest.mocked(Terminal).mockClear();
       getLogs.mockClear();
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
     });
 
     afterEach(() => {
-      vi.useRealTimers();
+      testRunner.useRealTimers();
       logPreferences.clear();
     });
 
@@ -158,13 +158,13 @@ describe('PodLogViewer', () => {
     function deliver(logs: string[]) {
       act(() => {
         getLogs.mock.lastCall![1]({ logs, hasJsonLogs: false });
-        vi.advanceTimersByTime(1000);
+        testRunner.advanceTimersByTime(1000);
       });
     }
 
     /** Everything written since the terminal was last reset. */
     function shown() {
-      const { write } = vi.mocked(Terminal).mock.results[0].value;
+      const { write } = rstest.mocked(Terminal).mock.results[0].value;
       return write.mock.calls.flat().join('').split('\x1bc').pop();
     }
 
@@ -210,7 +210,7 @@ describe('PodLogViewer', () => {
 
   describe('initialContainer', () => {
     it('uses initialContainer when it matches a known container', () => {
-      const getLogs = vi.fn(() => () => {});
+      const getLogs = testRunner.fn(() => () => {});
       render(
         <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }}>
           <PodLogViewer
@@ -226,7 +226,7 @@ describe('PodLogViewer', () => {
     });
 
     it('falls back to default container when initialContainer is invalid', () => {
-      const getLogs = vi.fn(() => () => {});
+      const getLogs = testRunner.fn(() => () => {});
       render(
         <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }}>
           <PodLogViewer
@@ -242,7 +242,7 @@ describe('PodLogViewer', () => {
     });
 
     it('uses default container when initialContainer is not specified', () => {
-      const getLogs = vi.fn(() => () => {});
+      const getLogs = testRunner.fn(() => () => {});
       render(
         <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }}>
           <PodLogViewer open item={makeMockPod(getLogs)} onClose={() => {}} />
@@ -255,7 +255,7 @@ describe('PodLogViewer', () => {
 
   describe('Previous toggle', () => {
     function makePodWithInitContainer(initRestartCount: number) {
-      const pod = makeMockPod(vi.fn(() => () => {}));
+      const pod = makeMockPod(testRunner.fn(() => () => {}));
       pod.spec.initContainers = [{ name: 'init-db' }];
       pod.status.initContainerStatuses = [
         {
@@ -302,7 +302,7 @@ describe('PodLogViewer', () => {
     });
 
     it('turns off when switching to a container that has not restarted', async () => {
-      const getLogs = vi.fn(() => () => {});
+      const getLogs = testRunner.fn(() => () => {});
       const pod = makePodWithInitContainer(3);
       pod.getLogs = getLogs;
       render(
@@ -347,8 +347,8 @@ describe('PodLogViewer', () => {
     }
 
     it('cancels the previous request and refetches with the selected window', async () => {
-      const cancel = vi.fn();
-      const getLogs = vi.fn(() => cancel);
+      const cancel = testRunner.fn();
+      const getLogs = testRunner.fn(() => cancel);
       renderViewer(getLogs);
       expect(lastOptions(getLogs).sinceSeconds).toBeUndefined();
 
@@ -360,7 +360,7 @@ describe('PodLogViewer', () => {
     });
 
     it('refetches without sinceSeconds when switching back to All time', async () => {
-      const getLogs = vi.fn(() => () => {});
+      const getLogs = testRunner.fn(() => () => {});
       renderViewer(getLogs);
 
       await selectSince('Last 15 minutes');
@@ -372,9 +372,9 @@ describe('PodLogViewer', () => {
     });
 
     it('Reconnect uses the selected window and a later change cancels the reconnected stream', async () => {
-      const cancels: Array<ReturnType<typeof vi.fn>> = [];
-      const getLogs = vi.fn(() => {
-        const cancel = vi.fn();
+      const cancels: Array<ReturnType<typeof testRunner.fn>> = [];
+      const getLogs = testRunner.fn(() => {
+        const cancel = testRunner.fn();
         cancels.push(cancel);
         return cancel;
       });
@@ -402,10 +402,10 @@ describe('PodLogViewer', () => {
     });
 
     it('does not restore logs queued for a previous window after switching Since', () => {
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       try {
         const emitters: Array<(batch: { logs: string[]; hasJsonLogs: boolean }) => void> = [];
-        const getLogs = vi.fn((_container: string, onLogs: any) => {
+        const getLogs = testRunner.fn((_container: string, onLogs: any) => {
           emitters.push(onLogs);
           return () => {};
         });
@@ -422,16 +422,16 @@ describe('PodLogViewer', () => {
         fireEvent.click(screen.getByRole('option', { name: 'Last 5 minutes' }));
         expect(getLogs).toHaveBeenCalledTimes(2);
 
-        const terminals = vi.mocked(Terminal).mock.results.map(result => result.value);
+        const terminals = rstest.mocked(Terminal).mock.results.map(result => result.value);
         terminals.forEach(terminal => terminal.write.mockClear());
 
         act(() => {
-          vi.advanceTimersByTime(1500);
+          testRunner.advanceTimersByTime(1500);
         });
 
         terminals.forEach(terminal => expect(terminal.write).not.toHaveBeenCalled());
       } finally {
-        vi.useRealTimers();
+        testRunner.useRealTimers();
       }
     });
   });

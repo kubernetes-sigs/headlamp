@@ -15,7 +15,7 @@
  */
 
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+
 import App from '../../App';
 import ResourceSlice from '../../lib/k8s/resourceSlice';
 import { TestContext } from '../../test';

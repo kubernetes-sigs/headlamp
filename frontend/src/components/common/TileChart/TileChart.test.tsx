@@ -17,21 +17,21 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { theme } from '../../TestHelpers/theme';
 import type { PercentageCircleProps } from '../Chart';
 import TileChart, { TileChartProps } from './TileChart';
 
-const mockPercentageCircle = vi.fn();
+const mockPercentageCircle = testRunner.fn();
 
-vi.mock('../Chart', () => ({
+rstest.mock('../Chart', () => ({
   PercentageCircle: (props: PercentageCircleProps) => {
     mockPercentageCircle(props);
     return <div data-testid="percentage-circle" />;
   },
 }));
 
-vi.mock('../Tooltip', () => ({
+rstest.mock('../Tooltip', () => ({
   TooltipIcon: ({ children }: { children: React.ReactNode }) => (
     <span data-testid="tooltip-icon">{children}</span>
   ),
@@ -47,7 +47,7 @@ function renderTileChart(props: TileChartProps = {}) {
 
 describe('TileChart', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
   });
 
   describe('Title Rendering', () => {

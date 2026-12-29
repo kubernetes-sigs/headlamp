@@ -24,7 +24,7 @@ import clusterActionSliceReducer, {
   updateClusterAction,
 } from './clusterActionSlice';
 
-vi.setConfig({ testTimeout: 10000 });
+testRunner.setConfig({ testTimeout: 10000 });
 
 describe('splitK8sValidationErrors', () => {
   it.each([
@@ -87,7 +87,7 @@ describe('clusterActionSlice', () => {
 
   describe('executeClusterAction', () => {
     it('should execute cluster action', async () => {
-      const callback = vi.fn(() => Promise.resolve());
+      const callback = testRunner.fn(() => Promise.resolve());
       const action: CallbackAction = {
         callback,
         startMessage: 'Starting',
@@ -100,9 +100,9 @@ describe('clusterActionSlice', () => {
         cancelledOptions: {},
       };
 
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const dispatchedAction = store.dispatch(executeClusterAction(action));
-      vi.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
+      testRunner.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
       await dispatchedAction;
       const actions = store.getActions();
       expect(actions[0].type).toBe('clusterAction/execute/pending');
@@ -117,12 +117,12 @@ describe('clusterActionSlice', () => {
           }),
         })
       );
-      vi.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
+      testRunner.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
     });
 
     it('should dispatch a cancelled action if is cancelled within grace period', async () => {
-      const callback = vi.fn(() => Promise.resolve());
-      const cancelCallback = vi.fn(() => Promise.resolve());
+      const callback = testRunner.fn(() => Promise.resolve());
+      const cancelCallback = testRunner.fn(() => Promise.resolve());
 
       const action: CallbackAction = {
         callback,
@@ -137,10 +137,10 @@ describe('clusterActionSlice', () => {
         cancelCallback: cancelCallback,
       };
 
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const dispatchedAction = store.dispatch(executeClusterAction(action));
 
-      vi.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD / 2);
+      testRunner.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD / 2);
 
       const actionKey = store.getActions().find(action => action.payload?.id !== undefined)
         ?.payload?.id;
@@ -164,7 +164,7 @@ describe('clusterActionSlice', () => {
     });
 
     it('should dispatch an error action if the callback throws an error', async () => {
-      const callback = vi.fn(() => {
+      const callback = testRunner.fn(() => {
         throw new Error('Something went wrong');
       });
 
@@ -180,9 +180,9 @@ describe('clusterActionSlice', () => {
         cancelledOptions: {},
       };
 
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const dispatchedAction = store.dispatch(executeClusterAction(action));
-      vi.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
+      testRunner.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
       await dispatchedAction;
 
       // error action is done
@@ -200,7 +200,7 @@ describe('clusterActionSlice', () => {
     });
 
     it('should strip regex suffix from Kubernetes API validation errors', async () => {
-      const callback = vi.fn(() => {
+      const callback = testRunner.fn(() => {
         throw new Error(
           `Unprocessable Entity - Deployment.apps "myapp" is invalid: ` +
             `[metadata.labels: Invalid value: "bad val": a valid label must be alphanumeric, ` +
@@ -217,9 +217,9 @@ describe('clusterActionSlice', () => {
         cancelledOptions: {},
       };
 
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const dispatchedAction = store.dispatch(executeClusterAction(action));
-      vi.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
+      testRunner.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
       await dispatchedAction;
 
       const actions = store.getActions();
@@ -231,7 +231,7 @@ describe('clusterActionSlice', () => {
     });
 
     it('should format multi-error K8s validation list into bullet lines', async () => {
-      const callback = vi.fn(() => {
+      const callback = testRunner.fn(() => {
         throw new Error(
           `Unprocessable Entity - Deployment.apps "myapp" is invalid: ` +
             `[spec.template.spec.containers[0].image: Invalid value: "bad image": invalid, ` +
@@ -248,9 +248,9 @@ describe('clusterActionSlice', () => {
         cancelledOptions: {},
       };
 
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const dispatchedAction = store.dispatch(executeClusterAction(action));
-      vi.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
+      testRunner.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
       await dispatchedAction;
 
       const actions = store.getActions();
@@ -265,7 +265,7 @@ describe('clusterActionSlice', () => {
     });
 
     it('should split multi-error list when later fields contain indexed paths', async () => {
-      const callback = vi.fn(() => {
+      const callback = testRunner.fn(() => {
         throw new Error(
           `Unprocessable Entity - Deployment.apps "myapp" is invalid: ` +
             `[spec.replicas: Invalid value: -1: must be greater than or equal to 0, ` +
@@ -283,9 +283,9 @@ describe('clusterActionSlice', () => {
         cancelledOptions: {},
       };
 
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const dispatchedAction = store.dispatch(executeClusterAction(action));
-      vi.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
+      testRunner.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
       await dispatchedAction;
 
       const actions = store.getActions();
@@ -301,7 +301,7 @@ describe('clusterActionSlice', () => {
     });
 
     it('should not let a bracket inside a quoted value affect depth tracking', async () => {
-      const callback = vi.fn(() => {
+      const callback = testRunner.fn(() => {
         throw new Error(
           `Unprocessable Entity - Deployment.apps "myapp" is invalid: ` +
             `[spec.foo: Invalid value: "bad[value": invalid, ` +
@@ -318,9 +318,9 @@ describe('clusterActionSlice', () => {
         cancelledOptions: {},
       };
 
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const dispatchedAction = store.dispatch(executeClusterAction(action));
-      vi.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
+      testRunner.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
       await dispatchedAction;
 
       const actions = store.getActions();
@@ -342,7 +342,7 @@ describe('clusterActionSlice', () => {
       const goValue =
         'v1.LabelSelector{MatchLabels:map[string]string{"app":"x"}, ' +
         'MatchExpressions:[]v1.LabelSelectorRequirement(nil)}';
-      const callback = vi.fn(() => {
+      const callback = testRunner.fn(() => {
         throw new Error(
           `Unprocessable Entity - Deployment.apps "myapp" is invalid: ` +
             `[spec.selector: Invalid value: ${goValue}: field is immutable]`
@@ -358,9 +358,9 @@ describe('clusterActionSlice', () => {
         cancelledOptions: {},
       };
 
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const dispatchedAction = store.dispatch(executeClusterAction(action));
-      vi.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
+      testRunner.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
       await dispatchedAction;
 
       const actions = store.getActions();
@@ -379,19 +379,19 @@ describe('clusterActionSlice', () => {
 
   describe('action formatters and lifecycle', () => {
     it('should use the error message formatter if provided', async () => {
-      const callback = vi.fn(() => {
+      const callback = testRunner.fn(() => {
         throw new Error('Something went wrong');
       });
-      const errorMessageFormatter = vi.fn((error: Error) => `Formatted: ${error.message}`);
+      const errorMessageFormatter = testRunner.fn((error: Error) => `Formatted: ${error.message}`);
       const action: CallbackAction = {
         callback,
         errorMessageFormatter,
         startMessage: 'Starting',
         errorMessage: 'Error',
       };
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const dispatchedAction = store.dispatch(executeClusterAction(action));
-      vi.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
+      testRunner.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
       await dispatchedAction;
       expect(store.getActions()).toContainEqual(
         expect.objectContaining({
@@ -403,19 +403,19 @@ describe('clusterActionSlice', () => {
     });
 
     it('should fall back to the default error message if the formatter returns an empty string', async () => {
-      const callback = vi.fn(() => {
+      const callback = testRunner.fn(() => {
         throw new Error('Something went wrong');
       });
-      const errorMessageFormatter = vi.fn(() => '');
+      const errorMessageFormatter = testRunner.fn(() => '');
       const action: CallbackAction = {
         callback,
         errorMessageFormatter,
         startMessage: 'Starting',
         errorMessage: 'Error',
       };
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const dispatchedAction = store.dispatch(executeClusterAction(action));
-      vi.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
+      testRunner.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
       await dispatchedAction;
       expect(store.getActions()).toContainEqual(
         expect.objectContaining({
@@ -427,10 +427,10 @@ describe('clusterActionSlice', () => {
     });
 
     it('should fall back to the default error message if the formatter throws', async () => {
-      const callback = vi.fn(() => {
+      const callback = testRunner.fn(() => {
         throw new Error('Something went wrong');
       });
-      const errorMessageFormatter = vi.fn(() => {
+      const errorMessageFormatter = testRunner.fn(() => {
         throw new Error('Formatter failed');
       });
       const action: CallbackAction = {
@@ -439,9 +439,9 @@ describe('clusterActionSlice', () => {
         startMessage: 'Starting',
         errorMessage: 'Error',
       };
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const dispatchedAction = store.dispatch(executeClusterAction(action));
-      vi.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
+      testRunner.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
       await dispatchedAction;
       expect(store.getActions()).toContainEqual(
         expect.objectContaining({
@@ -453,36 +453,36 @@ describe('clusterActionSlice', () => {
     });
 
     it('should call lifecycle callbacks (onSuccess)', async () => {
-      const callback = vi.fn(() => Promise.resolve());
-      const onSuccess = vi.fn();
+      const callback = testRunner.fn(() => Promise.resolve());
+      const onSuccess = testRunner.fn();
       const action: CallbackAction = { callback, onSuccess, startMessage: 'Starting' };
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const dispatchedAction = store.dispatch(executeClusterAction(action));
-      vi.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
+      testRunner.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
       await dispatchedAction;
       expect(onSuccess).toHaveBeenCalled();
     });
 
     it('should call lifecycle callbacks (onError)', async () => {
-      const callback = vi.fn(() => {
+      const callback = testRunner.fn(() => {
         throw new Error('Failed');
       });
-      const onError = vi.fn();
+      const onError = testRunner.fn();
       const action: CallbackAction = { callback, onError, startMessage: 'Starting' };
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const dispatchedAction = store.dispatch(executeClusterAction(action));
-      vi.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
+      testRunner.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD);
       await dispatchedAction;
       expect(onError).toHaveBeenCalledWith(expect.any(Error));
     });
 
     it('should call lifecycle callbacks (onCancelled)', async () => {
-      const callback = vi.fn(() => Promise.resolve());
-      const onCancelled = vi.fn();
+      const callback = testRunner.fn(() => Promise.resolve());
+      const onCancelled = testRunner.fn();
       const action: CallbackAction = { callback, onCancelled, startMessage: 'Starting' };
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const dispatchedAction = store.dispatch(executeClusterAction(action));
-      vi.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD / 2);
+      testRunner.advanceTimersByTime(CLUSTER_ACTION_GRACE_PERIOD / 2);
       const actionKey = Object.keys(store.getState().clusterAction)[0];
       store.dispatch(cancelClusterAction(actionKey));
       await dispatchedAction;
@@ -492,8 +492,8 @@ describe('clusterActionSlice', () => {
     it.each(['empty', 'throw'] as const)(
       'preserves validation cleaning and bullet formatting with a %s formatter',
       async formatterResult => {
-        vi.useFakeTimers();
-        const formatter = vi.fn(() => {
+        testRunner.useFakeTimers();
+        const formatter = testRunner.fn(() => {
           if (formatterResult === 'throw') throw new Error('Formatter failed');
           return '';
         });
@@ -509,7 +509,7 @@ describe('clusterActionSlice', () => {
             errorMessageFormatter: formatter,
           })
         );
-        await vi.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD);
+        await testRunner.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD);
         const result = await dispatchedAction;
         expect(result.meta.requestStatus).toBe('fulfilled');
         expect(Object.values(store.getState().clusterAction)[0]).toMatchObject({
@@ -531,10 +531,10 @@ describe('clusterActionSlice', () => {
       ['cancel', false],
       ['cancel', true],
     ] as const)('keeps %s outcome exclusive when lifecycle throws=%s', async (outcome, throws) => {
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const callbackError = new Error('Backend failed');
       const lifecycleError = new Error('Lifecycle failed');
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const logged = testRunner.spyOn(console, 'error').mockImplementation(() => {});
       try {
         const observed: string[] = [];
         const lifecycle = (name: string) => () => {
@@ -568,7 +568,7 @@ describe('clusterActionSlice', () => {
           const actionKey = Object.keys(store.getState().clusterAction)[0];
           store.dispatch(cancelClusterAction(actionKey));
         } else {
-          await vi.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD);
+          await testRunner.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD);
         }
         const result = await dispatchedAction;
         expect(result.meta.requestStatus).toBe('fulfilled');
@@ -596,7 +596,7 @@ describe('clusterActionSlice', () => {
         );
         if (throws) expect(logged.mock.calls.flat()).toContain(lifecycleError);
         else expect(logged).not.toHaveBeenCalled();
-        await vi.advanceTimersByTimeAsync(3000);
+        await testRunner.advanceTimersByTimeAsync(3000);
         expect(store.getState().clusterAction).toEqual({});
       } finally {
         logged.mockRestore();
@@ -633,6 +633,6 @@ describe('clusterActionSlice', () => {
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    testRunner.useRealTimers();
   });
 });

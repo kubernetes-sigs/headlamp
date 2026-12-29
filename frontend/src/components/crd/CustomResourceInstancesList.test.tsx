@@ -14,9 +14,11 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '../../redux/filterSlice' with { rstest: 'importActual' };
+import * as __rstestActual1 from 'react-i18next' with { rstest: 'importActual' };
+import * as __rstestActual2 from '../common/' with { rstest: 'importActual' };
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import * as apiFetch from '../../lib/k8s/api/v2/fetch';
 import { WebSocketManager } from '../../lib/k8s/api/v2/multiplexer';
@@ -26,22 +28,22 @@ import { TestContext } from '../../test';
 import { ClusterGroupErrorMessage } from '../cluster/ClusterGroupErrorMessage';
 import { CrInstanceList } from './CustomResourceInstancesList';
 
-vi.mock('../../lib/k8s/crd', () => ({
+rstest.mock('../../lib/k8s/crd', () => ({
   default: {
-    useList: vi.fn(),
+    useList: testRunner.fn(),
   },
 }));
 
-vi.mock('../../redux/filterSlice', async importOriginal => {
-  const actual: any = await importOriginal();
+rstest.mock('../../redux/filterSlice', () => {
+  const actual: any = __rstestActual0;
   return {
     ...actual,
     useNamespaces: () => [] as string[],
   };
 });
 
-vi.mock('react-i18next', async importOriginal => {
-  const actual: any = await importOriginal();
+rstest.mock('react-i18next', () => {
+  const actual: any = __rstestActual1;
   return {
     ...actual,
     useTranslation: () => ({
@@ -58,8 +60,8 @@ let latestColumns: Array<any> = [];
 
 // Mock heavy presentational components so the test focuses on branch logic
 // rather than re-rendering MUI/theme internals.
-vi.mock('../common/', async importOriginal => {
-  const actual: any = await importOriginal();
+rstest.mock('../common/', () => {
+  const actual: any = __rstestActual2;
   return {
     ...actual,
     Loader: ({ title }: { title: string }) => <div data-testid="mock-loader">{title}</div>,
@@ -96,7 +98,7 @@ vi.mock('../common/', async importOriginal => {
 
 // The empty state's Refresh action needs a QueryClient; stub it so these
 // tests stay focused on which branch renders.
-vi.mock('../common/Resource/EmptyStateActions', () => ({
+rstest.mock('../common/Resource/EmptyStateActions', () => ({
   EmptyStateActions: () => <div data-testid="mock-empty-state-actions" />,
 }));
 
@@ -112,7 +114,7 @@ interface QueryResult {
 }
 
 function makeMockCrd(name: string, queryResult: QueryResult, crdClass?: typeof KubeObject) {
-  const useList = vi.fn(() => ({
+  const useList = testRunner.fn(() => ({
     items: queryResult.items ?? null,
     clusterResults: queryResult.items ? { 'test-cluster': queryResult } : {},
     error: queryResult.error ?? null,
@@ -134,7 +136,7 @@ function setOuterCrdsList(
   crds: ReturnType<typeof makeMockCrd>[] | null,
   state: Omit<QueryResult, 'items'> = {}
 ) {
-  (CustomResourceDefinition.useList as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
+  (CustomResourceDefinition.useList as unknown as ReturnType<typeof testRunner.fn>).mockReturnValue({
     items: crds,
     clusterResults: crds ? { 'test-cluster': { items: crds } } : {},
     error: null,
@@ -153,7 +155,7 @@ function renderList() {
 
 describe('CrInstanceList', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     latestColumns = [];
   });
 
@@ -179,8 +181,8 @@ describe('CrInstanceList', () => {
 
     function renderRealList(crds: ReturnType<typeof makeMockCrd>[]) {
       const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
-      vi.spyOn(WebSocketManager, 'subscribe').mockResolvedValue(() => {});
+      testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+      testRunner.spyOn(WebSocketManager, 'subscribe').mockResolvedValue(() => {});
       setOuterCrdsList(crds);
       const view = render(
         <QueryClientProvider client={client}>
@@ -193,15 +195,15 @@ describe('CrInstanceList', () => {
         view.unmount();
         await client.cancelQueries();
         client.clear();
-        vi.restoreAllMocks();
-        vi.unstubAllEnvs();
+        testRunner.restoreAllMocks();
+        testRunner.unstubAllEnvs();
       });
       return client;
     }
 
     it('keeps the loader for a pending initial LIST and blocks when all initial LISTs fail', async () => {
       const pending = Promise.withResolvers<Response>();
-      vi.spyOn(apiFetch, 'clusterFetch').mockImplementation((_url, options) =>
+      testRunner.spyOn(apiFetch, 'clusterFetch').mockImplementation((_url, options) =>
         options.cluster === 'pending-cluster'
           ? pending.promise
           : Promise.reject(new ApiError('Initial LIST forbidden', { status: 403 }))
@@ -225,7 +227,7 @@ describe('CrInstanceList', () => {
 
     it('does not present a loaded empty CRD and another pending initial LIST as a complete empty result', async () => {
       const pending = Promise.withResolvers<Response>();
-      vi.spyOn(apiFetch, 'clusterFetch').mockImplementation((_url, options) =>
+      testRunner.spyOn(apiFetch, 'clusterFetch').mockImplementation((_url, options) =>
         options.cluster === 'pending-cluster'
           ? pending.promise
           : Promise.resolve(
@@ -267,7 +269,7 @@ describe('CrInstanceList', () => {
 
     it('keeps a successfully loaded empty snapshot through a pending and failed real LIST', async () => {
       const refresh = Promise.withResolvers<Response>();
-      vi.spyOn(apiFetch, 'clusterFetch')
+      testRunner.spyOn(apiFetch, 'clusterFetch')
         .mockResolvedValueOnce(
           new Response(
             JSON.stringify({

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { vi } from 'vitest';
+
 import sidebarReducer, {
   DefaultSidebars,
   initialState,
@@ -181,7 +181,7 @@ describe('setInitialSidebarOpen', () => {
 
   it('should handle malformed or null localStorage values safely', () => {
     // Suppress console.warn for this test to avoid polluting test output
-    const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const consoleSpy = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
 
     localStorage.setItem('sidebar', 'null');
     expect(() => setInitialSidebarOpen()).not.toThrow();

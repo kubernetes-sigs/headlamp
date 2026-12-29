@@ -1456,28 +1456,28 @@ function storybook_build(packageFolder) {
  * @returns {0 | 1} Exit code, where 0 is success, 1 is failure.
  */
 function test(packageFolder, options) {
-  return runScriptOnPackages(packageFolder, 'test', 'vitest', { UNDER_TEST: 'true' }, () => {
+  return runScriptOnPackages(packageFolder, 'test', 'rstest', { UNDER_TEST: 'true' }, () => {
     const configuration = readTestConfiguration(process.cwd());
     const watch = options.run ? false : options.watch ?? configuration.watch;
     const exclude = [...new Set([...configuration.exclude, ...(options.exclude || [])])];
-    const packagePath = require.resolve('vitest/package.json');
+    const packagePath = require.resolve('@rstest/core/package.json');
     const packageJson = require(packagePath);
-    const bin = typeof packageJson.bin === 'string' ? packageJson.bin : packageJson.bin?.vitest;
+    const bin = typeof packageJson.bin === 'string' ? packageJson.bin : packageJson.bin?.rstest;
     if (typeof bin !== 'string') {
-      throw new Error('Vitest has no CLI entry point. Reinstall @kinvolk/headlamp-plugin.');
+      throw new Error('Rstest has no CLI entry point. Reinstall @kinvolk/headlamp-plugin.');
     }
     const entry = path.resolve(path.dirname(packagePath), bin);
     if (!fs.existsSync(entry)) {
-      throw new Error(`Vitest CLI is missing at "${entry}". Reinstall @kinvolk/headlamp-plugin.`);
+      throw new Error(`Rstest CLI is missing at "${entry}". Reinstall @kinvolk/headlamp-plugin.`);
     }
-    const mode = watch === undefined ? [] : watch ? ['--watch'] : ['--run'];
+    const mode = watch === undefined ? [] : watch ? ['watch'] : ['run'];
     return {
       file: process.execPath,
       args: [
         entry,
+        ...mode,
         '--config',
         path.resolve(__dirname, '..', 'config', 'test.config.mjs'),
-        ...mode,
       ],
       env: {
         PWD: process.cwd(),

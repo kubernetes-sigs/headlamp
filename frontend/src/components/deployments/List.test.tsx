@@ -14,24 +14,25 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import Deployment from '../../lib/k8s/deployment';
 import DeploymentsList from './List';
 
-const { mockResourceListView } = vi.hoisted(() => ({
-  mockResourceListView: vi.fn(),
+const { mockResourceListView } = rstest.hoisted(() => ({
+  mockResourceListView: testRunner.fn(),
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rstest.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockResourceListView(props);
     return null;
   },
 }));
 
-vi.mock('react-i18next', async importOriginal => ({
-  ...(await importOriginal<typeof import('react-i18next')>()),
+rstest.mock('react-i18next', () => ({
+  ...(__rstestActual0),
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 

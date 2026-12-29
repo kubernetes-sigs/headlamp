@@ -39,7 +39,7 @@ import Registry from './registry';
 
 describe('private GitHub OAuth loader injection', () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    testRunner.unstubAllGlobals();
   });
 
   it.each([true, false])(
@@ -47,8 +47,8 @@ describe('private GitHub OAuth loader injection', () => {
     async desktop => {
       const probes: Record<string, unknown> = {};
       const pending: Promise<unknown>[] = [];
-      vi.stubGlobal('oauthLoaderProbes', probes);
-      vi.stubGlobal('oauthLoaderPending', pending);
+      testRunner.stubGlobal('oauthLoaderProbes', probes);
+      testRunner.stubGlobal('oauthLoaderPending', pending);
       const tokens = {
         success: true,
         accessToken: 'ghu_private',
@@ -69,9 +69,9 @@ describe('private GitHub OAuth loader injection', () => {
         window.oauthLoaderPending.push(pluginGitHubOAuth.startGitHubOAuth().then(status => { window.oauthLoaderProbes.status = status; }));
       }
     `;
-      vi.stubGlobal(
+      testRunner.stubGlobal(
         'fetch',
-        vi.fn(async (input: string | URL | Request) => {
+        testRunner.fn(async (input: string | URL | Request) => {
           const url = new URL(
             typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
             'http://localhost'
@@ -90,14 +90,14 @@ describe('private GitHub OAuth loader injection', () => {
           throw new Error(`Unexpected plugin fixture URL: ${url}`);
         })
       );
-      vi.stubGlobal(
+      testRunner.stubGlobal(
         'desktopApi',
         desktop
           ? {
               receive: (channel: string, callback: (value: object) => void) => {
                 if (channel === 'plugin-permission-secrets') callback({});
               },
-              send: vi.fn(),
+              send: testRunner.fn(),
               commandCapabilities: {
                 register: async () =>
                   plugins.map(({ name }) => ({
@@ -114,7 +114,7 @@ describe('private GitHub OAuth loader injection', () => {
           : undefined
       );
 
-      await fetchAndExecutePlugins([], vi.fn(), vi.fn());
+      await fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn());
       await Promise.all(pending);
 
       expect(probes.granted).toBe(desktop ? 'object' : 'undefined');
@@ -146,30 +146,30 @@ describe('isPluginDevelopmentMode', () => {
 
 describe('beforePluginStartupDeadline', () => {
   afterEach(() => {
-    vi.useRealTimers();
+    testRunner.useRealTimers();
   });
 
   it('rejects work that does not finish within the remaining startup budget', async () => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     const result = beforePluginStartupDeadline(new Promise(() => {}), Date.now() + 100);
     const rejection = expect(result).rejects.toThrow('Plugin startup timed out');
 
-    await vi.advanceTimersByTimeAsync(100);
+    await testRunner.advanceTimersByTimeAsync(100);
 
     await rejection;
   });
 
   it('rejects an already expired startup budget without scheduling more work', async () => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
 
     await expect(beforePluginStartupDeadline(Promise.resolve('late'), Date.now())).rejects.toThrow(
       'Plugin startup timed out'
     );
-    expect(vi.getTimerCount()).toBe(0);
+    expect(testRunner.getTimerCount()).toBe(0);
   });
 
   it('clears the deadline timer when startup completes or rejects early', async () => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     await expect(
       beforePluginStartupDeadline(Promise.resolve('ready'), Date.now() + 100)
     ).resolves.toBe('ready');
@@ -177,7 +177,7 @@ describe('beforePluginStartupDeadline', () => {
     await expect(beforePluginStartupDeadline(Promise.reject(error), Date.now() + 100)).rejects.toBe(
       error
     );
-    expect(vi.getTimerCount()).toBe(0);
+    expect(testRunner.getTimerCount()).toBe(0);
   });
 });
 
@@ -235,23 +235,23 @@ describe('plugin initialization', () => {
   afterEach(() => {
     window.plugins = originalPlugins;
     resetClusterPreOpenHooksForTests();
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
-    vi.restoreAllMocks();
+    testRunner.useRealTimers();
+    testRunner.unstubAllGlobals();
+    testRunner.unstubAllEnvs();
+    testRunner.restoreAllMocks();
   });
 
   it('rejects discovery failure instead of treating it as a successful zero-plugin load', async () => {
-    vi.useFakeTimers();
-    vi.stubGlobal('desktopApi', undefined);
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 503 })));
+    testRunner.useFakeTimers();
+    testRunner.stubGlobal('desktopApi', undefined);
+    testRunner.stubGlobal('fetch', testRunner.fn().mockResolvedValue(new Response('', { status: 503 })));
     window.plugins = {};
-    const onSettingsChange = vi.fn();
-    const rejection = expect(fetchAndExecutePlugins([], onSettingsChange, vi.fn())).rejects.toThrow(
+    const onSettingsChange = testRunner.fn();
+    const rejection = expect(fetchAndExecutePlugins([], onSettingsChange, testRunner.fn())).rejects.toThrow(
       'HTTP error: 503'
     );
 
-    await vi.advanceTimersByTimeAsync(30_000);
+    await testRunner.advanceTimersByTimeAsync(30_000);
     await rejection;
     expect(onSettingsChange).not.toHaveBeenCalled();
   });
@@ -259,11 +259,11 @@ describe('plugin initialization', () => {
   it.each(['source download', 'execution', 'initialization'])(
     'rejects an actual %s failure before a provider can register a hook',
     async failure => {
-      vi.stubGlobal('desktopApi', undefined);
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      vi.stubGlobal(
+      testRunner.stubGlobal('desktopApi', undefined);
+      testRunner.spyOn(console, 'error').mockImplementation(() => {});
+      testRunner.stubGlobal(
         'fetch',
-        vi.fn<typeof globalThis.fetch>().mockImplementation(async input => {
+        testRunner.fn<typeof globalThis.fetch>().mockImplementation(async input => {
           const url = String(input);
           if (url.endsWith('/plugins')) {
             return new Response(
@@ -295,7 +295,7 @@ describe('plugin initialization', () => {
         })
       );
       window.plugins = {};
-      const result = fetchAndExecutePlugins([], vi.fn(), vi.fn());
+      const result = fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn());
       if (failure === 'source download') {
         await expect(result).rejects.toMatchObject({ status: 503 });
       } else {
@@ -309,8 +309,8 @@ describe('plugin initialization', () => {
   function stubPackages(
     packages: Array<{ name: string; folder: string; source: string; sdk?: string }>
   ) {
-    vi.stubGlobal('desktopApi', undefined);
-    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async input => {
+    testRunner.stubGlobal('desktopApi', undefined);
+    const fetch = testRunner.fn<typeof globalThis.fetch>().mockImplementation(async input => {
       const url = String(input);
       if (url.endsWith('/plugins')) {
         return Response.json(
@@ -333,36 +333,38 @@ describe('plugin initialization', () => {
       if (plugin && url.endsWith('/main.js')) return new Response(plugin.source);
       throw new Error(`Unexpected plugin request: ${url}`);
     });
-    vi.stubGlobal('fetch', fetch);
+    testRunner.stubGlobal('fetch', fetch);
     window.plugins = {};
     return fetch;
   }
 
   it('loads xterm before running a plugin that uses LogViewer', async () => {
-    const ran = vi.fn();
-    vi.stubGlobal('ran', ran);
-    vi.spyOn(xtermLoader, 'getLoadedXtermWithSearch').mockReturnValue(null);
+    const ran = testRunner.fn();
+    testRunner.stubGlobal('ran', ran);
+    testRunner.spyOn(xtermLoader, 'getLoadedXtermWithSearch').mockReturnValue(null);
     const loading = Promise.withResolvers<xtermLoader.XtermWithSearchModules>();
-    const load = vi.spyOn(xtermLoader, 'loadXtermWithSearch').mockReturnValue(loading.promise);
+    const load = testRunner
+      .spyOn(xtermLoader, 'loadXtermWithSearch')
+      .mockReturnValue(loading.promise);
     stubPackages([
       { name: 'logs', folder: 'logs', source: 'ran(pluginLib.CommonComponents.LogViewer);' },
     ]);
 
-    const result = fetchAndExecutePlugins([], vi.fn(), vi.fn());
-    await vi.waitFor(() => expect(load).toHaveBeenCalled());
+    const result = fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn());
+    await testRunner.waitFor(() => expect(load).toHaveBeenCalled());
     expect(ran).not.toHaveBeenCalled();
 
     loading.reject(new Error('chunk failed'));
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
     await result;
     expect(ran).toHaveBeenCalled();
   });
 
   it('does not load xterm for plugins that do not use LogViewer', async () => {
-    const load = vi.spyOn(xtermLoader, 'loadXtermWithSearch');
+    const load = testRunner.spyOn(xtermLoader, 'loadXtermWithSearch');
     stubPackages([{ name: 'other', folder: 'other', source: 'const PodLogViewer = 1;' }]);
 
-    await fetchAndExecutePlugins([], vi.fn(), vi.fn());
+    await fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn());
 
     expect(load).not.toHaveBeenCalled();
   });
@@ -373,7 +375,7 @@ describe('plugin initialization', () => {
   ])(
     'attributes registration ID %s to its package, including hooks',
     async (registrationId, api) => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      testRunner.spyOn(console, 'error').mockImplementation(() => {});
       stubPackages([
         {
           name: 'source-pkg',
@@ -387,8 +389,8 @@ describe('plugin initialization', () => {
         },
         { name: 'other-pkg', folder: 'other-folder', source: '' },
       ]);
-      const onSettingsChange = vi.fn();
-      const error = await fetchAndExecutePlugins([], onSettingsChange, vi.fn()).catch(
+      const onSettingsChange = testRunner.fn();
+      const error = await fetchAndExecutePlugins([], onSettingsChange, testRunner.fn()).catch(
         reason => reason
       );
 
@@ -411,9 +413,9 @@ describe('plugin initialization', () => {
   );
 
   it('keeps independent async initializer registrations out of another awaiting package', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const behaviors: Record<string, () => void | Promise<void>> = {};
-    vi.stubGlobal('registrationBehaviors', behaviors);
+    testRunner.stubGlobal('registrationBehaviors', behaviors);
     stubPackages(
       ['b', 'a'].map(name => ({
         name: `package-${name}`,
@@ -423,7 +425,7 @@ describe('plugin initialization', () => {
       });`,
       }))
     );
-    await fetchAndExecutePlugins([], vi.fn(), vi.fn());
+    await fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn());
     const original = window.plugins;
     let releaseA!: () => void;
     let releaseB!: () => void;
@@ -508,7 +510,7 @@ describe('plugin initialization', () => {
   });
 
   it('does not offer an untracked registration ID as a package name', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
     stubPackages([
       {
         name: 'source-pkg',
@@ -520,17 +522,17 @@ describe('plugin initialization', () => {
       { name: 'other-pkg', folder: 'other-folder', source: '' },
     ]);
 
-    const error = await fetchAndExecutePlugins([], vi.fn(), vi.fn()).catch(reason => reason);
+    const error = await fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn()).catch(reason => reason);
 
     expect(error).toMatchObject({ message: 'untracked initialization' });
     expect(getPluginInitializationFailure(error)).toBeUndefined();
   });
 
   it('does not announce a failed module as loaded while retaining a healthy module', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const dispatch = vi.spyOn(store, 'dispatch');
-    const healthy = vi.fn();
-    vi.stubGlobal('healthyPluginInitialized', healthy);
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    const dispatch = testRunner.spyOn(store, 'dispatch');
+    const healthy = testRunner.fn();
+    testRunner.stubGlobal('healthyPluginInitialized', healthy);
     stubPackages([
       { name: 'broken', folder: 'broken-folder', source: 'throw new Error("module failed");' },
       {
@@ -542,7 +544,7 @@ describe('plugin initialization', () => {
       },
     ]);
 
-    const error = await fetchAndExecutePlugins([], vi.fn(), vi.fn()).catch(reason => reason);
+    const error = await fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn()).catch(reason => reason);
 
     expect(error).toMatchObject({ message: 'module failed' });
     expect(getPluginInitializationFailure(error)).toBe('broken');
@@ -568,12 +570,12 @@ describe('plugin initialization', () => {
   it.each([false, true])(
     'excludes incompatible SDK packages from fetched and announced modules (failed control: %s)',
     async includeFailed => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      const dispatch = vi.spyOn(store, 'dispatch');
-      const healthy = vi.fn();
-      const incompatible = vi.fn();
-      vi.stubGlobal('healthyPluginInitialized', healthy);
-      vi.stubGlobal('incompatiblePluginExecuted', incompatible);
+      testRunner.spyOn(console, 'error').mockImplementation(() => {});
+      const dispatch = testRunner.spyOn(store, 'dispatch');
+      const healthy = testRunner.fn();
+      const incompatible = testRunner.fn();
+      testRunner.stubGlobal('healthyPluginInitialized', healthy);
+      testRunner.stubGlobal('incompatiblePluginExecuted', incompatible);
       const fetch = stubPackages([
         {
           name: 'incompatible',
@@ -598,8 +600,8 @@ describe('plugin initialization', () => {
             ]
           : []),
       ]);
-      const onSettingsChange = vi.fn();
-      const onIncompatible = vi.fn();
+      const onSettingsChange = testRunner.fn();
+      const onIncompatible = testRunner.fn();
 
       const result = fetchAndExecutePlugins([], onSettingsChange, onIncompatible);
       if (includeFailed) {
@@ -653,15 +655,15 @@ describe('plugin initialization', () => {
   );
 
   it('retains the known enabled desktop package when its main.js download returns 404', async () => {
-    vi.stubGlobal('process', {
+    testRunner.stubGlobal('process', {
       type: 'renderer',
       env: process.env,
       versions: process.versions,
     });
-    vi.stubGlobal('desktopApi', undefined);
-    vi.stubGlobal(
+    testRunner.stubGlobal('desktopApi', undefined);
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn<typeof globalThis.fetch>().mockImplementation(async input => {
+      testRunner.fn<typeof globalThis.fetch>().mockImplementation(async input => {
         const url = String(input);
         if (url.endsWith('/plugins')) {
           return Response.json([
@@ -685,8 +687,8 @@ describe('plugin initialization', () => {
       })
     );
     window.plugins = {};
-    const onSettingsChange = vi.fn();
-    const onIncompatible = vi.fn();
+    const onSettingsChange = testRunner.fn();
+    const onIncompatible = testRunner.fn();
     const error = await fetchAndExecutePlugins(
       [
         {
@@ -717,14 +719,14 @@ describe('plugin initialization', () => {
   });
 
   it('allows a successful empty discovery without any registered modules', async () => {
-    vi.stubGlobal('desktopApi', undefined);
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('[]')));
+    testRunner.stubGlobal('desktopApi', undefined);
+    testRunner.stubGlobal('fetch', testRunner.fn().mockResolvedValue(new Response('[]')));
     window.plugins = {};
-    await expect(fetchAndExecutePlugins([], vi.fn(), vi.fn())).resolves.toBeUndefined();
+    await expect(fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn())).resolves.toBeUndefined();
   });
 
   it('rejects failed plugin metadata downloads without publishing incomplete settings', async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async input => {
+    const fetch = testRunner.fn<typeof globalThis.fetch>().mockImplementation(async input => {
       const url = String(input);
       if (url.endsWith('/plugins')) {
         return new Response(
@@ -737,10 +739,10 @@ describe('plugin initialization', () => {
       if (url.endsWith('/package.json')) return new Response('', { status: 503 });
       throw new Error(`Unexpected plugin request: ${url}`);
     });
-    vi.stubGlobal('fetch', fetch);
-    vi.stubGlobal('desktopApi', undefined);
-    const onSettingsChange = vi.fn();
-    const onIncompatible = vi.fn();
+    testRunner.stubGlobal('fetch', fetch);
+    testRunner.stubGlobal('desktopApi', undefined);
+    const onSettingsChange = testRunner.fn();
+    const onIncompatible = testRunner.fn();
     window.plugins = {};
 
     await expect(
@@ -753,12 +755,12 @@ describe('plugin initialization', () => {
   });
 
   it('does not require sources for disabled, incompatible, or lower-priority plugins', async () => {
-    vi.stubGlobal('process', {
+    testRunner.stubGlobal('process', {
       type: 'renderer',
       env: process.env,
       versions: process.versions,
     });
-    vi.stubGlobal('desktopApi', undefined);
+    testRunner.stubGlobal('desktopApi', undefined);
     const metadata = [
       { path: 'plugins/disabled', name: 'disabled', type: 'user', source: 'user' },
       { path: 'plugins/incompatible', name: 'incompatible', type: 'user', source: 'user' },
@@ -766,9 +768,9 @@ describe('plugin initialization', () => {
       { path: 'user-plugins/duplicate', name: 'duplicate', type: 'user', source: 'user' },
     ];
     const fetchedSources: string[] = [];
-    vi.stubGlobal(
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn<typeof globalThis.fetch>().mockImplementation(async input => {
+      testRunner.fn<typeof globalThis.fetch>().mockImplementation(async input => {
         const url = String(input);
         if (url.endsWith('/plugins')) return Response.json(metadata);
         if (url.endsWith('/main.js')) {
@@ -804,15 +806,15 @@ describe('plugin initialization', () => {
           isCompatible: true,
         },
       ],
-      vi.fn(),
-      vi.fn()
+      testRunner.fn(),
+      testRunner.fn()
     );
 
     expect(fetchedSources).toEqual([expect.stringContaining('user-plugins/duplicate/main.js')]);
   });
 
   it('does not read a corrupt manifest for an identified disabled desktop plugin', async () => {
-    vi.stubGlobal('process', {
+    testRunner.stubGlobal('process', {
       type: 'renderer',
       env: process.env,
       versions: process.versions,
@@ -823,15 +825,15 @@ describe('plugin initialization', () => {
       type: 'user',
       source: 'user',
     };
-    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async input => {
+    const fetch = testRunner.fn<typeof globalThis.fetch>().mockImplementation(async input => {
       const url = String(input);
       if (url.endsWith('/plugins')) return Response.json([disabled]);
       throw new SyntaxError(`Corrupt manifest request: ${url}`);
     });
-    vi.stubGlobal('fetch', fetch);
-    vi.stubGlobal('desktopApi', undefined);
+    testRunner.stubGlobal('fetch', fetch);
+    testRunner.stubGlobal('desktopApi', undefined);
     window.plugins = {};
-    const onSettingsChange = vi.fn();
+    const onSettingsChange = testRunner.fn();
 
     await expect(
       fetchAndExecutePlugins(
@@ -848,7 +850,7 @@ describe('plugin initialization', () => {
           },
         ],
         onSettingsChange,
-        vi.fn()
+        testRunner.fn()
       )
     ).resolves.toBeUndefined();
 
@@ -867,17 +869,17 @@ describe('plugin initialization', () => {
   it.each([false, true])(
     'clears a stale global development block without changing individual enablement (%s)',
     async isEnabled => {
-      vi.stubGlobal('process', { type: 'renderer', env: process.env, versions: process.versions });
+      testRunner.stubGlobal('process', { type: 'renderer', env: process.env, versions: process.versions });
       let globallyEnabled = false;
-      vi.stubGlobal('desktopApi', {
+      testRunner.stubGlobal('desktopApi', {
         isDevelopment: false,
         getDevelopmentPluginsEnabled: async () => globallyEnabled,
         receive: (channel: string, callback: (value: object) => void) => {
           if (channel === 'plugin-permission-secrets') callback({});
         },
-        send: vi.fn(),
+        send: testRunner.fn(),
       });
-      const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async input => {
+      const fetch = testRunner.fn<typeof globalThis.fetch>().mockImplementation(async input => {
         const url = String(input);
         if (url.endsWith('/plugins')) {
           return Response.json([
@@ -899,7 +901,7 @@ describe('plugin initialization', () => {
         if (url.endsWith('/main.js')) return new Response('');
         throw new Error(`Unexpected plugin request: ${url}`);
       });
-      vi.stubGlobal('fetch', fetch);
+      testRunner.stubGlobal('fetch', fetch);
       window.plugins = {};
       let settings: PluginInfo[] = [
         {
@@ -914,8 +916,8 @@ describe('plugin initialization', () => {
         },
       ];
       const reload = async () => {
-        const onSettingsChange = vi.fn();
-        await fetchAndExecutePlugins(settings, onSettingsChange, vi.fn());
+        const onSettingsChange = testRunner.fn();
+        await fetchAndExecutePlugins(settings, onSettingsChange, testRunner.fn());
         settings = onSettingsChange.mock.lastCall?.[0] as PluginInfo[];
         return settings[0];
       };
@@ -968,7 +970,7 @@ describe('plugin initialization', () => {
     'loads $mode plugins without a backend token header',
     async ({ pluginPath, source, type, name }) => {
       const requestHeaders: Headers[] = [];
-      const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (input, init) => {
+      const fetch = testRunner.fn<typeof globalThis.fetch>().mockImplementation(async (input, init) => {
         requestHeaders.push(new Headers(init?.headers));
         const url = String(input);
         if (url.endsWith('/plugins')) {
@@ -984,11 +986,11 @@ describe('plugin initialization', () => {
         }
         throw new Error(`Unexpected plugin request: ${url}`);
       });
-      vi.stubGlobal('fetch', fetch);
-      vi.stubGlobal('desktopApi', undefined);
+      testRunner.stubGlobal('fetch', fetch);
+      testRunner.stubGlobal('desktopApi', undefined);
       window.plugins = {};
 
-      await expect(fetchAndExecutePlugins([], vi.fn(), vi.fn())).resolves.toBeUndefined();
+      await expect(fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn())).resolves.toBeUndefined();
 
       expect(fetch).toHaveBeenCalledTimes(3);
       expect(
@@ -1006,10 +1008,10 @@ describe('plugin initialization', () => {
     'grants proxy arguments only for matching %s/%s metadata',
     async (type, source, expected) => {
       const callbacks = new Map<string, (value: Record<string, unknown>) => void>();
-      vi.stubGlobal('desktopApi', {
+      testRunner.stubGlobal('desktopApi', {
         platform: 'darwin',
         isDevelopment: true,
-        startClusterProxy: vi.fn(),
+        startClusterProxy: testRunner.fn(),
         getDevelopmentPluginsEnabled: async () => true,
         receive: (channel: string, callback: (value: Record<string, unknown>) => void) =>
           callbacks.set(channel, callback),
@@ -1018,11 +1020,11 @@ describe('plugin initialization', () => {
             startClusterProxy: '0123456789abcdef0123456789abcdef',
           }),
       });
-      vi.stubEnv('NODE_ENV', 'development');
-      vi.stubGlobal('__proxyCapabilityKind', 'not-run');
-      vi.stubGlobal(
+      testRunner.stubEnv('NODE_ENV', 'development');
+      testRunner.stubGlobal('__proxyCapabilityKind', 'not-run');
+      testRunner.stubGlobal(
         'fetch',
-        vi.fn<typeof globalThis.fetch>().mockImplementation(async input => {
+        testRunner.fn<typeof globalThis.fetch>().mockImplementation(async input => {
           const url = String(input);
           if (url.endsWith('/plugins')) {
             return new Response(
@@ -1046,18 +1048,18 @@ describe('plugin initialization', () => {
         })
       );
       window.plugins = {};
-      await fetchAndExecutePlugins([], vi.fn(), vi.fn());
+      await fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn());
       expect(Reflect.get(globalThis, '__proxyCapabilityKind')).toBe(expected);
     }
   );
 
   it('gives each plugin a registry and continues after one plugin fails', async () => {
     const error = new Error('initialization failed');
-    const broken = vi.fn(() => {
+    const broken = testRunner.fn(() => {
       throw error;
     });
-    const healthy = vi.fn();
-    const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const healthy = testRunner.fn();
+    const logError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     window.plugins = { broken: { initialize: broken }, healthy: { initialize: healthy } };
 
     await expect(initializePlugins()).rejects.toBe(error);
@@ -1073,12 +1075,12 @@ describe('monaco-editor for plugins', () => {
   const originalPlugins = window.plugins;
   const originalMonacoEditor = window.pluginLib.MonacoEditor;
   const monacoEditor = { editor: { create: () => {} } };
-  let loaderConfigSpy: ReturnType<typeof vi.spyOn>;
-  let loaderInitSpy: ReturnType<typeof vi.spyOn>;
+  let loaderConfigSpy: ReturnType<typeof testRunner.spyOn>;
+  let loaderInitSpy: ReturnType<typeof testRunner.spyOn>;
 
   beforeEach(() => {
-    loaderConfigSpy = vi.spyOn(loader, 'config').mockImplementation(() => {});
-    loaderInitSpy = vi
+    loaderConfigSpy = testRunner.spyOn(loader, 'config').mockImplementation(() => {});
+    loaderInitSpy = testRunner
       .spyOn(loader, 'init')
       .mockResolvedValue(monacoEditor as unknown as Awaited<ReturnType<typeof loader.init>>);
   });
@@ -1086,18 +1088,18 @@ describe('monaco-editor for plugins', () => {
   afterEach(() => {
     window.pluginLib.MonacoEditor = originalMonacoEditor;
     window.plugins = originalPlugins;
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
+    testRunner.useRealTimers();
+    testRunner.unstubAllGlobals();
+    testRunner.restoreAllMocks();
   });
 
   function stubPlugins(...sources: string[]) {
-    const report = vi.fn();
-    vi.stubGlobal('report', report);
-    vi.stubGlobal('desktopApi', undefined);
-    vi.stubGlobal(
+    const report = testRunner.fn();
+    testRunner.stubGlobal('report', report);
+    testRunner.stubGlobal('desktopApi', undefined);
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn<typeof globalThis.fetch>().mockImplementation(async input => {
+      testRunner.fn<typeof globalThis.fetch>().mockImplementation(async input => {
         const url = String(input);
         if (url.endsWith('/plugins')) {
           return Response.json(
@@ -1129,7 +1131,7 @@ describe('monaco-editor for plugins', () => {
   it('loads it via local assets/vs before running a plugin that uses it', async () => {
     const report = stubPlugins('report(typeof pluginLib.MonacoEditor.editor.create);');
 
-    await fetchAndExecutePlugins([], vi.fn(), vi.fn());
+    await fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn());
 
     expect(report).toHaveBeenCalledWith('function');
     expect(loaderConfigSpy).toHaveBeenCalledWith(
@@ -1143,9 +1145,9 @@ describe('monaco-editor for plugins', () => {
   });
 
   it('runs UMD plugins after Monaco has installed a global AMD define', async () => {
-    const amdDefine = Object.assign(vi.fn(), { amd: {} });
+    const amdDefine = Object.assign(testRunner.fn(), { amd: {} });
     loaderInitSpy.mockImplementation(async () => {
-      vi.stubGlobal('define', amdDefine);
+      testRunner.stubGlobal('define', amdDefine);
       return monacoEditor as unknown as Awaited<ReturnType<typeof loader.init>>;
     });
     // headlamp-plugin wraps every plugin it builds like this.
@@ -1157,7 +1159,7 @@ describe('monaco-editor for plugins', () => {
       umd("report('another plugin');")
     );
 
-    await fetchAndExecutePlugins([], vi.fn(), vi.fn());
+    await fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn());
 
     expect(report.mock.calls).toEqual([['function'], ['another plugin']]);
     // Monaco still needs it for the modules it loads later.
@@ -1188,18 +1190,18 @@ describe('monaco-editor for plugins', () => {
   });
 
   it('leaves time to initialize other plugins when it stalls', async () => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     loaderInitSpy.mockReturnValue(
       new Promise(() => {}) as unknown as ReturnType<typeof loader.init>
     );
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const report = stubPlugins(
       'report(typeof pluginLib.MonacoEditor);',
       "pluginLib.Headlamp.registerPlugin('healthy', { initialize: () => report('initialized') });"
     );
 
-    const loading = fetchAndExecutePlugins([], vi.fn(), vi.fn());
-    await vi.advanceTimersByTimeAsync(30000);
+    const loading = fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn());
+    await testRunner.advanceTimersByTimeAsync(30000);
 
     await expect(loading).resolves.toBeUndefined();
     expect(report).toHaveBeenCalledWith('initialized');
@@ -1212,14 +1214,14 @@ describe('@mui/lab for plugins', () => {
 
   beforeEach(() => {
     window.pluginLib.MuiLab = undefined;
-    vi.doMock('@mui/lab', () => muiLab);
+    rstest.doMock('@mui/lab', () => muiLab);
   });
 
   afterEach(() => {
     window.pluginLib.MuiLab = originalMuiLab;
-    vi.doUnmock('@mui/lab');
-    vi.useRealTimers();
-    vi.restoreAllMocks();
+    rstest.doUnmock('@mui/lab');
+    testRunner.useRealTimers();
+    testRunner.restoreAllMocks();
   });
 
   it.each([
@@ -1243,12 +1245,12 @@ describe('@mui/lab for plugins', () => {
   });
 
   it('logs and resolves when loading @mui/lab stalls past half the deadline', async () => {
-    vi.useFakeTimers();
-    vi.doMock('@mui/lab', () => new Promise(() => {}));
-    const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.useFakeTimers();
+    rstest.doMock('@mui/lab', () => new Promise(() => {}));
+    const logError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     const loading = loadMuiLabForPlugins(['pluginLib.MuiLab'], Date.now() + 10000);
-    await vi.advanceTimersByTimeAsync(10000);
+    await testRunner.advanceTimersByTimeAsync(10000);
 
     await expect(loading).resolves.toBeUndefined();
     expect(window.pluginLib.MuiLab).toBeUndefined();
@@ -1261,14 +1263,14 @@ describe('@mui/lab for plugins', () => {
 
 describe('desktop plugin permission exchange', () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    testRunner.unstubAllGlobals();
   });
 
   it('registers the response listener before requesting permissions from the desktop bridge', async () => {
     const receive =
-      vi.fn<(channel: string, callback: (value: Record<string, number>) => void) => void>();
-    const send = vi.fn<(channel: string) => void>();
-    vi.stubGlobal('desktopApi', { platform: 'darwin', receive, send });
+      testRunner.fn<(channel: string, callback: (value: Record<string, number>) => void) => void>();
+    const send = testRunner.fn<(channel: string) => void>();
+    testRunner.stubGlobal('desktopApi', { platform: 'darwin', receive, send });
 
     const pending = permissionSecretsFromApp();
 
@@ -1280,7 +1282,7 @@ describe('desktop plugin permission exchange', () => {
   });
 
   it('resolves without permissions in the standalone web app', async () => {
-    vi.stubGlobal('desktopApi', undefined);
+    testRunner.stubGlobal('desktopApi', undefined);
 
     await expect(permissionSecretsFromApp()).resolves.toEqual({});
   });

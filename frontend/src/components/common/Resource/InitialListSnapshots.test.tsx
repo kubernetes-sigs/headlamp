@@ -20,7 +20,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import * as apiFetch from '../../../lib/k8s/api/v2/fetch';
 import { WebSocketManager } from '../../../lib/k8s/api/v2/multiplexer';
@@ -64,11 +64,11 @@ let previousURL: string;
 beforeEach(() => {
   previousURL = window.location.href;
   localStorage.clear();
-  vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
-  vi.spyOn(WebSocketManager, 'subscribe').mockResolvedValue(() => {});
-  vi.stubGlobal(
+  testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+  testRunner.spyOn(WebSocketManager, 'subscribe').mockResolvedValue(() => {});
+  testRunner.stubGlobal(
     'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
+    testRunner.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (!url.includes('selfsubjectaccessreviews')) throw new Error(`Unexpected request: ${url}`);
       return Response.json({ status: { allowed: false } });
@@ -83,9 +83,9 @@ afterEach(async () => {
     client.clear();
   }
   clients.clear();
-  vi.restoreAllMocks();
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
+  testRunner.restoreAllMocks();
+  testRunner.unstubAllEnvs();
+  testRunner.unstubAllGlobals();
   window.history.replaceState({}, '', previousURL);
 });
 
@@ -97,7 +97,7 @@ describe.each(cases)('$name real LIST snapshots', ({ name, View, model, resource
     });
     let fail = initialFailure;
     window.history.replaceState({}, '', `/c/test-cluster/${resource}`);
-    vi.spyOn(apiFetch, 'clusterFetch').mockImplementation(async url => {
+    testRunner.spyOn(apiFetch, 'clusterFetch').mockImplementation(async url => {
       const path = new URL(String(url), 'http://localhost').pathname;
       if (path.endsWith(`/${resource}`)) {
         if (fail) throw failure;

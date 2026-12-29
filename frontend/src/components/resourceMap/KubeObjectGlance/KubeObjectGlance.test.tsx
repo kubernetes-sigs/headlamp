@@ -17,35 +17,35 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { KubeObjectGlance } from './KubeObjectGlance';
 
-const mocks = vi.hoisted(() => ({
-  objectEvents: vi.fn(),
-  isClassOf: (kind: string) => vi.fn((resource: any) => resource.matches?.includes(kind)),
+const mocks = rstest.hoisted(() => ({
+  objectEvents: testRunner.fn(),
+  isClassOf: (kind: string) => testRunner.fn((resource: any) => resource.matches?.includes(kind)),
 }));
 
-vi.mock('react-i18next', () => ({
+rstest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key.split('|').at(-1) }),
 }));
-vi.mock('@iconify/react', () => ({ Icon: ({ icon }: { icon: string }) => <span>{icon}</span> }));
-vi.mock('../../../lib/k8s/deployment', () => ({
+rstest.mock('@iconify/react', () => ({ Icon: ({ icon }: { icon: string }) => <span>{icon}</span> }));
+rstest.mock('../../../lib/k8s/deployment', () => ({
   default: { isClassOf: mocks.isClassOf('Deployment') },
 }));
-vi.mock('../../../lib/k8s/endpoints', () => ({
+rstest.mock('../../../lib/k8s/endpoints', () => ({
   default: { isClassOf: mocks.isClassOf('Endpoints') },
 }));
-vi.mock('../../../lib/k8s/hpa', () => ({
+rstest.mock('../../../lib/k8s/hpa', () => ({
   default: { isClassOf: mocks.isClassOf('HorizontalPodAutoscaler') },
 }));
-vi.mock('../../../lib/k8s/pod', () => ({ default: { isClassOf: mocks.isClassOf('Pod') } }));
-vi.mock('../../../lib/k8s/replicaSet', () => ({
+rstest.mock('../../../lib/k8s/pod', () => ({ default: { isClassOf: mocks.isClassOf('Pod') } }));
+rstest.mock('../../../lib/k8s/replicaSet', () => ({
   default: { isClassOf: mocks.isClassOf('ReplicaSet') },
 }));
-vi.mock('../../../lib/k8s/service', () => ({
+rstest.mock('../../../lib/k8s/service', () => ({
   default: { isClassOf: mocks.isClassOf('Service') },
 }));
-vi.mock('../../../lib/k8s/statefulSet', () => ({
+rstest.mock('../../../lib/k8s/statefulSet', () => ({
   default: { isClassOf: mocks.isClassOf('StatefulSet') },
 }));
-vi.mock('../../../lib/k8s/event', () => ({
+rstest.mock('../../../lib/k8s/event', () => ({
   default: class MockEvent {
     static objectEvents = mocks.objectEvents;
     message: string;
@@ -57,30 +57,30 @@ vi.mock('../../../lib/k8s/event', () => ({
     }
   },
 }));
-vi.mock('../../common/Label', () => ({
+rstest.mock('../../common/Label', () => ({
   DateLabel: ({ date, format }: { date: string; format: string }) => `${date}:${format}`,
 }));
-vi.mock('../../common/Tooltip', () => ({
+rstest.mock('../../common/Tooltip', () => ({
   LightTooltip: ({ title, children }: any) => <span aria-label={title}>{children}</span>,
 }));
-vi.mock('./DeploymentGlance', () => ({
+rstest.mock('./DeploymentGlance', () => ({
   DeploymentGlance: () => <div>deployment-glance</div>,
 }));
-vi.mock('./EndpointsGlance', () => ({ EndpointsGlance: () => <div>endpoints-glance</div> }));
-vi.mock('./HorizontalPodAutoscalerGlance', () => ({
+rstest.mock('./EndpointsGlance', () => ({ EndpointsGlance: () => <div>endpoints-glance</div> }));
+rstest.mock('./HorizontalPodAutoscalerGlance', () => ({
   HorizontalPodAutoscalerGlance: () => <div>hpa-glance</div>,
 }));
-vi.mock('./PodGlance', () => ({ PodGlance: () => <div>pod-glance</div> }));
-vi.mock('./ReplicaSetGlance', () => ({ ReplicaSetGlance: () => <div>set-glance</div> }));
-vi.mock('./ServiceGlance', () => ({ ServiceGlance: () => <div>service-glance</div> }));
+rstest.mock('./PodGlance', () => ({ PodGlance: () => <div>pod-glance</div> }));
+rstest.mock('./ReplicaSetGlance', () => ({ ReplicaSetGlance: () => <div>set-glance</div> }));
+rstest.mock('./ServiceGlance', () => ({ ServiceGlance: () => <div>service-glance</div> }));
 
 describe('KubeObjectGlance', () => {
-  let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
+  let consoleErrorSpy: ReturnType<typeof testRunner.spyOn>;
 
   beforeEach(() => {
     mocks.objectEvents.mockReset();
     mocks.objectEvents.mockReturnValue(new Promise(() => {}));
-    consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    consoleErrorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
   });
 
   afterEach(() => {

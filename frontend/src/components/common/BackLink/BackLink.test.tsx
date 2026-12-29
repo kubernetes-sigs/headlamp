@@ -19,15 +19,15 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { createMemoryHistory, History } from 'history';
 import React from 'react';
 import { Router } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+
 import { theme } from '../../TestHelpers/theme';
 import BackLink, { BackLinkProps } from './BackLink';
 
-vi.mock('@iconify/react', () => ({
+rstest.mock('@iconify/react', () => ({
   Icon: ({ icon }: { icon: string }) => <span data-testid="icon" data-icon={icon} />,
 }));
 
-vi.mock('react-i18next', () => ({
+rstest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.split('|')[1] || key,
   }),

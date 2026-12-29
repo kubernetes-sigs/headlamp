@@ -14,17 +14,18 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import StatefulSet from '../../lib/k8s/statefulSet';
 import { TestContext } from '../../test';
 import StatefulSetDetails from './Details';
 
-const { mockDetailsGrid } = vi.hoisted(() => ({
-  mockDetailsGrid: vi.fn(),
+const { mockDetailsGrid } = rstest.hoisted(() => ({
+  mockDetailsGrid: testRunner.fn(),
 }));
 
-vi.mock('../common/Resource', () => ({
+rstest.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;
@@ -37,8 +38,8 @@ vi.mock('../common/Resource', () => ({
   RollbackButton: () => null,
 }));
 
-vi.mock('react-i18next', async importOriginal => ({
-  ...(await importOriginal<typeof import('react-i18next')>()),
+rstest.mock('react-i18next', () => ({
+  ...(__rstestActual0),
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 

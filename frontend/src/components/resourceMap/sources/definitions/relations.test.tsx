@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '../../../../redux/filterSlice' with { rstest: 'importActual' };
 import { renderHook } from '@testing-library/react';
 import App from '../../../../App';
 import ClusterRole from '../../../../lib/k8s/clusterRole';
@@ -51,9 +52,9 @@ import {
   useGetAllRelations,
 } from './relations';
 
-vi.mock('../../../../redux/filterSlice', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../../../redux/filterSlice')>()),
-  useNamespaces: vi.fn(),
+rstest.mock('../../../../redux/filterSlice', () => ({
+  ...(__rstestActual0),
+  useNamespaces: testRunner.fn(),
 }));
 
 // Initialize the complete Kubernetes class registry before loading relation definitions.
@@ -232,13 +233,13 @@ describe('matchesLabelSelector', () => {
 
 describe('useGetAllRelations', () => {
   beforeEach(() => {
-    vi.mocked(useNamespaces).mockReturnValue(['namespace-a']);
+    testRunner.mocked(useNamespaces).mockReturnValue(['namespace-a']);
   });
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => { testRunner.restoreAllMocks(); });
 
   it('gates selector relations by cluster and namespace', () => {
-    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
     const relation = relationFor(result.current, Service, Pod);
     const matchingService = service(
@@ -280,7 +281,7 @@ describe('useGetAllRelations', () => {
   });
 
   it('links NetworkPolicies to the Pods selected by their podSelector', () => {
-    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
     const relation = relationById(result.current, 'networkpolicy-pod');
     const policy = (podSelector: Record<string, any>) =>
@@ -307,7 +308,7 @@ describe('useGetAllRelations', () => {
   });
 
   it('links cluster role bindings to their cluster role and service account subjects', () => {
-    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
     const binding = clusterRoleBinding(
       { uid: 'binding', name: 'read-everything' },
@@ -352,7 +353,7 @@ describe('useGetAllRelations', () => {
   });
 
   it('routes a role binding to the kind its roleRef names', () => {
-    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
     const toRole = relationById(result.current, 'rolebinding-role');
     const toClusterRole = relationById(result.current, 'rolebinding-clusterrole');
@@ -397,7 +398,7 @@ describe('useGetAllRelations', () => {
   });
 
   it('reserves the cluster scoped RBAC relation IDs against plugin registrations', () => {
-    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
     const expectedIds = [
       'rolebinding-clusterrole',
@@ -418,7 +419,7 @@ describe('useGetAllRelations', () => {
   ] as const)(
     'matches %s parent references by resolved identity and cluster',
     (_kind, RouteClass, relationId) => {
-      vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+      testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
       const { result } = renderUseGetAllRelations();
       const relation = relationById(result.current, relationId);
       const target = gateway({ uid: 'gateway', name: 'edge', namespace: 'routes' });
@@ -487,7 +488,7 @@ describe('useGetAllRelations', () => {
   ] as const)(
     'matches %s backend references by resolved identity and cluster',
     (_kind, RouteClass, relationId) => {
-      vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+      testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
       const { result } = renderUseGetAllRelations();
       const relation = relationById(result.current, relationId);
       const target = service(
@@ -553,7 +554,7 @@ describe('useGetAllRelations', () => {
   );
 
   it('registers the four stable L4 relation IDs', () => {
-    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
     const expectedIds = [
       'tcproute-gateway',
@@ -569,7 +570,7 @@ describe('useGetAllRelations', () => {
   });
 
   it('registers the scheduling relation IDs as built-in', () => {
-    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
     const expectedIds = ['podgroup-workload', 'pod-podgroup'];
 
@@ -580,7 +581,7 @@ describe('useGetAllRelations', () => {
   });
 
   it('exercises volume, environment, and projected-secret predicates', () => {
-    vi.spyOn(CRD, 'useList').mockReturnValue({
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({
       items: [],
     } as unknown as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
@@ -650,7 +651,7 @@ describe('useGetAllRelations', () => {
   });
 
   it('links StatefulSets to the ServiceAccount they use', () => {
-    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
     const relation = relationById(result.current, 'sa-statefulset');
     const serviceAccount = (name: string) =>
@@ -684,7 +685,7 @@ describe('useGetAllRelations', () => {
   });
 
   it('matches and rejects Kubernetes owner references', () => {
-    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
     const relation = relationFor(result.current, Pod);
     const owner = new KubeObject({ metadata: { uid: 'owner' } } as any, 'cluster-a');
@@ -710,7 +711,7 @@ describe('useGetAllRelations', () => {
       makeCRClass: () => CustomResource,
       makeCRClassOrNull: () => CustomResource,
     } as unknown as CRD;
-    vi.spyOn(CRD, 'useList').mockImplementation(
+    testRunner.spyOn(CRD, 'useList').mockImplementation(
       () => ({ items: crds } as ReturnType<typeof CRD.useList>)
     );
     const { result, rerender } = renderUseGetAllRelations();
@@ -743,7 +744,7 @@ describe('useGetAllRelations', () => {
   });
 
   it('links pod groups to the workload they were templated from', () => {
-    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
     const relation = relationById(result.current, 'podgroup-workload');
     const workload = schedulingWorkload({
@@ -810,7 +811,7 @@ describe('useGetAllRelations', () => {
   });
 
   it('links pods to their scheduling group', () => {
-    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
     const relation = relationById(result.current, 'pod-podgroup');
     const group = podGroup({ uid: 'group', name: 'workers', namespace: 'namespace-a' });
@@ -828,7 +829,7 @@ describe('useGetAllRelations', () => {
   });
 
   it('links a root composite group to its workload and nests the children', () => {
-    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
     const toWorkload = relationById(result.current, 'compositepodgroup-workload');
     const toParent = relationById(result.current, 'compositepodgroup-parent');
@@ -856,7 +857,7 @@ describe('useGetAllRelations', () => {
   });
 
   it('links pod groups to their composite parent instead of straight to the workload', () => {
-    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
     const toComposite = relationById(result.current, 'podgroup-compositepodgroup');
     const toWorkload = relationById(result.current, 'podgroup-workload');
@@ -888,7 +889,7 @@ describe('useGetAllRelations', () => {
   });
 
   it('marks pvc-pod edges as nonGroupingSide for RWX PVCs only', () => {
-    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
     const relation = relationById(result.current, 'pvc-pod');
     const matchingPod = pod({ uid: 'pod', name: 'pod', namespace: 'namespace-a' }, {}, 'cluster-a');
@@ -911,11 +912,11 @@ describe('useGetAllRelations', () => {
 
 describe('DRA relations', () => {
   beforeEach(() => {
-    vi.mocked(useNamespaces).mockReturnValue(['namespace-a']);
-    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    testRunner.mocked(useNamespaces).mockReturnValue(['namespace-a']);
+    testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
   });
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => { testRunner.restoreAllMocks(); });
 
   const ids = [
     'pod-resourceclaim',

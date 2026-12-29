@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '../../lib/cluster' with { rstest: 'importActual' };
 import '../../lib/router';
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -21,44 +22,44 @@ import { SnackbarProvider } from 'notistack';
 import React from 'react';
 import { Provider } from 'react-redux';
 import { MemoryRouter, Route, useLocation } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { createMuiTheme } from '../../lib/themes';
 import store from '../../redux/stores/store';
 import Home from '../App/Home';
 import AuthChooser from '.';
 
-const { clusters, testAuthMock } = vi.hoisted(() => ({
+const { clusters, testAuthMock } = rstest.hoisted(() => ({
   clusters: {} as { [name: string]: any },
-  testAuthMock: vi.fn(),
+  testAuthMock: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s', () => ({
+rstest.mock('../../lib/k8s', () => ({
   useClustersConf: () => clusters,
   useClustersVersion: () => [{}, {}],
 }));
 
-vi.mock('../../lib/k8s/event', () => ({
+rstest.mock('../../lib/k8s/event', () => ({
   default: class Event {},
   useEventWarningList: () => ({}),
 }));
 
-vi.mock('../App/Home/ClusterTable', () => ({
+rstest.mock('../App/Home/ClusterTable', () => ({
   default: () => <div data-testid="home" />,
 }));
-vi.mock('../App/Home/RecentClusters', () => ({ default: () => null }));
-vi.mock('../project/ProjectList', () => ({ default: () => null }));
-vi.mock('../common/SectionBox', () => ({
+rstest.mock('../App/Home/RecentClusters', () => ({ default: () => null }));
+rstest.mock('../project/ProjectList', () => ({ default: () => null }));
+rstest.mock('../common/SectionBox', () => ({
   default: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
 }));
 
 // getCluster() reads the browser URL rather than the router, which MemoryRouter
 // does not touch.
-vi.mock('../../lib/cluster', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../lib/cluster')>()),
+rstest.mock('../../lib/cluster', () => ({
+  ...(__rstestActual0),
   getCluster: () => 'main',
 }));
 
-vi.mock('../../lib/k8s/api/v1/clusterApi', () => ({
+rstest.mock('../../lib/k8s/api/v1/clusterApi', () => ({
   testAuth: testAuthMock,
 }));
 

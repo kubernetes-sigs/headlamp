@@ -17,16 +17,16 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { createMuiTheme } from '../../lib/themes';
 import uiReducer, { uiSlice } from '../../redux/uiSlice';
 import { TestContext } from '../../test';
 import VersionDialog from './VersionDialog';
 
-const { getProductName, getProductVersion, translate } = vi.hoisted(() => ({
-  getProductName: vi.fn<() => string | undefined>(() => 'Headlamp'),
-  getProductVersion: vi.fn<() => string | undefined>(),
-  translate: vi.fn((key: string, options?: { productName?: string }) =>
+const { getProductName, getProductVersion, translate } = rstest.hoisted(() => ({
+  getProductName: testRunner.fn<() => string | undefined>(() => 'Headlamp'),
+  getProductVersion: testRunner.fn<() => string | undefined>(),
+  translate: testRunner.fn((key: string, options?: { productName?: string }) =>
     key
       .split('|')
       .at(-1)!
@@ -34,11 +34,11 @@ const { getProductName, getProductVersion, translate } = vi.hoisted(() => ({
   ),
 }));
 
-vi.mock('react-i18next', () => ({
+rstest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: translate }),
 }));
 
-vi.mock('../../helpers/getProductInfo', () => ({
+rstest.mock('../../helpers/getProductInfo', () => ({
   getProductName,
   getProductVersion,
   getVersion: () => ({ VERSION: 'unused', GIT_VERSION: 'unused' }),
@@ -96,7 +96,7 @@ describe('VersionDialog', () => {
   });
 
   it('falls back to Headlamp as title when getProductName is undefined', () => {
-    vi.mocked(getProductName).mockReturnValueOnce(undefined);
+    testRunner.mocked(getProductName).mockReturnValueOnce(undefined);
     renderVersionDialog();
 
     expect(screen.getByRole('dialog', { name: 'Headlamp' })).toHaveTextContent('1.2.3');
@@ -111,8 +111,8 @@ describe('VersionDialog', () => {
   it('shows legal documents in a host that declares the capability', async () => {
     window.desktopApi = {
       ...desktopApiBase,
-      getLegalDocuments: vi.fn().mockResolvedValue([{ id: 'license', title: 'License' }]),
-      getLegalDocument: vi.fn().mockResolvedValue({ success: true, content: 'license text' }),
+      getLegalDocuments: testRunner.fn().mockResolvedValue([{ id: 'license', title: 'License' }]),
+      getLegalDocument: testRunner.fn().mockResolvedValue({ success: true, content: 'license text' }),
     };
     renderVersionDialog();
 

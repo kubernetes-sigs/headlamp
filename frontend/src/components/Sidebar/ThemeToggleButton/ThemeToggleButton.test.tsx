@@ -19,7 +19,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { AppTheme } from '../../../lib/AppTheme';
 import { AUTOMATIC_THEME_PREFERENCE_KEY, createMuiTheme, getThemeName } from '../../../lib/themes';
 import {
@@ -493,7 +493,7 @@ describe('theme locked by the administrator', () => {
 
   it('does not follow the system appearance when the theme is disabled', () => {
     localStorage.setItem(FOLLOW_SYSTEM_APPEARANCE_KEY, 'true');
-    vi.spyOn(window, 'matchMedia').mockImplementation(
+    testRunner.spyOn(window, 'matchMedia').mockImplementation(
       query =>
         ({
           matches: query === '(prefers-color-scheme: dark)',
@@ -513,7 +513,7 @@ describe('theme locked by the administrator', () => {
     renderWithProviders(<SystemAppearanceSync />, lightTheme, store);
 
     expect(store.getState().theme.name).toBe('Light');
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 });
 
@@ -536,7 +536,7 @@ describe('Follow system appearance', () => {
   function mockSystemAppearance(initiallyDark: boolean) {
     let dark = initiallyDark;
     const listeners = new Set<(event: { matches: boolean }) => void>();
-    vi.spyOn(window, 'matchMedia').mockImplementation(
+    testRunner.spyOn(window, 'matchMedia').mockImplementation(
       query =>
         ({
           get matches() {
@@ -572,7 +572,7 @@ describe('Follow system appearance', () => {
   const toggleButton = () => screen.queryByRole('button', { name: /switch to (light|dark) mode/i });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('is off by default and leaves the theme alone', () => {

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { afterEach, expect, test, vi } from 'vitest';
+
 import * as electronHelpers from '../helpers/isElectron';
 import {
   filterDisabledDevelopmentPlugins,
@@ -29,14 +29,14 @@ const plugins = [
 ];
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  testRunner.restoreAllMocks();
 });
 
 test('filters every plugin served from the development source when disabled', async () => {
-  vi.spyOn(electronHelpers, 'isElectron').mockReturnValue(true);
+  testRunner.spyOn(electronHelpers, 'isElectron').mockReturnValue(true);
   window.desktopApi = {
     isDevelopment: false,
-    getDevelopmentPluginsEnabled: vi.fn().mockResolvedValue(false),
+    getDevelopmentPluginsEnabled: testRunner.fn().mockResolvedValue(false),
   } as any;
 
   await expect(filterDisabledDevelopmentPlugins(plugins)).resolves.toEqual([
@@ -46,27 +46,27 @@ test('filters every plugin served from the development source when disabled', as
 });
 
 test('keeps development plugins for a built renderer launched in Electron development mode', async () => {
-  vi.spyOn(electronHelpers, 'isElectron').mockReturnValue(true);
+  testRunner.spyOn(electronHelpers, 'isElectron').mockReturnValue(true);
   window.desktopApi = { isDevelopment: true } as any;
 
   await expect(filterDisabledDevelopmentPlugins(plugins)).resolves.toBe(plugins);
 });
 
 test('keeps development plugins when packaged users enable them', async () => {
-  vi.spyOn(electronHelpers, 'isElectron').mockReturnValue(true);
+  testRunner.spyOn(electronHelpers, 'isElectron').mockReturnValue(true);
   window.desktopApi = {
     isDevelopment: false,
-    getDevelopmentPluginsEnabled: vi.fn().mockResolvedValue(true),
+    getDevelopmentPluginsEnabled: testRunner.fn().mockResolvedValue(true),
   } as any;
 
   await expect(filterDisabledDevelopmentPlugins(plugins)).resolves.toBe(plugins);
 });
 
 test('fails closed for development plugins when the setting cannot be read', async () => {
-  vi.spyOn(electronHelpers, 'isElectron').mockReturnValue(true);
+  testRunner.spyOn(electronHelpers, 'isElectron').mockReturnValue(true);
   window.desktopApi = {
     isDevelopment: false,
-    getDevelopmentPluginsEnabled: vi.fn().mockRejectedValue(new Error('IPC unavailable')),
+    getDevelopmentPluginsEnabled: testRunner.fn().mockRejectedValue(new Error('IPC unavailable')),
   } as any;
 
   await expect(filterDisabledDevelopmentPlugins(plugins)).resolves.toEqual([

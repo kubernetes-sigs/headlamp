@@ -38,8 +38,8 @@ function runPluginInner(info: runPluginProps) {
 describe('runPlugin', () => {
   test('does not let an earlier plugin rewrite a later plugin source', () => {
     const originalSlice = String.prototype.slice;
-    const handleError = vi.fn();
-    const startClusterProxy = vi.fn();
+    const handleError = testRunner.fn();
+    const startClusterProxy = testRunner.fn();
     const sourceMap = btoa(JSON.stringify({ version: 3, sources: [], mappings: '' }));
     (globalThis as any).capturedProxy = undefined;
     const makeInfo = (source: string, args: string[] = [], values: unknown[] = []) =>
@@ -97,13 +97,13 @@ describe('runPlugin', () => {
       )}`,
     ].join('\n');
     const compiledSources: string[] = [];
-    const executePlugin = vi.fn();
+    const executePlugin = testRunner.fn();
     const PrivateFunction = function (...parameters: string[]) {
       compiledSources.push(parameters.at(-1)!);
       return executePlugin;
     } as unknown as typeof Function;
 
-    runPlugin(source, 'test-package', '1.0.0', vi.fn(), PrivateFunction, [], []);
+    runPlugin(source, 'test-package', '1.0.0', testRunner.fn(), PrivateFunction, [], []);
 
     const encodedSourceMap = compiledSources[0].split('base64,')[1];
     const compiledSourceMap = JSON.parse(atob(encodedSourceMap));
@@ -408,11 +408,11 @@ describe('runPlugin', () => {
     const internalRunPlugin = runPlugin;
     const consoleError = console.error;
     const pluginSecureStorage = Object.freeze({
-      save: vi.fn(),
-      load: vi.fn(),
-      delete: vi.fn(),
+      save: testRunner.fn(),
+      load: testRunner.fn(),
+      delete: testRunner.fn(),
     });
-    const handleError = vi.fn();
+    const handleError = testRunner.fn();
     (globalThis as any).capturedSave = undefined;
 
     try {
@@ -476,11 +476,11 @@ describe('runPlugin', () => {
     const internalRunPlugin = runPlugin;
     const consoleError = console.error;
     const pluginSecureStorage = Object.freeze({
-      save: vi.fn(),
-      load: vi.fn(),
-      delete: vi.fn(),
+      save: testRunner.fn(),
+      load: testRunner.fn(),
+      delete: testRunner.fn(),
     });
-    const handleError = vi.fn();
+    const handleError = testRunner.fn();
     (globalThis as any).capturedSave = undefined;
 
     try {
@@ -1006,7 +1006,7 @@ describe('adjustSourceMapOffsetForFunction', () => {
   });
 
   test('should return source unchanged when the source map is not valid base64', () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const marker = ['//# source', 'MappingURL='].join('');
     const jsSource = `${marker}data:application/json;charset=utf-8;base64,%%%`;
 
@@ -1019,7 +1019,7 @@ describe('adjustSourceMapOffsetForFunction', () => {
   });
 
   test('should return source unchanged when the source map cannot be parsed', () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const marker = ['//# source', 'MappingURL='].join('');
     const jsSource = `${marker}data:application/json;charset=utf-8;base64,${btoa('{')}`;
 

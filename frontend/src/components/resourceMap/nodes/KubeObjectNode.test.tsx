@@ -19,15 +19,15 @@ import { NodeProps } from '@xyflow/react';
 import { GraphNode } from '../graph/graphModel';
 import { KubeObjectNodeComponent } from './KubeObjectNode';
 
-const mocks = vi.hoisted(() => ({
-  activityLaunch: vi.fn(),
+const mocks = rstest.hoisted(() => ({
+  activityLaunch: testRunner.fn(),
   node: undefined as GraphNode | undefined,
   nodeSelection: undefined as string | undefined,
-  setNodeSelection: vi.fn(),
+  setNodeSelection: testRunner.fn(),
   drawerLocation: 'split-right' as string,
 }));
 
-vi.mock('../graphViewContext', () => ({
+rstest.mock('../graphViewContext', () => ({
   useGraphView: () => ({
     nodeSelection: mocks.nodeSelection,
     setNodeSelection: mocks.setNodeSelection,
@@ -35,37 +35,37 @@ vi.mock('../graphViewContext', () => ({
   useNode: () => mocks.node,
 }));
 
-vi.mock('../../activity/Activity', () => ({
+rstest.mock('../../activity/Activity', () => ({
   Activity: { launch: (...args: any[]) => mocks.activityLaunch(...args) },
 }));
 
-vi.mock('../../../redux/hooks', () => ({
+rstest.mock('../../../redux/hooks', () => ({
   useTypedSelector: (selector: any) =>
     selector({ drawerMode: { detailsDrawerLocation: mocks.drawerLocation } }),
 }));
 
-vi.mock('../../../lib/k8s/cluster', () => ({}));
+rstest.mock('../../../lib/k8s/cluster', () => ({}));
 
-vi.mock('../../../lib/k8s/namespace', () => ({
+rstest.mock('../../../lib/k8s/namespace', () => ({
   default: { isClassOf: () => false },
 }));
 
-vi.mock('../../../lib/k8s/node', () => ({
+rstest.mock('../../../lib/k8s/node', () => ({
   default: { isClassOf: () => false },
 }));
 
-vi.mock('../../../lib/k8s/pod', () => ({
+rstest.mock('../../../lib/k8s/pod', () => ({
   default: { isClassOf: () => false },
 }));
 
-vi.mock('@xyflow/react', () => ({
+rstest.mock('@xyflow/react', () => ({
   Handle: ({ position, type }: any) => (
     <span data-testid={`handle-${type}`} data-position={position} />
   ),
   Position: { Bottom: 'bottom', Top: 'top' },
 }));
 
-vi.mock('@iconify/react', () => ({
+rstest.mock('@iconify/react', () => ({
   Icon: ({ color, height, icon, width }: any) => (
     <span
       data-testid="status-icon"
@@ -77,7 +77,7 @@ vi.mock('@iconify/react', () => ({
   ),
 }));
 
-vi.mock('../kubeIcon/KubeIcon', () => ({
+rstest.mock('../kubeIcon/KubeIcon', () => ({
   KubeIcon: ({ apiGroup, height, kind, width }: any) => (
     <span
       data-testid="kube-icon"
@@ -89,17 +89,17 @@ vi.mock('../kubeIcon/KubeIcon', () => ({
   ),
 }));
 
-vi.mock('../KubeObjectGlance/NodeGlance', () => ({
+rstest.mock('../KubeObjectGlance/NodeGlance', () => ({
   NodeGlance: ({ node }: { node: GraphNode }) => <span data-testid="node-glance">{node.id}</span>,
 }));
 
-vi.mock('../details/GraphNodeDetails', () => ({
+rstest.mock('../details/GraphNodeDetails', () => ({
   GraphNodeDetails: ({ node }: { node: GraphNode }) => (
     <span data-testid="graph-node-details">{node.id}</span>
   ),
 }));
 
-vi.mock('./GroupNode', () => ({
+rstest.mock('./GroupNode', () => ({
   GroupNodeComponent: ({ id }: { id: string }) => <span data-testid="group-node">{id}</span>,
 }));
 
@@ -138,7 +138,7 @@ function nodeProps(id: string): NodeProps {
 
 describe('KubeObjectNodeComponent', () => {
   beforeEach(() => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     mocks.activityLaunch.mockReset();
     mocks.node = undefined;
     mocks.nodeSelection = undefined;
@@ -147,7 +147,7 @@ describe('KubeObjectNodeComponent', () => {
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    testRunner.useRealTimers();
   });
 
   it('renders nothing when the graph node is missing', () => {
@@ -426,10 +426,10 @@ describe('KubeObjectNodeComponent', () => {
     const button = screen.getByRole('button');
 
     fireEvent.focus(button);
-    act(() => vi.advanceTimersByTime(449));
+    act(() => testRunner.advanceTimersByTime(449));
     expect(screen.queryByTestId('node-glance')).not.toBeInTheDocument();
 
-    act(() => vi.advanceTimersByTime(1));
+    act(() => testRunner.advanceTimersByTime(1));
     expect(screen.getByTestId('node-glance')).toHaveTextContent('hovered');
     expect(button).toHaveClass('kube-object-node--expanded');
     // Let the outer wrapper own stacking so back cards stay behind the front card.
@@ -445,9 +445,9 @@ describe('KubeObjectNodeComponent', () => {
     const button = screen.getByRole('button');
 
     fireEvent.pointerEnter(button);
-    act(() => vi.advanceTimersByTime(200));
+    act(() => testRunner.advanceTimersByTime(200));
     fireEvent.pointerLeave(button);
-    act(() => vi.advanceTimersByTime(450));
+    act(() => testRunner.advanceTimersByTime(450));
 
     expect(screen.queryByTestId('node-glance')).not.toBeInTheDocument();
   });

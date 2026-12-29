@@ -17,7 +17,6 @@
 import { configureStore } from '@reduxjs/toolkit';
 import { render, screen } from '@testing-library/react';
 import { Provider } from 'react-redux';
-import { describe, expect, it } from 'vitest';
 import { ClusterChooserButton } from './index';
 
 describe('ClusterChooserButton', () => {

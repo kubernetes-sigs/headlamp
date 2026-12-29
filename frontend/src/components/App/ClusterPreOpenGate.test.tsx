@@ -18,7 +18,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render as testingRender, screen } from '@testing-library/react';
 import { ReactNode, useEffect, useState } from 'react';
 import { MemoryRouter, Route, useLocation } from 'react-router-dom';
-import { beforeEach, expect, it, vi } from 'vitest';
+
 import { useCluster, useSelectedClusters } from '../../lib/k8s';
 import { useAllowedNamespacesFromSelector } from '../../lib/k8s/allowedNamespaces';
 import {
@@ -32,13 +32,13 @@ import type { UIPanel } from '../../redux/uiSlice';
 import ClusterLayout from './ClusterLayout';
 import { ClusterPreOpenState, useClusterPreOpen } from './useClusterPreOpen';
 
-vi.mock('../../lib/k8s', () => ({
-  useCluster: vi.fn(() => 'test-cluster'),
-  useSelectedClusters: vi.fn(() => ['test-cluster']),
+rstest.mock('../../lib/k8s', () => ({
+  useCluster: testRunner.fn(() => 'test-cluster'),
+  useSelectedClusters: testRunner.fn(() => ['test-cluster']),
 }));
 
-vi.mock('../../lib/k8s/allowedNamespaces', () => ({
-  useAllowedNamespacesFromSelector: vi.fn(() => ({
+rstest.mock('../../lib/k8s/allowedNamespaces', () => ({
+  useAllowedNamespacesFromSelector: testRunner.fn(() => ({
     namespaces: [],
     isFetching: false,
     isSuccess: false,
@@ -46,16 +46,16 @@ vi.mock('../../lib/k8s/allowedNamespaces', () => ({
   })),
 }));
 
-vi.mock('../../redux/hooks', () => ({
+rstest.mock('../../redux/hooks', () => ({
   useTypedSelector: (selector: (state: any) => any) =>
     selector({ config: { namespaceDiscoveryEnabled: true } }),
 }));
 
-vi.mock('./useClusterPreOpen', () => ({
-  useClusterPreOpen: vi.fn(),
+rstest.mock('./useClusterPreOpen', () => ({
+  useClusterPreOpen: testRunner.fn(),
 }));
 
-vi.mock('../common/AlertNotification', () => ({
+rstest.mock('../common/AlertNotification', () => ({
   default: () => <div>health-poller</div>,
 }));
 
@@ -83,14 +83,14 @@ const readyState: ClusterPreOpenState = {
   isError: false,
   error: null,
   message: undefined,
-  retry: vi.fn(),
+  retry: testRunner.fn(),
 };
-const sidebarClusterRequest = vi.fn();
-const topBarUserInfoRequest = vi.fn();
-const panelClusterRequest = vi.fn();
+const sidebarClusterRequest = testRunner.fn();
+const topBarUserInfoRequest = testRunner.fn();
+const panelClusterRequest = testRunner.fn();
 
-const viewMounted = vi.fn();
-const viewUnmounted = vi.fn();
+const viewMounted = testRunner.fn();
+const viewUnmounted = testRunner.fn();
 
 function PersistentView({ name }: { name: string }) {
   const [count, setCount] = useState(0);
@@ -132,16 +132,16 @@ beforeEach(() => {
   sidebarClusterRequest.mockClear();
   topBarUserInfoRequest.mockClear();
   panelClusterRequest.mockClear();
-  vi.mocked(useAllowedNamespacesFromSelector).mockClear();
+  testRunner.mocked(useAllowedNamespacesFromSelector).mockClear();
   viewMounted.mockClear();
   viewUnmounted.mockClear();
-  vi.mocked(useCluster).mockReturnValue('test-cluster');
-  vi.mocked(useSelectedClusters).mockReturnValue(['test-cluster']);
-  vi.mocked(useClusterPreOpen).mockReturnValue(readyState);
+  testRunner.mocked(useCluster).mockReturnValue('test-cluster');
+  testRunner.mocked(useSelectedClusters).mockReturnValue(['test-cluster']);
+  testRunner.mocked(useClusterPreOpen).mockReturnValue(readyState);
 });
 
 it('does not mount plugin UI panels while preparation is pending', () => {
-  vi.mocked(useClusterPreOpen).mockReturnValue({ ...readyState, isSuccess: false });
+  testRunner.mocked(useClusterPreOpen).mockReturnValue({ ...readyState, isSuccess: false });
 
   render(
     <ClusterLayout panels={panels}>
@@ -169,7 +169,7 @@ it('names the destination preparation dialog correctly when a cold-open dialog i
 it.each([false, true])(
   'gates shared namespace resolution for routes and panels until preparation succeeds (error: %s)',
   isError => {
-    vi.mocked(useClusterPreOpen).mockReturnValue({
+    testRunner.mocked(useClusterPreOpen).mockReturnValue({
       ...readyState,
       isSuccess: false,
       isError,
@@ -184,7 +184,7 @@ it.each([false, true])(
     const result = render(content());
     expect(useAllowedNamespacesFromSelector).not.toHaveBeenCalled();
     expect(panelClusterRequest).not.toHaveBeenCalled();
-    vi.mocked(useClusterPreOpen).mockReturnValue(readyState);
+    testRunner.mocked(useClusterPreOpen).mockReturnValue(readyState);
     result.rerender(content());
     expect(useAllowedNamespacesFromSelector).toHaveBeenCalledWith('test-cluster', '');
     expect(panelClusterRequest).toHaveBeenCalledTimes(4);
@@ -212,7 +212,7 @@ it('does not allow a same-name replacement to reuse the new stored connection be
     stored: true,
     kubeconfig: 'prepared-kubeconfig',
   });
-  vi.mocked(useClusterPreOpen).mockReturnValue({ ...readyState, isSuccess: false });
+  testRunner.mocked(useClusterPreOpen).mockReturnValue({ ...readyState, isSuccess: false });
   result.rerender(content());
 
   expect(viewUnmounted).not.toHaveBeenCalled();
@@ -228,13 +228,13 @@ it('releases an abandoned or configuration-only preparation pin once the combine
     stored: true,
     kubeconfig: 'prepared-kubeconfig',
   });
-  vi.mocked(useClusterPreOpen).mockReturnValue(readyState);
+  testRunner.mocked(useClusterPreOpen).mockReturnValue(readyState);
   const result = render(
     <ClusterPreOpenGate>
       <PersistentView name="activity" />
     </ClusterPreOpenGate>
   );
-  vi.mocked(useClusterPreOpen).mockReturnValue({ ...readyState, isSuccess: false });
+  testRunner.mocked(useClusterPreOpen).mockReturnValue({ ...readyState, isSuccess: false });
   result.rerender(
     <ClusterPreOpenGate>
       <PersistentView name="activity" />
@@ -248,7 +248,7 @@ it('releases an abandoned or configuration-only preparation pin once the combine
     kubeconfig: 'prepared-kubeconfig',
   });
 
-  vi.mocked(useClusterPreOpen).mockReturnValue(readyState);
+  testRunner.mocked(useClusterPreOpen).mockReturnValue(readyState);
   result.rerender(
     <ClusterPreOpenGate>
       <PersistentView name="activity" />
@@ -275,7 +275,7 @@ it.each([false, true])(
     const result = render(content());
     fireEvent.click(screen.getByTestId('panel-state'));
     fireEvent.click(screen.getByTestId('activity-state'));
-    vi.mocked(useClusterPreOpen).mockReturnValue({
+    testRunner.mocked(useClusterPreOpen).mockReturnValue({
       ...readyState,
       isSuccess: false,
       isError,
@@ -288,7 +288,7 @@ it.each([false, true])(
     expect(viewMounted).toHaveBeenCalledTimes(2);
     expect(viewUnmounted).not.toHaveBeenCalled();
 
-    vi.mocked(useClusterPreOpen).mockReturnValue(readyState);
+    testRunner.mocked(useClusterPreOpen).mockReturnValue(readyState);
     result.rerender(content());
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByTestId('panel-state')).toHaveTextContent('panel: 1');
@@ -312,7 +312,7 @@ it.each([false, true])(
         <PersistentView name="activity" />
       </ClusterPreOpenGate>
     );
-    vi.mocked(useClusterPreOpen).mockReturnValue({
+    testRunner.mocked(useClusterPreOpen).mockReturnValue({
       ...readyState,
       isSuccess: false,
       isError,
@@ -341,8 +341,8 @@ it('still replaces the initial gate for a different unprepared cluster', () => {
     </ClusterPreOpenGate>
   );
   const result = render(content());
-  vi.mocked(useCluster).mockReturnValue('another-cluster');
-  vi.mocked(useClusterPreOpen).mockReturnValue({ ...readyState, isSuccess: false });
+  testRunner.mocked(useCluster).mockReturnValue('another-cluster');
+  testRunner.mocked(useClusterPreOpen).mockReturnValue({ ...readyState, isSuccess: false });
   result.rerender(content());
   expect(screen.getByRole('dialog')).toBeInTheDocument();
   expect(screen.queryByTestId('activity-state')).not.toBeInTheDocument();
@@ -350,7 +350,7 @@ it('still replaces the initial gate for a different unprepared cluster', () => {
 });
 
 it('does not mount cluster polling or namespace resolution while preparation is pending', () => {
-  vi.mocked(useClusterPreOpen).mockReturnValue({ ...readyState, isSuccess: false });
+  testRunner.mocked(useClusterPreOpen).mockReturnValue({ ...readyState, isSuccess: false });
 
   render(
     <ClusterPreOpenGate>
@@ -370,7 +370,7 @@ it('does not mount cluster polling or namespace resolution while preparation is 
 });
 
 it('does not mount health polling after cluster preparation rejects', () => {
-  vi.mocked(useClusterPreOpen).mockReturnValue({
+  testRunner.mocked(useClusterPreOpen).mockReturnValue({
     ...readyState,
     isSuccess: false,
     isError: true,
@@ -389,7 +389,7 @@ it('does not mount health polling after cluster preparation rejects', () => {
 });
 
 it('focuses retry after cluster preparation rejects', () => {
-  vi.mocked(useClusterPreOpen).mockReturnValue({
+  testRunner.mocked(useClusterPreOpen).mockReturnValue({
     ...readyState,
     isSuccess: false,
     isError: true,
@@ -406,8 +406,8 @@ it('focuses retry after cluster preparation rejects', () => {
 });
 
 it('offers to disable the plugin that owns a failed hook', () => {
-  const disableFailedPlugin = vi.fn();
-  vi.mocked(useClusterPreOpen).mockReturnValue({
+  const disableFailedPlugin = testRunner.fn();
+  testRunner.mocked(useClusterPreOpen).mockReturnValue({
     ...readyState,
     isSuccess: false,
     isError: true,
@@ -427,7 +427,7 @@ it('offers to disable the plugin that owns a failed hook', () => {
 });
 
 it.each([false, true])('can leave preparation for Home (failed: %s)', isError => {
-  vi.mocked(useClusterPreOpen).mockReturnValue({
+  testRunner.mocked(useClusterPreOpen).mockReturnValue({
     ...readyState,
     isSuccess: false,
     isError,
@@ -456,8 +456,8 @@ it.each([false, true])('can leave preparation for Home (failed: %s)', isError =>
 
 it('keeps multiline diagnostics and actions outside the error heading', () => {
   const detail = 'Proxy exited with code 1\nstderr: could not connect';
-  const retry = vi.fn();
-  vi.mocked(useClusterPreOpen).mockReturnValue({
+  const retry = testRunner.fn();
+  testRunner.mocked(useClusterPreOpen).mockReturnValue({
     ...readyState,
     isSuccess: false,
     isError: true,

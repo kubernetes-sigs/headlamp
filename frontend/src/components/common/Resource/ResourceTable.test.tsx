@@ -18,7 +18,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
 import { act, render, screen } from '@testing-library/react';
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { loadTableSettings, storeTableSettings } from '../../../helpers/tableSettings';
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import { createMuiTheme } from '../../../lib/themes';
@@ -40,21 +40,21 @@ function createStoreWithNamespaces(namespaces: string[]) {
   });
 }
 
-vi.mock('react-i18next', () => ({
+rstest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
   initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 
-vi.mock('../../../lib/k8s', () => ({
-  useSelectedClusters: vi.fn(() => ['test-cluster']),
+rstest.mock('../../../lib/k8s', () => ({
+  useSelectedClusters: testRunner.fn(() => ['test-cluster']),
 }));
 
 // Capture the props passed to Table using a hoisted holder object
-const { lastTablePropsHolder } = vi.hoisted(() => ({
+const { lastTablePropsHolder } = rstest.hoisted(() => ({
   lastTablePropsHolder: { current: null as any },
 }));
 
-vi.mock('../Table', () => {
+rstest.mock('../Table', () => {
   return {
     default: (props: any) => {
       lastTablePropsHolder.current = props;
@@ -85,21 +85,21 @@ describe('ResourceTable Column Visibility', () => {
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       configurable: true,
-      value: vi.fn().mockImplementation(query => ({
+      value: testRunner.fn().mockImplementation(query => ({
         matches: false,
         media: query,
         onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(),
+        addListener: testRunner.fn(),
+        removeListener: testRunner.fn(),
+        addEventListener: testRunner.fn(),
+        removeEventListener: testRunner.fn(),
+        dispatchEvent: testRunner.fn(),
       })),
     });
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   const renderTable = (props: any) => {
@@ -301,7 +301,7 @@ describe('ResourceTable Column Visibility', () => {
   });
 
   it('shows an empty table instead of loading when asked to list from no cluster', () => {
-    const useList = vi.fn(() => ({ items: null, errors: null }));
+    const useList = testRunner.fn(() => ({ items: null, errors: null }));
     const resourceClass = { pluralName: 'deviceclasses', className: 'DeviceClass', useList };
 
     renderTable({ resourceClass, columns: ['name'], clusters: [] });
@@ -312,9 +312,9 @@ describe('ResourceTable Column Visibility', () => {
   });
 
   it('settles when asked to list from no cluster instead of updating again', () => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     try {
-      const useList = vi.fn(() => ({ items: null, errors: null }));
+      const useList = testRunner.fn(() => ({ items: null, errors: null }));
       const resourceClass = { pluralName: 'deviceclasses', className: 'DeviceClass', useList };
 
       const props = { resourceClass, columns: ['name'], clusters: [] };
@@ -328,12 +328,12 @@ describe('ResourceTable Column Visibility', () => {
       );
       const rendersSoFar = useList.mock.calls.length;
       act(() => {
-        vi.advanceTimersByTime(5000);
+        testRunner.advanceTimersByTime(5000);
       });
 
       expect(useList).toHaveBeenCalledTimes(rendersSoFar);
     } finally {
-      vi.useRealTimers();
+      testRunner.useRealTimers();
     }
   });
 
@@ -361,7 +361,7 @@ describe('ResourceTable Column Visibility', () => {
       },
     ];
 
-    const mockSearchFilter = vi.fn((item: any, search: string) => {
+    const mockSearchFilter = testRunner.fn((item: any, search: string) => {
       if (search === 'Ready') {
         return item.isReady === true;
       }
@@ -466,21 +466,21 @@ describe('ResourceTable noNamespaceFilter row filtering', () => {
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       configurable: true,
-      value: vi.fn().mockImplementation(query => ({
+      value: testRunner.fn().mockImplementation(query => ({
         matches: false,
         media: query,
         onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(),
+        addListener: testRunner.fn(),
+        removeListener: testRunner.fn(),
+        addEventListener: testRunner.fn(),
+        removeEventListener: testRunner.fn(),
+        dispatchEvent: testRunner.fn(),
       })),
     });
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   // A pod from a namespace other than the one selected in the global filter.

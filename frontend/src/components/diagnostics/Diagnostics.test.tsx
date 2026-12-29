@@ -16,7 +16,7 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import {
@@ -26,7 +26,7 @@ import {
   WorkloadDiagnosticsSection,
 } from './Diagnostics';
 
-vi.mock('../common/ObjectEventList', () => ({
+rstest.mock('../common/ObjectEventList', () => ({
   useObjectEvents: () => [],
 }));
 
@@ -72,7 +72,7 @@ describe('PodDiagnosticsSection and WorkloadDiagnosticsSection', () => {
   });
 
   it('renders failing non-default container logs button and invokes onViewLogs', () => {
-    const onViewLogs = vi.fn();
+    const onViewLogs = testRunner.fn();
     const pod = makePod({
       status: {
         phase: 'Running',

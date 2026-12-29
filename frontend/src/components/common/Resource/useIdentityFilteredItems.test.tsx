@@ -15,7 +15,7 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import Pod from '../../../lib/k8s/pod';
 import {
   captureObjectIdentityGeneration,
@@ -43,8 +43,8 @@ function pod(cluster: string, name: string) {
 }
 
 describe('useIdentityFilteredItems', () => {
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
+  beforeEach(() => { testRunner.useFakeTimers(); });
+  afterEach(() => { testRunner.useRealTimers(); });
 
   it('filters retained throttled rows immediately on cluster and global resets', () => {
     const oldA = pod('cluster-a', 'old-a');
@@ -62,7 +62,7 @@ describe('useIdentityFilteredItems', () => {
     const replacementRows = [replacementA, oldB];
     rerender({ items: replacementRows });
     expect(result.current).toEqual([oldB]);
-    act(() => vi.advanceTimersByTime(1000));
+    act(() => testRunner.advanceTimersByTime(1000));
     expect(result.current).toEqual([replacementA, oldB]);
 
     act(() => resetAccessibleNamespaces());
@@ -71,7 +71,7 @@ describe('useIdentityFilteredItems', () => {
     const replacementB = pod('cluster-b', 'new-b');
     const freshRows = [replacementB];
     rerender({ items: freshRows });
-    act(() => vi.advanceTimersByTime(1000));
+    act(() => testRunner.advanceTimersByTime(1000));
     expect(result.current).toEqual([replacementB]);
     const filteredRows = result.current;
     rerender({ items: freshRows });

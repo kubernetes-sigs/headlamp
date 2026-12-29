@@ -60,12 +60,12 @@ describe('Terminal', () => {
   });
 
   beforeEach(() => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
   });
 
   afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
+    testRunner.useRealTimers();
+    testRunner.restoreAllMocks();
   });
 
   it('does not throw when the pod has no main containers', () => {
@@ -89,8 +89,8 @@ describe('Terminal', () => {
   });
 
   it('does not throw when stream emits data after unmount (send/onData after cleanup)', async () => {
-    const cancel = vi.fn();
-    const writeSpy = vi.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
+    const cancel = testRunner.fn();
+    const writeSpy = testRunner.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
     try {
       const streamReturn = {
         cancel,
@@ -109,7 +109,7 @@ describe('Terminal', () => {
       );
 
       await act(async () => {
-        vi.advanceTimersByTime(100);
+        testRunner.advanceTimersByTime(100);
       });
       await act(() => new Promise(res => process.nextTick(res)));
 
@@ -117,7 +117,7 @@ describe('Terminal', () => {
       expect(cancel).toHaveBeenCalled();
 
       await act(() => {
-        vi.advanceTimersByTime(100);
+        testRunner.advanceTimersByTime(100);
       });
 
       expect(writeSpy).not.toHaveBeenCalledWith(expect.stringContaining('late data after unmount'));
@@ -127,10 +127,10 @@ describe('Terminal', () => {
   });
 
   it('tells the user when xterm fails to load', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(xtermLoader, 'getLoadedXtermCore').mockReturnValue(null);
-    vi.spyOn(xtermLoader, 'loadXtermCore').mockRejectedValue(new Error('chunk failed'));
-    const exec = vi.fn();
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(xtermLoader, 'getLoadedXtermCore').mockReturnValue(null);
+    testRunner.spyOn(xtermLoader, 'loadXtermCore').mockRejectedValue(new Error('chunk failed'));
+    const exec = testRunner.fn();
 
     render(
       <TestContext>
@@ -145,9 +145,9 @@ describe('Terminal', () => {
 
   it('does not connect when it is closed before xterm loads', async () => {
     const loading = Promise.withResolvers<xtermLoader.XtermCoreModules>();
-    vi.spyOn(xtermLoader, 'getLoadedXtermCore').mockReturnValue(null);
-    vi.spyOn(xtermLoader, 'loadXtermCore').mockReturnValue(loading.promise);
-    const exec = vi.fn();
+    testRunner.spyOn(xtermLoader, 'getLoadedXtermCore').mockReturnValue(null);
+    testRunner.spyOn(xtermLoader, 'loadXtermCore').mockReturnValue(loading.promise);
+    const exec = testRunner.fn();
 
     const { unmount } = render(
       <TestContext>
@@ -163,8 +163,8 @@ describe('Terminal', () => {
   describe('resize frames', () => {
     // The global config doesn't fake intervals; the keepalive needs them.
     beforeEach(() => {
-      vi.useRealTimers();
-      vi.useFakeTimers({
+      testRunner.useRealTimers();
+      testRunner.useFakeTimers({
         toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
       });
     });
@@ -190,7 +190,7 @@ describe('Terminal', () => {
       );
 
       await act(async () => {
-        vi.advanceTimersByTime(100);
+        testRunner.advanceTimersByTime(100);
       });
       await act(() => new Promise(res => process.nextTick(res)));
 
@@ -198,7 +198,7 @@ describe('Terminal', () => {
     }
 
     it('sends the terminal size once the exec socket is connected', async () => {
-      const send = vi.fn();
+      const send = testRunner.fn();
       const { emit } = await renderConnectedTerminal(send);
 
       act(() => emit(buildMessage(Channel.StdOut, '$ ')));
@@ -210,33 +210,33 @@ describe('Terminal', () => {
     });
 
     it('keeps an idle socket alive by re-sending the size every 30s', async () => {
-      const send = vi.fn();
+      const send = testRunner.fn();
       await renderConnectedTerminal(send);
 
       act(() => {
-        vi.advanceTimersByTime(29 * 1000);
+        testRunner.advanceTimersByTime(29 * 1000);
       });
       expect(send).not.toHaveBeenCalled();
 
       act(() => {
-        vi.advanceTimersByTime(1000);
+        testRunner.advanceTimersByTime(1000);
       });
       expect(send).toHaveBeenCalledTimes(1);
       expect(decodeFrame(send.mock.calls[0][0]).channel).toBe(Channel.Resize);
 
       act(() => {
-        vi.advanceTimersByTime(30 * 1000);
+        testRunner.advanceTimersByTime(30 * 1000);
       });
       expect(send).toHaveBeenCalledTimes(2);
     });
 
     it('stops the keepalive when the terminal is unmounted', async () => {
-      const send = vi.fn();
+      const send = testRunner.fn();
       const { unmount } = await renderConnectedTerminal(send);
 
       unmount();
       act(() => {
-        vi.advanceTimersByTime(60 * 1000);
+        testRunner.advanceTimersByTime(60 * 1000);
       });
 
       expect(send).not.toHaveBeenCalled();
@@ -266,7 +266,7 @@ describe('Terminal', () => {
       );
 
       await act(async () => {
-        vi.advanceTimersByTime(100);
+        testRunner.advanceTimersByTime(100);
       });
       await act(() => new Promise(res => process.nextTick(res)));
 
@@ -287,7 +287,7 @@ describe('Terminal', () => {
       );
 
       await act(async () => {
-        vi.advanceTimersByTime(100);
+        testRunner.advanceTimersByTime(100);
       });
       await act(() => new Promise(res => process.nextTick(res)));
 
@@ -308,7 +308,7 @@ describe('Terminal', () => {
       );
 
       await act(async () => {
-        vi.advanceTimersByTime(100);
+        testRunner.advanceTimersByTime(100);
       });
       await act(() => new Promise(res => process.nextTick(res)));
 
@@ -331,12 +331,12 @@ describe('Terminal', () => {
       );
 
       await act(async () => {
-        vi.advanceTimersByTime(100);
+        testRunner.advanceTimersByTime(100);
       });
       await act(() => new Promise(res => process.nextTick(res)));
     }
 
-    let getSelectionSpy: ReturnType<typeof vi.spyOn> | null = null;
+    let getSelectionSpy: ReturnType<typeof testRunner.spyOn> | null = null;
     const originalUserAgent = window.navigator.userAgent;
 
     beforeEach(() => {
@@ -354,7 +354,7 @@ describe('Terminal', () => {
       getSelectionSpy?.mockRestore();
       getSelectionSpy = null;
       delete (navigator as any).clipboard;
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
     });
 
     it('shows the context menu with Copy and Paste on right click', async () => {
@@ -378,7 +378,7 @@ describe('Terminal', () => {
     });
 
     it('disables Copy when there is no selection', async () => {
-      getSelectionSpy = vi.spyOn(XTerminal.prototype, 'getSelection').mockReturnValue('');
+      getSelectionSpy = testRunner.spyOn(XTerminal.prototype, 'getSelection').mockReturnValue('');
       await renderTerminal({ readyState: 1, send: () => {} });
 
       fireEvent.contextMenu(document.getElementById('xterm-container')!);
@@ -390,10 +390,10 @@ describe('Terminal', () => {
     });
 
     it('copies the current selection to the clipboard', async () => {
-      getSelectionSpy = vi
+      getSelectionSpy = testRunner
         .spyOn(XTerminal.prototype, 'getSelection')
         .mockReturnValue('selected text');
-      const writeText = vi.fn().mockResolvedValue(undefined);
+      const writeText = testRunner.fn().mockResolvedValue(undefined);
       Object.assign(navigator, { clipboard: { writeText } });
 
       await renderTerminal({ readyState: 1, send: () => {} });
@@ -406,8 +406,8 @@ describe('Terminal', () => {
     });
 
     it('sends pasted clipboard text over the socket on stdin channel 0', async () => {
-      const send = vi.fn();
-      const readText = vi.fn().mockResolvedValue('pasted text');
+      const send = testRunner.fn();
+      const readText = testRunner.fn().mockResolvedValue('pasted text');
       Object.assign(navigator, { clipboard: { readText } });
 
       await renderTerminal({ readyState: 1, send });
@@ -425,12 +425,12 @@ describe('Terminal', () => {
     });
 
     it('handles clipboard copy/paste errors gracefully and closes context menu', async () => {
-      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      getSelectionSpy = vi.spyOn(XTerminal.prototype, 'getSelection').mockReturnValue('sel');
+      const errorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+      getSelectionSpy = testRunner.spyOn(XTerminal.prototype, 'getSelection').mockReturnValue('sel');
       Object.assign(navigator, {
         clipboard: {
-          writeText: vi.fn().mockRejectedValue(new Error('copy fail')),
-          readText: vi.fn().mockRejectedValue(new Error('paste fail')),
+          writeText: testRunner.fn().mockRejectedValue(new Error('copy fail')),
+          readText: testRunner.fn().mockRejectedValue(new Error('paste fail')),
         },
       });
 
@@ -440,7 +440,7 @@ describe('Terminal', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Copy' }));
       await act(() => new Promise(res => process.nextTick(res)));
       await act(async () => {
-        vi.advanceTimersByTime(500);
+        testRunner.advanceTimersByTime(500);
       });
       expect(screen.queryByRole('menuitem', { name: 'Copy' })).not.toBeInTheDocument();
 
@@ -448,7 +448,7 @@ describe('Terminal', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Paste' }));
       await act(() => new Promise(res => process.nextTick(res)));
       await act(async () => {
-        vi.advanceTimersByTime(500);
+        testRunner.advanceTimersByTime(500);
       });
       expect(screen.queryByRole('menuitem', { name: 'Paste' })).not.toBeInTheDocument();
 
@@ -459,15 +459,15 @@ describe('Terminal', () => {
 
   describe('exec, attach, shell fallback, and terminal events', () => {
     afterEach(() => {
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
     });
 
     it('supports noDialog, isAttach, empty firstConnect message, and newline normalization', async () => {
       let capturedOnData!: (d: ArrayBuffer) => void;
-      const writeSpy = vi.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
-      const clearSpy = vi.spyOn(XTerminal.prototype, 'clear').mockImplementation(() => {});
-      const execSpy = vi.fn(async () => ({ cancel: () => {}, getSocket: () => null }));
-      const attachSpy = vi.fn(async (_c: string, onData: (d: ArrayBuffer) => void) => {
+      const writeSpy = testRunner.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
+      const clearSpy = testRunner.spyOn(XTerminal.prototype, 'clear').mockImplementation(() => {});
+      const execSpy = testRunner.fn(async () => ({ cancel: () => {}, getSocket: () => null }));
+      const attachSpy = testRunner.fn(async (_c: string, onData: (d: ArrayBuffer) => void) => {
         capturedOnData = onData;
         return { cancel: () => {}, getSocket: () => ({ readyState: 1, send: () => {} }) };
       });
@@ -508,10 +508,10 @@ describe('Terminal', () => {
 
     it('decodes a multibyte character split across two messages', async () => {
       let capturedOnData!: (d: ArrayBuffer) => void;
-      const writeSpy = vi.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
-      vi.spyOn(XTerminal.prototype, 'clear').mockImplementation(() => {});
-      const execSpy = vi.fn(async () => ({ cancel: () => {}, getSocket: () => null }));
-      const attachSpy = vi.fn(async (_c: string, onData: (d: ArrayBuffer) => void) => {
+      const writeSpy = testRunner.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
+      testRunner.spyOn(XTerminal.prototype, 'clear').mockImplementation(() => {});
+      const execSpy = testRunner.fn(async () => ({ cancel: () => {}, getSocket: () => null }));
+      const attachSpy = testRunner.fn(async (_c: string, onData: (d: ArrayBuffer) => void) => {
         capturedOnData = onData;
         return { cancel: () => {}, getSocket: () => ({ readyState: 1, send: () => {} }) };
       });
@@ -543,9 +543,9 @@ describe('Terminal', () => {
     it('writes a cut-off character when the output ends, on failure and on successful exit', async () => {
       let capturedOnData!: (d: ArrayBuffer) => void;
       let capturedFailCb: (() => void) | undefined;
-      const onClose = vi.fn();
-      const writeSpy = vi.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
-      vi.spyOn(XTerminal.prototype, 'clear').mockImplementation(() => {});
+      const onClose = testRunner.fn();
+      const writeSpy = testRunner.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
+      testRunner.spyOn(XTerminal.prototype, 'clear').mockImplementation(() => {});
       const pod = {
         ...createMockPod(async () => ({ cancel: () => {}, getSocket: () => null })),
         exec: async (_c: string, onData: (d: ArrayBuffer) => void, opts: any) => {
@@ -593,8 +593,8 @@ describe('Terminal', () => {
 
     it('ignores a replaced connection, so it cannot touch the new one', async () => {
       const connections: { onData: (d: ArrayBuffer) => void; failCb: () => void }[] = [];
-      const writeSpy = vi.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
-      vi.spyOn(XTerminal.prototype, 'clear').mockImplementation(() => {});
+      const writeSpy = testRunner.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
+      testRunner.spyOn(XTerminal.prototype, 'clear').mockImplementation(() => {});
       const pod = {
         ...createMockPod(async () => ({ cancel: () => {}, getSocket: () => null })),
         exec: async (_c: string, onData: (d: ArrayBuffer) => void, opts: any) => {
@@ -630,12 +630,12 @@ describe('Terminal', () => {
     });
 
     it('keeps using the new connection when a replaced one is set up late', async () => {
-      const connections: { failCb: () => void; cancel: ReturnType<typeof vi.fn> }[] = [];
+      const connections: { failCb: () => void; cancel: ReturnType<typeof testRunner.fn> }[] = [];
       let finishFirst!: () => void;
       const pod = {
         ...createMockPod(async () => ({ cancel: () => {}, getSocket: () => null })),
         exec: async (_c: string, _onData: (d: ArrayBuffer) => void, opts: any) => {
-          const cancel = vi.fn();
+          const cancel = testRunner.fn();
           connections.push({ failCb: opts.failCb, cancel });
           if (connections.length === 1) {
             await new Promise<void>(resolve => (finishFirst = resolve));
@@ -665,9 +665,9 @@ describe('Terminal', () => {
 
     it('does not add the attach notice when the first message holds only part of a character', async () => {
       let capturedOnData!: (d: ArrayBuffer) => void;
-      const writeSpy = vi.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
-      vi.spyOn(XTerminal.prototype, 'clear').mockImplementation(() => {});
-      const attachSpy = vi.fn(async (_c: string, onData: (d: ArrayBuffer) => void) => {
+      const writeSpy = testRunner.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
+      testRunner.spyOn(XTerminal.prototype, 'clear').mockImplementation(() => {});
+      const attachSpy = testRunner.fn(async (_c: string, onData: (d: ArrayBuffer) => void) => {
         capturedOnData = onData;
         return { cancel: () => {}, getSocket: () => ({ readyState: 1, send: () => {} }) };
       });
@@ -693,13 +693,13 @@ describe('Terminal', () => {
     });
 
     it('closes and cancels on successful exit error, and falls back through shells on failure', async () => {
-      const onClose = vi.fn();
-      const cancel = vi.fn();
+      const onClose = testRunner.fn();
+      const cancel = testRunner.fn();
       let capturedOnData!: (d: ArrayBuffer) => void;
       let capturedFailCb: (() => void) | undefined;
       const commands: string[][] = [];
-      const writeSpy = vi.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
-      const clearSpy = vi.spyOn(XTerminal.prototype, 'clear').mockImplementation(() => {});
+      const writeSpy = testRunner.spyOn(XTerminal.prototype, 'write').mockImplementation(() => {});
+      const clearSpy = testRunner.spyOn(XTerminal.prototype, 'clear').mockImplementation(() => {});
 
       const pod = {
         ...createMockPod(async () => ({ cancel, getSocket: () => null })),
@@ -758,31 +758,31 @@ describe('Terminal', () => {
     });
 
     it('handles Linux InternalError shell fallback, German Alt+7 pipe, Ctrl+C/V, Enter reconnect, and resize', async () => {
-      const send = vi.fn();
+      const send = testRunner.fn();
       let capturedOnData!: (d: ArrayBuffer) => void;
       let dataHandler: ((data: string) => void) | undefined;
       let resizeHandler: ((size: { cols: number; rows: number }) => void) | undefined;
       let keyHandler: ((ev: KeyboardEvent) => boolean) | undefined;
 
-      vi.spyOn(XTerminal.prototype as any, 'onData', 'get').mockReturnValue(
+      testRunner.spyOn(XTerminal.prototype as any, 'onData', 'get').mockReturnValue(
         (cb: (data: string) => void) => {
           dataHandler = cb;
           return { dispose: () => {} };
         }
       );
-      vi.spyOn(XTerminal.prototype as any, 'onResize', 'get').mockReturnValue(
+      testRunner.spyOn(XTerminal.prototype as any, 'onResize', 'get').mockReturnValue(
         (cb: (size: { cols: number; rows: number }) => void) => {
           resizeHandler = cb;
           return { dispose: () => {} };
         }
       );
-      vi.spyOn(XTerminal.prototype, 'attachCustomKeyEventHandler').mockImplementation(
+      testRunner.spyOn(XTerminal.prototype, 'attachCustomKeyEventHandler').mockImplementation(
         (cb: (ev: KeyboardEvent) => boolean) => {
           keyHandler = cb;
         }
       );
-      vi.spyOn(XTerminal.prototype, 'getSelection').mockReturnValue('copied');
-      const fitSpy = vi.spyOn(FitAddon.prototype, 'fit').mockImplementation(() => {});
+      testRunner.spyOn(XTerminal.prototype, 'getSelection').mockReturnValue('copied');
+      const fitSpy = testRunner.spyOn(FitAddon.prototype, 'fit').mockImplementation(() => {});
 
       const pod = {
         ...createMockPod(async () => ({ cancel: () => {}, getSocket: () => null })),
@@ -855,7 +855,7 @@ describe('Terminal', () => {
       }
 
       // Press Enter when reconnectOnEnter is true
-      const reconnectExecSpy = vi.spyOn(pod, 'exec');
+      const reconnectExecSpy = testRunner.spyOn(pod, 'exec');
       act(() => {
         expect(keyHandler?.(new KeyboardEvent('keydown', { code: 'Enter' }))).toBe(false);
       });
@@ -868,7 +868,7 @@ describe('Terminal', () => {
       reconnectExecSpy.mockRestore();
 
       // Change container via Select
-      const execSpy = vi.spyOn(pod, 'exec');
+      const execSpy = testRunner.spyOn(pod, 'exec');
       const selectBtn = document.getElementById('container-name-chooser')!;
       fireEvent.mouseDown(selectBtn);
       fireEvent.click(screen.getByRole('option', { name: 'sidecar' }));

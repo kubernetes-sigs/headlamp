@@ -22,17 +22,17 @@ import { TestContext } from '../../test';
 import { theme } from '../TestHelpers/theme';
 import JobSetList from './List';
 
-const { mockListView } = vi.hoisted(() => ({ mockListView: vi.fn() }));
+const { mockListView } = rstest.hoisted(() => ({ mockListView: testRunner.fn() }));
 
-vi.mock('../../lib/k8s/jobSet', () => ({
+rstest.mock('../../lib/k8s/jobSet', () => ({
   default: { kind: 'JobSet', apiName: 'jobsets' },
 }));
 
-vi.mock('../../lib/k8s/resourceAvailability', () => ({
-  useClustersServing: vi.fn(),
+rstest.mock('../../lib/k8s/resourceAvailability', () => ({
+  useClustersServing: testRunner.fn(),
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rstest.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;
@@ -51,11 +51,11 @@ function renderJobSetList() {
 
 describe('JobSetList', () => {
   afterEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
   });
 
   it('renders disabled state with safe external documentation link attributes', () => {
-    vi.mocked(useClustersServing).mockReturnValue([]);
+    testRunner.mocked(useClustersServing).mockReturnValue([]);
 
     renderJobSetList();
 
@@ -70,7 +70,7 @@ describe('JobSetList', () => {
   });
 
   it('lists only from the selected clusters that have JobSet', () => {
-    vi.mocked(useClustersServing).mockReturnValue(['cluster-b']);
+    testRunner.mocked(useClustersServing).mockReturnValue(['cluster-b']);
 
     renderJobSetList();
 
@@ -79,7 +79,7 @@ describe('JobSetList', () => {
   });
 
   it('shows that it is checking until the selected clusters have answered', () => {
-    vi.mocked(useClustersServing).mockReturnValue(undefined);
+    testRunner.mocked(useClustersServing).mockReturnValue(undefined);
 
     renderJobSetList();
 

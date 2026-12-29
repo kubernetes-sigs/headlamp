@@ -41,11 +41,11 @@ Store persistent settings in `package.json` under `headlamp.test`:
 | Setting       | Meaning                                                                                | Default                                                                             |
 | ------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | `include`     | Glob patterns selecting test files.                                                    | JavaScript/TypeScript `.test` and `.spec` files, including JSX and module variants. |
-| `exclude`     | Additional file globs to exclude.                                                      | Vitest, build, Cypress, and tool-output exclusions.                                 |
+| `exclude`     | Additional file globs to exclude.                                                      | Rstest, build, Cypress, and tool-output exclusions.                                 |
 | `environment` | `"dom"` for a headlamp-plugin SDK-provided DOM environment, or `"node"` without a DOM. | `"dom"`                                                                             |
 | `watch`       | `true` to rerun tests when files change, or `false` for one run.                       | Automatic interactive/CI behavior.                                                  |
 
-The headlamp-plugin SDK **preserves Vitest's default exclusions** and also
+The headlamp-plugin SDK **preserves Rstest's default exclusions** and also
 excludes build, Cypress, cache, output, and temporary tool directories, even
 with custom `include` patterns or an empty `exclude` list. Any package or
 command-line exclusions are appended to these defaults.

@@ -29,7 +29,7 @@ import {
   useSources,
 } from './GraphSources';
 
-vi.mock('lodash', () => ({
+rstest.mock('lodash', () => ({
   throttle: (callback: (...args: any[]) => unknown) => callback,
 }));
 
@@ -47,7 +47,7 @@ const source = (
   id,
   label: id.toUpperCase(),
   isEnabledByDefault: options.enabled,
-  useData: options.hook ?? vi.fn(() => data),
+  useData: options.hook ?? testRunner.fn(() => data),
 });
 
 describe('GraphSources helpers', () => {
@@ -122,14 +122,14 @@ describe('GraphSourceManager', () => {
   };
 
   it('loads selected source hooks and combines deduplicated data and relations', async () => {
-    const firstHook = vi.fn(() => ({
+    const firstHook = testRunner.fn(() => ({
       nodes: [{ id: 'first-node' }, { id: 'first-node' }],
       edges: [{ id: 'provided', source: 'first-node', target: 'second-node' }],
     }));
-    const secondHook = vi.fn(() => ({ nodes: [{ id: 'second-node' }] }));
-    const disabledHook = vi.fn(() => ({ nodes: [{ id: 'disabled-node' }] }));
-    const relationPredicate = vi.fn(() => true);
-    const disabledPredicate = vi.fn(() => true);
+    const secondHook = testRunner.fn(() => ({ nodes: [{ id: 'second-node' }] }));
+    const disabledHook = testRunner.fn(() => ({ nodes: [{ id: 'disabled-node' }] }));
+    const relationPredicate = testRunner.fn(() => true);
+    const disabledPredicate = testRunner.fn(() => true);
     const sources = [
       {
         id: 'group',
@@ -189,10 +189,10 @@ describe('GraphSourceManager', () => {
   });
 
   it('stops blocking the whole Map view once a hung source times out', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    testRunner.useFakeTimers({ shouldAdvanceTime: true });
 
-    const settledHook = vi.fn(() => ({ nodes: [{ id: 'settled-node' }] }));
-    const hungHook = vi.fn(() => null);
+    const settledHook = testRunner.fn(() => ({ nodes: [{ id: 'settled-node' }] }));
+    const hungHook = testRunner.fn(() => null);
 
     render(
       <GraphSourceManager
@@ -211,14 +211,14 @@ describe('GraphSourceManager', () => {
     expect(context.isLoading).toBe(true);
 
     await act(async () => {
-      vi.advanceTimersByTime(SOURCE_LOADING_TIMEOUT_MS);
+      testRunner.advanceTimersByTime(SOURCE_LOADING_TIMEOUT_MS);
     });
 
     await waitFor(() => expect(context.isLoading).toBe(false));
     expect(context.sourceData?.get('hung')).toEqual({ nodes: [], edges: [] });
     expect(context.nodes.map(node => node.id)).toEqual(['settled-node']);
 
-    vi.useRealTimers();
+    testRunner.useRealTimers();
   });
 
   it('stops loading when a group that is still loading goes away', async () => {
@@ -245,14 +245,14 @@ describe('GraphSourceManager', () => {
   });
 
   it('restarts the timeout when a source later re-enters a null loading state', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    testRunner.useFakeTimers({ shouldAdvanceTime: true });
 
-    const stableHook = vi.fn(() => ({ nodes: [{ id: 'stable-node' }] }));
+    const stableHook = testRunner.fn(() => ({ nodes: [{ id: 'stable-node' }] }));
     const renderSources = (
       lateLoadingData: { nodes?: GraphNode[]; edges?: GraphEdge[] } | null
     ) => [
       source('stable', null, { hook: stableHook }),
-      source('late-loading', null, { hook: vi.fn(() => lateLoadingData) }),
+      source('late-loading', null, { hook: testRunner.fn(() => lateLoadingData) }),
     ];
 
     const { rerender } = render(
@@ -264,7 +264,7 @@ describe('GraphSourceManager', () => {
     await waitFor(() => expect(context.isLoading).toBe(false));
 
     await act(async () => {
-      vi.advanceTimersByTime(SOURCE_LOADING_TIMEOUT_MS);
+      testRunner.advanceTimersByTime(SOURCE_LOADING_TIMEOUT_MS);
     });
 
     rerender(
@@ -277,14 +277,14 @@ describe('GraphSourceManager', () => {
     expect(context.isLoading).toBe(true);
 
     await act(async () => {
-      vi.advanceTimersByTime(SOURCE_LOADING_TIMEOUT_MS);
+      testRunner.advanceTimersByTime(SOURCE_LOADING_TIMEOUT_MS);
     });
 
     await waitFor(() => expect(context.isLoading).toBe(false));
     expect(context.sourceData?.get('late-loading')).toEqual({ nodes: [], edges: [] });
     expect(context.nodes.map(node => node.id)).toEqual(['stable-node']);
 
-    vi.useRealTimers();
+    testRunner.useRealTimers();
   });
 
   it('toggles leaves and recursively selects or deselects groups', async () => {
@@ -318,7 +318,7 @@ describe('GraphSourceManager', () => {
   });
 
   it('applies relations without a toSource against all selected nodes', async () => {
-    const predicate = vi.fn((from, to) => from.id !== to.id);
+    const predicate = testRunner.fn((from, to) => from.id !== to.id);
 
     render(
       <GraphSourceManager
@@ -345,7 +345,7 @@ describe('GraphSourceManager', () => {
   });
 
   it('applies a relation edgeAttributes callback to the generated edge', async () => {
-    const edgeAttributes = vi.fn(() => ({ nonGroupingSide: 'source' as const }));
+    const edgeAttributes = testRunner.fn(() => ({ nonGroupingSide: 'source' as const }));
 
     render(
       <GraphSourceManager
@@ -386,7 +386,7 @@ describe('GraphSourceManager', () => {
   it('does not let a relation edgeAttributes callback override the generated id/source/target', async () => {
     // edgeAttributes is typed to exclude these fields, but nothing stops a
     // dynamically-loaded plugin relation from returning them anyway at runtime.
-    const edgeAttributes = vi.fn(() => ({
+    const edgeAttributes = testRunner.fn(() => ({
       id: 'hijacked-id',
       source: 'nonexistent-node',
       target: 'nonexistent-node',

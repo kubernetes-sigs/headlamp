@@ -15,7 +15,7 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+
 import { getAutoConnectClusterNames, useAutoConnectClusters } from './clusterAutoConnect';
 import { getRecentClusters, setRecentCluster } from './recentClusters';
 

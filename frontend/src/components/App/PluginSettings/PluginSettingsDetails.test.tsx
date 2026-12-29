@@ -14,12 +14,13 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from 'react-router-dom' with { rstest: 'importActual' };
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { createMuiTheme } from '../../../lib/themes';
 import { PluginInfo, setPluginSettings } from '../../../plugin/pluginsSlice';
 import { HeadlampEventType } from '../../../redux/headlampEventSlice';
@@ -29,20 +30,20 @@ import { resolveSettingValue } from '../../../settings/settingsResolution';
 import { recordHeadlampEvents, TestContext } from '../../../test';
 import PluginSettingsDetails, { PluginSettingsDetailsPure } from './PluginSettingsDetails';
 
-const { mockPush, mockIsElectronRef } = vi.hoisted(() => ({
-  mockPush: vi.fn(),
+const { mockPush, mockIsElectronRef } = rstest.hoisted(() => ({
+  mockPush: testRunner.fn(),
   mockIsElectronRef: { current: false },
 }));
 
-vi.mock('react-router-dom', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rstest.mock('react-router-dom', () => {
+  const actual = (__rstestActual0) as Record<string, any>;
   return {
     ...actual,
     useHistory: () => ({ push: mockPush }),
   };
 });
 
-vi.mock('../../../helpers/isElectron', () => ({
+rstest.mock('../../../helpers/isElectron', () => ({
   isElectron: () => mockIsElectronRef.current,
 }));
 
@@ -79,7 +80,7 @@ describe('PluginSettingsDetails metadata', () => {
   );
 
   it('generates and validates a form from the package settings schema', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     const schemaPlugin: PluginInfo = {
       ...plugin,
       headlamp: {
@@ -133,7 +134,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('does not persist schema defaults while saving an unrelated user edit', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -193,7 +194,7 @@ describe('PluginSettingsDetails metadata', () => {
   it.each([false, undefined])(
     'preserves prototype-named defaults with additionalProperties=%s',
     async additionalProperties => {
-      const onSave = vi.fn();
+      const onSave = testRunner.fn();
       const schemaPlugin: PluginInfo = {
         ...plugin,
         headlamp: {
@@ -241,7 +242,7 @@ describe('PluginSettingsDetails metadata', () => {
   );
 
   it('preserves boolean and pattern-matched values when saving a closed schema', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -291,7 +292,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('does not persist hidden or disabled additional settings', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     const adminSettings = {
       ...store.getState().adminSettings,
       defaults: {},
@@ -369,7 +370,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('does not gate custom settings saves on generated-form validity', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     const renderSettings = (pluginInfo: PluginInfo) => (
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -455,7 +456,7 @@ describe('PluginSettingsDetails metadata', () => {
                 },
               },
             }}
-            onSave={vi.fn()}
+            onSave={testRunner.fn()}
             onDelete={() => {}}
           />
         </ThemeProvider>
@@ -481,7 +482,7 @@ describe('PluginSettingsDetails metadata', () => {
                   },
                 },
               }}
-              onSave={vi.fn()}
+              onSave={testRunner.fn()}
               onDelete={() => {}}
             />
           </ThemeProvider>
@@ -502,7 +503,7 @@ describe('PluginSettingsDetails metadata', () => {
         clusterDefined: {},
       })
     );
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
 
     render(
       <TestContext>
@@ -550,7 +551,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('includes administrator default keys in root schema validation', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     const adminSettings = {
       ...initialAdminSettingsState,
       defaults: {
@@ -602,7 +603,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('keeps undeclared administrator defaults visible to schema validation', () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     const adminSettings = {
       ...initialAdminSettingsState,
       defaults: {
@@ -645,7 +646,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('unsets an optional constrained string and keeps cleared numeric defaults editable', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -693,7 +694,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('resets an optional string to its inherited default while preserving explicit empty text', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -729,7 +730,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('can reset an optional schema-false field rendered as text', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -758,7 +759,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('edits singleton and nullable integer arrays as bounded numbers', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -847,7 +848,7 @@ describe('PluginSettingsDetails metadata', () => {
               },
             }}
             adminSettings={adminSettings}
-            onSave={vi.fn()}
+            onSave={testRunner.fn()}
             onDelete={() => {}}
           />
         </ThemeProvider>
@@ -862,7 +863,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('reports malformed administrator plugin roots and keeps the generated form invalid', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     const adminSettings = {
       ...initialAdminSettingsState,
       defaults: { plugins: { 'my-plugin': null } },
@@ -925,7 +926,7 @@ describe('PluginSettingsDetails metadata', () => {
                   },
                 },
               }}
-              onSave={vi.fn()}
+              onSave={testRunner.fn()}
               onDelete={() => {}}
             />
           </ThemeProvider>
@@ -939,7 +940,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('allows clearing an optional enum to return to administrator or plugin defaults', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -972,7 +973,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('distinguishes an empty enum choice from an optional enum default', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -1012,7 +1013,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('persists an empty string selected through an enum token', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -1051,7 +1052,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('allows resetting an optional boolean to plugin defaults', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -1087,7 +1088,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('preserves null in a nullable numeric enum', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -1126,7 +1127,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('preserves literal enum values that previously represented null', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -1168,7 +1169,7 @@ describe('PluginSettingsDetails metadata', () => {
     { name: 'string', options: ['auto', 'manual'], currentValue: 'auto' },
     { name: 'numeric', options: [1, 2], currentValue: 1 },
   ])('allows clearing an untyped optional $name enum', async ({ options, currentValue }) => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -1201,7 +1202,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('unsets an optional URI when other required fields are missing', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -1237,7 +1238,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('unsets an optional string reference using the root schema context', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -1274,7 +1275,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('unsets an optional URI property containing a slash', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -1308,7 +1309,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('unsets an optional empty string rejected by a root constraint', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -1344,7 +1345,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('shows the managed value when a cleared field becomes administrator-disabled', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     const resetAdminSettings = () =>
       store.dispatch(
         setAdminSettings({
@@ -1419,7 +1420,7 @@ describe('PluginSettingsDetails metadata', () => {
         <ThemeProvider theme={theme}>
           <PluginSettingsDetailsPure
             plugin={renderPlugin('Old endpoint')}
-            onSave={vi.fn()}
+            onSave={testRunner.fn()}
             onDelete={() => {}}
           />
         </ThemeProvider>
@@ -1431,7 +1432,7 @@ describe('PluginSettingsDetails metadata', () => {
         <ThemeProvider theme={theme}>
           <PluginSettingsDetailsPure
             plugin={renderPlugin('New endpoint')}
-            onSave={vi.fn()}
+            onSave={testRunner.fn()}
             onDelete={() => {}}
           />
         </ThemeProvider>
@@ -1443,7 +1444,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('validates cleared schema defaults using the same value as the save payload', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -1486,7 +1487,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('uses prop-supplied adminSettings without reading the global store and resolves ref field metadata', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     const propAdminSettings = {
       defaults: {
         plugins: {
@@ -1575,7 +1576,7 @@ describe('PluginSettingsDetails metadata', () => {
                 },
               },
             }}
-            onSave={vi.fn()}
+            onSave={testRunner.fn()}
             onDelete={() => {}}
           />
         </ThemeProvider>
@@ -1597,7 +1598,7 @@ describe('PluginSettingsDetails metadata', () => {
                 settingsSchema: false,
               },
             }}
-            onSave={vi.fn()}
+            onSave={testRunner.fn()}
             onDelete={() => {}}
           />
         </ThemeProvider>
@@ -1609,7 +1610,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('supports setting required nullable integer and boolean fields to null', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -1681,7 +1682,7 @@ describe('PluginSettingsDetails metadata', () => {
               },
             }}
             adminSettings={lockedAdmin}
-            onSave={vi.fn()}
+            onSave={testRunner.fn()}
             onDelete={() => {}}
           />
         </ThemeProvider>
@@ -1710,7 +1711,7 @@ describe('PluginSettingsDetails metadata', () => {
                 },
               },
             }}
-            onSave={vi.fn()}
+            onSave={testRunner.fn()}
             onDelete={() => {}}
           />
         </ThemeProvider>
@@ -1722,7 +1723,7 @@ describe('PluginSettingsDetails metadata', () => {
   });
 
   it('resolves root $ref chains before rendering controls, required fields, descriptions, and saving', async () => {
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
@@ -1851,7 +1852,7 @@ describe('PluginSettingsDetails events', () => {
 
 describe('PluginSettingsDetailsPure branches', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     mockIsElectronRef.current = false;
   });
 
@@ -1907,7 +1908,7 @@ describe('PluginSettingsDetailsPure branches', () => {
     );
     expect(screen.getByText('Element Settings')).toBeInTheDocument();
 
-    const onSave = vi.fn();
+    const onSave = testRunner.fn();
     const SettingsComp = ({ onDataChange, data }: any) => (
       <button onClick={() => onDataChange({ ...data, updated: true })}>Change Setting</button>
     );
@@ -1950,9 +1951,9 @@ describe('PluginSettingsDetailsPure branches', () => {
 
   it('renders Electron folder and delete actions and confirms deletion', async () => {
     mockIsElectronRef.current = true;
-    const sendSpy = vi.fn();
+    const sendSpy = testRunner.fn();
     (window as any).desktopApi = { send: sendSpy };
-    const onDelete = vi.fn();
+    const onDelete = testRunner.fn();
 
     render(
       <TestContext>

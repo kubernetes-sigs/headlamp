@@ -42,12 +42,12 @@ import { findKubeconfigByClusterName } from '../stateless/findKubeconfigByCluste
 import { setAdminSettings, SettingsSource } from './adminSettingsSlice';
 import { useClusterDefinedSettings } from './fetchClusterSettings';
 
-vi.mock('../lib/k8s/api/v2/fetch', () => ({
-  backendFetch: vi.fn(),
-  clusterFetch: vi.fn(),
+rstest.mock('../lib/k8s/api/v2/fetch', () => ({
+  backendFetch: testRunner.fn(),
+  clusterFetch: testRunner.fn(),
 }));
-vi.mock('../stateless/findKubeconfigByClusterName', () => ({
-  findKubeconfigByClusterName: vi.fn(),
+rstest.mock('../stateless/findKubeconfigByClusterName', () => ({
+  findKubeconfigByClusterName: testRunner.fn(),
 }));
 
 function deferred() {
@@ -67,7 +67,7 @@ function makeStore() {
 describe('cluster-defined settings preparation', () => {
   let client: QueryClient;
   let store: ReturnType<typeof makeStore>;
-  let hook: ReturnType<typeof vi.fn<(context: ClusterPreOpenContext) => Promise<void>>>;
+  let hook: ReturnType<typeof testRunner.fn<(context: ClusterPreOpenContext) => Promise<void>>>;
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Provider store={store}>
       <QueryClientProvider client={client}>
@@ -99,11 +99,11 @@ users:
 `);
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     resetClusterPreOpenHooksForTests();
     resetPreparedClusterConnections();
     rememberAcceptedStoredKubeconfigs(0, [acceptedKubeconfig]);
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue(acceptedKubeconfig);
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(acceptedKubeconfig);
     store = makeStore();
     store.dispatch(
       setConfig({
@@ -115,8 +115,8 @@ users:
     );
     setSources({ 'cluster-a': [{ name: 'settings' }] });
     client = new QueryClient();
-    hook = vi.fn(async () => {});
-    vi.mocked(clusterFetch).mockImplementation(
+    hook = testRunner.fn(async () => {});
+    testRunner.mocked(clusterFetch).mockImplementation(
       async (_url, { cluster }) =>
         new Response(
           JSON.stringify({ data: { 'settings.json': JSON.stringify({ theme: cluster }) } })
@@ -130,7 +130,7 @@ users:
     client.clear();
     resetClusterPreOpenHooksForTests();
     resetPreparedClusterConnections();
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   function register() {
@@ -243,21 +243,21 @@ users:
     store.dispatch(pluginsLoaded());
     register();
     let resolveRead!: (response: Response) => void;
-    vi.mocked(clusterFetch).mockReturnValueOnce(
+    testRunner.mocked(clusterFetch).mockReturnValueOnce(
       new Promise(resolve => (resolveRead = resolve)) as Promise<Response>
     );
     renderHook(() => useClusterDefinedSettings(), { wrapper });
     await waitFor(() => expect(clusterFetch).toHaveBeenCalledOnce());
 
     act(() => resetAccessibleNamespaces('cluster-a', { preserveActivePreOpen: true }));
-    const parse = vi.fn(async () => ({
+    const parse = testRunner.fn(async () => ({
       data: { 'settings.json': JSON.stringify({ theme: 'stale' }) },
     }));
     resolveRead({
       json: parse,
     } as unknown as Response);
 
-    await vi.waitFor(() => expect(parse).toHaveBeenCalledOnce());
+    await testRunner.waitFor(() => expect(parse).toHaveBeenCalledOnce());
     await act(async () => {
       await Promise.resolve();
     });
@@ -304,7 +304,7 @@ users:
     store.dispatch(pluginsLoaded());
     register();
     setSources({ '*': [{ name: 'settings' }] });
-    const dispatch = vi.spyOn(store, 'dispatch');
+    const dispatch = testRunner.spyOn(store, 'dispatch');
     renderHook(() => useClusterDefinedSettings(), { wrapper });
     await waitFor(() =>
       expect(store.getState().adminSettings.clusterSettings).toEqual({
@@ -313,7 +313,7 @@ users:
       })
     );
     const existing = store.getState().adminSettings.clusterSettings;
-    const initialReads = vi.mocked(clusterFetch).mock.calls.length;
+    const initialReads = testRunner.mocked(clusterFetch).mock.calls.length;
     const preparation = deferred();
     hook.mockImplementation(context =>
       context.cluster === 'cluster-a' ? preparation.promise : Promise.resolve()
@@ -333,7 +333,7 @@ users:
     );
     expect(store.getState().adminSettings.clusterSettings['cluster-a']).toBe(existing['cluster-a']);
     expect(
-      vi
+      rs
         .mocked(clusterFetch)
         .mock.calls.slice(initialReads)
         .map(([, options]) => options.cluster)
@@ -349,7 +349,7 @@ users:
     );
 
     hook.mockResolvedValue(undefined);
-    vi.mocked(clusterFetch).mockResolvedValue(
+    testRunner.mocked(clusterFetch).mockResolvedValue(
       new Response(JSON.stringify({ data: { 'settings.json': '{"theme":"replacement"}' } }))
     );
     act(() => store.dispatch(clusterPreOpenHooksChanged()));
@@ -410,7 +410,7 @@ users:
     setSources({ 'cluster-a': [{ name: 'first' }, { name: 'second' }] });
     register();
     let finishFirst!: (response: Response) => void;
-    vi.mocked(clusterFetch).mockImplementationOnce(
+    testRunner.mocked(clusterFetch).mockImplementationOnce(
       () => new Promise(resolve => (finishFirst = resolve))
     );
     renderHook(() => useClusterDefinedSettings(), { wrapper });
@@ -466,7 +466,7 @@ users:
     });
     expect(store.getState().adminSettings.clusterSettingsReady['cluster-a']).toBe(true);
 
-    vi.mocked(clusterFetch).mockResolvedValue(
+    testRunner.mocked(clusterFetch).mockResolvedValue(
       Response.json({ data: { 'settings.json': '{"theme":"recovered"}' } })
     );
     act(() => store.dispatch(setStatelessConfigError(null)));
@@ -491,12 +491,12 @@ users:
     register();
     let finishOld!: (response: Response) => void;
     let finishFresh!: (response: Response) => void;
-    vi.mocked(clusterFetch)
+    testRunner.mocked(clusterFetch)
       .mockImplementationOnce(() => new Promise(resolve => (finishOld = resolve)))
       .mockImplementationOnce(() => new Promise(resolve => (finishFresh = resolve)));
     renderHook(() => useClusterDefinedSettings(), { wrapper });
     await waitFor(() => expect(clusterFetch).toHaveBeenCalledOnce());
-    const oldSignal = vi.mocked(clusterFetch).mock.calls[0][1].signal!;
+    const oldSignal = testRunner.mocked(clusterFetch).mock.calls[0][1].signal!;
 
     act(() => {
       store.dispatch(setStatelessConfigError('discovery failed'));
@@ -532,7 +532,7 @@ users:
     store.dispatch(setStatelessConfig({ statelessClusters: {} }));
     register();
     let finish!: (response: Response) => void;
-    vi.mocked(clusterFetch).mockImplementationOnce(
+    testRunner.mocked(clusterFetch).mockImplementationOnce(
       () => new Promise(resolve => (finish = resolve))
     );
     renderHook(() => useClusterDefinedSettings(), { wrapper });
@@ -578,7 +578,7 @@ users:
 
     const preparation = deferred();
     hook.mockImplementationOnce(() => preparation.promise);
-    vi.mocked(clusterFetch).mockResolvedValue(
+    testRunner.mocked(clusterFetch).mockResolvedValue(
       Response.json({ data: { 'settings.json': '{"theme":"new-lifetime"}' } })
     );
     act(() =>
@@ -616,8 +616,8 @@ users:
       })
     );
     const readError = new Error('settings source unavailable');
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.mocked(clusterFetch).mockRejectedValue(readError);
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.mocked(clusterFetch).mockRejectedValue(readError);
     act(() => store.dispatch(clusterPreOpenHooksChanged()));
     await waitFor(() =>
       expect(
@@ -636,7 +636,7 @@ users:
       readError
     );
 
-    vi.mocked(clusterFetch).mockImplementation(
+    testRunner.mocked(clusterFetch).mockImplementation(
       async () => new Response(JSON.stringify({ data: {} }))
     );
     act(() => store.dispatch(clusterPreOpenHooksChanged()));
@@ -655,8 +655,8 @@ users:
       ],
     });
     const readError = new ApiError('Forbidden', { status: 403 });
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.mocked(clusterFetch).mockImplementation(async url => {
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.mocked(clusterFetch).mockImplementation(async url => {
       if (String(url).endsWith('/missing')) throw new ApiError('Not found', { status: 404 });
       if (String(url).endsWith('/unavailable')) throw readError;
       return new Response(
@@ -686,7 +686,7 @@ users:
       '*': [{ name: 'defaults' }],
       'cluster-a': [{ name: 'override', type: 'Secret', namespace: 'custom' }],
     });
-    vi.mocked(clusterFetch).mockImplementation(
+    testRunner.mocked(clusterFetch).mockImplementation(
       async url =>
         new Response(
           JSON.stringify({
@@ -768,7 +768,7 @@ users:
   it('keeps a settings-only preparation owner alive across its own token refresh', async () => {
     store.dispatch(pluginsLoaded());
     register();
-    vi.mocked(backendFetch).mockResolvedValue(new Response('{}', { status: 200 }));
+    testRunner.mocked(backendFetch).mockResolvedValue(new Response('{}', { status: 200 }));
     hook.mockImplementationOnce(async () => {
       await setToken('cluster-a', 'refreshed-token');
     });
@@ -833,7 +833,7 @@ users:
     register();
     setSources({ 'cluster-a': [{ name: 'first' }, { name: 'second' }] });
     let resolveRead!: (response: Response) => void;
-    vi.mocked(clusterFetch).mockImplementationOnce(
+    testRunner.mocked(clusterFetch).mockImplementationOnce(
       () =>
         new Promise<Response>(resolve => {
           resolveRead = resolve;
@@ -841,7 +841,7 @@ users:
     );
     const settings = renderHook(() => useClusterDefinedSettings(), { wrapper });
     await waitFor(() => expect(clusterFetch).toHaveBeenCalledOnce());
-    const signal = vi.mocked(clusterFetch).mock.calls[0][1].signal!;
+    const signal = testRunner.mocked(clusterFetch).mock.calls[0][1].signal!;
     settings.unmount();
     expect(signal.aborted).toBe(true);
     await act(async () =>

@@ -16,11 +16,11 @@
 
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { handlers, openExternal, renderer } = vi.hoisted(() => ({
+
+const { handlers, openExternal, renderer } = rstest.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
-  openExternal: vi.fn(),
+  openExternal: testRunner.fn(),
   // Routes the real preload bridge to captured main-process handlers.
   renderer: {
     api: undefined as any,
@@ -29,7 +29,7 @@ const { handlers, openExternal, renderer } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('electron', () => ({
+rstest.mock('electron', () => ({
   contextBridge: {
     exposeInMainWorld: (_key: string, api: unknown) => (renderer.api = api),
   },
@@ -45,7 +45,7 @@ vi.mock('electron', () => ({
     },
     removeListener: (channel: string, listener: (...args: unknown[]) => void) =>
       renderer.listeners.get(channel)?.delete(listener),
-    send: vi.fn(),
+    send: testRunner.fn(),
   },
   ipcMain: {
     handle: (channel: string, handler: (...args: unknown[]) => unknown) => {
@@ -91,7 +91,7 @@ const SUCCESS = {
 
 class FakeWebContents extends EventEmitter {
   mainFrame = { url: START_URL };
-  send = vi.fn();
+  send = testRunner.fn();
 }
 
 function fakeWindow() {
@@ -99,7 +99,7 @@ function fakeWindow() {
   return {
     webContents,
     isDestroyed: () => false,
-    focus: vi.fn(),
+    focus: testRunner.fn(),
   };
 }
 
@@ -122,7 +122,7 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-const fetchMock = vi.fn();
+const fetchMock = testRunner.fn();
 const cleanups: Array<() => void> = [];
 /** Capabilities currently granted by the simulated command-capability registry. */
 let granted: Set<string>;
@@ -152,7 +152,7 @@ async function startAndGetUrl(
 ): Promise<{ url: URL; state: string; result: Promise<any> }> {
   const calls = openExternal.mock.calls.length;
   const result = start(window);
-  await vi.waitFor(() => expect(openExternal.mock.calls.length).toBe(calls + 1));
+  await testRunner.waitFor(() => expect(openExternal.mock.calls.length).toBe(calls + 1));
   const url = new URL(openExternal.mock.calls.at(-1)![0]);
   return { url, state: url.searchParams.get('state')!, result };
 }
@@ -190,14 +190,14 @@ beforeEach(() => {
   openExternal.mockReset();
   openExternal.mockResolvedValue(undefined);
   fetchMock.mockReset();
-  vi.stubGlobal('fetch', fetchMock);
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  testRunner.stubGlobal('fetch', fetchMock);
+  testRunner.spyOn(console, 'error').mockImplementation(() => {});
 });
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
+  testRunner.unstubAllGlobals();
+  testRunner.restoreAllMocks();
 });
 
 describe('GitHub browser OAuth start', () => {
@@ -338,7 +338,7 @@ describe('GitHub browser OAuth start', () => {
   it.each(['timeout', 'cleanup'] as const)(
     'settles %s independently of a stalled browser launch',
     async cancellation => {
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      testRunner.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
       let finishLaunch!: () => void;
       openExternal.mockReturnValueOnce(
         new Promise<void>(resolve => {
@@ -353,7 +353,7 @@ describe('GitHub browser OAuth start', () => {
           delivered = result;
         });
         await flush();
-        if (cancellation === 'timeout') vi.advanceTimersByTime(11 * 60 * 1000);
+        if (cancellation === 'timeout') testRunner.advanceTimersByTime(11 * 60 * 1000);
         else cleanup();
         await flush();
         expect(delivered).toMatchObject({
@@ -367,7 +367,7 @@ describe('GitHub browser OAuth start', () => {
         }
       } finally {
         finishLaunch();
-        vi.useRealTimers();
+        testRunner.useRealTimers();
       }
     }
   );
@@ -443,7 +443,7 @@ describe('GitHub browser OAuth protocol callback', () => {
     setup(window);
     fetchMock.mockResolvedValue(jsonResponse(TOKENS));
     const { state, result } = await startAndGetUrl(window);
-    const reportError = vi.fn();
+    const reportError = testRunner.fn();
 
     expect(
       dispatchOAuthCallback(callbackUrl({ code: 'x', state: `${state}x` }), SCHEME, reportError)
@@ -464,7 +464,7 @@ describe('GitHub browser OAuth protocol callback', () => {
     let resolveFetch!: (value: Response) => void;
     fetchMock.mockReturnValue(new Promise<Response>(resolve => (resolveFetch = resolve)));
     const { state, result } = await startAndGetUrl(window);
-    const reportError = vi.fn();
+    const reportError = testRunner.fn();
 
     dispatchOAuthCallback(callbackUrl({ code: 'one', state }), SCHEME, reportError);
     dispatchOAuthCallback(callbackUrl({ code: 'two', state }), SCHEME, reportError);
@@ -479,23 +479,23 @@ describe('GitHub browser OAuth protocol callback', () => {
   });
 
   it('settles the start request and rejects callbacks after the pending flow expires', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    testRunner.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
       const window = fakeWindow();
       setup(window);
       const { state, result } = await startAndGetUrl(window);
-      vi.advanceTimersByTime(11 * 60 * 1000);
+      testRunner.advanceTimersByTime(11 * 60 * 1000);
       await expect(result).resolves.toEqual({
         success: false,
         error: expect.stringMatching(/timed out/i),
       });
-      const reportError = vi.fn();
+      const reportError = testRunner.fn();
       dispatchOAuthCallback(callbackUrl({ code: 'late', state }), SCHEME, reportError);
-      await vi.waitFor(() => expect(reportError).toHaveBeenCalledOnce());
+      await testRunner.waitFor(() => expect(reportError).toHaveBeenCalledOnce());
       expect(fetchMock).not.toHaveBeenCalled();
       await startAndGetUrl(window);
     } finally {
-      vi.useRealTimers();
+      testRunner.useRealTimers();
     }
   });
 
@@ -558,7 +558,7 @@ describe('GitHub browser OAuth protocol callback', () => {
 
     window.webContents.emit('did-start-navigation', {}, START_URL, false, true);
     await expect(result).resolves.toMatchObject({ success: false });
-    const reportError = vi.fn();
+    const reportError = testRunner.fn();
     dispatchOAuthCallback(callbackUrl({ code: 'late', state }), SCHEME, reportError);
     await flush();
     expect(reportError).toHaveBeenCalledOnce();
@@ -632,7 +632,7 @@ describe('GitHub browser OAuth protocol callback', () => {
     staleCleanup();
     await expect(old.result).resolves.toMatchObject({ success: false });
     fetchMock.mockResolvedValue(jsonResponse(TOKENS));
-    const reportError = vi.fn();
+    const reportError = testRunner.fn();
 
     await expect(start(first)).resolves.toMatchObject({ success: false });
     dispatchOAuthCallback(callbackUrl({ code: 'old', state: old.state }), SCHEME, reportError);
@@ -762,7 +762,7 @@ describe('GitHub OAuth token refresh', () => {
 
     expect(result).toEqual({ success: false, error: expect.stringMatching(message) });
     expect(JSON.stringify(result)).not.toContain('ghr_secret');
-    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain('ghr_secret');
+    expect(JSON.stringify(testRunner.mocked(console.error).mock.calls)).not.toContain('ghr_secret');
   });
 
   it('reports network failures and timeouts without raw errors', async () => {
@@ -776,7 +776,7 @@ describe('GitHub OAuth token refresh', () => {
 
     expect(network).toEqual({ success: false, error: expect.any(String) });
     expect(timeout).toEqual({ success: false, error: expect.stringMatching(/timed out/i) });
-    expect(JSON.stringify([network, vi.mocked(console.error).mock.calls])).not.toContain(
+    expect(JSON.stringify([network, testRunner.mocked(console.error).mock.calls])).not.toContain(
       'ghr_secret'
     );
   });
@@ -797,7 +797,7 @@ describe('GitHub OAuth preload bridge to host handlers', () => {
     expect(renderer.api.onGitHubOAuthCallback).toBeUndefined();
     expect(renderer.api.refreshGitHubOAuth).toBeUndefined();
     const started = renderer.api.githubOAuth.start(CAPABILITY);
-    await vi.waitFor(() => expect(openExternal).toHaveBeenCalledOnce());
+    await testRunner.waitFor(() => expect(openExternal).toHaveBeenCalledOnce());
     const state = new URL(openExternal.mock.calls[0][0]).searchParams.get('state')!;
     dispatchOAuthCallback(callbackUrl({ code: 'auth-code', state }), SCHEME);
     await expect(started).resolves.toEqual(SUCCESS);
@@ -882,7 +882,7 @@ describe('GitHub OAuth development loopback callback', () => {
     const window = fakeWindow();
     setup(window, { isDev: true });
     const { state } = await startAndGetUrl(window);
-    const reportError = vi.fn();
+    const reportError = testRunner.fn();
 
     dispatchOAuthCallback(callbackUrl({ code: 'c', state }), SCHEME, reportError);
     await flush();
@@ -908,7 +908,7 @@ describe('GitHub OAuth development loopback callback', () => {
   });
 
   it('cancels the flow when the loopback server fails after listening', async () => {
-    const createServer = vi.spyOn(http, 'createServer');
+    const createServer = testRunner.spyOn(http, 'createServer');
     const window = fakeWindow();
     setup(window, { isDev: true });
     const { result } = await startAndGetUrl(window);

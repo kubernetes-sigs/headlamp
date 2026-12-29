@@ -16,11 +16,11 @@
 
 import { act, fireEvent, render, screen, waitForElementToBeRemoved } from '@testing-library/react';
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { TestContext } from '../../../test';
 import UpdatePopup from './UpdatePopup';
 
-vi.mock('@iconify/react', () => ({ Icon: () => null }));
+rstest.mock('@iconify/react', () => ({ Icon: () => null }));
 
 // Regression coverage: all three Snackbar variants used to set
 // ContentProps={{ 'aria-describedby': 'updatePopup' }} on the container, but
@@ -37,8 +37,8 @@ describe('UpdatePopup', () => {
   });
 
   afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
+    testRunner.useRealTimers();
+    testRunner.restoreAllMocks();
     localStorage.clear();
   });
 
@@ -120,7 +120,7 @@ describe('UpdatePopup', () => {
   it('renders nothing when no update URL, fetch, or failure state is active', () => {
     const { container } = render(
       <TestContext>
-        <UpdatePopup releaseDownloadURL={null} skipUpdateHandler={vi.fn()} />
+        <UpdatePopup releaseDownloadURL={null} skipUpdateHandler={testRunner.fn()} />
       </TestContext>
     );
 
@@ -128,7 +128,7 @@ describe('UpdatePopup', () => {
   });
 
   it('shows fetching snackbar and invokes skipUpdateHandler when Skip is clicked', () => {
-    const skipUpdateHandler = vi.fn();
+    const skipUpdateHandler = testRunner.fn();
 
     render(
       <TestContext>
@@ -147,7 +147,7 @@ describe('UpdatePopup', () => {
   });
 
   it('shows fetch-failed snackbar and hides it after autoHideDuration expires', () => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
 
     render(
       <TestContext>
@@ -155,7 +155,7 @@ describe('UpdatePopup', () => {
           releaseDownloadURL={null}
           fetchingRelease={false}
           releaseFetchFailed
-          skipUpdateHandler={vi.fn()}
+          skipUpdateHandler={testRunner.fn()}
         />
       </TestContext>
     );
@@ -163,22 +163,22 @@ describe('UpdatePopup', () => {
     expect(screen.getByText('Failed to fetch release information')).toBeInTheDocument();
 
     act(() => {
-      vi.advanceTimersByTime(6000);
+      testRunner.advanceTimersByTime(6000);
     });
     act(() => {
-      vi.runOnlyPendingTimers();
+      testRunner.runOnlyPendingTimers();
     });
 
     expect(screen.queryByText('Failed to fetch release information')).not.toBeInTheDocument();
   });
 
   it('opens releaseDownloadURL safely when Read more is clicked', () => {
-    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const openSpy = testRunner.spyOn(window, 'open').mockImplementation(() => null);
     const releaseURL = 'https://github.com/kubernetes-sigs/headlamp/releases/tag/v0.25.0';
 
     render(
       <TestContext>
-        <UpdatePopup releaseDownloadURL={releaseURL} skipUpdateHandler={vi.fn()} />
+        <UpdatePopup releaseDownloadURL={releaseURL} skipUpdateHandler={testRunner.fn()} />
       </TestContext>
     );
 
@@ -193,7 +193,7 @@ describe('UpdatePopup', () => {
   it('persists disable_update_check and closes when Disable update notifications is clicked', async () => {
     render(
       <TestContext>
-        <UpdatePopup releaseDownloadURL="https://example.com/release" skipUpdateHandler={vi.fn()} />
+        <UpdatePopup releaseDownloadURL="https://example.com/release" skipUpdateHandler={testRunner.fn()} />
       </TestContext>
     );
 
@@ -207,7 +207,7 @@ describe('UpdatePopup', () => {
   it('closes without disabling future update checks when Dismiss is clicked', async () => {
     render(
       <TestContext>
-        <UpdatePopup releaseDownloadURL="https://example.com/release" skipUpdateHandler={vi.fn()} />
+        <UpdatePopup releaseDownloadURL="https://example.com/release" skipUpdateHandler={testRunner.fn()} />
       </TestContext>
     );
 

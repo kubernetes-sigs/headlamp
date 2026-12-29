@@ -15,16 +15,16 @@
  */
 
 import { render } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+
 import { TestContext } from '../../test';
 import MutatingAdmissionPolicyDetails from './Details';
 
-const { mockDetailsGrid } = vi.hoisted(() => ({ mockDetailsGrid: vi.fn() }));
+const { mockDetailsGrid } = rstest.hoisted(() => ({ mockDetailsGrid: testRunner.fn() }));
 
-vi.mock('../../lib/k8s/mutatingAdmissionPolicy', () => ({
+rstest.mock('../../lib/k8s/mutatingAdmissionPolicy', () => ({
   default: { kind: 'MutatingAdmissionPolicy' },
 }));
-vi.mock('../common/Resource', () => ({
+rstest.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => (mockDetailsGrid(props), null),
   ConditionsTable: () => null,
 }));

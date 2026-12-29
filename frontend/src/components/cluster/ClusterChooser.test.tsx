@@ -16,12 +16,12 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import ClusterChooser from './ClusterChooser';
 
-vi.mock('react-i18next', () => ({
+rstest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key,
     i18n: {
@@ -36,7 +36,7 @@ function renderClusterChooser(props: Partial<React.ComponentProps<typeof Cluster
   return render(
     <TestContext>
       <ThemeProvider theme={theme}>
-        <ClusterChooser clickHandler={vi.fn()} cluster="cluster-a" {...props} />
+        <ClusterChooser clickHandler={testRunner.fn()} cluster="cluster-a" {...props} />
       </ThemeProvider>
     </TestContext>
   );

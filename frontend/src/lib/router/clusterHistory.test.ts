@@ -16,15 +16,10 @@
 
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import {
-  createBrowserHistory,
-  createHashHistory,
-  createLocation,
-  createMemoryHistory,
-  parsePath,
-} from 'history';
+  createBrowserHistory, createHashHistory, createLocation, createMemoryHistory, parsePath, } from 'history';
 import React from 'react';
 import { Link, matchPath, NavLink, Router } from 'react-router-dom';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+
 import { resetClusterPreOpenHooksForTests } from '../../plugin/clusterPreOpen';
 import { getSelectedClusters } from '../cluster';
 import { addQuery } from './addQuery';

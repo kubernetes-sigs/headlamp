@@ -14,42 +14,44 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
+import * as __rstestActual1 from 'react-router' with { rstest: 'importActual' };
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import { vi } from 'vitest';
 
-const { mockUseTypedSelector } = vi.hoisted(() => ({
-  mockUseTypedSelector: vi.fn(),
+
+const { mockUseTypedSelector } = rstest.hoisted(() => ({
+  mockUseTypedSelector: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/KubeObject', () => ({
+rstest.mock('../../lib/k8s/KubeObject', () => ({
   KubeObject: class MockKubeObject {},
 }));
-vi.mock('../../lib/k8s/namespace', () => ({
+rstest.mock('../../lib/k8s/namespace', () => ({
   __esModule: true,
-  default: { useList: vi.fn().mockReturnValue({ items: [] }) },
+  default: { useList: testRunner.fn().mockReturnValue({ items: [] }) },
 }));
-vi.mock('../../lib/k8s/api/v1/apply', () => ({ apply: vi.fn() }));
-vi.mock('../../lib/k8s', () => ({ useClustersConf: vi.fn().mockReturnValue({}) }));
-vi.mock('react-router', async () => {
-  const actual = await vi.importActual('react-router');
+rstest.mock('../../lib/k8s/api/v1/apply', () => ({ apply: testRunner.fn() }));
+rstest.mock('../../lib/k8s', () => ({ useClustersConf: testRunner.fn().mockReturnValue({}) }));
+rstest.mock('react-router', () => {
+  const actual = __rstestActual1;
   return {
     ...(actual as object),
-    useHistory: () => ({ push: vi.fn() }),
+    useHistory: () => ({ push: testRunner.fn() }),
   };
 });
-vi.mock('react-i18next', async () => {
-  const actual = await vi.importActual('react-i18next');
+rstest.mock('react-i18next', () => {
+  const actual = __rstestActual0;
   return {
     ...(actual as object),
     useTranslation: () => ({ t: (key: string) => key }),
     Trans: ({ children }: { children: React.ReactNode }) => children,
   };
 });
-vi.mock('../../redux/hooks', () => ({
+rstest.mock('../../redux/hooks', () => ({
   useTypedSelector: mockUseTypedSelector,
 }));
-vi.mock('@iconify/react', () => ({
+rstest.mock('@iconify/react', () => ({
   Icon: () => <span />,
 }));
 
@@ -75,7 +77,7 @@ describe('NewProjectPopup replacements', () => {
 
     render(
       <TestContext>
-        <NewProjectPopup open onClose={vi.fn()} />
+        <NewProjectPopup open onClose={testRunner.fn()} />
       </TestContext>
     );
 

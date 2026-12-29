@@ -14,35 +14,37 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from 'fs/promises' with { rstest: 'importActual' };
+import * as __rstestActual1 from 'child_process' with { rstest: 'importActual' };
 import type { ChildProcessWithoutNullStreams } from 'child_process';
 import { EventEmitter } from 'events';
 import { mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { runInNewContext } from 'vm';
 
 const { createConnectionMock, createServerMock, execFileMock, probedPorts, spawnMock, statMock } =
-  vi.hoisted(() => ({
-    createConnectionMock: vi.fn(),
-    createServerMock: vi.fn(),
-    execFileMock: vi.fn(),
+  rstest.hoisted(() => ({
+    createConnectionMock: testRunner.fn(),
+    createServerMock: testRunner.fn(),
+    execFileMock: testRunner.fn(),
     probedPorts: [] as number[],
-    spawnMock: vi.fn(),
-    statMock: vi.fn(),
+    spawnMock: testRunner.fn(),
+    statMock: testRunner.fn(),
   }));
 const PROXY_CAPABILITY = '0123456789abcdef0123456789abcdef';
 const createdProxyChildren: ChildProcessWithoutNullStreams[] = [];
 
-vi.mock('child_process', async importOriginal => ({
-  ...(await importOriginal<typeof import('child_process')>()),
+rstest.mock('child_process', () => ({
+  ...(__rstestActual1),
   execFile: execFileMock,
   spawn: spawnMock,
 }));
 
-vi.mock('net', () => ({ createConnection: createConnectionMock, createServer: createServerMock }));
-vi.mock('fs/promises', async importOriginal => ({
-  ...(await importOriginal<typeof import('fs/promises')>()),
+rstest.mock('net', () => ({ createConnection: createConnectionMock, createServer: createServerMock }));
+rstest.mock('fs/promises', () => ({
+  ...(__rstestActual0),
   stat: statMock,
 }));
 
@@ -96,7 +98,7 @@ function proxyChild(pid = 4242, autoClose = true): ChildProcessWithoutNullStream
       void Promise.resolve().then(() => child.emit('close', code, signal));
     }
   });
-  child.kill = vi.fn();
+  child.kill = testRunner.fn();
   createdProxyChildren.push(child);
   return child;
 }
@@ -104,7 +106,7 @@ function proxyChild(pid = 4242, autoClose = true): ChildProcessWithoutNullStream
 /** Creates a controllable local port probe. */
 function portProbe(available = true) {
   const server = new EventEmitter() as any;
-  server.listen = vi.fn((options: { port: number }, callback: () => void) => {
+  server.listen = testRunner.fn((options: { port: number }, callback: () => void) => {
     probedPorts.push(options.port);
     queueMicrotask(() =>
       available
@@ -113,7 +115,7 @@ function portProbe(available = true) {
     );
     return server;
   });
-  server.close = vi.fn((callback?: () => void) => {
+  server.close = testRunner.fn((callback?: () => void) => {
     callback?.();
     return server;
   });
@@ -124,7 +126,7 @@ function portProbe(available = true) {
 function startHandler(capabilitySecret = PROXY_CAPABILITY) {
   const handlers: Record<string, (...args: any[]) => Promise<StartProxyResult>> = {};
   const ipcMain = {
-    removeHandler: vi.fn((channel: string) => delete handlers[channel]),
+    removeHandler: testRunner.fn((channel: string) => delete handlers[channel]),
     handle: (channel: string, handler: (...args: any[]) => Promise<StartProxyResult>) => {
       handlers[channel] = handler;
     },
@@ -139,13 +141,13 @@ function startHandler(capabilitySecret = PROXY_CAPABILITY) {
 function ipcMainMock() {
   const handlers = new Map<string, (...args: any[]) => Promise<StartProxyResult>>();
   const ipcMain = {
-    handle: vi.fn((channel: string, handler: (...args: any[]) => Promise<StartProxyResult>) => {
+    handle: testRunner.fn((channel: string, handler: (...args: any[]) => Promise<StartProxyResult>) => {
       if (handlers.has(channel)) {
         throw new Error(`Attempted to register a second handler for '${channel}'`);
       }
       handlers.set(channel, handler);
     }),
-    removeHandler: vi.fn((channel: string) => handlers.delete(channel)),
+    removeHandler: testRunner.fn((channel: string) => handlers.delete(channel)),
   } as unknown as Electron.IpcMain;
   return { handlers, ipcMain };
 }
@@ -168,26 +170,26 @@ async function posixSupervisor() {
     spawnMock.mockReturnValue(launcher);
     const start = startHandler();
     const result = start({}, proxyRequest('cluster-a'));
-    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
+    await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
     script = spawnMock.mock.calls[0][1][1] as string;
     launcher.stdout.emit('data', 'Start sending kubectl requests');
     await expect(result).resolves.toEqual({ success: true });
   });
 
   const child = Object.assign(new EventEmitter(), {
-    stdout: { pipe: vi.fn() },
-    stderr: { pipe: vi.fn() },
+    stdout: { pipe: testRunner.fn() },
+    stderr: { pipe: testRunner.fn() },
   });
   const supervisorProcess = {
     argv: ['node', 'az', 'connectedk8s', 'proxy'],
     pid: 100,
     stdout: {},
-    stderr: { write: vi.fn() },
-    exit: vi.fn(),
+    stderr: { write: testRunner.fn() },
+    exit: testRunner.fn(),
   };
-  const spawn = vi.fn(() => child);
+  const spawn = testRunner.fn(() => child);
   const probe = { pid: 9001 };
-  const execFile = vi.fn(
+  const execFile = testRunner.fn(
     (
       command: string,
       args: string[],
@@ -201,8 +203,8 @@ async function posixSupervisor() {
   const interval = {};
   let intervalCallback!: () => void;
   let active = true;
-  const clearInterval = vi.fn(() => (active = false));
-  const setInterval = vi.fn((callback: () => void) => {
+  const clearInterval = testRunner.fn(() => (active = false));
+  const setInterval = testRunner.fn((callback: () => void) => {
     intervalCallback = callback;
     return interval;
   });
@@ -333,10 +335,10 @@ describe('buildProxySpawnSpec', () => {
   });
 
   it.runIf(process.platform === 'win32')('executes a real .cmd entry point', async () => {
-    const { spawn: actualSpawn } = await vi.importActual<typeof import('child_process')>(
+    const { spawn: actualSpawn } = await rstest.importActual<typeof import('child_process')>(
       'child_process'
     );
-    const { stat } = await vi.importActual<typeof import('fs/promises')>('fs/promises');
+    const { stat } = await rstest.importActual<typeof import('fs/promises')>('fs/promises');
     statMock.mockImplementation(stat);
     const directory = await mkdtemp(path.join(tmpdir(), 'headlamp Azure CLI '));
     const untrustedDirectory = await mkdtemp(path.join(tmpdir(), 'headlamp-untrusted-cwd-'));
@@ -389,7 +391,7 @@ describe('cluster proxy handler', () => {
     createConnectionMock.mockReset();
     createConnectionMock.mockImplementation(() => {
       const socket = new EventEmitter();
-      (socket as any).destroy = vi.fn();
+      (socket as any).destroy = testRunner.fn();
       queueMicrotask(() => socket.emit('connect'));
       return socket;
     });
@@ -435,15 +437,15 @@ describe('cluster proxy handler', () => {
   });
 
   afterEach(async () => {
-    vi.spyOn(process, 'kill').mockReturnValue(true);
+    testRunner.spyOn(process, 'kill').mockReturnValue(true);
     const cleanup = killAllProxies();
     for (const child of createdProxyChildren) {
       child.emit('exit', null, 'SIGKILL');
     }
     await cleanup;
     createdProxyChildren.length = 0;
-    vi.unstubAllEnvs();
-    vi.restoreAllMocks();
+    testRunner.unstubAllEnvs();
+    testRunner.restoreAllMocks();
   });
 
   it('runs provider-specific SSH bastion proxy behavior', async () => {
@@ -452,7 +454,7 @@ describe('cluster proxy handler', () => {
       bastion: string;
       kubeconfig: string;
     };
-    const waitUntilReady = vi.fn(async ({ localPort }: { localPort: number }) => ({
+    const waitUntilReady = testRunner.fn(async ({ localPort }: { localPort: number }) => ({
       success: true,
       endpoint: { host: '127.0.0.1' as const, port: localPort },
     }));
@@ -553,7 +555,7 @@ describe('cluster proxy handler', () => {
     await withPlatform('linux', async () => {
       const child = proxyChild(1111);
       spawnMock.mockReturnValue(child);
-      const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+      const kill = testRunner.spyOn(process, 'kill').mockReturnValue(true);
       let rejectReadiness!: (error: Error) => void;
       const provider: ManagedProxyProvider<{ cluster: string }> = {
         id: 'ssh-bastion-kubectl-proxy',
@@ -582,10 +584,10 @@ describe('cluster proxy handler', () => {
         cluster: 'remote-cluster',
         capabilitySecret: PROXY_CAPABILITY,
       });
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       child.stderr.emit('data', 'bastion connection refused');
       rejectReadiness(new Error('SSH readiness probe failed'));
-      await vi.waitFor(() => expect(kill).toHaveBeenCalledWith(-1111, 'SIGKILL'));
+      await testRunner.waitFor(() => expect(kill).toHaveBeenCalledWith(-1111, 'SIGKILL'));
       child.emit('exit', null, 'SIGKILL');
 
       await expect(result).resolves.toEqual({
@@ -602,7 +604,7 @@ describe('cluster proxy handler', () => {
       const child = proxyChild(1111);
       spawnMock.mockReturnValue(child);
       const killError = Object.assign(new Error('not permitted'), { code: 'EPERM' });
-      const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      const kill = testRunner.spyOn(process, 'kill').mockImplementation(() => {
         throw killError;
       });
       const provider: ManagedProxyProvider<{ cluster: string }> = {
@@ -650,8 +652,8 @@ describe('cluster proxy handler', () => {
       id: 'invalid-provider',
       validateRequest: () => ({}),
       targetKey: target => target.cluster,
-      buildSpawnSpec: vi.fn(),
-      waitUntilReady: vi.fn(),
+      buildSpawnSpec: testRunner.fn(),
+      waitUntilReady: testRunner.fn(),
     };
     const { handlers, ipcMain } = ipcMainMock();
     setupManagedProxyHandler(
@@ -690,7 +692,7 @@ describe('cluster proxy handler', () => {
     const { handlers, ipcMain } = ipcMainMock();
     const child = proxyChild();
     spawnMock.mockReturnValue(child);
-    const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+    const kill = testRunner.spyOn(process, 'kill').mockReturnValue(true);
     let queuedCallerAllowed = true;
     setupProxyHandlers(
       { id: 1 } as Electron.BrowserWindow,
@@ -701,7 +703,7 @@ describe('cluster proxy handler', () => {
     );
     const start = handlers.get('start-cluster-proxy')!;
     const first = start({ sender: { id: 1 } }, proxyRequest('cluster-a'));
-    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+    await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
     const queued = start(
       { sender: { id: 2 } },
       { ...proxyRequest('cluster-a'), resourceGroup: 'replacement-rg' }
@@ -721,13 +723,13 @@ describe('cluster proxy handler', () => {
     const { handlers, ipcMain } = ipcMainMock();
     let capability = PROXY_CAPABILITY;
     let resolveEnvironment!: (environment: NodeJS.ProcessEnv) => void;
-    const environment = vi.fn(
+    const environment = testRunner.fn(
       () => new Promise<NodeJS.ProcessEnv>(resolve => (resolveEnvironment = resolve))
     );
     setupProxyHandlers({ id: 1 } as Electron.BrowserWindow, ipcMain, () => capability, environment);
     const request = proxyRequest('cluster-a');
     const result = handlers.get('start-cluster-proxy')!({}, request);
-    await vi.waitFor(() => expect(environment).toHaveBeenCalledOnce());
+    await testRunner.waitFor(() => expect(environment).toHaveBeenCalledOnce());
     capability = 'replacement-capability';
     request.capabilitySecret = capability;
     resolveEnvironment({ PATH: '/test/bin' });
@@ -742,7 +744,7 @@ describe('cluster proxy handler', () => {
     const { handlers, ipcMain } = ipcMainMock();
     let capability = PROXY_CAPABILITY;
     let resolveEnvironment!: (environment: NodeJS.ProcessEnv) => void;
-    const environment = vi
+    const environment = rs
       .fn<() => Promise<NodeJS.ProcessEnv>>()
       .mockImplementationOnce(() => new Promise(resolve => (resolveEnvironment = resolve)))
       .mockResolvedValue({ PATH: '/test/bin' });
@@ -754,7 +756,7 @@ describe('cluster proxy handler', () => {
     setupProxyHandlers({ id: 1 } as Electron.BrowserWindow, ipcMain, () => capability, environment);
     const start = handlers.get('start-cluster-proxy')!;
     const first = start({}, proxyRequest('cluster-a'));
-    await vi.waitFor(() => expect(environment).toHaveBeenCalledOnce());
+    await testRunner.waitFor(() => expect(environment).toHaveBeenCalledOnce());
     capability = 'new-authorized-bearer';
     const second = start({}, proxyRequest('cluster-a', capability));
     resolveEnvironment({ PATH: '/test/bin' });
@@ -815,7 +817,7 @@ describe('cluster proxy handler', () => {
       {} as Electron.IpcMainInvokeEvent,
       proxyRequest('cluster-a')
     );
-    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+    await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
     child.stderr.emit('data', 'WARNING: kubeconfig permissions are 644.');
     child.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
     await expect(result).resolves.toEqual({ success: true });
@@ -834,7 +836,7 @@ describe('cluster proxy handler', () => {
       const start = startHandler();
 
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
       const supervisor = spawnMock.mock.calls[0][1][1] as string;
       expect(supervisor).toContain('process.stderr.write(String(error && error.stack');
       expect(supervisor).toContain('process.exit(childError ? 1 : childExitCode)');
@@ -984,7 +986,7 @@ describe('cluster proxy handler', () => {
 
     const first = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
     const duplicate = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+    await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
     await Promise.resolve();
 
     let settled = false;
@@ -1010,13 +1012,13 @@ describe('cluster proxy handler', () => {
         .mockReturnValueOnce(firstChild)
         .mockReturnValueOnce(replacementChild)
         .mockReturnValueOnce(finalChild);
-      const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+      const kill = testRunner.spyOn(process, 'kill').mockReturnValue(true);
       const start = startHandler();
       const targetA = proxyRequest('cluster-a');
       const targetB = { ...targetA, resourceGroup: 'replacement-rg' };
 
       const first = start({}, targetA);
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       const replacement = start({}, targetB);
       const final = start({}, targetA);
       const finalDuplicate = start({}, targetA);
@@ -1028,21 +1030,21 @@ describe('cluster proxy handler', () => {
 
       firstChild.stdout.emit('data', 'Start sending kubectl requests');
       await expect(first).resolves.toEqual({ success: true });
-      await vi.waitFor(() => expect(kill).toHaveBeenCalledWith(-1111, 'SIGKILL'));
+      await testRunner.waitFor(() => expect(kill).toHaveBeenCalledWith(-1111, 'SIGKILL'));
       expect(finalSettled).toBe(false);
       expect(spawnMock).toHaveBeenCalledTimes(1);
       firstChild.emit('exit', null, 'SIGKILL');
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
       expect(spawnMock.mock.calls[1][1].join(' ')).toContain('replacement-rg');
       expect(finalSettled).toBe(false);
 
       replacementChild.stdout.emit('data', 'Start sending kubectl requests');
       await expect(replacement).resolves.toEqual({ success: true });
-      await vi.waitFor(() => expect(kill).toHaveBeenCalledWith(-2222, 'SIGKILL'));
+      await testRunner.waitFor(() => expect(kill).toHaveBeenCalledWith(-2222, 'SIGKILL'));
       expect(finalSettled).toBe(false);
       expect(spawnMock).toHaveBeenCalledTimes(2);
       replacementChild.emit('exit', null, 'SIGKILL');
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(3));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(3));
       expect(spawnMock.mock.calls[2][1].join(' ')).toContain('valid-rg');
       finalChild.stdout.emit('data', 'Start sending kubectl requests');
 
@@ -1059,20 +1061,20 @@ describe('cluster proxy handler', () => {
       const firstChild = proxyChild(1111);
       const replacementChild = proxyChild(2222);
       spawnMock.mockReturnValueOnce(firstChild).mockReturnValueOnce(replacementChild);
-      const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+      const kill = testRunner.spyOn(process, 'kill').mockReturnValue(true);
       const start = startHandler();
       const targetA = proxyRequest('cluster-a');
       const targetB = { ...targetA, resourceGroup: 'replacement-rg' };
 
       const first = start({}, targetA);
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       const replacement = start({}, targetB);
       const duplicate = start({}, targetB);
       firstChild.stdout.emit('data', 'Start sending kubectl requests');
       await expect(first).resolves.toEqual({ success: true });
-      await vi.waitFor(() => expect(kill).toHaveBeenCalledWith(-1111, 'SIGKILL'));
+      await testRunner.waitFor(() => expect(kill).toHaveBeenCalledWith(-1111, 'SIGKILL'));
       firstChild.emit('exit', null, 'SIGKILL');
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
       replacementChild.stdout.emit('data', 'Start sending kubectl requests');
 
       await expect(Promise.all([replacement, duplicate])).resolves.toEqual([
@@ -1098,7 +1100,7 @@ describe('cluster proxy handler', () => {
       {} as Electron.IpcMainInvokeEvent,
       proxyRequest('cluster-a', PROXY_CAPABILITY)
     );
-    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+    await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
 
     const replacementCapability = 'fedcba9876543210fedcba9876543210';
     expect(() =>
@@ -1113,7 +1115,7 @@ describe('cluster proxy handler', () => {
 
     firstChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
     await expect(first).resolves.toEqual({ success: true });
-    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+    await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
     secondChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-b' context\n");
     await expect(second).resolves.toEqual({ success: true });
 
@@ -1127,7 +1129,7 @@ describe('cluster proxy handler', () => {
     const start = startHandler();
 
     const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+    await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
 
     expect(child.stderr.listenerCount('data')).toBeGreaterThan(0);
     child.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
@@ -1141,7 +1143,7 @@ describe('cluster proxy handler', () => {
     const start = startHandler();
 
     const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+    await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
     child.stdout.emit(
       'data',
       `Start sending kubectl requests on 'cluster-a' context\n${'x'.repeat(300)}`
@@ -1158,12 +1160,12 @@ describe('cluster proxy handler', () => {
 
     const first = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
     const second = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-b'));
-    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+    await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
 
     firstChild.stdout.emit('data', 'Start sending kub');
     firstChild.stdout.emit('data', "ectl requests on 'cluster-a' context\n");
     await expect(first).resolves.toEqual({ success: true });
-    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+    await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
     secondChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-b' context\n");
     await second;
 
@@ -1181,7 +1183,7 @@ describe('cluster proxy handler', () => {
     const start = startHandler();
 
     const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+    await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
     expect(probedPorts).toEqual([47010, 47012, 47013]);
     expect(spawnMock.mock.calls[0][1].join(' ')).toContain('47013');
     child.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
@@ -1193,11 +1195,11 @@ describe('cluster proxy handler', () => {
       const firstChild = proxyChild(1111);
       const secondChild = proxyChild(2222);
       spawnMock.mockReturnValueOnce(firstChild).mockReturnValueOnce(secondChild);
-      const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+      const kill = testRunner.spyOn(process, 'kill').mockReturnValue(true);
       const start = startHandler();
 
       const first = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       firstChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
       await expect(first).resolves.toEqual({ success: true });
 
@@ -1205,11 +1207,11 @@ describe('cluster proxy handler', () => {
         ...proxyRequest('cluster-a'),
         resourceGroup: 'different-rg',
       });
-      await vi.waitFor(() => expect(kill).toHaveBeenCalledWith(-1111, 'SIGKILL'));
+      await testRunner.waitFor(() => expect(kill).toHaveBeenCalledWith(-1111, 'SIGKILL'));
       expect(spawnMock).toHaveBeenCalledTimes(1);
 
       firstChild.emit('exit', null, 'SIGKILL');
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
       secondChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
       await expect(reconfigured).resolves.toEqual({ success: true });
 
@@ -1229,11 +1231,11 @@ describe('cluster proxy handler', () => {
 
     const first = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
     const second = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-b'));
-    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+    await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
     failedChild.emit('error', new Error('spawn az ENOENT'));
 
     await expect(first).resolves.toEqual({ success: false, error: 'spawn az ENOENT' });
-    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+    await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
     secondChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-b' context\n");
     await expect(second).resolves.toEqual({ success: true });
     expect(spawnMock).toHaveBeenCalledTimes(2);
@@ -1261,8 +1263,8 @@ describe('cluster proxy handler', () => {
       const start = startHandler();
 
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
-      await vi.waitFor(() => expect(child.listenerCount('exit')).toBeGreaterThan(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(child.listenerCount('exit')).toBeGreaterThan(1));
       child.emit('exit', 1, null);
 
       await expect(result).resolves.toEqual({
@@ -1298,8 +1300,8 @@ describe('cluster proxy handler', () => {
         const start = startHandler();
 
         const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-        await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
-        await vi.waitFor(() => expect(child.listenerCount('exit')).toBeGreaterThan(1));
+        await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+        await testRunner.waitFor(() => expect(child.listenerCount('exit')).toBeGreaterThan(1));
         child.stderr.emit('data', 'x'.repeat(3000));
         if (stderrBeforeExit) child.stderr.emit('data', 'Azure CLI login required');
         child.emit('exit', 1, null);
@@ -1327,27 +1329,27 @@ describe('cluster proxy handler', () => {
 
   it('bounds the stderr drain after exit when close never arrives', async () => {
     await withPlatform('win32', async () => {
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       try {
         const child = proxyChild(4242, false);
         spawnMock.mockReturnValue(child);
         const start = startHandler();
         const result = start({}, proxyRequest('cluster-a'));
-        await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
+        await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
         child.emit('exit', 1, null);
         child.stderr.emit('data', 'final diagnostic');
         let settled = false;
         void result.then(() => (settled = true));
-        await vi.advanceTimersByTimeAsync(999);
+        await testRunner.advanceTimersByTimeAsync(999);
         expect(settled).toBe(false);
-        await vi.advanceTimersByTimeAsync(1);
+        await testRunner.advanceTimersByTimeAsync(1);
 
         await expect(result).resolves.toEqual({
           success: false,
           error: 'Cluster proxy exited before reporting readiness (code 1).\nfinal diagnostic',
         });
       } finally {
-        vi.useRealTimers();
+        testRunner.useRealTimers();
       }
     });
   });
@@ -1360,10 +1362,10 @@ describe('cluster proxy handler', () => {
       const start = startHandler();
 
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       child.stderr.emit('data', `${'x'.repeat(3000)}Azure CLI login required`);
       child.emit('error', new Error('proxy bootstrap failed'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
       child.emit('exit', 1, null);
       taskkillChild.emit('exit', 0, null);
 
@@ -1388,11 +1390,11 @@ describe('cluster proxy handler', () => {
       const start = startHandler();
 
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
-      await vi.waitFor(() => expect(execFileMock).toHaveBeenCalledOnce());
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
+      await testRunner.waitFor(() => expect(execFileMock).toHaveBeenCalledOnce());
       child.emit('error', new Error('proxy bootstrap failed'));
 
-      await vi.waitFor(() =>
+      await testRunner.waitFor(() =>
         expect(spawnMock).toHaveBeenLastCalledWith(
           'C:\\Windows\\System32\\taskkill.exe',
           ['/pid', '4242', '/T', '/F'],
@@ -1418,13 +1420,13 @@ describe('cluster proxy handler', () => {
       const start = startHandler();
 
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
       Object.defineProperty(child, 'pid', { value: 4242, configurable: true });
       child.emit('spawn');
-      await vi.waitFor(() => expect(child.listenerCount('error')).toBeGreaterThan(0));
+      await testRunner.waitFor(() => expect(child.listenerCount('error')).toBeGreaterThan(0));
 
       const cleanup = killAllProxies();
-      await vi.waitFor(() =>
+      await testRunner.waitFor(() =>
         expect(spawnMock).toHaveBeenLastCalledWith(
           'C:\\Windows\\System32\\taskkill.exe',
           ['/pid', '4242', '/T', '/F'],
@@ -1445,20 +1447,20 @@ describe('cluster proxy handler', () => {
 
   it('waits for a reachable endpoint after the banner before reporting initial readiness', async () => {
     await withPlatform('linux', async () => {
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       try {
         const child = proxyChild();
         spawnMock.mockReturnValue(child);
         const sockets: EventEmitter[] = [];
         createConnectionMock.mockImplementation(() => {
           const socket = new EventEmitter();
-          (socket as any).destroy = vi.fn();
+          (socket as any).destroy = testRunner.fn();
           sockets.push(socket);
           return socket;
         });
         const start = startHandler();
         const result = start({}, proxyRequest('cluster-a'));
-        await vi.advanceTimersByTimeAsync(0);
+        await testRunner.advanceTimersByTimeAsync(0);
         expect(spawnMock).toHaveBeenCalledOnce();
         let settled = false;
         void result.then(() => (settled = true));
@@ -1469,12 +1471,12 @@ describe('cluster proxy handler', () => {
           host: '127.0.0.1',
           port: 47011,
         });
-        await vi.advanceTimersByTimeAsync(0);
+        await testRunner.advanceTimersByTimeAsync(0);
         expect(settled).toBe(false);
         sockets[0].emit('error', new Error('connection refused'));
-        await vi.advanceTimersByTimeAsync(99);
+        await testRunner.advanceTimersByTimeAsync(99);
         expect(createConnectionMock).toHaveBeenCalledOnce();
-        await vi.advanceTimersByTimeAsync(1);
+        await testRunner.advanceTimersByTimeAsync(1);
         expect(createConnectionMock).toHaveBeenCalledTimes(2);
         expect(settled).toBe(false);
 
@@ -1483,34 +1485,34 @@ describe('cluster proxy handler', () => {
         expect(sockets[0].listenerCount('error')).toBe(0);
         expect(sockets[1].listenerCount('connect')).toBe(0);
       } finally {
-        vi.useRealTimers();
+        testRunner.useRealTimers();
       }
     });
   });
 
   it('keeps the original startup deadline when the banner precedes a late listener', async () => {
     await withPlatform('linux', async () => {
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       try {
         const child = proxyChild();
         spawnMock.mockReturnValue(child);
-        const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+        const kill = testRunner.spyOn(process, 'kill').mockReturnValue(true);
         createConnectionMock.mockImplementation(() => {
           const socket = new EventEmitter();
-          (socket as any).destroy = vi.fn();
+          (socket as any).destroy = testRunner.fn();
           queueMicrotask(() => socket.emit('error', new Error('connection refused')));
           return socket;
         });
         const start = startHandler();
         const result = start({}, proxyRequest('cluster-a'));
-        await vi.advanceTimersByTimeAsync(0);
+        await testRunner.advanceTimersByTimeAsync(0);
         expect(spawnMock).toHaveBeenCalledOnce();
-        await vi.advanceTimersByTimeAsync(29_000);
+        await testRunner.advanceTimersByTimeAsync(29_000);
         child.stdout.emit('data', 'Start sending kubectl requests');
-        await vi.advanceTimersByTimeAsync(999);
+        await testRunner.advanceTimersByTimeAsync(999);
         expect(createConnectionMock).toHaveBeenCalled();
         expect(kill).not.toHaveBeenCalled();
-        await vi.advanceTimersByTimeAsync(1);
+        await testRunner.advanceTimersByTimeAsync(1);
         expect(kill).toHaveBeenCalledWith(-4242, 'SIGKILL');
         child.emit('exit', null, 'SIGKILL');
 
@@ -1519,7 +1521,7 @@ describe('cluster proxy handler', () => {
           error: 'Cluster proxy did not report readiness within 30000ms.',
         });
       } finally {
-        vi.useRealTimers();
+        testRunner.useRealTimers();
       }
     });
   });
@@ -1530,7 +1532,7 @@ describe('cluster proxy handler', () => {
     const start = startHandler();
 
     const first = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+    await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
     child.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
     await expect(first).resolves.toEqual({ success: true });
 
@@ -1545,24 +1547,24 @@ describe('cluster proxy handler', () => {
       const firstChild = proxyChild(1111);
       const secondChild = proxyChild(2222);
       spawnMock.mockReturnValueOnce(firstChild).mockReturnValueOnce(secondChild);
-      const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+      const kill = testRunner.spyOn(process, 'kill').mockReturnValue(true);
       const start = startHandler();
 
       const first = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       firstChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
       await expect(first).resolves.toEqual({ success: true });
 
       createConnectionMock.mockImplementationOnce(() => {
         const socket = new EventEmitter();
-        (socket as any).destroy = vi.fn();
+        (socket as any).destroy = testRunner.fn();
         queueMicrotask(() => socket.emit('error', new Error('connection refused')));
         return socket;
       });
       const restarted = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(kill).toHaveBeenCalledWith(-1111, 'SIGKILL'));
+      await testRunner.waitFor(() => expect(kill).toHaveBeenCalledWith(-1111, 'SIGKILL'));
       firstChild.emit('exit', null, 'SIGKILL');
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
       secondChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
 
       await expect(restarted).resolves.toEqual({ success: true });
@@ -1580,18 +1582,18 @@ describe('cluster proxy handler', () => {
       spawnMock.mockReturnValueOnce(firstChild).mockReturnValueOnce(secondChild);
       const start = startHandler();
       const first = start({}, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       firstChild.stdout.emit('data', 'Start sending kubectl requests');
       await expect(first).resolves.toEqual({ success: true });
       expect(createConnectionMock).toHaveBeenCalledOnce();
       createConnectionMock.mockClear();
       firstChild.emit('exit', 0, null);
-      vi.spyOn(process, 'kill').mockImplementation(() => {
+      testRunner.spyOn(process, 'kill').mockImplementation(() => {
         throw Object.assign(new Error('group is gone'), { code: 'ESRCH' });
       });
 
       const restarted = start({}, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
       expect(createConnectionMock).not.toHaveBeenCalled();
       secondChild.stdout.emit('data', 'Start sending kubectl requests');
       await expect(restarted).resolves.toEqual({ success: true });
@@ -1606,7 +1608,7 @@ describe('cluster proxy handler', () => {
       spawnMock.mockReturnValueOnce(firstChild).mockReturnValueOnce(secondChild);
       const start = startHandler();
       const first = start({}, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       firstChild.stdout.emit('data', 'Start sending kubectl requests');
       await expect(first).resolves.toEqual({ success: true });
       expect(createConnectionMock).toHaveBeenCalledOnce();
@@ -1617,7 +1619,7 @@ describe('cluster proxy handler', () => {
         .mockImplementationOnce((_command, _args, _options, callback) => callback(null, '', ''));
 
       const restarted = start({}, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
       expect(createConnectionMock).not.toHaveBeenCalled();
       secondChild.stdout.emit('data', 'Start sending kubectl requests');
       await expect(restarted).resolves.toEqual({ success: true });
@@ -1638,7 +1640,7 @@ describe('cluster proxy handler', () => {
         async () => ({ PATH: 'C:\\trusted' })
       );
       const result = handlers.get('start-cluster-proxy')!({}, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(statMock).toHaveBeenCalledOnce());
+      await testRunner.waitFor(() => expect(statMock).toHaveBeenCalledOnce());
       capability = 'replacement-capability';
       resolveStat({ isFile: () => true });
       await expect(result).resolves.toEqual({
@@ -1664,13 +1666,13 @@ describe('cluster proxy handler', () => {
         () => authorized
       );
 
-      const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+      const kill = testRunner.spyOn(process, 'kill').mockReturnValue(true);
       const start = handlers.get('start-cluster-proxy')!;
       const first = start({}, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       authorized = false;
       child.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
-      await vi.waitFor(() => expect(kill).toHaveBeenCalledWith(-4242, 'SIGKILL'));
+      await testRunner.waitFor(() => expect(kill).toHaveBeenCalledWith(-4242, 'SIGKILL'));
       child.emit('exit', null, 'SIGKILL');
       await expect(first).resolves.toEqual({
         success: false,
@@ -1679,7 +1681,7 @@ describe('cluster proxy handler', () => {
 
       authorized = true;
       const retried = start({}, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
       replacement.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
       await expect(retried).resolves.toEqual({ success: true });
     });
@@ -1693,21 +1695,21 @@ describe('cluster proxy handler', () => {
       const start = startHandler();
 
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       firstChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
       await expect(result).resolves.toEqual({ success: true });
 
       Object.defineProperty(firstChild, 'exitCode', { value: 0, configurable: true });
       firstChild.emit('exit', 0, null);
-      const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+      const kill = testRunner.spyOn(process, 'kill').mockReturnValue(true);
 
       const restarted = start({}, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
       secondChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
       await expect(restarted).resolves.toEqual({ success: true });
       expect(kill).not.toHaveBeenCalledWith(-4242, expect.anything());
       const shutdown = killAllProxies();
-      await vi.waitFor(() => expect(kill).toHaveBeenCalledWith(-5252, 'SIGKILL'));
+      await testRunner.waitFor(() => expect(kill).toHaveBeenCalledWith(-5252, 'SIGKILL'));
       secondChild.emit('exit', null, 'SIGKILL');
       await expect(shutdown).resolves.toBeUndefined();
     });
@@ -1715,38 +1717,38 @@ describe('cluster proxy handler', () => {
 
   it('returns a failure when proxy readiness times out', async () => {
     await withPlatform('linux', async () => {
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const child = proxyChild();
       spawnMock.mockReturnValue(child);
-      vi.spyOn(process, 'kill').mockReturnValue(true);
+      testRunner.spyOn(process, 'kill').mockReturnValue(true);
       const start = startHandler();
 
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.advanceTimersByTimeAsync(30_000);
+      await testRunner.advanceTimersByTimeAsync(30_000);
       child.emit('exit', null, 'SIGKILL');
 
       await expect(result).resolves.toEqual({
         success: false,
         error: 'Cluster proxy did not report readiness within 30000ms.',
       });
-      vi.useRealTimers();
+      testRunner.useRealTimers();
     });
   });
 
   it('keeps the failed port reserved until timeout termination completes', async () => {
     await withPlatform('linux', async () => {
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const firstChild = proxyChild(1111);
       const secondChild = proxyChild(2222);
       spawnMock.mockReturnValueOnce(firstChild).mockReturnValueOnce(secondChild);
-      vi.spyOn(process, 'kill').mockReturnValue(true);
+      testRunner.spyOn(process, 'kill').mockReturnValue(true);
       const start = startHandler();
 
       const first = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
       const second = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-b'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       firstChild.stderr.emit('data', 'Azure CLI authentication timed out');
-      await vi.advanceTimersByTimeAsync(30_000);
+      await testRunner.advanceTimersByTimeAsync(30_000);
       expect(spawnMock).toHaveBeenCalledTimes(1);
 
       let firstSettled = false;
@@ -1760,17 +1762,17 @@ describe('cluster proxy handler', () => {
         error:
           'Cluster proxy did not report readiness within 30000ms.\nAzure CLI authentication timed out',
       });
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
       expect(spawnMock.mock.calls[1][1].join(' ')).toContain('47011');
       secondChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-b' context\n");
       await expect(second).resolves.toEqual({ success: true });
-      vi.useRealTimers();
+      testRunner.useRealTimers();
     });
   });
 
   it('waits for Windows taskkill before releasing a timed-out port', async () => {
     await withPlatform('win32', async () => {
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       const firstChild = proxyChild(1111);
       const taskkillChild = proxyChild(3333);
       const secondChild = proxyChild(2222);
@@ -1782,8 +1784,8 @@ describe('cluster proxy handler', () => {
 
       const first = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
       const second = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-b'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
-      await vi.advanceTimersByTimeAsync(30_000);
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.advanceTimersByTimeAsync(30_000);
       expect(spawnMock.mock.calls[1].slice(0, 2)).toEqual([
         'C:\\Windows\\System32\\taskkill.exe',
         ['/pid', '1111', '/T', '/F'],
@@ -1792,7 +1794,7 @@ describe('cluster proxy handler', () => {
       let firstSettled = false;
       void first.then(() => (firstSettled = true));
       firstChild.emit('exit', null, 'SIGKILL');
-      await vi.advanceTimersByTimeAsync(0);
+      await testRunner.advanceTimersByTimeAsync(0);
       expect(firstSettled).toBe(false);
       expect(spawnMock).toHaveBeenCalledTimes(2);
 
@@ -1801,11 +1803,11 @@ describe('cluster proxy handler', () => {
         success: false,
         error: 'Cluster proxy did not report readiness within 30000ms.',
       });
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(3));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(3));
       expect(spawnMock.mock.calls[2][1].join(' ')).toContain('47011');
       secondChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-b' context\n");
       await expect(second).resolves.toEqual({ success: true });
-      vi.useRealTimers();
+      testRunner.useRealTimers();
     });
   });
 
@@ -1813,7 +1815,7 @@ describe('cluster proxy handler', () => {
     'replaces a Windows proxy when its identity lookup takes %ims and it exits before taskkill completes',
     async lookupDelay => {
       await withPlatform('win32', async () => {
-        vi.useFakeTimers();
+        testRunner.useFakeTimers();
         try {
           const firstChild = proxyChild(1111);
           const taskkill = new EventEmitter();
@@ -1824,7 +1826,7 @@ describe('cluster proxy handler', () => {
             .mockReturnValueOnce(replacementChild);
           const start = startHandler();
           const first = start({}, proxyRequest('cluster-a'));
-          await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
+          await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
           firstChild.stdout.emit('data', 'Start sending kubectl requests');
           await expect(first).resolves.toEqual({ success: true });
           execFileMock.mockImplementationOnce((_command, _args, _options, callback) => {
@@ -1850,22 +1852,22 @@ describe('cluster proxy handler', () => {
               resourceGroup: 'replacement-rg',
             }
           );
-          await vi.advanceTimersByTimeAsync(lookupDelay);
+          await testRunner.advanceTimersByTimeAsync(lookupDelay);
           expect(spawnMock.mock.calls[1].slice(0, 2)).toEqual([
             'C:\\Windows\\System32\\taskkill.exe',
             ['/pid', '1111', '/T', '/F'],
           ]);
-          await vi.advanceTimersByTimeAsync(300);
+          await testRunner.advanceTimersByTimeAsync(300);
           firstChild.emit('exit', null, 'SIGKILL');
-          await vi.advanceTimersByTimeAsync(100);
+          await testRunner.advanceTimersByTimeAsync(100);
           taskkill.emit('exit', 0, null);
-          await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(3));
+          await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(3));
           replacementChild.stdout.emit('data', 'Start sending kubectl requests');
 
           await expect(replacement).resolves.toEqual({ success: true });
           expect(spawnMock.mock.calls[2][1].join(' ')).toContain('replacement-rg');
         } finally {
-          vi.useRealTimers();
+          testRunner.useRealTimers();
         }
       });
     }
@@ -1873,7 +1875,7 @@ describe('cluster proxy handler', () => {
 
   it('bounds the Windows child-exit wait after successful taskkill', async () => {
     await withPlatform('win32', async () => {
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       try {
         const firstChild = proxyChild(1111);
         const taskkill = new EventEmitter();
@@ -1884,7 +1886,7 @@ describe('cluster proxy handler', () => {
           .mockReturnValueOnce(replacementChild);
         const start = startHandler();
         const first = start({}, proxyRequest('cluster-a'));
-        await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
+        await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
         firstChild.stdout.emit('data', 'Start sending kubectl requests');
         await expect(first).resolves.toEqual({ success: true });
 
@@ -1895,18 +1897,18 @@ describe('cluster proxy handler', () => {
             resourceGroup: 'replacement-rg',
           }
         );
-        await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+        await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
         taskkill.emit('exit', 0, null);
-        await vi.advanceTimersByTimeAsync(4_999);
+        await testRunner.advanceTimersByTimeAsync(4_999);
         expect(spawnMock).toHaveBeenCalledTimes(2);
-        await vi.advanceTimersByTimeAsync(1);
+        await testRunner.advanceTimersByTimeAsync(1);
         await expect(replacement).resolves.toEqual({
           success: false,
           error: 'The previous cluster proxy could not be terminated.',
         });
         expect(spawnMock).toHaveBeenCalledTimes(2);
       } finally {
-        vi.useRealTimers();
+        testRunner.useRealTimers();
       }
     });
   });
@@ -1915,12 +1917,12 @@ describe('cluster proxy handler', () => {
     await withPlatform('linux', async () => {
       const firstChild = proxyChild(1111);
       spawnMock.mockReturnValue(firstChild);
-      vi.spyOn(process, 'kill').mockReturnValue(true);
+      testRunner.spyOn(process, 'kill').mockReturnValue(true);
       const start = startHandler();
 
       const first = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
       const second = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-b'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
 
       const cleanup = killAllProxies();
       firstChild.emit('exit', null, 'SIGKILL');
@@ -1952,7 +1954,7 @@ describe('cluster proxy handler', () => {
       const start = startHandler();
 
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
       await expect(cleanup).resolves.toBeUndefined();
 
       let resultSettled = false;
@@ -1975,12 +1977,12 @@ describe('cluster proxy handler', () => {
       const secondChild = proxyChild(2222);
       spawnMock.mockReturnValueOnce(firstChild).mockReturnValueOnce(secondChild);
       const killError = Object.assign(new Error('not permitted'), { code: 'EPERM' });
-      vi.spyOn(process, 'kill').mockImplementation(() => {
+      testRunner.spyOn(process, 'kill').mockImplementation(() => {
         throw killError;
       });
       const start = startHandler();
       const first = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       firstChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
       await expect(first).resolves.toEqual({ success: true });
 
@@ -2001,21 +2003,21 @@ describe('cluster proxy handler', () => {
 
   it('bounds shutdown cleanup when a signaled child never exits', async () => {
     await withPlatform('linux', async () => {
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       try {
         const child = proxyChild();
         spawnMock.mockReturnValue(child);
-        vi.spyOn(process, 'kill').mockReturnValue(true);
+        testRunner.spyOn(process, 'kill').mockReturnValue(true);
         const start = startHandler();
         const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-        await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+        await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
 
         const cleanup = killAllProxies();
         let cleanupSettled = false;
         void cleanup.then(() => (cleanupSettled = true));
-        await vi.advanceTimersByTimeAsync(4_999);
+        await testRunner.advanceTimersByTimeAsync(4_999);
         expect(cleanupSettled).toBe(false);
-        await vi.advanceTimersByTimeAsync(1);
+        await testRunner.advanceTimersByTimeAsync(1);
         await expect(cleanup).resolves.toBeUndefined();
 
         child.emit('exit', null, 'SIGKILL');
@@ -2024,7 +2026,7 @@ describe('cluster proxy handler', () => {
           error: 'Cluster proxy exited before reporting readiness (signal SIGKILL).',
         });
       } finally {
-        vi.useRealTimers();
+        testRunner.useRealTimers();
       }
     });
   });
@@ -2033,10 +2035,10 @@ describe('cluster proxy handler', () => {
     await withPlatform('linux', async () => {
       const child = proxyChild();
       spawnMock.mockReturnValue(child);
-      const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+      const kill = testRunner.spyOn(process, 'kill').mockReturnValue(true);
       const start = startHandler();
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
 
       const cleanup = killAllProxies();
 
@@ -2060,14 +2062,14 @@ describe('cluster proxy handler', () => {
       spawnMock.mockReturnValue(child);
       const start = startHandler();
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       spawnMock.mockClear();
       const taskkill = new EventEmitter();
       spawnMock.mockReturnValue(taskkill);
 
       const cleanup = killAllProxies();
 
-      await vi.waitFor(() =>
+      await testRunner.waitFor(() =>
         expect(spawnMock).toHaveBeenCalledWith(
           'C:\\Windows\\System32\\taskkill.exe',
           ['/pid', '4242', '/T', '/F'],
@@ -2090,13 +2092,13 @@ describe('cluster proxy handler', () => {
 
   it('uses absolute Windows system helpers when plugin directories are on PATH', async () => {
     await withPlatform('win32', async () => {
-      vi.stubEnv('SystemRoot', 'C:\\Windows');
-      vi.stubEnv('PATH', 'C:\\plugins\\headlamp_minikube\\bin');
+      testRunner.stubEnv('SystemRoot', 'C:\\Windows');
+      testRunner.stubEnv('PATH', 'C:\\plugins\\headlamp_minikube\\bin');
       const child = proxyChild();
       spawnMock.mockReturnValue(child);
       const start = startHandler();
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       child.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
       await expect(result).resolves.toEqual({ success: true });
 
@@ -2110,7 +2112,7 @@ describe('cluster proxy handler', () => {
       spawnMock.mockClear();
       spawnMock.mockReturnValue(taskkill);
       const cleanup = killAllProxies();
-      await vi.waitFor(() =>
+      await testRunner.waitFor(() =>
         expect(spawnMock).toHaveBeenCalledWith(
           'C:\\Windows\\System32\\taskkill.exe',
           ['/pid', '4242', '/T', '/F'],
@@ -2151,7 +2153,7 @@ describe('cluster proxy handler', () => {
       const start = startHandler();
 
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       child.emit('exit', 1, null);
 
       await expect(result).resolves.toEqual({
@@ -2162,7 +2164,7 @@ describe('cluster proxy handler', () => {
         ...proxyRequest('cluster-a'),
         resourceGroup: 'replacement-rg',
       });
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
       replacement.emit('exit', 1, null);
       await expect(retry).resolves.toEqual({
         success: false,
@@ -2184,9 +2186,9 @@ describe('cluster proxy handler', () => {
       const start = startHandler();
 
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
       child.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
       expect(spawnMock).toHaveBeenLastCalledWith(
         'C:\\Windows\\System32\\taskkill.exe',
         ['/pid', '4242', '/T', '/F'],
@@ -2238,12 +2240,12 @@ describe('cluster proxy handler', () => {
       spawnMock.mockReturnValueOnce(child).mockReturnValueOnce(taskkill);
       const start = startHandler();
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce());
       child.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
       await expect(result).resolves.toEqual({ success: true });
 
       const cleanup = killAllProxies();
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
       taskkill.emit('exit', 128, null);
       child.emit('exit', null, 'SIGKILL');
       await expect(cleanup).resolves.toBeUndefined();
@@ -2256,7 +2258,7 @@ describe('cluster proxy handler', () => {
       spawnMock.mockReturnValue(child);
       const start = startHandler();
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       child.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
       await expect(result).resolves.toEqual({ success: true });
       expect(spawnMock.mock.calls[0][2]).toMatchObject({ detached: false });
@@ -2270,7 +2272,7 @@ describe('cluster proxy handler', () => {
 
       const cleanup = killAllProxies();
 
-      await vi.waitFor(() =>
+      await testRunner.waitFor(() =>
         expect(spawnMock).toHaveBeenCalledWith(
           'C:\\Windows\\System32\\taskkill.exe',
           ['/pid', '9001', '/T', '/F'],
@@ -2325,9 +2327,9 @@ describe('cluster proxy handler', () => {
       spawnMock.mockReturnValue(child);
       const start = startHandler();
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       child.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
-      await vi.waitFor(() => expect(listenerCallback).toBeDefined());
+      await testRunner.waitFor(() => expect(listenerCallback).toBeDefined());
       child.emit('exit', 0, null);
       spawnMock.mockClear();
       const taskkill = new EventEmitter();
@@ -2347,7 +2349,7 @@ describe('cluster proxy handler', () => {
         }),
         ''
       );
-      await vi.waitFor(() =>
+      await testRunner.waitFor(() =>
         expect(spawnMock).toHaveBeenCalledWith(
           'C:\\Windows\\System32\\taskkill.exe',
           ['/pid', '9001', '/T', '/F'],
@@ -2390,9 +2392,9 @@ describe('cluster proxy handler', () => {
       spawnMock.mockReturnValueOnce(child).mockReturnValueOnce(taskkill);
       const start = startHandler();
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       child.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
       child.emit('exit', null, 'SIGKILL');
       taskkill.emit('exit', 0, null);
 
@@ -2409,7 +2411,7 @@ describe('cluster proxy handler', () => {
       spawnMock.mockReturnValue(child);
       const start = startHandler();
       const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       child.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
       await expect(result).resolves.toEqual({ success: true });
       child.emit('exit', 0, null);
@@ -2438,7 +2440,7 @@ describe('cluster proxy handler', () => {
       spawnMock.mockReturnValue(child);
       const start = startHandler();
       const first = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       child.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
       await expect(first).resolves.toEqual({ success: true });
       child.emit('exit', 0, null);
@@ -2468,10 +2470,10 @@ describe('cluster proxy handler', () => {
       const firstChild = proxyChild(1111);
       const secondChild = proxyChild(2222);
       spawnMock.mockReturnValueOnce(firstChild).mockReturnValueOnce(secondChild);
-      vi.spyOn(process, 'kill').mockReturnValue(true);
+      testRunner.spyOn(process, 'kill').mockReturnValue(true);
       const start = startHandler();
       const first = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
       firstChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
       await expect(first).resolves.toEqual({ success: true });
       firstChild.emit('exit', null, 'SIGTERM');
@@ -2480,7 +2482,7 @@ describe('cluster proxy handler', () => {
         ...proxyRequest('cluster-a'),
         resourceGroup: 'replacement-rg',
       });
-      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+      await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
       secondChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
 
       await expect(replacement).resolves.toEqual({ success: true });
@@ -2489,22 +2491,22 @@ describe('cluster proxy handler', () => {
 
   it('bounds shutdown when Windows taskkill never settles', async () => {
     await withPlatform('win32', async () => {
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       try {
         const child = proxyChild();
         spawnMock.mockReturnValue(child);
         const start = startHandler();
         const result = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
-        await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+        await testRunner.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
         const taskkill = new EventEmitter();
         spawnMock.mockReturnValue(taskkill);
 
         const cleanup = killAllProxies();
         let cleanupSettled = false;
         void cleanup.then(() => (cleanupSettled = true));
-        await vi.advanceTimersByTimeAsync(4_999);
+        await testRunner.advanceTimersByTimeAsync(4_999);
         expect(cleanupSettled).toBe(false);
-        await vi.advanceTimersByTimeAsync(1);
+        await testRunner.advanceTimersByTimeAsync(1);
         await expect(cleanup).resolves.toBeUndefined();
 
         child.emit('exit', null, 'SIGKILL');
@@ -2513,7 +2515,7 @@ describe('cluster proxy handler', () => {
           error: 'Cluster proxy exited before reporting readiness (signal SIGKILL).',
         });
       } finally {
-        vi.useRealTimers();
+        testRunner.useRealTimers();
       }
     });
   });

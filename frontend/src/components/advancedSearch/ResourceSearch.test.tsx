@@ -29,11 +29,11 @@ import { ResourceSearch } from './ResourceSearch';
 
 const theme = createMuiTheme({ base: 'light', name: 'light' });
 
-const { mockUseKubeLists } = vi.hoisted(() => ({ mockUseKubeLists: vi.fn() }));
+const { mockUseKubeLists } = rstest.hoisted(() => ({ mockUseKubeLists: testRunner.fn() }));
 
-vi.mock('./utils/useKubeLists', () => ({ useKubeLists: mockUseKubeLists }));
+rstest.mock('./utils/useKubeLists', () => ({ useKubeLists: mockUseKubeLists }));
 
-vi.mock('@monaco-editor/react', () => ({
+rstest.mock('@monaco-editor/react', () => ({
   Editor: () => <div data-testid="mock-monaco-editor" />,
   useMonaco: () => null,
 }));

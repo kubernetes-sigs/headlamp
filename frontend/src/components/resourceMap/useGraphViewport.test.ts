@@ -19,16 +19,16 @@ import { Node } from '@xyflow/react';
 import { maxZoom, minZoom, viewportPaddingPx } from './graphConstants';
 import { useGraphViewport } from './useGraphViewport';
 
-const mocks = vi.hoisted(() => ({
-  getNodes: vi.fn(),
-  getLayoutNodesBounds: vi.fn(),
-  getFlowNodesBounds: vi.fn(),
-  getViewportForBounds: vi.fn(),
-  setViewport: vi.fn(),
-  setZoomMode: vi.fn(),
+const mocks = rstest.hoisted(() => ({
+  getNodes: testRunner.fn(),
+  getLayoutNodesBounds: testRunner.fn(),
+  getFlowNodesBounds: testRunner.fn(),
+  getViewportForBounds: testRunner.fn(),
+  setViewport: testRunner.fn(),
+  setZoomMode: testRunner.fn(),
 }));
 
-vi.mock('@xyflow/react', () => ({
+rstest.mock('@xyflow/react', () => ({
   getNodesBounds: mocks.getLayoutNodesBounds,
   getViewportForBounds: mocks.getViewportForBounds,
   useReactFlow: () => ({
@@ -40,13 +40,13 @@ vi.mock('@xyflow/react', () => ({
     selector({ width: 800, height: 400 }),
 }));
 
-vi.mock('../globalSearch/useLocalStorageState', () => ({
+rstest.mock('../globalSearch/useLocalStorageState', () => ({
   useLocalStorageState: () => ['100%', mocks.setZoomMode],
 }));
 
 describe('useGraphViewport', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
   });
 
   it('uses current nodes and the stored 100% mode by default', () => {
@@ -115,7 +115,7 @@ describe('useGraphViewport', () => {
   });
 
   it('reports an unknown mode without changing the viewport', () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     mocks.getLayoutNodesBounds.mockReturnValue({ x: 0, y: 0, width: 1, height: 1 });
     const { result } = renderHook(() => useGraphViewport());
 

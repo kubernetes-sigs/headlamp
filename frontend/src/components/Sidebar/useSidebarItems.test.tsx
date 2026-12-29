@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '../../lib/k8s/api/v1/clusterRequests' with { rstest: 'importActual' };
+import * as __rstestActual1 from '../../lib/k8s/api/v1/hooks' with { rstest: 'importActual' };
 import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, renderHook, waitFor } from '@testing-library/react';
@@ -38,22 +40,22 @@ import { useSidebarItems } from './useSidebarItems';
 // eslint-disable-next-line no-unused-vars
 const DontDeleteMe = App;
 
-vi.mock('../../lib/k8s/api/v1/hooks', async importOriginal => {
+rstest.mock('../../lib/k8s/api/v1/hooks', () => {
   type HooksModule = typeof import('../../lib/k8s/api/v1/hooks');
-  const actual = await importOriginal<HooksModule>();
-  return { ...actual, useSelectedClusters: vi.fn(actual.useSelectedClusters) };
+  const actual = __rstestActual1;
+  return { ...actual, useSelectedClusters: testRunner.fn(actual.useSelectedClusters) };
 });
 
-const { servedSchedulingVersions } = vi.hoisted(() => ({
+const { servedSchedulingVersions } = rstest.hoisted(() => ({
   servedSchedulingVersions: { current: [] as string[] },
 }));
 
-vi.mock('../../lib/k8s/api/v1/clusterRequests', async importOriginal => {
+rstest.mock('../../lib/k8s/api/v1/clusterRequests', () => {
   type ClusterRequestsModule = typeof import('../../lib/k8s/api/v1/clusterRequests');
-  const actual = await importOriginal<ClusterRequestsModule>();
+  const actual = __rstestActual0;
   return {
     ...actual,
-    request: vi.fn(async (path: string, ...rest: any[]) => {
+    request: testRunner.fn(async (path: string, ...rest: any[]) => {
       if (!path.startsWith('/apis/scheduling.k8s.io/')) {
         return (actual.request as any)(path, ...rest);
       }
@@ -70,8 +72,8 @@ vi.mock('../../lib/k8s/api/v1/clusterRequests', async importOriginal => {
   };
 });
 
-vi.mock('../../lib/k8s/gatewayL4RouteAvailability', () => ({
-  useGatewayL4RouteAvailability: vi.fn(),
+rstest.mock('../../lib/k8s/gatewayL4RouteAvailability', () => ({
+  useGatewayL4RouteAvailability: testRunner.fn(),
 }));
 
 describe('useSidebarItems', () => {
@@ -108,13 +110,13 @@ describe('useSidebarItems', () => {
 
   beforeEach(() => {
     queryClient.clear();
-    vi.mocked(useSelectedClusters).mockReturnValue([]);
+    testRunner.mocked(useSelectedClusters).mockReturnValue([]);
     servedSchedulingVersions.current = [];
-    vi.spyOn(DeviceClass, 'isEnabled').mockResolvedValue(false);
-    vi.spyOn(ClusterTrustBundle, 'isEnabled').mockResolvedValue(false);
-    vi.spyOn(ResourcePoolStatusRequest, 'isEnabled').mockResolvedValue(false);
+    testRunner.spyOn(DeviceClass, 'isEnabled').mockResolvedValue(false);
+    testRunner.spyOn(ClusterTrustBundle, 'isEnabled').mockResolvedValue(false);
+    testRunner.spyOn(ResourcePoolStatusRequest, 'isEnabled').mockResolvedValue(false);
     const emptyCRDs: [CRD[], null] = [[], null];
-    vi.spyOn(CRD, 'useList').mockReturnValue(
+    testRunner.spyOn(CRD, 'useList').mockReturnValue(
       Object.assign(emptyCRDs, {
         data: null,
         dataUpdatedAt: 0,
@@ -128,10 +130,10 @@ describe('useSidebarItems', () => {
         status: 'success' as const,
       })
     );
-    vi.spyOn(globalThis, 'fetch').mockRejectedValue(
+    testRunner.spyOn(globalThis, 'fetch').mockRejectedValue(
       new Error('Sidebar unit tests must not make network requests')
     );
-    vi.mocked(useGatewayL4RouteAvailability).mockReturnValue({ data: [] } as unknown as ReturnType<
+    testRunner.mocked(useGatewayL4RouteAvailability).mockReturnValue({ data: [] } as unknown as ReturnType<
       typeof useGatewayL4RouteAvailability
     >);
   });
@@ -143,7 +145,7 @@ describe('useSidebarItems', () => {
     try {
       expect(globalThis.fetch).not.toHaveBeenCalled();
     } finally {
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
     }
   });
 
@@ -177,7 +179,7 @@ describe('useSidebarItems', () => {
           { groupName: 'gateway.networking.k8s.io', kind: 'UDPRoute' },
         ]
       );
-      vi.mocked(useGatewayL4RouteAvailability).mockReturnValue({
+      testRunner.mocked(useGatewayL4RouteAvailability).mockReturnValue({
         data: kinds,
       } as unknown as ReturnType<typeof useGatewayL4RouteAvailability>);
       const store = mockStore({}, []);
@@ -200,11 +202,11 @@ describe('useSidebarItems', () => {
       items.find(item => item.name === 'security')?.subList?.map(item => item.name);
 
     beforeEach(() => {
-      vi.mocked(useSelectedClusters).mockReturnValue(['test-cluster']);
+      testRunner.mocked(useSelectedClusters).mockReturnValue(['test-cluster']);
     });
 
     it('is left out when the cluster does not serve trust bundles', async () => {
-      const bundlesEnabled = vi.spyOn(ClusterTrustBundle, 'isEnabled').mockResolvedValue(false);
+      const bundlesEnabled = testRunner.spyOn(ClusterTrustBundle, 'isEnabled').mockResolvedValue(false);
       const { result } = renderHook(() => useSidebarItems(), {
         wrapper: wrapper(mockStore({}, [])),
       });
@@ -216,7 +218,7 @@ describe('useSidebarItems', () => {
     });
 
     it('is listed once the cluster serves them', async () => {
-      vi.spyOn(ClusterTrustBundle, 'isEnabled').mockResolvedValue(true);
+      testRunner.spyOn(ClusterTrustBundle, 'isEnabled').mockResolvedValue(true);
       const { result } = renderHook(() => useSidebarItems(), {
         wrapper: wrapper(mockStore({}, [])),
       });
@@ -230,12 +232,12 @@ describe('useSidebarItems', () => {
       items.find(item => item.name === 'devices')?.subList?.map(item => item.name);
 
     beforeEach(() => {
-      vi.mocked(useSelectedClusters).mockReturnValue(['test-cluster']);
-      vi.spyOn(DeviceClass, 'isEnabled').mockResolvedValue(true);
+      testRunner.mocked(useSelectedClusters).mockReturnValue(['test-cluster']);
+      testRunner.spyOn(DeviceClass, 'isEnabled').mockResolvedValue(true);
     });
 
     it('lists Pool Availability when the cluster serves pool status requests', async () => {
-      vi.spyOn(ResourcePoolStatusRequest, 'isEnabled').mockResolvedValue(true);
+      testRunner.spyOn(ResourcePoolStatusRequest, 'isEnabled').mockResolvedValue(true);
       const { result } = renderHook(() => useSidebarItems(), {
         wrapper: wrapper(mockStore({}, [])),
       });
@@ -253,7 +255,7 @@ describe('useSidebarItems', () => {
 
     it('adds Pool Availability when its probe answers after the Devices section is shown', async () => {
       let answerProbe: (served: boolean) => void = () => {};
-      vi.spyOn(ResourcePoolStatusRequest, 'isEnabled').mockReturnValue(
+      testRunner.spyOn(ResourcePoolStatusRequest, 'isEnabled').mockReturnValue(
         new Promise(resolve => {
           answerProbe = resolve;
         })
@@ -272,12 +274,12 @@ describe('useSidebarItems', () => {
 
     it('adds the Devices section when its probe answers last', async () => {
       let answerProbe: (served: boolean) => void = () => {};
-      vi.spyOn(DeviceClass, 'isEnabled').mockReturnValue(
+      testRunner.spyOn(DeviceClass, 'isEnabled').mockReturnValue(
         new Promise(resolve => {
           answerProbe = resolve;
         })
       );
-      const poolStatusProbe = vi
+      const poolStatusProbe = rs
         .spyOn(ResourcePoolStatusRequest, 'isEnabled')
         .mockResolvedValue(true);
       const { result } = renderHook(() => useSidebarItems(), {
@@ -307,7 +309,7 @@ describe('useSidebarItems', () => {
       items.find(item => item.name === 'scheduling')?.subList?.map(item => item.name);
 
     beforeEach(() => {
-      vi.mocked(useSelectedClusters).mockReturnValue(['test-cluster']);
+      testRunner.mocked(useSelectedClusters).mockReturnValue(['test-cluster']);
     });
 
     it('keeps the section but leaves out Composite Pod Groups when only its gate is off', async () => {

@@ -14,17 +14,7 @@
  * limitations under the License.
  */
 
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  type MockedFunction,
-  test,
-  vi,
-} from 'vitest';
+
 const pluginManagement = require('../dist/src/plugin-management');
 const tmp = require('tmp');
 const { spawn } = require('child_process');
@@ -38,7 +28,7 @@ const validateArchiveURL = pluginManagement.validateArchiveURL;
 
 // Mocking progressCallback function for testing
 // eslint-disable-next-line
-const mockProgressCallback = vi.fn(args => {
+const mockProgressCallback = testRunner.fn(args => {
   // console.log("Progress Callback:", args);  // Uncomment for debugging
 });
 
@@ -59,7 +49,7 @@ describe('PluginManager Test Cases', () => {
   });
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
   });
 
   test('Install Plugin', async () => {
@@ -233,7 +223,7 @@ describe('shared pluginctl behavior', () => {
   });
 
   test('fetches a requested Artifact Hub plugin version', async () => {
-    global.fetch = vi
+    global.fetch = rs
       .fn()
       .mockResolvedValueOnce({
         ok: true,
@@ -630,7 +620,7 @@ describe('shared pluginctl behavior', () => {
 
       const realUnlink = fs.unlinkSync.bind(fs);
       let asyncRaced = false;
-      const asyncUnlinkSpy = vi.spyOn(fs, 'unlinkSync').mockImplementation(target => {
+      const asyncUnlinkSpy = testRunner.spyOn(fs, 'unlinkSync').mockImplementation(target => {
         if (!asyncRaced && String(target) === staleOwnerA) {
           asyncRaced = true;
           realUnlink(staleOwnerA);
@@ -642,7 +632,7 @@ describe('shared pluginctl behavior', () => {
       });
 
       let enteredFetch = false;
-      global.fetch = vi.fn(async () => {
+      global.fetch = testRunner.fn(async () => {
         enteredFetch = true;
         return new Response('not found', { status: 404 });
       });
@@ -690,7 +680,7 @@ describe('shared pluginctl behavior', () => {
       fs.writeFileSync(staleOwnerB, JSON.stringify({ pid: deadPid }));
 
       let syncRaced = false;
-      const syncUnlinkSpy = vi.spyOn(fs, 'unlinkSync').mockImplementation(target => {
+      const syncUnlinkSpy = testRunner.spyOn(fs, 'unlinkSync').mockImplementation(target => {
         if (!syncRaced && String(target) === staleOwnerB) {
           syncRaced = true;
           realUnlink(staleOwnerB);
@@ -719,7 +709,7 @@ describe('shared pluginctl behavior', () => {
       controller.abort();
       await asyncOp?.catch(() => {});
       global.fetch = originalFetch;
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
       if (liveChild.exitCode === null && liveChild.signalCode === null) {
         liveChild.kill('SIGTERM');
         await new Promise(resolve => liveChild.once('exit', resolve));
@@ -765,7 +755,7 @@ describe('shared pluginctl behavior', () => {
       fs.utimesSync(corruptOwner, oldTime, oldTime);
       const realRename = fs.renameSync.bind(fs);
       let injectedEperm = false;
-      const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
+      const renameSpy = testRunner.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
         if (!injectedEperm && String(target) === lockPath) {
           injectedEperm = true;
           throw Object.assign(new Error('windows lock exists'), { code: 'EPERM' });
@@ -799,7 +789,7 @@ describe('shared pluginctl behavior', () => {
       makePlugin();
       const realMkdir = fs.mkdirSync.bind(fs);
       let injectedEnoent = false;
-      const mkdirSpy = vi.spyOn(fs, 'mkdirSync').mockImplementation((target, options) => {
+      const mkdirSpy = testRunner.spyOn(fs, 'mkdirSync').mockImplementation((target, options) => {
         if (!injectedEnoent && String(target).includes('.claim-')) {
           injectedEnoent = true;
           throw Object.assign(new Error('root removed'), { code: 'ENOENT' });
@@ -811,7 +801,7 @@ describe('shared pluginctl behavior', () => {
       expect(fs.existsSync(pluginDir)).toBe(false);
       mkdirSpy.mockRestore();
     } finally {
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
       fs.rmSync(destination, { recursive: true, force: true });
     }
   });
@@ -849,7 +839,7 @@ describe('shared pluginctl behavior', () => {
       );
       const realMkdir = fs.mkdirSync.bind(fs);
       let asyncAttempts = 0;
-      const mkdirSpy = vi.spyOn(fs, 'mkdirSync').mockImplementation((target, options) => {
+      const mkdirSpy = testRunner.spyOn(fs, 'mkdirSync').mockImplementation((target, options) => {
         if (String(target).includes('.claim-')) {
           asyncAttempts++;
           throw Object.assign(new Error('persistent missing root'), { code: 'ENOENT' });
@@ -873,7 +863,7 @@ describe('shared pluginctl behavior', () => {
       );
       mkdirSpy.mockRestore();
     } finally {
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
       fs.rmSync(parent, { recursive: true, force: true });
     }
   });
@@ -991,7 +981,7 @@ describe('install with an uppercase archive-checksum', () => {
   });
 
   function mockArtifactHub(checksumAnnotation) {
-    global.fetch = vi.fn(async input => {
+    global.fetch = testRunner.fn(async input => {
       const url = String(input);
       if (url.startsWith('https://artifacthub.io/api/v1/packages/headlamp/')) {
         return new Response(
@@ -1080,7 +1070,7 @@ describe('installation receipts', () => {
     global.fetch = originalFetch;
     pluginManagement.setInstallationIntegrityEnabled(false);
     pluginManagement.setPluginDataPath(originalDataPath);
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -1098,7 +1088,7 @@ describe('installation receipts', () => {
     const archive = fs.readFileSync(archivePath);
     const archiveURL = `https://github.com/example/plugin/releases/download/v${version}/plugin.tar.gz`;
     const checksum = crypto.createHash('sha256').update(archive).digest('hex');
-    global.fetch = vi.fn(async url => {
+    global.fetch = testRunner.fn(async url => {
       if (url === apiURL) {
         return new Response(
           JSON.stringify({
@@ -1170,7 +1160,7 @@ describe('installation receipts', () => {
     pluginManagement.setPluginDataPath(path.dirname(receiptFile));
     pluginManagement.setInstallationIntegrityEnabled(true);
     const renameSync = fs.renameSync;
-    vi.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
+    testRunner.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
       if (target === receiptFile) throw new Error('receipt write failed');
       return renameSync(source, target);
     });
@@ -1206,7 +1196,7 @@ describe('installation receipts', () => {
     await pluginManagement.recordPluginInstallationIntegrity(pluginDir, identity, receiptFile);
     await mockPlugin('2.0.0');
     const renameSync = fs.renameSync;
-    vi.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
+    testRunner.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
       if (target === receiptFile) throw new Error('receipt write failed');
       return renameSync(source, target);
     });
@@ -1235,7 +1225,7 @@ describe('installation receipts', () => {
     await pluginManagement.recordPluginInstallationIntegrity(pluginDir, identity, receiptFile);
     await mockPlugin('2.0.0');
     const renameSync = fs.renameSync;
-    vi.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
+    testRunner.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
       if (target === receiptFile) throw new Error('receipt write failed');
       return renameSync(source, target);
     });
@@ -1278,7 +1268,7 @@ describe('installation receipts', () => {
       await pluginManagement.recordPluginInstallationIntegrity(pluginDir, identity, receiptFile);
       await mockPlugin('2.0.0');
       const writeFileSync = fs.writeFileSync;
-      vi.spyOn(fs, 'writeFileSync').mockImplementation((target, data, options) => {
+      testRunner.spyOn(fs, 'writeFileSync').mockImplementation((target, data, options) => {
         if (path.basename(String(target)).includes(`.${operation}-commit-`)) {
           throw new Error('commit marker failed');
         }
@@ -1374,7 +1364,7 @@ describe('installation receipts', () => {
           )
         ).rejects.toThrow('Invalid plugin/archive-url');
       } else {
-        global.fetch = vi.fn().mockResolvedValue(new Response('not found', { status: 404 }));
+        global.fetch = testRunner.fn().mockResolvedValue(new Response('not found', { status: 404 }));
         await expect(PluginManager.update('plugin', destination)).rejects.toThrow();
       }
 
@@ -1658,7 +1648,7 @@ describe('installation receipts', () => {
       const stagingRoot = path.join(destination, '.headlamp-plugin-installs');
       let capturedBackup = '';
       let capturedMarker = '';
-      const writeSpy = vi.spyOn(fs, 'writeFileSync').mockImplementation((target, data, opts) => {
+      const writeSpy = testRunner.spyOn(fs, 'writeFileSync').mockImplementation((target, data, opts) => {
         if (path.basename(String(target)).includes('.install-commit-')) {
           const entries = fs.readdirSync(stagingRoot);
           capturedBackup = entries.find(e => e.startsWith('plugin.install-backup-')) ?? '';
@@ -1756,7 +1746,7 @@ describe('installation receipts', () => {
       expect(fs.readdirSync(desktopUserData).filter(f => f.endsWith('.snapshot'))).toEqual([]);
       expect(fs.readdirSync(cliUserData)).toEqual([]);
     } finally {
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
       fs.rmSync(desktopUserData, { recursive: true, force: true });
       fs.rmSync(cliUserData, { recursive: true, force: true });
     }
@@ -1775,7 +1765,7 @@ describe('installation receipts', () => {
     await pluginManagement.recordPluginInstallationIntegrity(pluginDir, identity, receiptFile);
     await mockPlugin('2.0.0');
     const rmSync = fs.rmSync;
-    const cleanupFailure = vi.spyOn(fs, 'rmSync').mockImplementation((target, options) => {
+    const cleanupFailure = testRunner.spyOn(fs, 'rmSync').mockImplementation((target, options) => {
       if (
         String(target).includes('.headlamp-plugin-installs') &&
         path.basename(String(target)).startsWith('plugin.install-backup-')
@@ -1820,7 +1810,7 @@ describe('installation receipts', () => {
     fs.mkdirSync(unrelatedBackup, { recursive: true });
     fs.writeFileSync(path.join(unrelatedBackup, 'main.js'), '// unrelated recovery');
     const renameSync = fs.renameSync;
-    vi.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
+    testRunner.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
       if (
         String(source) === pluginDir &&
         path.basename(String(target)).startsWith('plugin.install-backup-')
@@ -1854,7 +1844,7 @@ describe('installation receipts', () => {
     );
     await mockPlugin('2.0.0');
     const renameSync = fs.renameSync;
-    const rename = vi.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
+    const rename = testRunner.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
       if (String(source) === pluginDir) {
         expect(path.dirname(String(target))).toBe(
           path.join(destination, '.headlamp-plugin-installs')
@@ -1903,7 +1893,7 @@ describe('installation receipts', () => {
 
     // Updating another plugin triggers recoverAllPluginStaging: the ready-only bundle must be
     // discarded rather than published without integrity records.
-    global.fetch = vi.fn(
+    global.fetch = testRunner.fn(
       async () =>
         new Response(
           JSON.stringify({
@@ -1955,14 +1945,14 @@ describe('installation receipts', () => {
     const siblingStaging = path.join(stagingRoot, 'other.install-incoming-concurrent');
     const realRmdir = fs.rmdirSync.bind(fs);
     let raced = false;
-    vi.spyOn(fs, 'rmdirSync').mockImplementation(target => {
+    testRunner.spyOn(fs, 'rmdirSync').mockImplementation(target => {
       if (!raced && String(target) === stagingRoot) {
         raced = true;
         fs.mkdirSync(siblingStaging, { recursive: true });
       }
       return realRmdir(target);
     });
-    const progress = vi.fn();
+    const progress = testRunner.fn();
 
     await expect(
       PluginManager.install(pluginURL, destination, '', progress)
@@ -1992,7 +1982,7 @@ describe('installation receipts', () => {
     const stagingRoot = path.join(destination, '.headlamp-plugin-installs');
     const realReaddir = fs.readdirSync.bind(fs);
     let injectedEnoent = false;
-    const readdirSpy = vi.spyOn(fs, 'readdirSync').mockImplementation((target, options) => {
+    const readdirSpy = testRunner.spyOn(fs, 'readdirSync').mockImplementation((target, options) => {
       if (!injectedEnoent && String(target) === stagingRoot) {
         injectedEnoent = true;
         throw Object.assign(new Error('staging vanished'), { code: 'ENOENT' });
@@ -2009,7 +1999,7 @@ describe('installation receipts', () => {
     readdirSpy.mockRestore();
 
     // Non-ENOENT errors during staging enumeration are propagated.
-    const eaccesSpy = vi.spyOn(fs, 'readdirSync').mockImplementation((target, options) => {
+    const eaccesSpy = testRunner.spyOn(fs, 'readdirSync').mockImplementation((target, options) => {
       if (String(target) === stagingRoot) {
         throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
       }
@@ -2033,7 +2023,7 @@ describe('installation receipts', () => {
     fs.mkdirSync(path.join(stagingRoot, 'plugin.install-incoming-partial'));
     await mockPlugin('2.0.0');
     const renameSync = fs.renameSync;
-    const rename = vi.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
+    const rename = testRunner.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
       if (String(source) === backup) {
         expect(target).toBe(path.join(destination, 'plugin'));
       }
@@ -2160,7 +2150,7 @@ describe('installation receipts', () => {
     const controller = new AbortController();
     const realRename = fs.renameSync.bind(fs);
     let restoredBackup = false;
-    const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
+    const renameSpy = testRunner.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
       const result = realRename(source, target);
       if (String(source) === backup && String(target) === pluginDir) {
         restoredBackup = true;
@@ -2399,7 +2389,7 @@ describe('installation receipts', () => {
         },
       })
     );
-    global.fetch = vi.fn(async url => {
+    global.fetch = testRunner.fn(async url => {
       if (url === apiURL) {
         return new Response(
           JSON.stringify({
@@ -2457,7 +2447,7 @@ describe('installation receipts', () => {
     await mockPlugin('2.0.0');
     const parent = path.dirname(destination);
     const renameSync = fs.renameSync;
-    vi.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
+    testRunner.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
       if (path.dirname(String(target)) === parent) {
         throw Object.assign(new Error('read-only parent'), { code: 'EROFS' });
       }
@@ -2506,7 +2496,7 @@ describe('installation receipts', () => {
       downloadReached = resolve;
     });
     let archiveRequests = 0;
-    global.fetch = vi.fn(async (...args) => {
+    global.fetch = testRunner.fn(async (...args) => {
       if (String(args[0]) === pluginData.archiveURL) {
         archiveRequests++;
         if (archiveRequests === 1) {
@@ -2561,7 +2551,7 @@ describe('installation receipts', () => {
     const reachedDownload = new Promise<void>(resolve => {
       downloadReached = resolve;
     });
-    global.fetch = vi.fn(async (...args) => {
+    global.fetch = testRunner.fn(async (...args) => {
       if (String(args[0]) === pluginData.archiveURL) {
         downloadReached();
         await downloadHeld;
@@ -2641,7 +2631,7 @@ describe('installation receipts', () => {
     }
     expect(fs.existsSync(removed)).toBe(false);
 
-    global.fetch = vi.fn(async url => {
+    global.fetch = testRunner.fn(async url => {
       if (url === 'https://artifacthub.io/api/v1/packages/headlamp/example/keeper') {
         return new Response(
           JSON.stringify({
@@ -2800,7 +2790,7 @@ describe('installation receipts', () => {
       metadataReached = resolve;
     });
     let metadataRequests = 0;
-    global.fetch = vi.fn(async (...args) => {
+    global.fetch = testRunner.fn(async (...args) => {
       if (String(args[0]) === apiURL) {
         metadataRequests++;
         if (metadataRequests === 1) {
@@ -2846,7 +2836,7 @@ describe('installation receipts', () => {
     const reachedDownload = new Promise<void>(resolve => {
       downloadReached = resolve;
     });
-    global.fetch = vi.fn(async (...args) => {
+    global.fetch = testRunner.fn(async (...args) => {
       if (String(args[0]) === pluginData.archiveURL) {
         downloadReached();
         await downloadHeld;
@@ -2878,13 +2868,13 @@ const fetchWithRetry = pluginManagement.fetchWithRetry;
 
 describe('fetchWithRetry', () => {
   let originalFetch;
-  let fetchMock: MockedFunction<typeof fetch>;
+  let fetchMock: TestMocked<typeof fetch>;
 
   beforeEach(() => {
     originalFetch = global.fetch;
-    fetchMock = vi.fn() as MockedFunction<typeof fetch>;
+    fetchMock = testRunner.fn() as TestMocked<typeof fetch>;
     global.fetch = fetchMock;
-    vi.spyOn(global, 'setTimeout').mockImplementation(cb => {
+    testRunner.spyOn(global, 'setTimeout').mockImplementation(cb => {
       cb();
       return {} as NodeJS.Timeout;
     });
@@ -2892,7 +2882,7 @@ describe('fetchWithRetry', () => {
 
   afterEach(() => {
     global.fetch = originalFetch;
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   test('recovers after transient failures and network rejections', async () => {
@@ -2958,11 +2948,11 @@ describe('fetchWithRetry', () => {
 
     // For this test, we actually want setTimeout to block so we can abort it.
     // We'll restore setTimeout specifically for this test.
-    vi.spyOn(global, 'setTimeout').mockImplementation(() => {
+    testRunner.spyOn(global, 'setTimeout').mockImplementation(() => {
       // Don't call cb, let it hang so we can test cancellation.
       return {} as NodeJS.Timeout;
     });
-    vi.spyOn(global, 'clearTimeout').mockImplementation(() => {});
+    testRunner.spyOn(global, 'clearTimeout').mockImplementation(() => {});
 
     const controller = new AbortController();
     const fetchPromise = fetchWithRetry(
@@ -2996,7 +2986,7 @@ describe('archive structure', () => {
     destination = path.join(root, 'installed');
   });
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -3018,8 +3008,8 @@ describe('archive structure', () => {
     const archivePath = path.join(root, 'plugin.tar.gz');
     await tar.c({ gzip: true, cwd: root, file: archivePath }, ['package']);
     const bytes = fs.readFileSync(archivePath);
-    vi.spyOn(os, 'tmpdir').mockReturnValue(root);
-    vi.spyOn(global, 'fetch')
+    testRunner.spyOn(os, 'tmpdir').mockReturnValue(root);
+    testRunner.spyOn(global, 'fetch')
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
@@ -3102,7 +3092,7 @@ describe('archive structure', () => {
 
   test('reports an actionable error without success or destination creation', async () => {
     await archive({ 'package.json': JSON.stringify(metadata) });
-    const progress = vi.fn();
+    const progress = testRunner.fn();
     await PluginManager.install(
       'https://artifacthub.io/packages/headlamp/example/plugin',
       destination,
@@ -3125,7 +3115,7 @@ describe('archive structure', () => {
       'main.js': '// plugin',
       'package.json': JSON.stringify(metadata),
     });
-    const progress = vi.fn();
+    const progress = testRunner.fn();
     await PluginManager.install(
       'https://artifacthub.io/packages/headlamp/example/plugin',
       destination,
@@ -3180,7 +3170,7 @@ describe('extra-file installation', () => {
     pluginManagement.setExtraFileDownloadsEnabled(false);
     pluginManagement.setLocalhostDownloadsEnabledForTesting(false);
     global.fetch = originalFetch;
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -3225,8 +3215,8 @@ describe('extra-file installation', () => {
       'package.json': JSON.stringify({ name: 'plugin', version: '1.0.0' }),
     });
     pluginManagement.setExtraFileDownloadsEnabled(false);
-    global.fetch = vi.fn().mockResolvedValue(new Response(mainArchive.bytes, { status: 200 }));
-    const progress = vi.fn();
+    global.fetch = testRunner.fn().mockResolvedValue(new Response(mainArchive.bytes, { status: 200 }));
+    const progress = testRunner.fn();
 
     await PluginManager.installFromPluginPkg(
       {
@@ -3263,7 +3253,7 @@ describe('extra-file installation', () => {
       'package.json': JSON.stringify({ name: 'plugin', version: '1.0.0' }),
       [`bin/out/minikube-${process.arch}`]: 'unverified executable',
     });
-    global.fetch = vi.fn(async url => {
+    global.fetch = testRunner.fn(async url => {
       if (url === 'https://artifacthub.io/api/v1/packages/headlamp/example/plugin') {
         return new Response(
           JSON.stringify({
@@ -3282,7 +3272,7 @@ describe('extra-file installation', () => {
     });
 
     const destination = path.join(root, 'installed');
-    const progress = vi.fn();
+    const progress = testRunner.fn();
     await PluginManager.install(pluginURL, destination, '', progress);
 
     expect(progress).toHaveBeenCalledWith({
@@ -3311,7 +3301,7 @@ describe('extra-file installation', () => {
       },
       false
     );
-    global.fetch = vi.fn(async url => {
+    global.fetch = testRunner.fn(async url => {
       if (url === 'https://artifacthub.io/api/v1/packages/headlamp/example/plugin') {
         const pluginMetadata = metadata(extraArchive.checksum);
         pluginMetadata.data['headlamp/plugin/archive-checksum'] = mainArchive.checksum;
@@ -3346,7 +3336,7 @@ describe('extra-file installation', () => {
     );
     const controller = new AbortController();
     const createReadStream = fs.createReadStream;
-    global.fetch = vi.fn(async url => {
+    global.fetch = testRunner.fn(async url => {
       if (url === 'https://artifacthub.io/api/v1/packages/headlamp/example/plugin') {
         const pluginMetadata = metadata(extraArchive.checksum);
         pluginMetadata.data['headlamp/plugin/archive-checksum'] = mainArchive.checksum;
@@ -3354,7 +3344,7 @@ describe('extra-file installation', () => {
       }
       if (url === mainArchiveURL) return new Response(mainArchive.bytes, { status: 200 });
       if (url === extraArchiveURL) {
-        vi.spyOn(fs, 'createReadStream').mockImplementation(file => {
+        testRunner.spyOn(fs, 'createReadStream').mockImplementation(file => {
           const stream = createReadStream(file);
           if (String(file).includes(path.join('bin', 'out'))) {
             stream.once('end', () => controller.abort());
@@ -3391,7 +3381,7 @@ describe('extra-file installation', () => {
     await tar.c({ gzip: true, cwd: extraFolder, file: extraArchivePath }, ['out']);
     const extraArchive = fs.readFileSync(extraArchivePath);
     const extraChecksum = crypto.createHash('sha256').update(extraArchive).digest('hex');
-    global.fetch = vi.fn(async url => {
+    global.fetch = testRunner.fn(async url => {
       if (url === 'https://artifacthub.io/api/v1/packages/headlamp/example/plugin') {
         const pluginMetadata = metadata(extraChecksum);
         pluginMetadata.data['headlamp/plugin/archive-checksum'] = mainArchive.checksum;

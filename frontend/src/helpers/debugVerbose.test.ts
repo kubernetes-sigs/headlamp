@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest';
+
 import { debugVerbose, isDebugVerbose, verboseModDebug } from './debugVerbose';
 
 describe('isDebugVerbose', () => {

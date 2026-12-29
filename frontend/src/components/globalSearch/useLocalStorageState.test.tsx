@@ -29,7 +29,7 @@ describe('useLocalStorageState', () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   describe('initialization', () => {
@@ -85,7 +85,7 @@ describe('useLocalStorageState', () => {
     });
 
     it('returns defaultValue and logs warning when localStorage contains malformed JSON', () => {
-      const spyWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const spyWarn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
       localStorage.setItem(storageKey, '{ malformed json ]');
 
       const { result } = renderHook(() => useLocalStorageState(storageKey, 'default'));
@@ -106,8 +106,8 @@ describe('useLocalStorageState', () => {
     });
 
     it('returns defaultValue and logs warning when localStorage.getItem throws', () => {
-      const spyWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+      const spyWarn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
+      testRunner.spyOn(localStorage, 'getItem').mockImplementation(() => {
         throw new Error('Storage disabled');
       });
 
@@ -185,10 +185,10 @@ describe('useLocalStorageState', () => {
     });
 
     it('catches and logs errors when localStorage.setItem throws', () => {
-      const spyError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const spyError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
       const { result } = renderHook(() => useLocalStorageState(storageKey, 'initial'));
 
-      vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      testRunner.spyOn(localStorage, 'setItem').mockImplementation(() => {
         throw new Error('Quota exceeded');
       });
 
@@ -205,11 +205,11 @@ describe('useLocalStorageState', () => {
     });
 
     it('composes consecutive updates when localStorage.setItem throws', () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      testRunner.spyOn(console, 'error').mockImplementation(() => {});
       const { result } = renderHook(() => useLocalStorageState(storageKey, 0));
       const set = result.current[1];
 
-      vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      testRunner.spyOn(localStorage, 'setItem').mockImplementation(() => {
         throw new Error('Quota exceeded');
       });
 

@@ -17,7 +17,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import {
   clampZoom,
   DEFAULT_ZOOM_FACTOR,
@@ -77,8 +77,8 @@ describe('zoom load/save', () => {
   });
 
   it('debounces rapid saves into one write of the latest value', async () => {
-    vi.useFakeTimers();
-    const writeSpy = vi.spyOn(fs, 'writeFileSync');
+    testRunner.useFakeTimers();
+    const writeSpy = testRunner.spyOn(fs, 'writeFileSync');
 
     try {
       saveZoomFactor(filePath, 0.5);
@@ -86,11 +86,11 @@ describe('zoom load/save', () => {
       saveZoomFactor(filePath, 0.7);
       expect(writeSpy).not.toHaveBeenCalled();
 
-      vi.runAllTimers();
+      testRunner.runAllTimers();
       expect(writeSpy).toHaveBeenCalledTimes(1);
     } finally {
       writeSpy.mockRestore();
-      vi.useRealTimers();
+      testRunner.useRealTimers();
     }
 
     await expect(loadZoomFactor(filePath)).resolves.toBe(0.7);
@@ -105,7 +105,7 @@ describe('zoom load/save', () => {
   });
 
   it('flushZoomFactorSave is a no-op with nothing pending', () => {
-    const writeSpy = vi.spyOn(fs, 'writeFileSync');
+    const writeSpy = testRunner.spyOn(fs, 'writeFileSync');
 
     try {
       flushZoomFactorSave();

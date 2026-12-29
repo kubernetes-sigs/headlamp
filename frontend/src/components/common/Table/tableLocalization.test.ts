@@ -16,7 +16,7 @@
 
 import { MRT_Localization_PT } from 'material-react-table/locales/pt';
 import { MRT_Localization_PT_BR } from 'material-react-table/locales/pt-BR';
-import { describe, expect, it } from 'vitest';
+
 import { getTableLocalization } from './tableLocalization';
 
 describe('getTableLocalization', () => {

@@ -24,7 +24,7 @@ import filterReducer, {
 } from './filterSlice';
 
 // Mock getCluster to ensure a consistent key for localStorage tests
-vi.mock('../lib/cluster', () => ({
+rstest.mock('../lib/cluster', () => ({
   getCluster: () => 'test-cluster',
 }));
 
@@ -35,7 +35,7 @@ describe('filterSlice', () => {
   beforeEach(() => {
     state = { ...initialState, namespaces: new Set() };
     localStorage.clear();
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
   });
 
   it('should handle setNamespaceFilter and persist to localStorage', () => {

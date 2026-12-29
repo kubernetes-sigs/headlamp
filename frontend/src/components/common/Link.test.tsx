@@ -14,12 +14,13 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '../../lib/k8s/api/v2/hooks' with { rstest: 'importActual' };
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createBrowserHistory, createHashHistory } from 'history';
 import React from 'react';
 import { MemoryRouter, Router } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+
 import { getSelectedClusters } from '../../lib/cluster';
 import { kubeObjectQueryKey } from '../../lib/k8s/api/v2/hooks';
 import ConfigMap from '../../lib/k8s/configMap';
@@ -27,17 +28,17 @@ import Secret from '../../lib/k8s/secret';
 import { createClusterHistory } from '../../lib/router/clusterHistory';
 import Link from './Link';
 
-vi.mock('../../redux/hooks', () => ({
+rstest.mock('../../redux/hooks', () => ({
   useTypedSelector: () => false,
 }));
-vi.mock('../../lib/router/getRoute', () => ({
+rstest.mock('../../lib/router/getRoute', () => ({
   getRoute: (name: string) =>
     name === 'settingsCluster' || name === 'settingsClusterHomeContext'
       ? { path: '/settings/cluster', useClusterURL: false }
       : undefined,
 }));
-vi.mock('../../lib/k8s/api/v2/hooks', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../lib/k8s/api/v2/hooks')>()),
+rstest.mock('../../lib/k8s/api/v2/hooks', () => ({
+  ...(__rstestActual0),
   useEndpoints: () => ({ endpoint: { version: 'v1', resource: 'secrets' } }),
 }));
 
@@ -74,7 +75,7 @@ function renderSecretLink(dataCount?: number, cached = false, missingKind = fals
           'test'
         );
   if (missingKind) Reflect.deleteProperty(row.jsonData, 'kind');
-  vi.spyOn(row, 'getDetailsLink').mockReturnValue('/secret/example');
+  testRunner.spyOn(row, 'getDetailsLink').mockReturnValue('/secret/example');
   const key = kubeObjectQueryKey({
     cluster: 'test',
     endpoint: { version: 'v1', resource: 'secrets' },
@@ -82,7 +83,7 @@ function renderSecretLink(dataCount?: number, cached = false, missingKind = fals
     name: 'example',
   });
   if (cached) client.setQueryData(key, full);
-  const fetch = vi.fn().mockResolvedValue(full);
+  const fetch = testRunner.fn().mockResolvedValue(full);
   const observer = active
     ? new QueryObserver(client, {
         queryKey: key,
@@ -131,7 +132,7 @@ it.each(['browser', 'hash'] as const)(
         },
         cluster
       );
-      vi.spyOn(object, 'getDetailsLink').mockReturnValue(path);
+      testRunner.spyOn(object, 'getDetailsLink').mockReturnValue(path);
       const view = render(
         <QueryClientProvider client={client}>
           <Router history={navigation.history}>
@@ -234,7 +235,7 @@ describe('Secret detail cache when following a resource link', () => {
       },
       'test'
     );
-    vi.spyOn(object, 'getDetailsLink').mockReturnValue('/configmap/example');
+    testRunner.spyOn(object, 'getDetailsLink').mockReturnValue('/configmap/example');
     render(
       <QueryClientProvider client={client}>
         <MemoryRouter>

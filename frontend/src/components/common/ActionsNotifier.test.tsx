@@ -14,12 +14,13 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from 'notistack' with { rstest: 'importActual' };
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createMemoryHistory, History } from 'history';
 import React from 'react';
 import { Provider } from 'react-redux';
 import { Router } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import {
   CLUSTER_ACTION_GRACE_PERIOD,
   ClusterAction,
@@ -28,11 +29,11 @@ import {
 import defaultStore from '../../redux/stores/store';
 import ActionsNotifier, { PureActionsNotifier } from './ActionsNotifier';
 
-const mockEnqueueSnackbar = vi.fn();
-const mockCloseSnackbar = vi.fn();
+const mockEnqueueSnackbar = testRunner.fn();
+const mockCloseSnackbar = testRunner.fn();
 
-vi.mock('notistack', async importOriginal => {
-  const actual = await importOriginal<typeof import('notistack')>();
+rstest.mock('notistack', () => {
+  const actual = __rstestActual0;
   return {
     ...actual,
     useSnackbar: () => ({
@@ -46,18 +47,18 @@ describe('ActionsNotifier', () => {
   let history: History;
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     history = createMemoryHistory({ initialEntries: ['/current-path'] });
   });
 
   afterEach(() => {
     cleanup();
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   function renderPure(
     clusterActions: { [id: string]: ClusterAction },
-    dispatch = vi.fn(),
+    dispatch = testRunner.fn(),
     customHistory = history
   ) {
     return render(
@@ -144,7 +145,7 @@ describe('ActionsNotifier', () => {
     });
 
     it('does not push to history if already on the action url', () => {
-      const pushSpy = vi.spyOn(history, 'push');
+      const pushSpy = testRunner.spyOn(history, 'push');
 
       renderPure({
         'nav-same': {
@@ -169,7 +170,7 @@ describe('ActionsNotifier', () => {
     });
 
     it('renders action buttons and dispatches actions on click', () => {
-      const dispatchMock = vi.fn();
+      const dispatchMock = testRunner.fn();
       const action: ClusterAction = {
         id: 'btn-action',
         message: 'Deployment scaled down',
@@ -236,7 +237,7 @@ describe('ActionsNotifier', () => {
                 message: 'Node drain complete',
               },
             }}
-            dispatch={vi.fn()}
+            dispatch={testRunner.fn()}
           />
         </Router>
       );
@@ -254,7 +255,7 @@ describe('ActionsNotifier', () => {
                 message: 'Node drain failed',
               },
             }}
-            dispatch={vi.fn()}
+            dispatch={testRunner.fn()}
           />
         </Router>
       );
@@ -276,7 +277,7 @@ describe('ActionsNotifier', () => {
         <Router history={history}>
           <PureActionsNotifier
             clusterActions={{ 'stable-action': { ...action } }}
-            dispatch={vi.fn()}
+            dispatch={testRunner.fn()}
           />
         </Router>
       );
@@ -286,7 +287,7 @@ describe('ActionsNotifier', () => {
 
     it('closes previous snackbar key when a new unique key is generated', () => {
       let now = 1000;
-      vi.spyOn(Date, 'now').mockImplementation(() => now);
+      testRunner.spyOn(Date, 'now').mockImplementation(() => now);
 
       const { rerender } = renderPure({
         'multi-step': {
@@ -310,7 +311,7 @@ describe('ActionsNotifier', () => {
                 message: 'Step 2',
               },
             }}
-            dispatch={vi.fn()}
+            dispatch={testRunner.fn()}
           />
         </Router>
       );

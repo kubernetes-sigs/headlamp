@@ -16,9 +16,9 @@
 
 import '../../i18n/config';
 import { fireEvent, render } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../lib/k8s/namespace', () => ({
+
+rstest.mock('../../lib/k8s/namespace', () => ({
   default: { useList: () => [[], null] },
 }));
 
@@ -210,7 +210,7 @@ describe('CreateEndpointSliceForm', () => {
   }
 
   function expectValidity(resource: any, expected: boolean) {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     renderForm(resource, onValidChange);
     expect(onValidChange).toHaveBeenLastCalledWith(expected);
   }
@@ -316,7 +316,7 @@ describe('CreateEndpointSliceForm', () => {
   });
 
   it('writes the Service field to the kubernetes.io/service-name label', () => {
-    const onChange = vi.fn();
+    const onChange = testRunner.fn();
     const { getByRole } = renderForm({ metadata: { name: 'example-abc' } }, undefined, onChange);
 
     fireEvent.change(getByRole('textbox', { name: 'Service' }), { target: { value: 'example' } });
@@ -377,7 +377,7 @@ describe('EndpointSliceEndpointsField', () => {
   });
 
   it('writes an explicit false when unchecking a defaulted condition', () => {
-    const onChange = vi.fn();
+    const onChange = testRunner.fn();
     const { getByRole } = render(
       <EndpointSliceEndpointsField
         value={[{ addresses: ['10.1.2.3'], conditions: { ready: true } }]}
@@ -394,7 +394,7 @@ describe('EndpointSliceEndpointsField', () => {
   });
 
   it('adds an endpoint with the same defaults as EndpointSlice.getBaseObject', () => {
-    const onChange = vi.fn();
+    const onChange = testRunner.fn();
     const { getByRole } = render(
       <EndpointSliceEndpointsField value={undefined} addressType="IPv4" onChange={onChange} />
     );
@@ -405,7 +405,7 @@ describe('EndpointSliceEndpointsField', () => {
   });
 
   it('unsets a text field when it is cleared', () => {
-    const onChange = vi.fn();
+    const onChange = testRunner.fn();
     const { getByLabelText } = render(
       <EndpointSliceEndpointsField
         value={[{ addresses: ['10.1.2.3'], hostname: 'pod-1' }]}
@@ -420,7 +420,7 @@ describe('EndpointSliceEndpointsField', () => {
   });
 
   it('toggles a condition without dropping the others', () => {
-    const onChange = vi.fn();
+    const onChange = testRunner.fn();
     const { getByRole } = render(
       <EndpointSliceEndpointsField
         value={[{ addresses: ['10.1.2.3'], conditions: { ready: true } }]}
@@ -437,7 +437,7 @@ describe('EndpointSliceEndpointsField', () => {
   });
 
   it('adds and removes addresses within an endpoint', () => {
-    const onChange = vi.fn();
+    const onChange = testRunner.fn();
     const { getByRole } = render(
       <EndpointSliceEndpointsField
         value={[{ addresses: ['10.1.2.3', '10.1.2.4'] }]}
@@ -491,7 +491,7 @@ describe('EndpointSliceEndpointsField', () => {
   });
 
   it('tolerates partial YAML array entries', () => {
-    const onChange = vi.fn();
+    const onChange = testRunner.fn();
     const { getByRole } = render(
       <EndpointSliceEndpointsField
         value={[undefined] as any}
@@ -508,7 +508,7 @@ describe('EndpointSliceEndpointsField', () => {
 
 describe('EndpointSlicePortsField', () => {
   it('adds an unnamed TCP port', () => {
-    const onChange = vi.fn();
+    const onChange = testRunner.fn();
     const { getByRole } = render(
       <EndpointSlicePortsField value={exampleSlice.ports} onChange={onChange} />
     );
@@ -522,7 +522,7 @@ describe('EndpointSlicePortsField', () => {
   });
 
   it('unsets the port number when cleared and ignores out-of-range values', () => {
-    const onChange = vi.fn();
+    const onChange = testRunner.fn();
     const { getByLabelText } = render(
       <EndpointSlicePortsField value={[{ name: 'http', port: 80 }]} onChange={onChange} />
     );

@@ -16,7 +16,7 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+
 import App from '../../App';
 import Pod from '../../lib/k8s/pod';
 import { createMuiTheme } from '../../lib/themes';

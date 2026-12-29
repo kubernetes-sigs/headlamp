@@ -15,19 +15,19 @@
  */
 
 import { render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { TestContext } from '../../test';
 import CompositePodGroupList from './List';
 
-const { mockListView } = vi.hoisted(() => ({
-  mockListView: vi.fn(),
+const { mockListView } = rstest.hoisted(() => ({
+  mockListView: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/compositePodGroup', () => ({
+rstest.mock('../../lib/k8s/compositePodGroup', () => ({
   default: { kind: 'CompositePodGroup' },
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rstest.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

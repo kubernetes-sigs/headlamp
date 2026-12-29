@@ -17,7 +17,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { resetAccessibleNamespaces } from '../../../lib/queryClient';
 import AuthVisible from './AuthVisible';
 
@@ -45,7 +45,7 @@ describe('AuthVisible', () => {
         apiVersion: 'v1',
       }),
       getName: () => 'test-pod',
-      getAuthorization: vi.fn().mockResolvedValue({
+      getAuthorization: testRunner.fn().mockResolvedValue({
         status: {
           allowed: true,
           reason: 'Allowed',
@@ -53,7 +53,7 @@ describe('AuthVisible', () => {
       }),
     };
 
-    const onAuthResult = vi.fn();
+    const onAuthResult = testRunner.fn();
 
     render(
       <QueryClientProvider client={queryClient}>
@@ -80,7 +80,7 @@ describe('AuthVisible', () => {
         apiVersion: 'v1',
       }),
       getName: () => 'test-pod',
-      getAuthorization: vi.fn().mockResolvedValue({
+      getAuthorization: testRunner.fn().mockResolvedValue({
         status: {
           allowed: false,
           reason: 'Forbidden',
@@ -88,7 +88,7 @@ describe('AuthVisible', () => {
       }),
     };
 
-    const onAuthResult = vi.fn();
+    const onAuthResult = testRunner.fn();
 
     render(
       <QueryClientProvider client={queryClient}>
@@ -116,7 +116,7 @@ describe('AuthVisible', () => {
       }),
       cluster,
       getName: () => 'test-pod',
-      getAuthorization: vi.fn().mockResolvedValue({
+      getAuthorization: testRunner.fn().mockResolvedValue({
         status: {
           allowed,
         },
@@ -194,7 +194,7 @@ describe('AuthVisible', () => {
       cluster: 'cluster-a',
       getName: () => 'kube-root-ca.crt',
       getNamespace: () => namespace,
-      getAuthorization: vi.fn().mockResolvedValue({
+      getAuthorization: testRunner.fn().mockResolvedValue({
         status: {
           allowed,
         },
@@ -239,7 +239,7 @@ describe('AuthVisible', () => {
     const mockItem = {
       _class: () => ({ apiName: 'deviceclasses', apiVersion: 'resource.k8s.io/v1' }),
       cluster: 'legacy',
-      getAuthorization: vi.fn().mockResolvedValue({ status: { allowed: true, reason: '' } }),
+      getAuthorization: testRunner.fn().mockResolvedValue({ status: { allowed: true, reason: '' } }),
     };
 
     render(
@@ -263,7 +263,7 @@ describe('AuthVisible', () => {
       _class: () => ({ apiName: 'pods', apiVersion: 'v1' }),
       cluster: 'cluster-a',
       getName: () => 'test-pod',
-      getAuthorization: vi.fn().mockResolvedValue({ status: { allowed: true } }),
+      getAuthorization: testRunner.fn().mockResolvedValue({ status: { allowed: true } }),
     };
     const first = render(
       <QueryClientProvider client={queryClient}>
@@ -279,7 +279,7 @@ describe('AuthVisible', () => {
 
     const newItem = {
       ...oldItem,
-      getAuthorization: vi.fn().mockResolvedValue({ status: { allowed: false } }),
+      getAuthorization: testRunner.fn().mockResolvedValue({ status: { allowed: false } }),
     };
     render(
       <QueryClientProvider client={queryClient}>
@@ -306,13 +306,13 @@ describe('AuthVisible', () => {
         _class: () => ({ apiName: 'pods', apiVersion: 'v1' }),
         cluster: 'cluster-a',
         getName: () => 'test-pod',
-        getAuthorization: vi
+        getAuthorization: rs
           .fn()
           .mockResolvedValueOnce({ status: { allowed: true, reason: 'Allowed' } })
           .mockReturnValueOnce(nextAuthorization),
       };
-      const onAuthResult = vi.fn();
-      const onError = vi.fn();
+      const onAuthResult = testRunner.fn();
+      const onError = testRunner.fn();
       render(
         <QueryClientProvider client={queryClient}>
           <AuthVisible
@@ -356,13 +356,13 @@ describe('AuthVisible', () => {
       _class: () => ({ apiName: 'pods', apiVersion: 'v1' }),
       cluster: 'cluster-a',
       getName: () => 'test-pod',
-      getAuthorization: vi
+      getAuthorization: rs
         .fn()
         .mockResolvedValueOnce({ status: { allowed: true } })
         .mockReturnValueOnce(oldAuthorization)
         .mockResolvedValueOnce({ status: { allowed: true, reason: 'Replacement allowed' } }),
     };
-    const onError = vi.fn();
+    const onError = testRunner.fn();
     render(
       <QueryClientProvider client={queryClient}>
         <AuthVisible item={item as any} authVerb="update" onError={onError}>
@@ -382,7 +382,7 @@ describe('AuthVisible', () => {
   });
 
   it('warns and returns null if authVerb is invalid', () => {
-    const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const consoleWarnSpy = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
     const mockItem = {
       _class: () => ({
         apiName: 'pods',

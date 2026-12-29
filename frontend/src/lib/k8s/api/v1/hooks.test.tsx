@@ -17,12 +17,12 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+
 import { type CancellablePromise, useConnectApi } from './hooks';
 
-vi.mock('../../../cluster', () => ({
-  getCluster: vi.fn(() => 'my-cluster'),
-  getSelectedClusters: vi.fn(() => []),
+rstest.mock('../../../cluster', () => ({
+  getCluster: testRunner.fn(() => 'my-cluster'),
+  getSelectedClusters: testRunner.fn(() => []),
 }));
 
 const wrapper = ({ children }: { children: ReactNode }) => <MemoryRouter>{children}</MemoryRouter>;
@@ -30,8 +30,8 @@ const wrapper = ({ children }: { children: ReactNode }) => <MemoryRouter>{childr
 type TestCall = () => CancellablePromise;
 
 function createCall(name: string, started: string[]) {
-  const cancel = vi.fn();
-  const fn: TestCall = vi.fn(() => {
+  const cancel = testRunner.fn();
+  const fn: TestCall = testRunner.fn(() => {
     started.push(name);
     return Promise.resolve(cancel);
   });
@@ -46,7 +46,7 @@ async function flushMicrotasks() {
 
 describe('useConnectApi', () => {
   afterEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
   });
 
   it('supports the original single-call variadic form: useConnectApi(call)', async () => {

@@ -16,10 +16,10 @@
 
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-import { vi } from 'vitest';
+
 import EmptyContent from './EmptyContent';
 
-vi.mock('@mui/material/Typography', () => {
+rstest.mock('@mui/material/Typography', () => {
   return {
     default: ({ children, color, ...props }: any) => (
       <p data-color={color} {...props}>

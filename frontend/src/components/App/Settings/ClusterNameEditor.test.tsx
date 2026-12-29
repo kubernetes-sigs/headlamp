@@ -17,7 +17,7 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, it, vi } from 'vitest';
+
 import { storeClusterSettings } from '../../../helpers/clusterSettings';
 import { notifyClusterTagsChanged } from '../../../helpers/clusterTags';
 import { createMuiTheme } from '../../../lib/themes';
@@ -25,9 +25,9 @@ import { TestContext } from '../../../test';
 import { ClusterNameEditor } from './ClusterNameEditor';
 import { useClusterSettings } from './useClusterSettings';
 
-vi.mock('../../../lib/k8s/api/v1/clusterApi', () => ({
-  parseKubeConfig: vi.fn(),
-  renameCluster: vi.fn(),
+rstest.mock('../../../lib/k8s/api/v1/clusterApi', () => ({
+  parseKubeConfig: testRunner.fn(),
+  renameCluster: testRunner.fn(),
 }));
 
 afterEach(() => localStorage.clear());

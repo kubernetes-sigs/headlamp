@@ -16,14 +16,14 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';
 import { ContainerInfo } from './Resource';
 
-const { mockPortForward } = vi.hoisted(() => ({ mockPortForward: vi.fn() }));
+const { mockPortForward } = rstest.hoisted(() => ({ mockPortForward: testRunner.fn() }));
 
-vi.mock('./PortForward', () => ({
+rstest.mock('./PortForward', () => ({
   default: (props: any) => {
     mockPortForward(props);
     return null;

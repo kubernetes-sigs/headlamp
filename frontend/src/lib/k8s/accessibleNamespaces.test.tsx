@@ -47,11 +47,11 @@ import { ApiError } from './api/v2/ApiError';
 import { clusterFetch } from './api/v2/fetch';
 
 // The backend endpoint is the external dependency; everything else is real.
-vi.mock('./api/v2/fetch', () => ({
-  clusterFetch: vi.fn(),
+rstest.mock('./api/v2/fetch', () => ({
+  clusterFetch: testRunner.fn(),
 }));
 
-const mockClusterFetch = clusterFetch as unknown as ReturnType<typeof vi.fn>;
+const mockClusterFetch = clusterFetch as unknown as ReturnType<typeof testRunner.fn>;
 
 function respond(body: unknown) {
   mockClusterFetch.mockResolvedValue({ json: () => Promise.resolve(body) });
@@ -276,7 +276,7 @@ describe('resetAccessibleNamespaces', () => {
     setDiscoveredNamespaces('dev', ['team-b']);
     appQueryClient.setQueryData(['object', 'prod', {}, '', 'pod'], { user: 'old' });
     appQueryClient.setQueryData(['object', 'dev', {}, '', 'pod'], { user: 'old' });
-    const credentialChange = vi.fn();
+    const credentialChange = testRunner.fn();
     window.addEventListener('headlamp-credentials-changed', credentialChange);
 
     resetAccessibleNamespaces();
@@ -333,8 +333,8 @@ describe('identity reset in another tab', () => {
   });
 
   it('invalidates local sockets without rebroadcasting a cross-tab identity reset', async () => {
-    const credentialChange = vi.fn();
-    const observerMessages = vi.fn();
+    const credentialChange = testRunner.fn();
+    const observerMessages = testRunner.fn();
     const observer = new BroadcastChannel(IDENTITY_RESET_CHANNEL);
     observer.onmessage = observerMessages;
     window.addEventListener('headlamp-credentials-changed', credentialChange);
@@ -359,7 +359,7 @@ describe('identity reset in another tab', () => {
   });
 
   it('cancels resource reads from the previous identity', async () => {
-    const abort = vi.fn();
+    const abort = testRunner.fn();
     const read = appQueryClient.fetchQuery({
       queryKey: ['object', 'prod', {}, '', 'pod'],
       queryFn: ({ signal }) =>
@@ -387,7 +387,7 @@ describe('identity reset in another tab', () => {
     const providerClient = new QueryClient();
     registerIdentityQueryClient(providerClient);
     providerClient.setQueryData(['object', 'prod', {}, '', 'cached'], { user: 'old' });
-    const abort = vi.fn();
+    const abort = testRunner.fn();
     const read = providerClient.fetchQuery({
       queryKey: ['object', 'prod', {}, '', 'pending'],
       queryFn: ({ signal }) =>

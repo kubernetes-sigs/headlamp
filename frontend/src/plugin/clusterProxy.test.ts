@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { describe, expect, it, vi } from 'vitest';
+
 import { getClusterProxyArgValues, isTrustedClusterProxyPlugin } from './clusterProxy';
 
 describe('isTrustedClusterProxyPlugin', () => {
@@ -30,7 +30,7 @@ describe('isTrustedClusterProxyPlugin', () => {
 
 describe('getClusterProxyArgValues', () => {
   it('injects a proxy starter with the private capability for AKS Desktop', async () => {
-    const invokeProxy = vi.fn().mockResolvedValue({ success: true });
+    const invokeProxy = testRunner.fn().mockResolvedValue({ success: true });
     const [args, values] = getClusterProxyArgValues(
       true,
       invokeProxy,
@@ -56,7 +56,7 @@ describe('getClusterProxyArgValues', () => {
   });
 
   it('does not expose proxy startup to another plugin', () => {
-    const invokeProxy = vi.fn();
+    const invokeProxy = testRunner.fn();
 
     expect(
       getClusterProxyArgValues(false, invokeProxy, '0123456789abcdef0123456789abcdef')
@@ -69,7 +69,7 @@ describe('getClusterProxyArgValues', () => {
       [],
       [],
     ]);
-    expect(getClusterProxyArgValues(true, vi.fn(), undefined)).toEqual([[], []]);
-    expect(getClusterProxyArgValues(true, vi.fn(), 731 as any)).toEqual([[], []]);
+    expect(getClusterProxyArgValues(true, testRunner.fn(), undefined)).toEqual([[], []]);
+    expect(getClusterProxyArgValues(true, testRunner.fn(), 731 as any)).toEqual([[], []]);
   });
 });

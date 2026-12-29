@@ -33,7 +33,7 @@ import Welcome, {
   WELCOME_DISMISSED_STORAGE_KEY,
 } from './Welcome';
 
-vi.mock('../../../helpers/isElectron', () => ({ isElectron: vi.fn(() => false) }));
+rstest.mock('../../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => false) }));
 
 // cyclic imports fix
 // eslint-disable-next-line no-unused-vars
@@ -61,7 +61,7 @@ function signIn(cluster: string) {
 
 describe('Welcome', () => {
   beforeEach(() => {
-    vi.mocked(isElectron).mockReturnValue(false);
+    testRunner.mocked(isElectron).mockReturnValue(false);
     localStorage.clear();
     queryClient = new QueryClient();
     store.dispatch(setAppSettings({ tutorialTooltips: true }));
@@ -155,13 +155,13 @@ describe('Welcome', () => {
   it('still opens and reports the error when reading dismissal fails', () => {
     const error = new DOMException('Storage is unavailable', 'SecurityError');
     const originalGetItem = localStorage.getItem;
-    const getItem = vi.spyOn(localStorage, 'getItem').mockImplementation(key => {
+    const getItem = testRunner.spyOn(localStorage, 'getItem').mockImplementation(key => {
       if (key === WELCOME_DISMISSED_STORAGE_KEY) {
         throw error;
       }
       return originalGetItem(key);
     });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
 
     try {
       renderWelcome();
@@ -299,10 +299,10 @@ describe('Welcome', () => {
 
     it('reports a failure to record the visit', () => {
       const error = new DOMException('Storage is full', 'QuotaExceededError');
-      const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      const setItem = testRunner.spyOn(localStorage, 'setItem').mockImplementation(() => {
         throw error;
       });
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const warn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
 
       try {
         signIn('my-cluster');
@@ -320,13 +320,13 @@ describe('Welcome', () => {
     it('still opens and reports the error when reading the visit fails', () => {
       const error = new DOMException('Storage is unavailable', 'SecurityError');
       const originalGetItem = localStorage.getItem;
-      const getItem = vi.spyOn(localStorage, 'getItem').mockImplementation(key => {
+      const getItem = testRunner.spyOn(localStorage, 'getItem').mockImplementation(key => {
         if (key === WELCOME_CLUSTER_VISITED_STORAGE_KEY) {
           throw error;
         }
         return originalGetItem(key);
       });
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const warn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
 
       try {
         renderWelcome();
@@ -341,7 +341,7 @@ describe('Welcome', () => {
   });
 
   it('routes to the Add Cluster page from the quick-start action in the desktop app', async () => {
-    vi.mocked(isElectron).mockReturnValue(true);
+    testRunner.mocked(isElectron).mockReturnValue(true);
     window.history.pushState({}, '', '/advanced-search');
 
     renderWelcome();

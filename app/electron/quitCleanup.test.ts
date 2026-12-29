@@ -14,30 +14,30 @@
  * limitations under the License.
  */
 
-import { expect, it, vi } from 'vitest';
+
 import { createBeforeQuitHandler } from './quitCleanup';
 
 it('resumes quit outside the original before-quit dispatch turn', async () => {
   let dispatchingBeforeQuit = true;
-  const quit = vi.fn(() => dispatchingBeforeQuit);
+  const quit = testRunner.fn(() => dispatchingBeforeQuit);
   setImmediate(() => {
     dispatchingBeforeQuit = false;
   });
   const handler = createBeforeQuitHandler(() => Promise.resolve(), quit);
 
-  handler({ preventDefault: vi.fn() });
+  handler({ preventDefault: testRunner.fn() });
 
-  await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
+  await testRunner.waitFor(() => expect(quit).toHaveBeenCalledOnce());
   expect(quit.mock.results[0].value).toBe(false);
 });
 
 it('prevents quit until cleanup settles, then resumes once', async () => {
   let finishCleanup!: () => void;
-  const cleanup = vi.fn(() => new Promise<void>(resolve => (finishCleanup = resolve)));
-  const quit = vi.fn();
+  const cleanup = testRunner.fn(() => new Promise<void>(resolve => (finishCleanup = resolve)));
+  const quit = testRunner.fn();
   const handler = createBeforeQuitHandler(cleanup, quit);
-  const firstEvent = { preventDefault: vi.fn() };
-  const repeatedEvent = { preventDefault: vi.fn() };
+  const firstEvent = { preventDefault: testRunner.fn() };
+  const repeatedEvent = { preventDefault: testRunner.fn() };
 
   handler(firstEvent);
   handler(repeatedEvent);
@@ -48,9 +48,9 @@ it('prevents quit until cleanup settles, then resumes once', async () => {
   expect(quit).not.toHaveBeenCalled();
 
   finishCleanup();
-  await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
+  await testRunner.waitFor(() => expect(quit).toHaveBeenCalledOnce());
 
-  const resumedEvent = { preventDefault: vi.fn() };
+  const resumedEvent = { preventDefault: testRunner.fn() };
   handler(resumedEvent);
   expect(resumedEvent.preventDefault).not.toHaveBeenCalled();
   expect(cleanup).toHaveBeenCalledOnce();
@@ -58,35 +58,35 @@ it('prevents quit until cleanup settles, then resumes once', async () => {
 
 it('resumes quit after reporting a cleanup failure', async () => {
   const error = new Error('cleanup failed');
-  const reportError = vi.fn();
-  const quit = vi.fn();
+  const reportError = testRunner.fn();
+  const quit = testRunner.fn();
   const handler = createBeforeQuitHandler(() => Promise.reject(error), quit, reportError);
 
-  handler({ preventDefault: vi.fn() });
+  handler({ preventDefault: testRunner.fn() });
 
-  await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
+  await testRunner.waitFor(() => expect(quit).toHaveBeenCalledOnce());
   expect(reportError).toHaveBeenCalledWith(error);
 });
 
 it('resumes quit after the cleanup deadline', async () => {
-  vi.useFakeTimers();
+  testRunner.useFakeTimers();
   try {
-    const cleanup = vi.fn(() => new Promise<void>(() => {}));
-    const reportError = vi.fn();
-    const quit = vi.fn();
+    const cleanup = testRunner.fn(() => new Promise<void>(() => {}));
+    const reportError = testRunner.fn();
+    const quit = testRunner.fn();
     const handler = createBeforeQuitHandler(cleanup, quit, reportError, 10_000);
 
-    handler({ preventDefault: vi.fn() });
-    await vi.advanceTimersByTimeAsync(9_999);
+    handler({ preventDefault: testRunner.fn() });
+    await testRunner.advanceTimersByTimeAsync(9_999);
     expect(quit).not.toHaveBeenCalled();
 
-    await vi.advanceTimersByTimeAsync(1);
+    await testRunner.advanceTimersByTimeAsync(1);
     expect(reportError).toHaveBeenCalledWith(
       new Error('Quit cleanup did not settle within 10000ms.')
     );
-    await vi.runOnlyPendingTimersAsync();
+    await testRunner.runOnlyPendingTimersAsync();
     expect(quit).toHaveBeenCalledOnce();
   } finally {
-    vi.useRealTimers();
+    testRunner.useRealTimers();
   }
 });

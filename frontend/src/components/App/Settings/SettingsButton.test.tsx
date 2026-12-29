@@ -14,26 +14,28 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '../../../lib/cluster' with { rstest: 'importActual' };
+import * as __rstestActual1 from 'react-router-dom' with { rstest: 'importActual' };
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+
 import { TestContext } from '../../../test';
 import SettingsButton from './SettingsButton';
 
-const mockHistoryPush = vi.fn();
-const { mockGetCluster } = vi.hoisted(() => ({ mockGetCluster: vi.fn<() => string | null>() }));
+const mockHistoryPush = testRunner.fn();
+const { mockGetCluster } = rstest.hoisted(() => ({ mockGetCluster: testRunner.fn<() => string | null>() }));
 
-vi.mock('react-router-dom', async importOriginal => ({
-  ...(await importOriginal<typeof import('react-router-dom')>()),
+rstest.mock('react-router-dom', () => ({
+  ...(__rstestActual1),
   useHistory: () => ({ push: mockHistoryPush }),
 }));
 
-vi.mock('../../../lib/cluster', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../../lib/cluster')>()),
+rstest.mock('../../../lib/cluster', () => ({
+  ...(__rstestActual0),
   getCluster: () => mockGetCluster(),
 }));
 
-vi.mock('../../../lib/router/createRouteURL', () => ({
+rstest.mock('../../../lib/router/createRouteURL', () => ({
   createRouteURL: (_route: string, params?: { cluster?: string }) =>
     `/c/${params?.cluster ?? ''}/settings/cluster`,
 }));
@@ -73,7 +75,7 @@ describe('SettingsButton', () => {
 
   it('calls onClickExtra after navigation', async () => {
     mockGetCluster.mockReturnValue('my-cluster');
-    const onClickExtra = vi.fn();
+    const onClickExtra = testRunner.fn();
     render(
       <TestContext>
         <SettingsButton onClickExtra={onClickExtra} />

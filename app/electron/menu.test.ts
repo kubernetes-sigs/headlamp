@@ -15,7 +15,7 @@
  */
 
 import type { BrowserWindow } from 'electron';
-import { describe, expect, it, vi } from 'vitest';
+
 import { AppMenu, menusToTemplate } from './menu';
 
 /** The URL the app window is started with in these tests. */
@@ -24,10 +24,10 @@ const START_URL = 'file:///opt/Headlamp/resources/frontend/index.html';
 function setup(mainWindow: BrowserWindow | null = null) {
   const actions = {
     startUrl: START_URL,
-    openExternal: vi.fn().mockResolvedValue(undefined),
-    openAboutDialog: vi.fn(),
-    adjustZoom: vi.fn(),
-    setZoom: vi.fn(),
+    openExternal: testRunner.fn().mockResolvedValue(undefined),
+    openAboutDialog: testRunner.fn(),
+    adjustZoom: testRunner.fn(),
+    setZoom: testRunner.fn(),
   };
 
   return {
@@ -85,7 +85,7 @@ describe('menusToTemplate', () => {
   });
 
   it('loads app URLs in the app window', async () => {
-    const loadURL = vi.fn().mockResolvedValue(undefined);
+    const loadURL = testRunner.fn().mockResolvedValue(undefined);
     const mainWindow = { webContents: { loadURL } } as unknown as BrowserWindow;
     const { actions, convert } = setup(mainWindow);
     const route = `${START_URL}#/settings`;
@@ -98,7 +98,7 @@ describe('menusToTemplate', () => {
   });
 
   it('opens HTTP URLs externally even when an app window exists', async () => {
-    const loadURL = vi.fn();
+    const loadURL = testRunner.fn();
     const mainWindow = { webContents: { loadURL } } as unknown as BrowserWindow;
     const { actions, convert } = setup(mainWindow);
     const [external] = convert([{ id: 'external', url: 'https://headlamp.dev' }]);
@@ -121,9 +121,9 @@ describe('menusToTemplate', () => {
   it.each(['file:///etc/passwd', 'data:text/html,<h1>x', 'headlamp://cluster', 'smb://host/share'])(
     'ignores the menu URL %s, which reaches neither sink',
     async url => {
-      const loadURL = vi.fn();
+      const loadURL = testRunner.fn();
       const mainWindow = { webContents: { loadURL } } as unknown as BrowserWindow;
-      const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const consoleWarn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
       const { actions, convert } = setup(mainWindow);
       const [unsafe] = convert([{ id: 'unsafe', url }]);
 
@@ -140,14 +140,14 @@ describe('menusToTemplate', () => {
 
   it('logs rejected URL actions', async () => {
     const error = new Error('open failed');
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const { actions, convert } = setup();
     actions.openExternal.mockRejectedValue(error);
     const [external] = convert([{ id: 'external', url: 'https://headlamp.dev' }]);
 
     external.click?.({} as never, {} as never, {} as never);
 
-    await vi.waitFor(() => {
+    await testRunner.waitFor(() => {
       expect(consoleError).toHaveBeenCalledWith(
         'Failed to open menu URL https://headlamp.dev:',
         error

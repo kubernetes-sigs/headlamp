@@ -16,16 +16,16 @@
 
 import { IDBCursor, IDBFactory } from 'fake-indexeddb';
 import * as jsyaml from 'js-yaml';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
 import { decodeBase64, encodeBase64 } from '../helpers/base64';
 import type { KubeconfigObject } from '../lib/k8s/kubeconfig';
 import { getStatelessClusterKubeConfigs, storeStatelessClusterKubeconfig } from './index';
 import { updateStatelessClusterKubeconfig } from './updateStatelessClusterKubeconfig';
 
-beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()));
+beforeEach(() => { testRunner.stubGlobal('indexedDB', new IDBFactory()); });
 afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
+  testRunner.restoreAllMocks();
+  testRunner.unstubAllGlobals();
 });
 
 function document(name: string, customName?: string) {
@@ -87,7 +87,7 @@ it('changes only the document containing the target context', async () => {
 });
 
 it('rejects a missing context', async () => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  testRunner.spyOn(console, 'error').mockImplementation(() => {});
   await storeStatelessClusterKubeconfig(document('target'));
   await expect(updateStatelessClusterKubeconfig('', 'Pretty', 'missing')).rejects.toThrow(
     'not found'
@@ -97,8 +97,8 @@ it('rejects a missing context', async () => {
 it('rejects failed writes without committing a renamed document', async () => {
   const original = document('target');
   await storeStatelessClusterKubeconfig(original);
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  vi.spyOn(IDBCursor.prototype, 'update').mockImplementationOnce(() => {
+  testRunner.spyOn(console, 'error').mockImplementation(() => {});
+  testRunner.spyOn(IDBCursor.prototype, 'update').mockImplementationOnce(() => {
     throw new Error('write unavailable');
   });
   await expect(updateStatelessClusterKubeconfig('', 'Pretty', 'target')).rejects.toThrow(

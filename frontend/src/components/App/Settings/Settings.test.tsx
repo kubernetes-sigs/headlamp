@@ -20,7 +20,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ComponentProps, ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import App from '../../../App';
 import { createMuiTheme } from '../../../lib/themes';
 import { setAppSettings, setConfig } from '../../../redux/configSlice';
@@ -59,7 +59,7 @@ describe('Settings theme', () => {
   afterEach(() => {
     window.history.pushState({}, '', '/');
     window.desktopApi = originalDesktopApi;
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('resolves the theme-picker grid breakpoint from the live theme, not a static import', async () => {
@@ -178,7 +178,7 @@ function selectCustomMode() {
 
 /** The global test setup reports no OS color scheme; this simulates one. */
 function mockOsColorScheme(scheme: 'light' | 'dark') {
-  vi.spyOn(window, 'matchMedia').mockImplementation(
+  testRunner.spyOn(window, 'matchMedia').mockImplementation(
     query => ({ matches: query === `(prefers-color-scheme: ${scheme})`, media: query } as any)
   );
 }
@@ -364,7 +364,7 @@ describe(
 
     afterEach(() => {
       localStorage.clear();
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
     });
 
     it('starts from the configured pair on first launch', () => {

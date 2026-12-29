@@ -14,16 +14,16 @@
  * limitations under the License.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+
 import { getShell, getShellEnv, ShellEnvironmentDependencies } from './shellEnv';
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  testRunner.restoreAllMocks();
 });
 
 describe('getShell', () => {
   it('uses the configured user shell when it exists', async () => {
-    const shellExists = vi.fn().mockResolvedValue(undefined);
+    const shellExists = testRunner.fn().mockResolvedValue(undefined);
 
     await expect(
       getShell({
@@ -35,8 +35,8 @@ describe('getShell', () => {
   });
 
   it('uses the first available fallback when user lookup fails', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const shellExists = vi.fn(async (shell: string) => {
+    testRunner.spyOn(console, 'error').mockImplementation(() => undefined);
+    const shellExists = testRunner.fn(async (shell: string) => {
       if (shell === '/bin/bash') {
         return;
       }
@@ -54,7 +54,7 @@ describe('getShell', () => {
   });
 
   it('defaults to /bin/sh when no shell exists', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    testRunner.spyOn(console, 'error').mockImplementation(() => undefined);
 
     await expect(
       getShell({
@@ -76,14 +76,14 @@ describe('getShellEnv', () => {
     return {
       platform: 'linux',
       environment,
-      getShell: vi.fn().mockResolvedValue('/bin/zsh'),
-      execute: vi.fn().mockResolvedValue('FROM_SHELL=result\0'),
+      getShell: testRunner.fn().mockResolvedValue('/bin/zsh'),
+      execute: testRunner.fn().mockResolvedValue('FROM_SHELL=result\0'),
       ...overrides,
     };
   }
 
   it('returns a copy of the current environment on Windows', async () => {
-    const getConfiguredShell = vi.fn().mockResolvedValue('/bin/zsh');
+    const getConfiguredShell = testRunner.fn().mockResolvedValue('/bin/zsh');
     const result = await getShellEnv(
       dependencies({ platform: 'win32', getShell: getConfiguredShell })
     );
@@ -94,7 +94,7 @@ describe('getShellEnv', () => {
   });
 
   it('reads null-delimited variables from an interactive zsh login shell', async () => {
-    const execute = vi.fn().mockResolvedValue('FROM_SHELL=result\0WITH_EQUALS=one=two\0invalid\0');
+    const execute = testRunner.fn().mockResolvedValue('FROM_SHELL=result\0WITH_EQUALS=one=two\0invalid\0');
 
     await expect(getShellEnv(dependencies({ execute }))).resolves.toEqual({
       EXISTING: 'value',
@@ -108,10 +108,10 @@ describe('getShellEnv', () => {
   });
 
   it('uses a non-interactive login shell outside zsh', async () => {
-    const execute = vi.fn().mockResolvedValue('FROM_BASH=result\0');
+    const execute = testRunner.fn().mockResolvedValue('FROM_BASH=result\0');
 
     await expect(
-      getShellEnv(dependencies({ getShell: vi.fn().mockResolvedValue('/bin/bash'), execute }))
+      getShellEnv(dependencies({ getShell: testRunner.fn().mockResolvedValue('/bin/bash'), execute }))
     ).resolves.toMatchObject({ FROM_BASH: 'result' });
     expect(execute).toHaveBeenCalledWith(
       '/bin/bash',
@@ -121,10 +121,10 @@ describe('getShellEnv', () => {
   });
 
   it('passes the shell path as a literal executable instead of shell syntax', async () => {
-    const execute = vi.fn().mockResolvedValue('FROM_SHELL=result\0');
+    const execute = testRunner.fn().mockResolvedValue('FROM_SHELL=result\0');
     const shell = "/opt/My Shell/bin/zsh'; touch /tmp/injected; '";
 
-    await getShellEnv(dependencies({ getShell: vi.fn().mockResolvedValue(shell), execute }));
+    await getShellEnv(dependencies({ getShell: testRunner.fn().mockResolvedValue(shell), execute }));
 
     expect(execute).toHaveBeenCalledWith(
       shell,
@@ -134,8 +134,8 @@ describe('getShellEnv', () => {
   });
 
   it('falls back to newline-delimited env output', async () => {
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    const execute = vi
+    testRunner.spyOn(console, 'log').mockImplementation(() => undefined);
+    const execute = rs
       .fn()
       .mockRejectedValueOnce(new Error('env -0 unsupported'))
       .mockResolvedValueOnce('FIRST=one\nSECOND=two\n');
@@ -152,11 +152,11 @@ describe('getShellEnv', () => {
   });
 
   it('returns the process environment when shell queries fail', async () => {
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    testRunner.spyOn(console, 'log').mockImplementation(() => undefined);
+    testRunner.spyOn(console, 'error').mockImplementation(() => undefined);
 
     await expect(
-      getShellEnv(dependencies({ execute: vi.fn().mockRejectedValue(new Error('failed')) }))
+      getShellEnv(dependencies({ execute: testRunner.fn().mockRejectedValue(new Error('failed')) }))
     ).resolves.toBe(environment);
   });
 });

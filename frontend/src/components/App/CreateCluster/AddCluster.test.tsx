@@ -24,7 +24,7 @@ import { TestContext } from '../../../test';
 import { setSidebarItem } from '../../Sidebar/sidebarSlice';
 import AddCluster from './AddCluster';
 
-vi.mock('../../../helpers/isElectron', () => ({ isElectron: vi.fn(() => false) }));
+rstest.mock('../../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => false) }));
 
 const theme = createMuiTheme({ name: 'Light', base: 'light' });
 
@@ -40,7 +40,7 @@ function renderAddCluster() {
 
 describe('AddCluster tutorial info boxes', () => {
   beforeEach(() => {
-    vi.mocked(isElectron).mockReturnValue(false);
+    testRunner.mocked(isElectron).mockReturnValue(false);
     store.dispatch(setAppSettings({ tutorialTooltips: true }));
   });
 
@@ -61,7 +61,7 @@ describe('AddCluster tutorial info boxes', () => {
   });
 
   it('explains the local cluster provider option with a recommendation', () => {
-    vi.mocked(isElectron).mockReturnValue(true);
+    testRunner.mocked(isElectron).mockReturnValue(true);
     store.dispatch(
       setSidebarItem({ name: 'plugin-catalog', label: 'Plugin Catalog', url: '/plugin-catalog' })
     );

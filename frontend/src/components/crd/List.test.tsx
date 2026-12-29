@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '../../lib/k8s/crd' with { rstest: 'importActual' };
+import * as __rstestActual1 from 'react-i18next' with { rstest: 'importActual' };
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import App from '../../App';
 import CRD from '../../lib/k8s/crd';
 import { TestContext } from '../../test';
@@ -26,13 +28,13 @@ import { mockCRD } from './storyHelper';
 // eslint-disable-next-line no-unused-vars
 const _dont_delete_me = App;
 
-const { mockResourceListView, mockUseList } = vi.hoisted(() => ({
-  mockResourceListView: vi.fn(),
-  mockUseList: vi.fn(),
+const { mockResourceListView, mockUseList } = rstest.hoisted(() => ({
+  mockResourceListView: testRunner.fn(),
+  mockUseList: testRunner.fn(),
 }));
 
-vi.mock('react-i18next', async importOriginal => {
-  const actual: any = await importOriginal();
+rstest.mock('react-i18next', () => {
+  const actual: any = __rstestActual1;
 
   return {
     ...actual,
@@ -42,13 +44,13 @@ vi.mock('react-i18next', async importOriginal => {
   };
 });
 
-vi.mock('../../lib/k8s/crd', async importOriginal => {
-  const actual = await importOriginal<typeof import('../../lib/k8s/crd')>();
+rstest.mock('../../lib/k8s/crd', () => {
+  const actual = __rstestActual0;
   actual.default.useList = mockUseList;
   return actual;
 });
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rstest.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockResourceListView(props);
     return null;

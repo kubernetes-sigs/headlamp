@@ -17,16 +17,16 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { backend, encryptionAvailable, handlers, userDataPath } = vi.hoisted(() => ({
+
+const { backend, encryptionAvailable, handlers, userDataPath } = rstest.hoisted(() => ({
   backend: { value: 'secret_service' },
   encryptionAvailable: { value: true },
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   userDataPath: { value: '' },
 }));
 
-vi.mock('electron', () => ({
+rstest.mock('electron', () => ({
   app: { getPath: () => userDataPath.value },
   ipcMain: {
     handle: (channel: string, handler: (...args: unknown[]) => unknown) => {
@@ -40,8 +40,8 @@ vi.mock('electron', () => ({
   safeStorage: {
     isEncryptionAvailable: () => encryptionAvailable.value,
     getSelectedStorageBackend: () => backend.value,
-    encryptString: vi.fn((value: string) => Buffer.from(`encrypted:${value}`)),
-    decryptString: vi.fn((value: Buffer) => value.toString().replace(/^encrypted:/, '')),
+    encryptString: testRunner.fn((value: string) => Buffer.from(`encrypted:${value}`)),
+    decryptString: testRunner.fn((value: Buffer) => value.toString().replace(/^encrypted:/, '')),
   },
 }));
 
@@ -123,7 +123,7 @@ describe('secure storage validation', () => {
       storagePath,
       JSON.stringify({ '@example/one:token': 'a'.repeat(MAX_STORAGE_FILE_BYTES) })
     );
-    const read = vi.spyOn(fs, 'readFileSync');
+    const read = testRunner.spyOn(fs, 'readFileSync');
 
     try {
       expect(() => readSecureStorageFile(storagePath)).toThrow('Secure storage size limit reached');
@@ -136,8 +136,8 @@ describe('secure storage validation', () => {
 
   it('rejects a store that exceeds the aggregate byte limit while being read', () => {
     const storagePath = '/secure-storage.json';
-    const stat = vi.spyOn(fs, 'statSync').mockReturnValue({ size: 1 } as fs.Stats);
-    const read = vi
+    const stat = testRunner.spyOn(fs, 'statSync').mockReturnValue({ size: 1 } as fs.Stats);
+    const read = rs
       .spyOn(fs, 'readFileSync')
       .mockReturnValue(
         JSON.stringify({ '@example/one:token': 'a'.repeat(MAX_STORAGE_FILE_BYTES) })
@@ -195,10 +195,10 @@ describe('PluginSecureStorage', () => {
     storage = new PluginSecureStorage(storagePath);
     backend.value = 'secret_service';
     encryptionAvailable.value = true;
-    vi.mocked(safeStorage.encryptString)
+    testRunner.mocked(safeStorage.encryptString)
       .mockReset()
       .mockImplementation(value => Buffer.from(`encrypted:${value}`));
-    vi.mocked(safeStorage.decryptString)
+    testRunner.mocked(safeStorage.decryptString)
       .mockReset()
       .mockImplementation(value => value.toString().replace(/^encrypted:/, ''));
   });
@@ -250,12 +250,12 @@ describe('PluginSecureStorage', () => {
 
   it('preserves the legacy token when decryption or migration persistence fails', () => {
     const original = seedLegacy();
-    vi.mocked(safeStorage.decryptString).mockImplementationOnce(() => {
+    testRunner.mocked(safeStorage.decryptString).mockImplementationOnce(() => {
       throw new Error('locked keychain');
     });
     expect(storage.load('shipped--aks-desktop', key).success).toBe(false);
     expect(fs.readFileSync(storagePath, 'utf8')).toBe(original);
-    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+    const rename = testRunner.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
       throw new Error('read-only storage');
     });
     try {
@@ -325,8 +325,8 @@ describe('PluginSecureStorage', () => {
       );
       const failedOperation =
         failure === 'encryption'
-          ? vi.mocked(safeStorage.encryptString)
-          : vi.spyOn(fs, 'renameSync');
+          ? testRunner.mocked(safeStorage.encryptString)
+          : testRunner.spyOn(fs, 'renameSync');
       failedOperation.mockImplementationOnce(() => {
         throw new Error('operation failed');
       });
@@ -340,7 +340,7 @@ describe('PluginSecureStorage', () => {
       } finally {
         if (failure === 'persistence') failedOperation.mockRestore();
         else
-          vi.mocked(safeStorage.encryptString)
+          testRunner.mocked(safeStorage.encryptString)
             .mockReset()
             .mockImplementation(value => Buffer.from(`encrypted:${value}`));
       }
@@ -390,7 +390,7 @@ describe('PluginSecureStorage', () => {
   });
 
   it('rejects plaintext fallback storage on Linux', () => {
-    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+    const platform = testRunner.spyOn(process, 'platform', 'get').mockReturnValue('linux');
     backend.value = 'basic_text';
 
     expect(storage.save('@example/one', 'token', 'value')).toEqual({
@@ -456,7 +456,7 @@ describe('PluginSecureStorage', () => {
   });
 
   it('reports persistence failures', () => {
-    vi.mocked(safeStorage.encryptString).mockImplementationOnce(() => {
+    testRunner.mocked(safeStorage.encryptString).mockImplementationOnce(() => {
       throw new Error('encryption failed');
     });
     expect(storage.save('@example/one', 'token', 'value')).toEqual({
@@ -466,7 +466,7 @@ describe('PluginSecureStorage', () => {
 
     expect(storage.delete('@example/one', 'missing')).toEqual({ success: true });
     storage.save('@example/one', 'token', 'value');
-    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+    const rename = testRunner.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
       throw new Error('rename failed');
     });
     expect(storage.delete('@example/one', 'token')).toEqual({
@@ -480,7 +480,7 @@ describe('PluginSecureStorage', () => {
     const persisted = JSON.stringify({ '@example/one:token': 'encrypted:value' });
     fs.writeFileSync(storagePath, persisted);
     const permissionError = Object.assign(new Error('permission denied'), { code: 'EACCES' });
-    const read = vi
+    const read = rs
       .spyOn(fs, 'readFileSync')
       .mockImplementationOnce(() => {
         throw permissionError;
@@ -532,7 +532,7 @@ describe('PluginSecureStorage', () => {
 
   it('preserves ciphertext that cannot be decrypted', () => {
     fs.writeFileSync(storagePath, JSON.stringify({ '@example/one:token': 'invalid' }));
-    vi.mocked(safeStorage.decryptString).mockImplementationOnce(() => {
+    testRunner.mocked(safeStorage.decryptString).mockImplementationOnce(() => {
       throw new Error('decryption failed');
     });
 
@@ -573,7 +573,7 @@ describe('setupSecureStorageHandlers', () => {
   it('requires the shipped capability and trusted frame before migrating the legacy token', t => {
     const trustedStartUrl = 'file:///trusted/headlamp/index.html';
     const mainFrame = { url: trustedStartUrl };
-    const webContents = { mainFrame, on: vi.fn() };
+    const webContents = { mainFrame, on: testRunner.fn() };
     const event = { sender: webContents, senderFrame: mainFrame };
     userDataPath.value = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-legacy-token-ipc-'));
     const storagePath = path.join(userDataPath.value, 'secure-storage.json');
@@ -719,7 +719,7 @@ describe('setupSecureStorageHandlers', () => {
     const firstFrame = { url: trustedStartUrl };
     const firstWebContents = {
       mainFrame: firstFrame,
-      on: vi.fn(),
+      on: testRunner.fn(),
     };
     const firstEvent = { sender: firstWebContents, senderFrame: firstFrame };
     userDataPath.value = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-secure-storage-ipc-'));
@@ -733,7 +733,7 @@ describe('setupSecureStorageHandlers', () => {
     const secondFrame = { url: trustedStartUrl };
     const secondWebContents = {
       mainFrame: secondFrame,
-      on: vi.fn(),
+      on: testRunner.fn(),
     };
     const secondEvent = { sender: secondWebContents, senderFrame: secondFrame };
 

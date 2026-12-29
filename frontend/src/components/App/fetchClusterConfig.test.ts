@@ -15,7 +15,7 @@
  */
 
 import { waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
 import { request } from '../../lib/k8s/api/v1/clusterRequests';
 import type { Cluster } from '../../lib/k8s/cluster';
 import { setConfig, setStatelessConfig } from '../../redux/configSlice';
@@ -30,9 +30,9 @@ import * as stateless from '../../stateless';
 import { enqueueConfigOperation } from '../../stateless/configOperationQueue';
 import { fetchClusterConfig } from './fetchClusterConfig';
 
-vi.mock('../../lib/k8s/api/v1/clusterRequests', () => ({ request: vi.fn() }));
+rstest.mock('../../lib/k8s/api/v1/clusterRequests', () => ({ request: testRunner.fn() }));
 beforeEach(() => {
-  vi.clearAllMocks();
+  testRunner.clearAllMocks();
   store.dispatch(setConfig({ clusters: null }));
   store.dispatch(setStatelessConfig({ statelessClusters: null }));
   store.dispatch(setAdminSettings({ ...initialAdminSettingsState, defaults: {} }));
@@ -46,7 +46,7 @@ afterEach(() => {
 it('refreshes parsed admin settings even when the cluster inventory is unchanged', async () => {
   store.dispatch(setConfig({ clusters: {} }));
   for (const theme of ['dark', 'light']) {
-    vi.mocked(request).mockResolvedValueOnce({
+    testRunner.mocked(request).mockResolvedValueOnce({
       clusters: [],
       adminSettings: { defaults: { theme: { $value: theme, $display: 'disabled' } } },
     });
@@ -65,7 +65,7 @@ it('initializes empty admin settings after a config response without policy', as
       defaults: null,
     })
   );
-  vi.mocked(request).mockResolvedValueOnce({ clusters: [] });
+  testRunner.mocked(request).mockResolvedValueOnce({ clusters: [] });
 
   await fetchClusterConfig(store.dispatch);
 
@@ -81,7 +81,7 @@ it('does not reset cluster readiness for unchanged admin settings polls', async 
   store.dispatch(setAdminSettings(parsed));
   store.dispatch(markClusterSettingsReady(['prod']));
   const revision = store.getState().adminSettings.clusterSettingsRevision;
-  vi.mocked(request).mockResolvedValue({
+  testRunner.mocked(request).mockResolvedValue({
     clusters: [],
     adminSettings: { clusterDefinedSettings: ['prod'] },
   });
@@ -98,14 +98,14 @@ it('updates dynamic cluster mode when a restarted backend returns the same clust
   store.dispatch(
     setConfig({ clusters: { hub }, clusterSources: [], isDynamicClusterEnabled: false })
   );
-  vi.mocked(request).mockResolvedValueOnce({ clusters: [hub], isDynamicClusterEnabled: true });
+  testRunner.mocked(request).mockResolvedValueOnce({ clusters: [hub], isDynamicClusterEnabled: true });
   await fetchClusterConfig(store.dispatch);
   expect(store.getState().config.isDynamicClusterEnabled).toBe(true);
 
   const local: Cluster = { name: 'local', auth_type: '' };
   store.dispatch(setStatelessConfig({ statelessClusters: { local } }));
 
-  vi.mocked(request).mockResolvedValueOnce({ clusters: [hub], isDynamicClusterEnabled: false });
+  testRunner.mocked(request).mockResolvedValueOnce({ clusters: [hub], isDynamicClusterEnabled: false });
   await fetchClusterConfig(store.dispatch);
   expect(store.getState().config).toMatchObject({
     isDynamicClusterEnabled: false,
@@ -115,8 +115,8 @@ it('updates dynamic cluster mode when a restarted backend returns the same clust
 });
 
 it('starts only one stored config load for a dynamic poll', async () => {
-  const stored = vi.spyOn(stateless, 'fetchStatelessClusterKubeConfigs').mockResolvedValue();
-  vi.mocked(request).mockResolvedValueOnce({ clusters: [], isDynamicClusterEnabled: true });
+  const stored = testRunner.spyOn(stateless, 'fetchStatelessClusterKubeConfigs').mockResolvedValue();
+  testRunner.mocked(request).mockResolvedValueOnce({ clusters: [], isDynamicClusterEnabled: true });
   try {
     await fetchClusterConfig(store.dispatch);
     expect(stored).toHaveBeenCalledOnce();
@@ -137,10 +137,10 @@ it('orders delayed server polling before saves and coalesces redundant requests'
     meta_data: { extensions: { headlamp_info: { tags: { env: 'new' } } } },
   };
   let resolvePoll!: (value: { clusters: Cluster[] }) => void;
-  vi.mocked(request).mockReturnValueOnce(new Promise(resolve => (resolvePoll = resolve)));
+  testRunner.mocked(request).mockReturnValueOnce(new Promise(resolve => (resolvePoll = resolve)));
   const polling = fetchClusterConfig(store.dispatch);
   await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
-  const save = vi.fn(async () => {
+  const save = testRunner.fn(async () => {
     store.dispatch(setConfig({ clusters: { a: saved } }));
   });
   const saving = enqueueConfigOperation(save);
@@ -160,7 +160,7 @@ it('preserves latest useToken, custom names and stateless entries at publication
     meta_data: { extensions: { headlamp_info: { customName: 'a' } } },
   };
   let resolvePoll!: (value: { clusters: Cluster[] }) => void;
-  vi.mocked(request).mockReturnValueOnce(new Promise(resolve => (resolvePoll = resolve)));
+  testRunner.mocked(request).mockReturnValueOnce(new Promise(resolve => (resolvePoll = resolve)));
   store.dispatch(setConfig({ clusters: { a: { ...original, name: 'a' } } }));
   const polling = fetchClusterConfig(store.dispatch);
   await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
@@ -194,7 +194,7 @@ it('does not republish stale backend stateless entries after local deletion', as
   };
   store.dispatch(setConfig({ clusters: {} }));
   store.dispatch(setStatelessConfig({ statelessClusters: {} }));
-  vi.mocked(request).mockResolvedValueOnce({ clusters: [trusted, stale, desktop] });
+  testRunner.mocked(request).mockResolvedValueOnce({ clusters: [trusted, stale, desktop] });
 
   await fetchClusterConfig(store.dispatch);
 
@@ -202,11 +202,11 @@ it('does not republish stale backend stateless entries after local deletion', as
 });
 
 it('releases the queue and coalesced promise after a server request fails', async () => {
-  vi.mocked(request).mockRejectedValueOnce(new Error('network unavailable'));
+  testRunner.mocked(request).mockRejectedValueOnce(new Error('network unavailable'));
   await expect(fetchClusterConfig(store.dispatch)).rejects.toThrow('network unavailable');
-  const save = vi.fn(async () => {});
+  const save = testRunner.fn(async () => {});
   await enqueueConfigOperation(save);
-  vi.mocked(request).mockResolvedValueOnce({ clusters: [] });
+  testRunner.mocked(request).mockResolvedValueOnce({ clusters: [] });
   await fetchClusterConfig(store.dispatch);
   expect(save).toHaveBeenCalledTimes(1);
   expect(request).toHaveBeenCalledTimes(2);
@@ -222,7 +222,7 @@ it.each(['delete', 'rename'])(
     };
     store.dispatch(setConfig({ clusters: { a: original } }));
     let finish!: (value: { clusters: Cluster[] }) => void;
-    vi.mocked(request).mockReturnValueOnce(new Promise(resolve => (finish = resolve)));
+    testRunner.mocked(request).mockReturnValueOnce(new Promise(resolve => (finish = resolve)));
     const polling = fetchClusterConfig(store.dispatch);
     const rejected = expect(polling).rejects.toThrow(
       'Cluster configuration changed while fetching cluster config'
@@ -234,7 +234,7 @@ it.each(['delete', 'rename'])(
     finish({ clusters: [original] });
     await rejected;
     expect(store.getState().config.clusters).toEqual(next);
-    vi.mocked(request).mockResolvedValueOnce({ clusters: Object.values(next) });
+    testRunner.mocked(request).mockResolvedValueOnce({ clusters: Object.values(next) });
     await fetchClusterConfig(store.dispatch);
     expect(store.getState().config.clusters).toEqual(next);
   }

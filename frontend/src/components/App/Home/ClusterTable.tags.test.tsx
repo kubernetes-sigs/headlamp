@@ -19,11 +19,12 @@
  * grouped rows come out of material-react-table's row models.
  */
 
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { ThemeProvider } from '@mui/material/styles';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { storeClusterSettings } from '../../../helpers/clusterSettings';
 import { ClusterTags } from '../../../helpers/clusterTags';
 import { Cluster } from '../../../lib/k8s/cluster';
@@ -32,8 +33,8 @@ import { TestContext } from '../../../test';
 import ClusterTable, { ClusterTableProps } from './ClusterTable';
 import { CLUSTERS, CLUSTERS_BY_NAME, VERSIONS, WARNING_LABELS } from './storyHelper';
 
-vi.mock('react-i18next', async importOriginal => {
-  const actual = await importOriginal<typeof import('react-i18next')>();
+rstest.mock('react-i18next', () => {
+  const actual = __rstestActual0;
   return {
     ...actual,
     useTranslation: () => ({
@@ -137,7 +138,7 @@ describe('ClusterTable tags', () => {
 
   afterEach(() => {
     localStorage.clear();
-    vi.unstubAllGlobals();
+    testRunner.unstubAllGlobals();
   });
 
   it('does not show label controls or the tags column when no cluster has tags', () => {
@@ -224,17 +225,17 @@ describe('ClusterTable tags', () => {
   it.each(['environment=production', 'prod'])(
     'keeps the saved label filter %s accessible on narrow tables until it is cleared',
     async tagFilter => {
-      vi.stubGlobal(
+      testRunner.stubGlobal(
         'ResizeObserver',
-        vi
+        rs
           .fn()
           .mockImplementation(function (
             callback: (entries: { contentRect: { width: number } }[]) => void
           ) {
             return {
               observe: () => callback([{ contentRect: { width: 650 } }]),
-              unobserve: vi.fn(),
-              disconnect: vi.fn(),
+              unobserve: testRunner.fn(),
+              disconnect: testRunner.fn(),
             };
           })
       );

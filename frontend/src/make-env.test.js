@@ -72,7 +72,7 @@ async function createEnv({ manifest, manifestFile, sourceCommit, gitDirectory } 
   }
 
   try {
-    vi.resetModules();
+    rstest.resetModules();
     await import('../make-env.js');
     return parseEnvFile(envFile);
   } finally {

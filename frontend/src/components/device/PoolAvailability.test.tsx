@@ -14,12 +14,13 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '../../lib/k8s/api/v1/clusterRequests' with { rstest: 'importActual' };
 import '../../i18n/config';
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import type {
   KubeResourcePoolStatusRequest,
@@ -33,14 +34,14 @@ import { TestContext } from '../../test';
 import PoolAvailability from './PoolAvailability';
 import { RESOURCE_SLICE_DUMMY_DATA } from './storyHelper';
 
-const { mockPost, mockRemove, mockRequest } = vi.hoisted(() => ({
-  mockPost: vi.fn(),
-  mockRemove: vi.fn(),
-  mockRequest: vi.fn(),
+const { mockPost, mockRemove, mockRequest } = rstest.hoisted(() => ({
+  mockPost: testRunner.fn(),
+  mockRemove: testRunner.fn(),
+  mockRequest: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/api/v1/clusterRequests', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../lib/k8s/api/v1/clusterRequests')>()),
+rstest.mock('../../lib/k8s/api/v1/clusterRequests', () => ({
+  ...(__rstestActual0),
   post: mockPost,
   remove: mockRemove,
   request: mockRequest,
@@ -92,10 +93,10 @@ const renderPage = (search: Record<string, string> = { driver }, cluster = 'gpu-
   );
 
 const mockSlices = (result: { items: ResourceSlice[] | null; errors: ApiError[] | null }) =>
-  vi.spyOn(ResourceSlice, 'useList').mockReturnValue(result as any);
+  testRunner.spyOn(ResourceSlice, 'useList').mockReturnValue(result as any);
 
 const mockAccess = (isAllowed: (cluster?: string) => boolean) =>
-  vi
+  rs
     .spyOn(ResourcePoolStatusRequest, 'getAuthorization')
     .mockImplementation(async (_verb, _attrs, cluster) => ({
       status: { allowed: isAllowed(cluster) },
@@ -106,7 +107,7 @@ describe('PoolAvailability', () => {
     mockPost.mockReset();
     mockRequest.mockReset();
     mockRemove.mockReset().mockResolvedValue({});
-    vi.spyOn(ResourcePoolStatusRequest, 'isEnabled').mockResolvedValue(true);
+    testRunner.spyOn(ResourcePoolStatusRequest, 'isEnabled').mockResolvedValue(true);
     mockAccess(() => true);
     mockSlices({
       items: RESOURCE_SLICE_DUMMY_DATA.map(slice => new ResourceSlice(slice, 'gpu-cluster')),
@@ -115,8 +116,8 @@ describe('PoolAvailability', () => {
   });
 
   afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
+    testRunner.useRealTimers();
+    testRunner.restoreAllMocks();
   });
 
   it("shows the devices of each of the driver's pools", async () => {
@@ -285,13 +286,13 @@ describe('PoolAvailability', () => {
   });
 
   it('says there is no result yet when the cluster never answers', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    testRunner.useFakeTimers({ shouldAdvanceTime: true });
     mockPost.mockResolvedValue(answer());
     mockRequest.mockResolvedValue(answer());
 
     renderPage();
     await waitFor(() => expect(mockPost).toHaveBeenCalled());
-    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    await act(() => testRunner.advanceTimersByTimeAsync(31_000));
 
     expect(
       await screen.findByText('No result yet, the pool may still be publishing or be incomplete.')
@@ -314,7 +315,7 @@ describe('PoolAvailability', () => {
   });
 
   it('asks nothing until it knows whether the user is allowed to', async () => {
-    const getAuthorization = vi
+    const getAuthorization = rs
       .spyOn(ResourcePoolStatusRequest, 'getAuthorization')
       .mockReturnValue(new Promise(() => {}));
 
@@ -326,7 +327,7 @@ describe('PoolAvailability', () => {
   });
 
   it('shows why it could not check whether the user is allowed to ask', async () => {
-    vi.spyOn(ResourcePoolStatusRequest, 'getAuthorization').mockRejectedValue(
+    testRunner.spyOn(ResourcePoolStatusRequest, 'getAuthorization').mockRejectedValue(
       new Error('Bad gateway')
     );
 
@@ -349,7 +350,7 @@ describe('PoolAvailability', () => {
   });
 
   it('asks nothing when the cluster does not serve the API', async () => {
-    vi.spyOn(ResourcePoolStatusRequest, 'isEnabled').mockResolvedValue(false);
+    testRunner.spyOn(ResourcePoolStatusRequest, 'isEnabled').mockResolvedValue(false);
 
     renderPage();
 
@@ -416,7 +417,7 @@ describe('PoolAvailability', () => {
     const clusters = 'cpu-cluster+gpu-cluster+tpu-cluster';
 
     beforeEach(() => {
-      vi.spyOn(ResourcePoolStatusRequest, 'isEnabled').mockImplementation(
+      testRunner.spyOn(ResourcePoolStatusRequest, 'isEnabled').mockImplementation(
         async name => name !== 'cpu-cluster'
       );
       mockPost.mockResolvedValue(complete([pool('worker-0')]));

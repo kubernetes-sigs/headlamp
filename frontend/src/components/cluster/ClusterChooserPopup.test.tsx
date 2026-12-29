@@ -15,15 +15,15 @@
  */
 
 import { render, screen, within } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+
 import { setRecentCluster } from '../../helpers/recentClusters';
 import { TestContext } from '../../test';
 import ClusterChooserPopup from './ClusterChooserPopup';
 
 // ClusterChooserPopup transitively pulls in k8s resource classes which have a
 // circular dependency that breaks module initialisation in the test
-// environment. Mock the two hooks it needs from there.
-vi.mock('../../lib/k8s', () => ({
+// environment. TestMock the two hooks it needs from there.
+rstest.mock('../../lib/k8s', () => ({
   useClustersConf: () => ({ cluster0: { name: 'cluster0' }, cluster1: { name: 'cluster1' } }),
   useSelectedClusters: () => ['cluster0'],
 }));

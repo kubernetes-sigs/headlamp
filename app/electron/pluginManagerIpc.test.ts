@@ -18,7 +18,7 @@ import type { ArtifactHubHeadlampPkg } from '@headlamp-k8s/pluginctl/plugin-mana
 import type { BrowserWindow, IpcMain, IpcMainEvent } from 'electron';
 import { EventEmitter } from 'node:events';
 import os from 'node:os';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 
 const {
   defaultAddRunCmdConsent,
@@ -26,18 +26,18 @@ const {
   defaultRemoveRunCmdConsent,
   defaultShowErrorBox,
   defaultShowMessageBox,
-} = vi.hoisted(() => ({
-  defaultAddRunCmdConsent: vi.fn(),
+} = rstest.hoisted(() => ({
+  defaultAddRunCmdConsent: testRunner.fn(),
   defaultIpcMain: {
-    on: vi.fn(),
-    off: vi.fn(),
+    on: testRunner.fn(),
+    off: testRunner.fn(),
   },
-  defaultRemoveRunCmdConsent: vi.fn(),
-  defaultShowErrorBox: vi.fn(),
-  defaultShowMessageBox: vi.fn(),
+  defaultRemoveRunCmdConsent: testRunner.fn(),
+  defaultShowErrorBox: testRunner.fn(),
+  defaultShowMessageBox: testRunner.fn(),
 }));
 
-vi.mock('electron', () => ({
+rstest.mock('electron', () => ({
   ipcMain: defaultIpcMain,
   dialog: {
     showMessageBox: defaultShowMessageBox,
@@ -45,7 +45,7 @@ vi.mock('electron', () => ({
   },
 }));
 
-vi.mock('./i18next.config', () => ({
+rstest.mock('./i18next.config', () => ({
   default: {
     t: (message: string, options?: Record<string, unknown>) =>
       options
@@ -54,7 +54,7 @@ vi.mock('./i18next.config', () => ({
   },
 }));
 
-vi.mock('./runCmd', () => ({
+rstest.mock('./runCmd', () => ({
   addRunCmdConsent: defaultAddRunCmdConsent,
   removeRunCmdConsent: defaultRemoveRunCmdConsent,
 }));
@@ -92,10 +92,10 @@ function createFakeIpc() {
   const emitter = new EventEmitter();
   return {
     emitter,
-    on: vi.fn((channel: string, listener: (...args: any[]) => void) => {
+    on: testRunner.fn((channel: string, listener: (...args: any[]) => void) => {
       emitter.on(channel, listener);
     }),
-    off: vi.fn((channel: string, listener: (...args: any[]) => void) => {
+    off: testRunner.fn((channel: string, listener: (...args: any[]) => void) => {
       emitter.off(channel, listener);
     }),
   };
@@ -110,8 +110,8 @@ function createFakeWindow(destroyed = false) {
       isWindowDestroyed = value;
     },
     window: {
-      isDestroyed: vi.fn(() => isWindowDestroyed),
-      once: vi.fn((event: string, listener: (...args: any[]) => void) => {
+      isDestroyed: testRunner.fn(() => isWindowDestroyed),
+      once: testRunner.fn((event: string, listener: (...args: any[]) => void) => {
         emitter.once(event, listener);
       }),
     } as unknown as BrowserWindow,
@@ -119,17 +119,17 @@ function createFakeWindow(destroyed = false) {
 }
 
 function createEvent(destroyed = false) {
-  const send = vi.fn();
+  const send = testRunner.fn();
   const event = {
     sender: {
       send,
-      isDestroyed: vi.fn(() => destroyed),
+      isDestroyed: testRunner.fn(() => destroyed),
     },
   } as unknown as IpcMainEvent;
   return { event, send };
 }
 
-function lastReply(send: ReturnType<typeof vi.fn>) {
+function lastReply(send: ReturnType<typeof testRunner.fn>) {
   expect(send).toHaveBeenCalled();
   const [channel, payload] = send.mock.calls[send.mock.calls.length - 1];
   expect(channel).toBe('plugin-manager');
@@ -140,27 +140,27 @@ function createHarness(overrides: Partial<PluginManagerIpcDeps> = {}) {
   const ipc = createFakeIpc();
   const win = createFakeWindow();
   const pluginManager = {
-    fetchPluginInfo: vi.fn(),
-    installFromPluginPkg: vi.fn(),
-    update: vi.fn(),
-    uninstall: vi.fn(),
-    list: vi.fn(),
+    fetchPluginInfo: testRunner.fn(),
+    installFromPluginPkg: testRunner.fn(),
+    update: testRunner.fn(),
+    uninstall: testRunner.fn(),
+    list: testRunner.fn(),
   };
   const dialogApi = {
-    showMessageBox: vi.fn(),
-    showErrorBox: vi.fn(),
+    showMessageBox: testRunner.fn(),
+    showErrorBox: testRunner.fn(),
   };
   const deps: PluginManagerIpcDeps = {
     ipcMain: ipc as unknown as IpcMain,
-    isAuthorizedEvent: vi.fn(() => true),
+    isAuthorizedEvent: testRunner.fn(() => true),
     shippedDir: '/shipped',
-    userDir: vi.fn(() => '/user'),
-    devDir: vi.fn(() => '/dev'),
+    userDir: testRunner.fn(() => '/user'),
+    devDir: testRunner.fn(() => '/dev'),
     pluginManager,
     dialogApi,
-    ensureCertificatesFn: vi.fn(),
-    addRunCmdConsentFn: vi.fn(),
-    removeRunCmdConsentFn: vi.fn(),
+    ensureCertificatesFn: testRunner.fn(),
+    addRunCmdConsentFn: testRunner.fn(),
+    removeRunCmdConsentFn: testRunner.fn(),
     ...overrides,
   };
 
@@ -198,18 +198,18 @@ function createHarness(overrides: Partial<PluginManagerIpcDeps> = {}) {
 
 describe('PluginManagerEventListeners', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(console, 'log').mockImplementation(() => {});
+    testRunner.clearAllMocks();
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'log').mockImplementation(() => {});
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   describe('authorization, input validation, and safeSend', () => {
     it('ignores events from unauthorized frames', () => {
-      const h = createHarness({ isAuthorizedEvent: vi.fn(() => false) });
+      const h = createHarness({ isAuthorizedEvent: testRunner.fn(() => false) });
       const { send } = h.dispatch({ action: 'GET', identifier: 'op-1' });
 
       expect(send).not.toHaveBeenCalled();
@@ -562,7 +562,7 @@ describe('PluginManagerEventListeners', () => {
       const h = createHarness();
       h.pluginManager.fetchPluginInfo.mockResolvedValueOnce(makePluginInfo());
       h.dialogApi.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false });
-      (h.deps.addRunCmdConsentFn as ReturnType<typeof vi.fn>).mockImplementationOnce(() => {
+      (h.deps.addRunCmdConsentFn as ReturnType<typeof testRunner.fn>).mockImplementationOnce(() => {
         throw new Error('consent persistence failed');
       });
 
@@ -893,7 +893,7 @@ describe('PluginManagerEventListeners', () => {
       expect(lastReply(emptySend)).toMatchObject({ type: 'success', data: [] });
 
       // Outer catch when resolving directory throws
-      (h.deps.userDir as ReturnType<typeof vi.fn>).mockImplementationOnce(() => {
+      (h.deps.userDir as ReturnType<typeof testRunner.fn>).mockImplementationOnce(() => {
         throw new Error('userDir unavailable');
       });
       const { send: outerErr } = h.dispatch({ action: 'LIST', identifier: 'list-outer-err' });
@@ -1019,7 +1019,7 @@ describe('PluginManagerEventListeners', () => {
       const baseDeps: PluginManagerIpcDeps = {
         ipcMain: ipc as unknown as IpcMain,
         isAuthorizedEvent: () => true,
-        ensureCertificatesFn: vi.fn(),
+        ensureCertificatesFn: testRunner.fn(),
       };
 
       new PluginManagerEventListeners(firstWin.window, baseDeps).setupEventHandlers();
@@ -1030,10 +1030,10 @@ describe('PluginManagerEventListeners', () => {
     });
 
     it('supports windows without once() and uses default dependencies when omitted', () => {
-      const minimalWindow = { isDestroyed: vi.fn(() => false) } as unknown as BrowserWindow;
+      const minimalWindow = { isDestroyed: testRunner.fn(() => false) } as unknown as BrowserWindow;
       const instance = new PluginManagerEventListeners(minimalWindow, {
         isAuthorizedEvent: () => true,
-        ensureCertificatesFn: vi.fn(),
+        ensureCertificatesFn: testRunner.fn(),
       });
 
       instance.setupEventHandlers();

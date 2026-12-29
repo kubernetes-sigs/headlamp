@@ -18,7 +18,7 @@
     "jsx": "react-jsx",
     "noFallthroughCasesInSwitch": true,
     "emitDeclarationOnly": false,
-    "types": ["vitest/globals", "node"]
+    "types": ["@rstest/core/globals", "node"]
   },
   "exclude": [
     "./src/components/TestHelpers/**/*",

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from 'vitest';
+
 import { ConditionLike, getTopCondition, isConditionTrue } from './conditions';
 
 const condition = (type: string, status: string): ConditionLike => ({ type, status });

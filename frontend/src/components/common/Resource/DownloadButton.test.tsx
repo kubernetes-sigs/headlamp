@@ -18,26 +18,26 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
 import DownloadButton from './DownloadButton';
 
-const { mockFetchLatestKubeObject, mockDump, mockEnqueueSnackbar } = vi.hoisted(() => ({
-  mockFetchLatestKubeObject: vi.fn(),
-  mockDump: vi.fn(() => 'secret-yaml'),
-  mockEnqueueSnackbar: vi.fn(),
+const { mockFetchLatestKubeObject, mockDump, mockEnqueueSnackbar } = rstest.hoisted(() => ({
+  mockFetchLatestKubeObject: testRunner.fn(),
+  mockDump: testRunner.fn(() => 'secret-yaml'),
+  mockEnqueueSnackbar: testRunner.fn(),
 }));
 
-vi.mock('./fetchLatestKubeObject', () => ({
+rstest.mock('./fetchLatestKubeObject', () => ({
   fetchLatestKubeObject: (...args: unknown[]) => mockFetchLatestKubeObject(...args),
 }));
-const { mockUnverifiedNamespaces } = vi.hoisted(() => ({
+const { mockUnverifiedNamespaces } = rstest.hoisted(() => ({
   mockUnverifiedNamespaces: new WeakSet<object>(),
 }));
 
-vi.mock('../../../lib/k8s/api/v2/useKubeObjectList', () => ({
+rstest.mock('../../../lib/k8s/api/v2/useKubeObjectList', () => ({
   isUnverifiedNamespace: (item: object) => mockUnverifiedNamespaces.has(item),
 }));
-vi.mock('js-yaml', () => ({ dump: mockDump }));
-vi.mock('notistack', () => ({ useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }) }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('../ActionButton', () => ({
+rstest.mock('js-yaml', () => ({ dump: mockDump }));
+rstest.mock('notistack', () => ({ useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }) }));
+rstest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+rstest.mock('../ActionButton', () => ({
   default: ({ onClick }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
     <button onClick={onClick}>Download</button>
   ),
@@ -56,13 +56,13 @@ const latestSecret = {
 
 describe('DownloadButton', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    URL.createObjectURL = vi.fn(() => 'blob:test');
-    URL.revokeObjectURL = vi.fn();
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    testRunner.clearAllMocks();
+    URL.createObjectURL = testRunner.fn(() => 'blob:test');
+    URL.revokeObjectURL = testRunner.fn();
+    testRunner.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   });
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => { testRunner.restoreAllMocks(); });
 
   it('fetches a full Secret instead of downloading a metadata-only list row', async () => {
     mockFetchLatestKubeObject.mockResolvedValue(latestSecret);

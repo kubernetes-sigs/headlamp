@@ -24,7 +24,7 @@ import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import { GatewayBackendRefTable, GatewayParentRefSection, RouteFilterConfiguration } from './utils';
 
-vi.mock('../common/Link', () => ({
+rstest.mock('../common/Link', () => ({
   default: (props: any) => {
     const collection = props.routeName === 'gateway' ? 'gateways' : 'services';
     return (
@@ -38,7 +38,7 @@ vi.mock('../common/Link', () => ({
   },
 }));
 
-vi.mock('react-i18next', () => ({
+rstest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key.split('|').pop() ?? key }),
 }));
 

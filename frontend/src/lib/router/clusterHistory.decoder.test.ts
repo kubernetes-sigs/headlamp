@@ -15,7 +15,7 @@
  */
 
 import { createLocation } from 'history';
-import { expect, it } from 'vitest';
+
 
 it('leaves native URI decoding and unrelated URLs unchanged when the router is imported', async () => {
   const nativeDecoder = globalThis.decodeURI;

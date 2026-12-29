@@ -70,7 +70,7 @@ test.each(['/headlamp', '/headlamp/'])(
     process.env.PUBLIC_URL = publicUrl;
 
     try {
-      vi.resetModules();
+      rstest.resetModules();
       const { default: rsbuildConfig, rewriteStaticAssetUrls } = await import('../rsbuild.config');
       const [httpProxy, webSocketProxy] = rsbuildConfig.server.proxy;
       const relativeAssetsPlugin = rsbuildConfig.plugins.find(
@@ -114,7 +114,7 @@ test.each(['/headlamp', '/headlamp/'])(
       } else {
         process.env.PUBLIC_URL = previousPublicUrl;
       }
-      vi.resetModules();
+      rstest.resetModules();
     }
   }
 );

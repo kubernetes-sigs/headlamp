@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from 'vitest';
+
 import type { ApiResource } from '../lib/k8s/api/v2/ApiResource';
 import projectsReducer, {
   addCustomCreateProject,

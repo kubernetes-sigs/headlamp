@@ -437,7 +437,7 @@ describe('isValidTimezone', () => {
 
   it('returns false for Etc/Unknown (the Chrome crash case)', () => {
     const originalDateTimeFormat = Intl.DateTimeFormat;
-    const spy = vi.spyOn(Intl, 'DateTimeFormat').mockImplementation((locale, options) => {
+    const spy = testRunner.spyOn(Intl, 'DateTimeFormat').mockImplementation((locale, options) => {
       if (options && options.timeZone === 'Etc/Unknown') {
         throw new RangeError('Invalid time zone');
       }

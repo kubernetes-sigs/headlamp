@@ -210,10 +210,10 @@ test('dependency synchronization checks before writing and preserves SDK-only an
   fixture(t);
   const sdk = {
     name: 'sdk',
-    dependencies: { react: 'old', obsolete: '1', 'env-paths': '2', vitest: '5' },
+    dependencies: { react: 'old', obsolete: '1', 'env-paths': '2', '@types/node': '20' },
   };
   const frontend = {
-    dependencies: { react: 'new', added: '1', vitest: '4', '@rsbuild/core': '2' },
+    dependencies: { react: 'new', added: '1', '@types/node': '22', '@rsbuild/core': '2' },
   };
   let parsed;
   const yargs = () => {
@@ -251,7 +251,7 @@ test('dependency synchronization checks before writing and preserves SDK-only an
   const result = fs.readJsonSync('package.json').dependencies;
   assert.equal(result.react, 'new');
   assert.equal(result.added, '1');
-  assert.equal(result.vitest, '5');
+  assert.equal(result['@types/node'], '20');
   assert.equal(result['env-paths'], '2');
   assert.equal(result.obsolete, undefined);
   assert.equal(result['@rsbuild/core'], '2');

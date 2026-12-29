@@ -22,7 +22,7 @@ import { createTheme, ThemeProvider } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { logout } from '../../lib/auth';
 import { useSelectedClusters } from '../../lib/k8s';
 import { canLogoutFromProvider } from '../../lib/k8s/clusterAuthType';
@@ -34,29 +34,29 @@ import TopBar, { AppBarActionsMenu } from './TopBar';
 // imported (it transitively loads k8s resource classes through lib/k8s and
 // several child components).
 
-const mockDispatch = vi.hoisted(() => vi.fn());
+const mockDispatch = rstest.hoisted(() => testRunner.fn());
 let sidebarState: Pick<SidebarState, 'isSidebarOpen' | 'isSidebarOpenUserSelected'>;
 
-vi.mock('../../lib/k8s', () => ({
-  useCluster: vi.fn(),
-  useClustersConf: vi.fn(),
-  useSelectedClusters: vi.fn(() => []),
+rstest.mock('../../lib/k8s', () => ({
+  useCluster: testRunner.fn(),
+  useClustersConf: testRunner.fn(),
+  useSelectedClusters: testRunner.fn(() => []),
 }));
-vi.mock('../../lib/k8s/api/v1/clusterApi', () => ({
-  getClusterUserInfo: vi.fn(),
+rstest.mock('../../lib/k8s/api/v1/clusterApi', () => ({
+  getClusterUserInfo: testRunner.fn(),
 }));
-vi.mock('../../lib/k8s/clusterAuthType', () => ({
-  canLogoutFromProvider: vi.fn(),
+rstest.mock('../../lib/k8s/clusterAuthType', () => ({
+  canLogoutFromProvider: testRunner.fn(),
 }));
-vi.mock('../../lib/auth', () => ({ logout: vi.fn() }));
-vi.mock('../../lib/oidcLogout', () => ({ redirectToOIDCLogout: vi.fn() }));
-vi.mock('../../helpers/getProductInfo', () => ({
-  getDisplayVersion: vi.fn(() => '0.0.0'),
-  getProductName: vi.fn(() => 'Headlamp'),
+rstest.mock('../../lib/auth', () => ({ logout: testRunner.fn() }));
+rstest.mock('../../lib/oidcLogout', () => ({ redirectToOIDCLogout: testRunner.fn() }));
+rstest.mock('../../helpers/getProductInfo', () => ({
+  getDisplayVersion: testRunner.fn(() => '0.0.0'),
+  getProductName: testRunner.fn(() => 'Headlamp'),
 }));
-vi.mock('../../lib/router/createRouteURL', () => ({ createRouteURL: vi.fn(() => '/') }));
-vi.mock('../../redux/hooks', () => ({
-  useTypedSelector: vi.fn((selector: (state: Record<string, unknown>) => unknown) =>
+rstest.mock('../../lib/router/createRouteURL', () => ({ createRouteURL: testRunner.fn(() => '/') }));
+rstest.mock('../../redux/hooks', () => ({
+  useTypedSelector: testRunner.fn((selector: (state: Record<string, unknown>) => unknown) =>
     selector({
       actionButtons: {
         appBarActions: [],
@@ -69,42 +69,42 @@ vi.mock('../../redux/hooks', () => ({
     })
   ),
 }));
-vi.mock('../../redux/uiSlice', () => ({ uiSlice: { actions: { setVersionDialogOpen: vi.fn() } } }));
-vi.mock('../cluster/Chooser', () => ({
+rstest.mock('../../redux/uiSlice', () => ({ uiSlice: { actions: { setVersionDialogOpen: testRunner.fn() } } }));
+rstest.mock('../cluster/Chooser', () => ({
   ClusterTitle: () => null,
-  useClusterTitleVisible: vi.fn(() => false),
+  useClusterTitleVisible: testRunner.fn(() => false),
 }));
-vi.mock('../globalSearch/GlobalSearch', () => ({ GlobalSearch: () => null }));
-vi.mock('../Sidebar/HeadlampButton', () => ({
+rstest.mock('../globalSearch/GlobalSearch', () => ({ GlobalSearch: () => null }));
+rstest.mock('../Sidebar/HeadlampButton', () => ({
   default: ({ onToggleOpen }: { onToggleOpen: () => void }) => (
     <button onClick={onToggleOpen}>Toggle sidebar</button>
   ),
 }));
-vi.mock('./AppLogo', () => ({ AppLogo: () => null }));
-vi.mock('../App/Settings', () => ({
-  navigateToClusterSettings: vi.fn(),
+rstest.mock('./AppLogo', () => ({ AppLogo: () => null }));
+rstest.mock('../App/Settings', () => ({
+  navigateToClusterSettings: testRunner.fn(),
   SettingsButton: () => null,
 }));
-vi.mock('@tanstack/react-query', () => ({ useQueries: vi.fn(() => []) }));
-vi.mock('react-redux', () => ({
+rstest.mock('@tanstack/react-query', () => ({ useQueries: testRunner.fn(() => []) }));
+rstest.mock('react-redux', () => ({
   useDispatch: () => mockDispatch,
-  useSelector: vi.fn(),
+  useSelector: testRunner.fn(),
 }));
-vi.mock('react-router-dom', () => ({
-  useHistory: vi.fn(() => ({ push: vi.fn(), location: { pathname: '/' } })),
+rstest.mock('react-router-dom', () => ({
+  useHistory: testRunner.fn(() => ({ push: testRunner.fn(), location: { pathname: '/' } })),
 }));
-vi.mock('react-i18next', () => ({ useTranslation: vi.fn(() => ({ t: (k: string) => k })) }));
-vi.mock('@mui/material/useMediaQuery', () => ({ default: vi.fn(() => false) }));
+rstest.mock('react-i18next', () => ({ useTranslation: testRunner.fn(() => ({ t: (k: string) => k })) }));
+rstest.mock('@mui/material/useMediaQuery', () => ({ default: testRunner.fn(() => false) }));
 
 // ErrorBoundary uses a React class component — render it as a pass-through in tests.
-vi.mock('../common/ErrorBoundary', () => ({
+rstest.mock('../common/ErrorBoundary', () => ({
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
-const mockUseSelectedClusters = vi.mocked(useSelectedClusters);
-const mockProviderLogout = vi.mocked(canLogoutFromProvider);
-const mockLogout = vi.mocked(logout);
-const mockRedirectToOIDCLogout = vi.mocked(redirectToOIDCLogout);
+const mockUseSelectedClusters = testRunner.mocked(useSelectedClusters);
+const mockProviderLogout = testRunner.mocked(canLogoutFromProvider);
+const mockLogout = testRunner.mocked(logout);
+const mockRedirectToOIDCLogout = testRunner.mocked(redirectToOIDCLogout);
 const theme = createTheme({
   palette: {
     navbar: {
@@ -115,9 +115,9 @@ const theme = createTheme({
 });
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  testRunner.clearAllMocks();
   mockUseSelectedClusters.mockReturnValue([]);
-  vi.mocked(useMediaQuery).mockReturnValue(false);
+  testRunner.mocked(useMediaQuery).mockReturnValue(false);
   sidebarState = { isSidebarOpen: false, isSidebarOpenUserSelected: false };
 });
 
@@ -143,7 +143,7 @@ describe('TopBar sidebar toggle', () => {
     },
   ])('$name', ({ isSidebarOpen, isSidebarOpenUserSelected, expectedOpen }) => {
     sidebarState = { isSidebarOpen, isSidebarOpenUserSelected };
-    vi.mocked(useMediaQuery).mockReturnValue(true);
+    testRunner.mocked(useMediaQuery).mockReturnValue(true);
 
     render(
       <ThemeProvider theme={theme}>
@@ -157,7 +157,7 @@ describe('TopBar sidebar toggle', () => {
   });
 
   it('does not render a sidebar toggle on large screens', () => {
-    vi.mocked(useMediaQuery).mockReturnValue(false);
+    testRunner.mocked(useMediaQuery).mockReturnValue(false);
 
     render(
       <ThemeProvider theme={theme}>
@@ -223,8 +223,8 @@ describe('AppBarActionsMenu', () => {
     // This mirrors the USER action in PureTopBar's allAppBarActionsMobile.
     // The old code used a Box role="button" inside the MenuItem — this test
     // would have caught that regression.
-    const handleMenuClose = vi.fn();
-    const handleProfileMenuOpen = vi.fn();
+    const handleMenuClose = testRunner.fn();
+    const handleProfileMenuOpen = testRunner.fn();
 
     const action = {
       id: 'user-action',

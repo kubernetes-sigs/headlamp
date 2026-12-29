@@ -19,7 +19,6 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { configDefaults } = require('vitest/config');
 
 /**
  * @typedef {object} TestConfiguration
@@ -31,7 +30,8 @@ const { configDefaults } = require('vitest/config');
 
 const defaultInclude = ['**/*.{test,spec}.?(c|m)[jt]s?(x)'];
 const defaultExclude = [
-  ...configDefaults.exclude,
+  '**/node_modules/**',
+  '**/.git/**',
   '**/dist/**',
   '**/cypress/**',
   '**/.{idea,cache,output,temp}/**',
@@ -141,35 +141,11 @@ function readTestConfiguration(directory) {
 
 function createTestConfiguration(base, value) {
   const options = normalizeTestConfiguration(value);
-  const sdkRoot = path.resolve(__dirname, '..');
-  let dependencyRoot = path.dirname(require.resolve('vitest/package.json'));
-  while (
-    path.basename(dependencyRoot) !== 'node_modules' &&
-    dependencyRoot !== path.dirname(dependencyRoot)
-  ) {
-    dependencyRoot = path.dirname(dependencyRoot);
-  }
-  const allowedRoots = [
-    ...(base.server?.fs?.allow || []),
-    process.cwd(),
-    sdkRoot,
-    dependencyRoot,
-  ].map(directory => path.resolve(directory));
   return {
     ...base,
-    server: {
-      ...base.server,
-      fs: {
-        ...base.server?.fs,
-        allow: [...new Set(allowedRoots)],
-      },
-    },
-    test: {
-      ...base.test,
-      include: options.include,
-      exclude: options.exclude,
-      environment: options.environment === 'dom' ? 'jsdom' : 'node',
-    },
+    include: options.include,
+    exclude: options.exclude,
+    testEnvironment: options.environment === 'dom' ? 'jsdom' : 'node',
   };
 }
 

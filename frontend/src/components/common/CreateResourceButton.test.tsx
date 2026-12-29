@@ -14,18 +14,19 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { Activity } from '../activity/Activity';
 import { CreateResourceButton } from './CreateResourceButton';
 
-const { authVisibleProps, editorDialogProps } = vi.hoisted(() => ({
-  authVisibleProps: vi.fn(),
-  editorDialogProps: vi.fn(),
+const { authVisibleProps, editorDialogProps } = rstest.hoisted(() => ({
+  authVisibleProps: testRunner.fn(),
+  editorDialogProps: testRunner.fn(),
 }));
 
-vi.mock('react-i18next', async () => {
-  const actual = await vi.importActual<typeof import('react-i18next')>('react-i18next');
+rstest.mock('react-i18next', () => {
+  const actual = __rstestActual0;
   return {
     ...actual,
     useTranslation: () => ({
@@ -35,15 +36,15 @@ vi.mock('react-i18next', async () => {
   };
 });
 
-vi.mock('../../lib/k8s', () => ({
+rstest.mock('../../lib/k8s', () => ({
   useSelectedClusters: () => ['legacy', 'dra'],
 }));
 
-vi.mock('../activity/Activity', () => ({
-  Activity: { launch: vi.fn(), close: vi.fn() },
+rstest.mock('../activity/Activity', () => ({
+  Activity: { launch: testRunner.fn(), close: testRunner.fn() },
 }));
 
-vi.mock('../common/Resource', () => ({
+rstest.mock('../common/Resource', () => ({
   AuthVisible: (props: any) => {
     authVisibleProps(props);
     return props.children;
@@ -54,8 +55,8 @@ vi.mock('../common/Resource', () => ({
   },
 }));
 
-vi.mock('./Resource/CreateButton', () => ({
-  parseEditorObject: vi.fn(),
+rstest.mock('./Resource/CreateButton', () => ({
+  parseEditorObject: testRunner.fn(),
   RESOURCE_DEFINITIONS: {},
 }));
 
@@ -75,14 +76,14 @@ const podClass = {
 function launchCreate(cluster?: string) {
   render(<CreateResourceButton resourceClass={resourceClass} cluster={cluster} />);
   fireEvent.click(screen.getByRole('button'));
-  const activity = vi.mocked(Activity.launch).mock.calls[0][0];
+  const activity = testRunner.mocked(Activity.launch).mock.calls[0][0];
   render(<>{activity.content}</>);
   return activity;
 }
 
 describe('CreateResourceButton', () => {
   beforeEach(() => {
-    vi.mocked(Activity.launch).mockReset();
+    testRunner.mocked(Activity.launch).mockReset();
     authVisibleProps.mockReset();
     editorDialogProps.mockReset();
   });
@@ -106,7 +107,7 @@ describe('CreateResourceButton', () => {
 
 describe('CreateResourceButton variants', () => {
   beforeEach(() => {
-    vi.mocked(Activity.launch).mockReset();
+    testRunner.mocked(Activity.launch).mockReset();
     authVisibleProps.mockReset();
     editorDialogProps.mockReset();
   });

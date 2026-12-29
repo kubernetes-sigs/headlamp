@@ -18,14 +18,14 @@ import { ThemeProvider } from '@mui/material/styles';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
 import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';
 import Table, { TableColumn } from './Table';
 
 const theme = createMuiTheme({ base: 'light', name: 'light' });
 
-vi.mock('react-i18next', () => ({
+rstest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
   initReactI18next: { type: '3rdParty', init: () => {} },
 }));
@@ -54,7 +54,7 @@ function mockContainerWidth(width: number) {
   let currentWidth = width;
   const observers = new Set<ResizeObserverCallback>();
 
-  vi.stubGlobal(
+  testRunner.stubGlobal(
     'ResizeObserver',
     class {
       constructor(private callback: ResizeObserverCallback) {}
@@ -71,7 +71,7 @@ function mockContainerWidth(width: number) {
       }
     }
   );
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => currentWidth);
+  testRunner.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => currentWidth);
 
   return (nextWidth: number) => {
     currentWidth = nextWidth;
@@ -141,8 +141,8 @@ describe('Table responsive column hiding', () => {
   });
 
   afterAll(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
+    testRunner.restoreAllMocks();
+    testRunner.unstubAllGlobals();
   });
 
   afterEach(() => {
@@ -204,7 +204,7 @@ describe('Table responsive column hiding', () => {
       columns: columns as any,
       data: rows,
       state: { columnVisibility: {} },
-      onColumnVisibilityChange: vi.fn(),
+      onColumnVisibilityChange: testRunner.fn(),
     };
     const { rerender } = renderTable(props as any);
 
@@ -222,7 +222,7 @@ describe('Table responsive column hiding', () => {
 
   it('does not optimistically apply a controlled choice the caller rejects', async () => {
     const user = userEvent.setup();
-    const onColumnVisibilityChange = vi.fn();
+    const onColumnVisibilityChange = testRunner.fn();
     renderTable({ onColumnVisibilityChange } as any);
 
     await waitFor(() => expect(columnHeader(/labels/i)).not.toBeInTheDocument());
@@ -234,7 +234,7 @@ describe('Table responsive column hiding', () => {
 
   it('does not revive a rejected controlled request after an unrelated caller update', async () => {
     const user = userEvent.setup();
-    const onColumnVisibilityChange = vi.fn();
+    const onColumnVisibilityChange = testRunner.fn();
     const props = { columns: columns as any, data: rows, onColumnVisibilityChange };
     const { rerender } = renderTable(props as any);
 
@@ -257,7 +257,7 @@ describe('Table responsive column hiding', () => {
     const props = {
       initialState: { columnVisibility: { labels: false } },
       state: { columnVisibility: { labels: true } },
-      onColumnVisibilityChange: vi.fn(),
+      onColumnVisibilityChange: testRunner.fn(),
     } as any;
     const initial = renderTable(props);
     initial.unmount();
@@ -356,7 +356,7 @@ describe('Table responsive column hiding', () => {
 
   it('forwards only the user change to a caller supplied handler', async () => {
     const user = userEvent.setup();
-    const onColumnVisibilityChange = vi.fn();
+    const onColumnVisibilityChange = testRunner.fn();
 
     render(
       <TestContext>

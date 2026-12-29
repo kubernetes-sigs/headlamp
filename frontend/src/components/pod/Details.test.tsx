@@ -19,28 +19,27 @@ import { createMemoryHistory } from 'history';
 import { SnackbarProvider } from 'notistack';
 import { Provider } from 'react-redux';
 import { Route, Router } from 'react-router-dom';
+import * as headlampEventActual from '../../redux/headlampEventSlice' with {
+  rstest: 'importActual',
+};
 import defaultStore from '../../redux/stores/store';
 import { TestContext } from '../../test';
 
-const { mockActivityLaunch, mockDispatchHeadlampEvent } = vi.hoisted(() => ({
-  mockActivityLaunch: vi.fn(),
-  mockDispatchHeadlampEvent: vi.fn(),
+const { mockActivityLaunch, mockDispatchHeadlampEvent } = rstest.hoisted(() => ({
+  mockActivityLaunch: testRunner.fn(),
+  mockDispatchHeadlampEvent: testRunner.fn(),
 }));
 
-vi.mock('../activity/Activity', () => ({
+rstest.mock('../activity/Activity', () => ({
   Activity: {
     launch: (...args: any[]) => mockActivityLaunch(...args),
-    close: vi.fn(),
+    close: testRunner.fn(),
   },
 }));
 
-vi.mock('../../redux/headlampEventSlice', async () => {
-  const actual = await vi.importActual<typeof import('../../redux/headlampEventSlice')>(
-    '../../redux/headlampEventSlice'
-  );
-
+rstest.mock('../../redux/headlampEventSlice', () => {
   return {
-    ...actual,
+    ...headlampEventActual,
     useEventCallback: () => mockDispatchHeadlampEvent,
   };
 });
@@ -48,7 +47,7 @@ let capturedOnResourceUpdate: ((item: any, error?: any) => void) | undefined;
 let capturedExtraInfo: ((item: any) => any[]) | undefined;
 let capturedExtraSections: ((item: any, context: any) => any[]) | undefined;
 
-vi.mock('../common/Resource', () => ({
+rstest.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     capturedOnResourceUpdate = props.onResourceUpdate;
     capturedExtraInfo = props.extraInfo;
@@ -61,65 +60,65 @@ vi.mock('../common/Resource', () => ({
   MetadataDictGrid: () => null,
 }));
 
-vi.mock('../common/Terminal', () => ({
+rstest.mock('../common/Terminal', () => ({
   default: () => <div data-testid="mock-terminal" />,
 }));
 
-vi.mock('../common/LogViewer', () => ({
+rstest.mock('../common/LogViewer', () => ({
   LogViewer: () => <div data-testid="mock-log-viewer" />,
 }));
 
-vi.mock('../common/ActionButton', () => ({
+rstest.mock('../common/ActionButton', () => ({
   default: () => null,
 }));
 
-vi.mock('../common/Link', () => ({
+rstest.mock('../common/Link', () => ({
   default: ({ children }: any) => <span>{children}</span>,
 }));
 
-vi.mock('../common/SectionBox', () => ({
+rstest.mock('../common/SectionBox', () => ({
   default: ({ children }: any) => <div>{children}</div>,
 }));
 
-vi.mock('../common/SimpleTable', () => ({
+rstest.mock('../common/SimpleTable', () => ({
   default: () => null,
 }));
 
-vi.mock('../common/Tooltip/TooltipLight', () => ({
+rstest.mock('../common/Tooltip/TooltipLight', () => ({
   default: ({ children }: any) => <div>{children}</div>,
 }));
 
-vi.mock('../common/Resource/AuthVisible', () => ({
+rstest.mock('../common/Resource/AuthVisible', () => ({
   default: ({ children }: any) => <div>{children}</div>,
 }));
 
-vi.mock('../diagnostics/Diagnostics', () => ({
+rstest.mock('../diagnostics/Diagnostics', () => ({
   PodDiagnosticsSection: () => null,
 }));
 
-vi.mock('../../lib/k8s', () => ({}));
+rstest.mock('../../lib/k8s', () => ({}));
 
-vi.mock('../../lib/k8s/pod', () => {
-  const Pod = vi.fn();
+rstest.mock('../../lib/k8s/pod', () => {
+  const Pod = testRunner.fn();
   return { default: Pod, __esModule: true };
 });
 
-vi.mock('../../lib/k8s/cluster', () => ({}));
+rstest.mock('../../lib/k8s/cluster', () => ({}));
 
-vi.mock('./List', () => ({
+rstest.mock('./List', () => ({
   makePodStatusLabel: () => 'Running',
 }));
 
-vi.mock('./PodDebugAction', () => ({
+rstest.mock('./PodDebugAction', () => ({
   PodDebugAction: () => null,
 }));
 
-vi.mock('../globalSearch/useLocalStorageState', () => ({
-  useLocalStorageState: () => [false, vi.fn()],
+rstest.mock('../globalSearch/useLocalStorageState', () => ({
+  useLocalStorageState: () => [false, testRunner.fn()],
 }));
 
-vi.mock('@xterm/xterm', () => ({
-  Terminal: vi.fn(),
+rstest.mock('@xterm/xterm', () => ({
+  Terminal: testRunner.fn(),
 }));
 
 // Must import after mocks are set up
@@ -577,12 +576,12 @@ describe('PodLogViewer prettifyLogs persistence', () => {
   it('passes prettifyLogs: true to getLogs when localStorage has true stored', async () => {
     localStorage.setItem('headlamp.logs.prettifyLogs', JSON.stringify(true));
 
-    vi.resetModules();
-    vi.doMock('../globalSearch/useLocalStorageState', () => ({
+    rstest.resetModules();
+    rstest.doMock('../globalSearch/useLocalStorageState', () => ({
       useLocalStorageState: (key: string, defaultValue: any) => {
         const stored = localStorage.getItem(key);
         const value = stored !== null ? JSON.parse(stored) : defaultValue;
-        return [value, vi.fn()];
+        return [value, testRunner.fn()];
       },
     }));
 
@@ -596,7 +595,7 @@ describe('PodLogViewer prettifyLogs persistence', () => {
         ephemeralContainers: [],
       },
       status: { containerStatuses: [] },
-      getLogs: vi.fn(() => () => {}),
+      getLogs: testRunner.fn(() => () => {}),
     };
 
     await act(async () => {
@@ -615,12 +614,12 @@ describe('PodLogViewer prettifyLogs persistence', () => {
   });
 
   it('passes prettifyLogs: false to getLogs when localStorage has no stored value', async () => {
-    vi.resetModules();
-    vi.doMock('../globalSearch/useLocalStorageState', () => ({
+    rstest.resetModules();
+    rstest.doMock('../globalSearch/useLocalStorageState', () => ({
       useLocalStorageState: (key: string, defaultValue: any) => {
         const stored = localStorage.getItem(key);
         const value = stored !== null ? JSON.parse(stored) : defaultValue;
-        return [value, vi.fn()];
+        return [value, testRunner.fn()];
       },
     }));
 
@@ -634,7 +633,7 @@ describe('PodLogViewer prettifyLogs persistence', () => {
         ephemeralContainers: [],
       },
       status: { containerStatuses: [] },
-      getLogs: vi.fn(() => () => {}),
+      getLogs: testRunner.fn(() => () => {}),
     };
 
     await act(async () => {

@@ -17,7 +17,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import {
   cleanupHeadlampTray,
   createHeadlampTray,
@@ -27,33 +27,33 @@ import {
   setTrayIconEnabled,
 } from './tray';
 
-const electronMocks = vi.hoisted(() => {
+const electronMocks = rstest.hoisted(() => {
   const image = {
-    isEmpty: vi.fn(() => false),
-    resize: vi.fn(),
-    setTemplateImage: vi.fn(),
+    isEmpty: testRunner.fn(() => false),
+    resize: testRunner.fn(),
+    setTemplateImage: testRunner.fn(),
   };
   image.resize.mockReturnValue(image);
   const tray = {
-    destroy: vi.fn(),
-    isDestroyed: vi.fn(() => false),
-    setContextMenu: vi.fn(),
-    setToolTip: vi.fn(),
+    destroy: testRunner.fn(),
+    isDestroyed: testRunner.fn(() => false),
+    setContextMenu: testRunner.fn(),
+    setToolTip: testRunner.fn(),
   };
   return {
-    buildFromTemplate: vi.fn(() => ({})),
-    createFromPath: vi.fn(() => image),
+    buildFromTemplate: testRunner.fn(() => ({})),
+    createFromPath: testRunner.fn(() => image),
     image,
     tray,
-    Tray: vi.fn(function () {
+    Tray: testRunner.fn(function () {
       return tray;
     }),
   };
 });
 
-vi.mock('electron', () => ({
-  app: { getPath: vi.fn(() => '/tmp'), name: 'Headlamp' },
-  BrowserWindow: vi.fn(),
+rstest.mock('electron', () => ({
+  app: { getPath: testRunner.fn(() => '/tmp'), name: 'Headlamp' },
+  BrowserWindow: testRunner.fn(),
   Menu: { buildFromTemplate: electronMocks.buildFromTemplate },
   nativeImage: { createFromPath: electronMocks.createFromPath },
   Tray: electronMocks.Tray,
@@ -146,7 +146,7 @@ describe('tray icon path', () => {
   afterEach(() => {
     fs.rmSync(resourcesPath, { force: true, recursive: true });
     fs.rmSync(outsideIconPath, { force: true });
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('uses a product icon from packaged resources', () => {
@@ -159,7 +159,7 @@ describe('tray icon path', () => {
   });
 
   it('rejects product icons outside packaged resources', () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     expect(
       resolveTrayIconPath({ isDev: false, trayIcon: '../outside.png' }, resourcesPath)
@@ -194,12 +194,12 @@ describe('tray icon path', () => {
 describe('tray icon creation', () => {
   const options = {
     backendToken: 'token',
-    createWindow: vi.fn(),
+    createWindow: testRunner.fn(),
     getBackendPort: () => 4466,
     getMainWindow: () => null,
     isBackendAvailable: () => true,
     isDev: false,
-    quit: vi.fn(),
+    quit: testRunner.fn(),
   };
 
   beforeEach(() => {
@@ -216,53 +216,53 @@ describe('tray icon creation', () => {
   it('resizes an accepted custom macOS icon', () => {
     const resourcesPath = fs.mkdtempSync(path.join(os.tmpdir(), 'tray-create-'));
     fs.writeFileSync(path.join(resourcesPath, 'custom.png'), 'icon');
-    vi.stubGlobal('process', { ...process, platform: 'darwin', resourcesPath });
+    testRunner.stubGlobal('process', { ...process, platform: 'darwin', resourcesPath });
 
     expect(createHeadlampTray({ ...options, trayIcon: 'custom.png' })).toBe(true);
     expect(electronMocks.image.resize).toHaveBeenCalledWith({ width: 22, height: 22 });
 
-    vi.unstubAllGlobals();
+    testRunner.unstubAllGlobals();
     fs.rmSync(resourcesPath, { force: true, recursive: true });
   });
 
   it('uses the default icon when a custom image cannot be decoded', () => {
     const resourcesPath = fs.mkdtempSync(path.join(os.tmpdir(), 'tray-create-'));
     fs.writeFileSync(path.join(resourcesPath, 'custom.png'), 'invalid icon');
-    vi.stubGlobal('process', { ...process, resourcesPath });
+    testRunner.stubGlobal('process', { ...process, resourcesPath });
     electronMocks.image.isEmpty.mockReturnValueOnce(true).mockReturnValue(false);
 
     expect(createHeadlampTray({ ...options, trayIcon: 'custom.png' })).toBe(true);
     expect(electronMocks.createFromPath).toHaveBeenCalledTimes(2);
     expect(electronMocks.image.resize).not.toHaveBeenCalled();
 
-    vi.unstubAllGlobals();
+    testRunner.unstubAllGlobals();
     fs.rmSync(resourcesPath, { force: true, recursive: true });
   });
 });
 
 describe('tray cluster status requests', () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    testRunner.unstubAllGlobals();
   });
 
   it('uses the backend token header for config and cluster health requests', async () => {
-    const fetchMock = vi
+    const fetchMock = rs
       .fn()
       .mockResolvedValueOnce({
         ok: true,
         json: async () => ({ clusters: [{ name: 'test-cluster' }] }),
       })
       .mockResolvedValueOnce({ ok: true });
-    vi.stubGlobal('fetch', fetchMock);
+    testRunner.stubGlobal('fetch', fetchMock);
 
     await getClusterStatuses({
       backendToken: 'desktop-token',
-      createWindow: vi.fn(),
+      createWindow: testRunner.fn(),
       getBackendPort: () => 4466,
       getMainWindow: () => null,
       isBackendAvailable: () => true,
       isDev: true,
-      quit: vi.fn(),
+      quit: testRunner.fn(),
     });
 
     const expectedHeaders = { 'X-HEADLAMP_BACKEND-TOKEN': 'desktop-token' };
@@ -277,17 +277,17 @@ describe('tray cluster status requests', () => {
   });
 
   it('does not send the backend token after backend ownership is lost', async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
+    const fetchMock = testRunner.fn();
+    testRunner.stubGlobal('fetch', fetchMock);
 
     await getClusterStatuses({
       backendToken: 'desktop-token',
-      createWindow: vi.fn(),
+      createWindow: testRunner.fn(),
       getBackendPort: () => 4466,
       getMainWindow: () => null,
       isBackendAvailable: () => false,
       isDev: true,
-      quit: vi.fn(),
+      quit: testRunner.fn(),
     });
 
     expect(fetchMock).not.toHaveBeenCalled();
@@ -295,23 +295,23 @@ describe('tray cluster status requests', () => {
 
   it('stops authenticated health requests when ownership is lost during a poll', async () => {
     let backendAvailable = true;
-    const fetchMock = vi.fn().mockResolvedValueOnce({
+    const fetchMock = testRunner.fn().mockResolvedValueOnce({
       ok: true,
       json: async () => {
         backendAvailable = false;
         return { clusters: [{ name: 'test-cluster' }] };
       },
     });
-    vi.stubGlobal('fetch', fetchMock);
+    testRunner.stubGlobal('fetch', fetchMock);
 
     const statuses = await getClusterStatuses({
       backendToken: 'desktop-token',
-      createWindow: vi.fn(),
+      createWindow: testRunner.fn(),
       getBackendPort: () => 4466,
       getMainWindow: () => null,
       isBackendAvailable: () => backendAvailable,
       isDev: true,
-      quit: vi.fn(),
+      quit: testRunner.fn(),
     });
 
     expect(fetchMock).toHaveBeenCalledOnce();

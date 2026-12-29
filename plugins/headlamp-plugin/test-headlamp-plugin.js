@@ -184,7 +184,7 @@ import logoUrl from './logo.svg?url';
   // a type) from `@kinvolk/headlamp-plugin/lib/[Kk]8s/*` must resolve at test
   // time. The published tree has an extra `lib/` prefix (source at
   // `src/lib/**` emits to `lib/lib/**`), so without a resolve alias in the
-  // plugin's test config, vitest can't load the module and fails at
+  // plugin's test config, rstest can't load the module and fails at
   // transform time. The test imports from `lib/[Kk]8s/patchUtils`, a leaf
   // module whose only runtime dependencies are external (`lodash`,
   // `fast-json-patch`). Importing from a file that transitively loads the
@@ -194,7 +194,7 @@ import logoUrl from './logo.svg?url';
   const libImportTestPath = join(curDir, 'src', '__lib-import.test.ts');
   fs.writeFileSync(
     libImportTestPath,
-    `import { describe, expect, it } from 'vitest';
+    `
 import { computePatchOperations as fnLower } from '@kinvolk/headlamp-plugin/lib/k8s/patchUtils';
 import { computePatchOperations as fnUpper } from '@kinvolk/headlamp-plugin/lib/K8s/patchUtils';
 
@@ -213,8 +213,8 @@ describe('plugin lib/[Kk]8s value imports', () => {
 });
 `
   );
-  // `headlamp-plugin test` launches vitest without a single-run flag, and
-  // vitest only skips watch mode when it detects CI. Force CI for this one
+  // `headlamp-plugin test` launches rstest without a single-run flag, and
+  // rstest only skips watch mode when it detects CI. Force CI for this one
   // invocation so the script doesn't hang in watch mode when run locally.
   const prevCI = process.env.CI;
   process.env.CI = 'true';

@@ -14,10 +14,11 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '../../lib/util' with { rstest: 'importActual' };
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { useLocation } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { getClusterAppearanceFromMeta } from '../../helpers/clusterAppearance';
 import { isElectron } from '../../helpers/isElectron';
 import { getRecentClusters, setRecentCluster } from '../../helpers/recentClusters';
@@ -26,7 +27,7 @@ import { useShortcut } from '../../lib/useShortcut';
 import { TestContext } from '../../test';
 import Chooser, { ClusterDialog, ClusterTitle, useClusterTitleVisible } from './Chooser';
 
-// Mutable object mutated per-test so that vi.mock's closure picks up changes.
+// Mutable object mutated per-test so that rstest.mock's closure picks up changes.
 const mockState: {
   plugins: { loaded: boolean };
   ui: { clusterChooserButtonComponent: any };
@@ -35,43 +36,43 @@ const mockState: {
   ui: { clusterChooserButtonComponent: undefined },
 };
 
-vi.mock('../../redux/hooks', () => ({
+rstest.mock('../../redux/hooks', () => ({
   useTypedSelector: (selector: any) => selector(mockState),
 }));
 
 // Chooser.tsx transitively pulls in k8s resource classes which have a circular
-// dependency that breaks module initialisation in the test environment. Mock
+// dependency that breaks module initialisation in the test environment. TestMock
 // the modules that trigger that chain so only useClusterTitleVisible is loaded.
-vi.mock('../../lib/k8s', () => ({ useClustersConf: vi.fn() }));
-vi.mock('../../lib/useShortcut', () => ({ useShortcut: vi.fn() }));
-vi.mock('../../helpers/recentClusters', () => ({
-  getRecentClusters: vi.fn(() => []),
-  setRecentCluster: vi.fn(),
+rstest.mock('../../lib/k8s', () => ({ useClustersConf: testRunner.fn() }));
+rstest.mock('../../lib/useShortcut', () => ({ useShortcut: testRunner.fn() }));
+rstest.mock('../../helpers/recentClusters', () => ({
+  getRecentClusters: testRunner.fn(() => []),
+  setRecentCluster: testRunner.fn(),
 }));
-vi.mock('../../helpers/clusterAppearance', () => ({
-  getClusterAppearanceFromMeta: vi.fn(() => ({ icon: undefined, accentColor: undefined })),
+rstest.mock('../../helpers/clusterAppearance', () => ({
+  getClusterAppearanceFromMeta: testRunner.fn(() => ({ icon: undefined, accentColor: undefined })),
 }));
-vi.mock('../../helpers/isElectron', () => ({ isElectron: vi.fn(() => false) }));
-vi.mock('../../lib/router/createRouteURL', () => ({
-  createRouteURL: vi.fn(() => '/load'),
-  generateClusterPath: vi.fn((path: string, cluster: string) => path.replace(':cluster', cluster)),
+rstest.mock('../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => false) }));
+rstest.mock('../../lib/router/createRouteURL', () => ({
+  createRouteURL: testRunner.fn(() => '/load'),
+  generateClusterPath: testRunner.fn((path: string, cluster: string) => path.replace(':cluster', cluster)),
 }));
-vi.mock('../../lib/util', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rstest.mock('../../lib/util', () => {
+  const actual = (__rstestActual0) as Record<string, any>;
   return {
     ...actual,
-    getCluster: vi.fn(() => null),
-    getClusterPrefixedPath: vi.fn(() => '/c/:cluster'),
+    getCluster: testRunner.fn(() => null),
+    getClusterPrefixedPath: testRunner.fn(() => '/c/:cluster'),
   };
 });
-vi.mock('../common/ActionButton', () => ({
+rstest.mock('../common/ActionButton', () => ({
   default: ({ description, onClick }: any) => (
     <button onClick={onClick} data-testid="action-button">
       {description}
     </button>
   ),
 }));
-vi.mock('../common/Dialog', () => ({
+rstest.mock('../common/Dialog', () => ({
   DialogTitle: ({ children, buttons }: any) => (
     <div data-testid="dialog-title">
       {children}
@@ -79,18 +80,18 @@ vi.mock('../common/Dialog', () => ({
     </div>
   ),
 }));
-vi.mock('../common/ErrorBoundary', () => ({ default: ({ children }: any) => children }));
-vi.mock('../common/Loader', () => ({
+rstest.mock('../common/ErrorBoundary', () => ({ default: ({ children }: any) => children }));
+rstest.mock('../common/Loader', () => ({
   default: ({ title }: any) => <div data-testid="loader">{title}</div>,
 }));
-vi.mock('./ClusterChooser', () => ({
+rstest.mock('./ClusterChooser', () => ({
   default: React.forwardRef(({ clickHandler, cluster }: any, ref: any) => (
     <button ref={ref} data-testid="cluster-chooser-btn" onClick={clickHandler}>
       {cluster}
     </button>
   )),
 }));
-vi.mock('./ClusterChooserPopup', () => ({
+rstest.mock('./ClusterChooserPopup', () => ({
   default: ({ anchor, onClose }: any) =>
     anchor ? (
       <div data-testid="cluster-chooser-popup">
@@ -100,7 +101,7 @@ vi.mock('./ClusterChooserPopup', () => ({
       </div>
     ) : null,
 }));
-vi.mock('../App/AppLogo', () => ({ AppLogo: () => <div data-testid="app-logo" /> }));
+rstest.mock('../App/AppLogo', () => ({ AppLogo: () => <div data-testid="app-logo" /> }));
 
 const TWO_CLUSTERS = {
   'cluster-a': { name: 'cluster-a' } as any,
@@ -165,10 +166,10 @@ describe('useClusterTitleVisible', () => {
 
 describe('ClusterTitle', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     mockState.plugins.loaded = true;
     mockState.ui.clusterChooserButtonComponent = undefined;
-    vi.mocked(getClusterAppearanceFromMeta).mockReturnValue({
+    testRunner.mocked(getClusterAppearanceFromMeta).mockReturnValue({
       icon: 'mdi:kubernetes',
       accentColor: '#ff0000',
     });
@@ -185,9 +186,9 @@ describe('ClusterTitle', () => {
   });
 
   it('renders default ClusterChooser, opens popup on click and shortcut, and closes popup', () => {
-    const onClick = vi.fn();
+    const onClick = testRunner.fn();
     let shortcutCb: ((event: KeyboardEvent) => void) | undefined;
-    vi.mocked(useShortcut).mockImplementation((_name, cb) => {
+    testRunner.mocked(useShortcut).mockImplementation((_name, cb) => {
       shortcutCb = cb;
       return () => {};
     });
@@ -232,7 +233,7 @@ describe('ClusterTitle', () => {
       </button>
     );
     mockState.ui.clusterChooserButtonComponent = CustomComp;
-    const onClick = vi.fn();
+    const onClick = testRunner.fn();
     rerender(
       <TestContext>
         <ClusterTitle cluster="cluster-a" clusters={TWO_CLUSTERS} onClick={onClick} />
@@ -246,7 +247,7 @@ describe('ClusterTitle', () => {
 
 describe('ClusterDialog', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
   });
 
   it('handles internal show state when open is undefined, and calls onClose when provided', async () => {
@@ -265,7 +266,7 @@ describe('ClusterDialog', () => {
       expect(screen.queryByText('Dialog body')).toBeNull();
     });
 
-    const onClose = vi.fn();
+    const onClose = testRunner.fn();
     rerender(
       <TestContext>
         <ClusterDialog open onClose={onClose} showInfoButton={false}>
@@ -278,7 +279,7 @@ describe('ClusterDialog', () => {
   });
 
   it('invokes onClose when info button is clicked in controlled mode', () => {
-    const onClose = vi.fn();
+    const onClose = testRunner.fn();
     render(
       <TestContext>
         <ClusterDialog open onClose={onClose}>
@@ -293,17 +294,17 @@ describe('ClusterDialog', () => {
 
 describe('Chooser', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    vi.mocked(isElectron).mockReturnValue(false);
-    vi.mocked(getRecentClusters).mockReturnValue([]);
-    vi.mocked(getClusterAppearanceFromMeta).mockReturnValue({
+    testRunner.clearAllMocks();
+    testRunner.mocked(isElectron).mockReturnValue(false);
+    testRunner.mocked(getRecentClusters).mockReturnValue([]);
+    testRunner.mocked(getClusterAppearanceFromMeta).mockReturnValue({
       icon: undefined,
       accentColor: undefined,
     });
   });
 
   it('returns null when open is false', () => {
-    vi.mocked(useClustersConf).mockReturnValue({});
+    testRunner.mocked(useClustersConf).mockReturnValue({});
     const { container } = render(
       <TestContext>
         <Chooser open={false} />
@@ -313,7 +314,7 @@ describe('Chooser', () => {
   });
 
   it('renders loading state when clusters is null', () => {
-    vi.mocked(useClustersConf).mockReturnValue(null);
+    testRunner.mocked(useClustersConf).mockReturnValue(null);
     render(
       <TestContext>
         <Chooser open />
@@ -324,8 +325,8 @@ describe('Chooser', () => {
   });
 
   it('renders empty clusters message and Electron load button when isElectron is true', () => {
-    vi.mocked(useClustersConf).mockReturnValue({});
-    vi.mocked(isElectron).mockReturnValue(true);
+    testRunner.mocked(useClustersConf).mockReturnValue({});
+    testRunner.mocked(isElectron).mockReturnValue(true);
     function LocationObserver() {
       return <div data-testid="current-pathname">{useLocation().pathname}</div>;
     }
@@ -345,8 +346,8 @@ describe('Chooser', () => {
   });
 
   it('auto-selects when there is only 1 cluster', () => {
-    const onClose = vi.fn();
-    vi.mocked(useClustersConf).mockReturnValue({
+    const onClose = testRunner.fn();
+    testRunner.mocked(useClustersConf).mockReturnValue({
       only: { name: 'only' } as any,
     });
     render(
@@ -354,19 +355,19 @@ describe('Chooser', () => {
         <Chooser onClose={onClose} />
       </TestContext>
     );
-    expect(vi.mocked(setRecentCluster)).toHaveBeenCalledWith({ name: 'only' });
+    expect(testRunner.mocked(setRecentCluster)).toHaveBeenCalledWith({ name: 'only' });
     expect(onClose).toHaveBeenCalled();
   });
 
   it('renders cluster buttons for 2-3 clusters and handles click', () => {
-    vi.mocked(useClustersConf).mockReturnValue(TWO_CLUSTERS);
+    testRunner.mocked(useClustersConf).mockReturnValue(TWO_CLUSTERS);
     render(
       <TestContext>
         <Chooser open />
       </TestContext>
     );
     fireEvent.click(screen.getByText('cluster-a'));
-    expect(vi.mocked(setRecentCluster)).toHaveBeenCalledWith(TWO_CLUSTERS['cluster-a']);
+    expect(testRunner.mocked(setRecentCluster)).toHaveBeenCalledWith(TWO_CLUSTERS['cluster-a']);
   });
 
   it('renders recent clusters and autocomplete when more than 3 clusters exist', () => {
@@ -377,8 +378,8 @@ describe('Chooser', () => {
       c4: { name: 'c4' } as any,
       c5: { name: 'c5' } as any,
     };
-    vi.mocked(useClustersConf).mockReturnValue(manyClusters);
-    vi.mocked(getRecentClusters).mockReturnValue(['c4', 'nonexistent']);
+    testRunner.mocked(useClustersConf).mockReturnValue(manyClusters);
+    testRunner.mocked(getRecentClusters).mockReturnValue(['c4', 'nonexistent']);
 
     render(
       <TestContext>
@@ -391,6 +392,6 @@ describe('Chooser', () => {
     const input = screen.getByLabelText('All clusters');
     fireEvent.mouseDown(input);
     fireEvent.click(screen.getByText('c5'));
-    expect(vi.mocked(setRecentCluster)).toHaveBeenCalledWith(manyClusters.c5);
+    expect(testRunner.mocked(setRecentCluster)).toHaveBeenCalledWith(manyClusters.c5);
   });
 });

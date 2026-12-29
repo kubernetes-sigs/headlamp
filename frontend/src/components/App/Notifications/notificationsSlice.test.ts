@@ -27,7 +27,7 @@ import notificationsReducer, {
 describe('loadNotifications', () => {
   it('should return an empty array when localStorage.getItem returns null', () => {
     const orig = Storage.prototype.getItem;
-    Storage.prototype.getItem = vi.fn(() => null);
+    Storage.prototype.getItem = testRunner.fn(() => null);
     try {
       const result = loadNotifications();
       expect(result).toEqual([]);
@@ -37,7 +37,7 @@ describe('loadNotifications', () => {
   });
 
   it('should return an empty array (not throw) when stored JSON is corrupt', () => {
-    const spyWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const spyWarn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
     localStorage.setItem('notifications', '{corrupt json');
     try {
       expect(loadNotifications()).toEqual([]);
@@ -93,8 +93,8 @@ describe('loadNotifications', () => {
   });
 
   it('should return an empty array and log a warning when localStorage.getItem throws', () => {
-    const spyWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const spyGetItem = vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+    const spyWarn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
+    const spyGetItem = testRunner.spyOn(localStorage, 'getItem').mockImplementation(() => {
       throw new Error('Storage disabled');
     });
 
@@ -149,9 +149,9 @@ describe('notificationsSlice', () => {
 
   beforeEach(() => {
     const mockLocalStorage = {
-      getItem: vi.fn(),
-      setItem: vi.fn(),
-      clear: vi.fn(),
+      getItem: testRunner.fn(),
+      setItem: testRunner.fn(),
+      clear: testRunner.fn(),
     };
     localStorage = mockLocalStorage as any;
 

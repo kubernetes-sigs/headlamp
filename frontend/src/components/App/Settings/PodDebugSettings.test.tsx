@@ -16,20 +16,20 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+
 import { DEFAULT_POD_DEBUG_IMAGE } from '../../../helpers/clusterSettings';
 import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';
 import PodDebugSettings from './PodDebugSettings';
 
-const { mockUseTypedSelector } = vi.hoisted(() => ({ mockUseTypedSelector: vi.fn() }));
+const { mockUseTypedSelector } = rstest.hoisted(() => ({ mockUseTypedSelector: testRunner.fn() }));
 const theme = createMuiTheme({ name: 'Light', base: 'light' });
 
-vi.mock('../../../redux/hooks', () => ({
+rstest.mock('../../../redux/hooks', () => ({
   useTypedSelector: mockUseTypedSelector,
 }));
 
-vi.mock('../../common/SectionBox', () => ({
+rstest.mock('../../common/SectionBox', () => ({
   default: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 
@@ -37,7 +37,7 @@ function renderSettings(
   clusterSettings: React.ComponentProps<typeof PodDebugSettings>['clusterSettings'] = {},
   defaultPodDebugImage?: string
 ) {
-  const setClusterSettings = vi.fn();
+  const setClusterSettings = testRunner.fn();
   mockUseTypedSelector.mockImplementation(selector =>
     selector({ config: { defaultPodDebugImage } })
   );

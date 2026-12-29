@@ -14,14 +14,15 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { TestContext } from '../../test';
 import CustomResourceDefinitionDetails from './Details';
 import { mockCRD } from './storyHelper';
 
-vi.mock('react-i18next', async importOriginal => {
-  const actual: any = await importOriginal();
+rstest.mock('react-i18next', () => {
+  const actual: any = __rstestActual0;
 
   return {
     ...actual,
@@ -31,15 +32,15 @@ vi.mock('react-i18next', async importOriginal => {
   };
 });
 
-const { mockDetailsGrid } = vi.hoisted(() => ({
-  mockDetailsGrid: vi.fn(),
+const { mockDetailsGrid } = rstest.hoisted(() => ({
+  mockDetailsGrid: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/crd', () => ({
+rstest.mock('../../lib/k8s/crd', () => ({
   default: { kind: 'CustomResourceDefinition' },
 }));
 
-vi.mock('../common/Resource', () => ({
+rstest.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;

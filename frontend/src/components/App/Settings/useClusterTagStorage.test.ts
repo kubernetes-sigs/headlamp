@@ -15,18 +15,18 @@
  */
 
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { loadClusterSettings, storeClusterSettings } from '../../../helpers/clusterSettings';
 import type { Cluster } from '../../../lib/k8s/cluster';
 import * as prepared from '../../../lib/preparedClusterConnection';
 import { useClusterTagStorage } from './useClusterTagStorage';
 
-const mocks = vi.hoisted(() => ({
-  dispatch: vi.fn(),
-  update: vi.fn(),
-  stateless: vi.fn(),
-  parse: vi.fn(),
-  configs: vi.fn(),
+const mocks = rstest.hoisted(() => ({
+  dispatch: testRunner.fn(),
+  update: testRunner.fn(),
+  stateless: testRunner.fn(),
+  parse: testRunner.fn(),
+  configs: testRunner.fn(),
   config: { allowKubeconfigChanges: true, isDynamicClusterEnabled: true },
   cache: undefined as
     | {
@@ -37,17 +37,17 @@ const mocks = vi.hoisted(() => ({
     | undefined,
 }));
 
-vi.mock('react-redux', () => ({ useDispatch: () => mocks.dispatch }));
-vi.mock('react-i18next', () => ({
+rstest.mock('react-redux', () => ({ useDispatch: () => mocks.dispatch }));
+rstest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, values?: { error: string }) => key.replace('{{ error }}', values?.error ?? ''),
   }),
 }));
-vi.mock('../../../redux/hooks', () => ({
+rstest.mock('../../../redux/hooks', () => ({
   useTypedSelector: (selector: (state: { config: typeof mocks.config }) => unknown) =>
     selector({ config: mocks.config }),
 }));
-vi.mock('../../../redux/stores/store', () => ({
+rstest.mock('../../../redux/stores/store', () => ({
   default: {
     getState: () => ({
       config:
@@ -60,20 +60,20 @@ vi.mock('../../../redux/stores/store', () => ({
     }),
   },
 }));
-vi.mock('../../../lib/k8s/api/v1/clusterApi', () => ({
+rstest.mock('../../../lib/k8s/api/v1/clusterApi', () => ({
   updateClusterTags: mocks.update,
   parseKubeConfig: mocks.parse,
 }));
-vi.mock('../../../stateless/updateStatelessClusterTags', () => ({
+rstest.mock('../../../stateless/updateStatelessClusterTags', () => ({
   updateStatelessClusterTags: mocks.stateless,
   readStatelessClusterTagTarget: mocks.configs,
 }));
-vi.mock('../../../stateless', () => ({
+rstest.mock('../../../stateless', () => ({
   mergeStatelessConfigState: (_old: unknown, parsed: { clusters: Cluster[] }) => ({
     statelessClusters: Object.fromEntries(parsed.clusters.map(cluster => [cluster.name, cluster])),
   }),
 }));
-vi.mock('../../../helpers/isElectron', () => ({ isElectron: () => false }));
+rstest.mock('../../../helpers/isElectron', () => ({ isElectron: () => false }));
 
 function cluster(source: string): Cluster {
   return { name: 'test', auth_type: '', meta_data: { source, clusterID: 'config+test' } };
@@ -81,7 +81,7 @@ function cluster(source: string): Cluster {
 
 describe('useClusterTagStorage', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     localStorage.clear();
     mocks.config.allowKubeconfigChanges = true;
     mocks.config.isDynamicClusterEnabled = true;
@@ -139,7 +139,7 @@ describe('useClusterTagStorage', () => {
   });
 
   it('updates the accepted target snapshot before reporting a tag save', async () => {
-    const replace = vi
+    const replace = rs
       .spyOn(prepared, 'replaceAcceptedStoredKubeconfig')
       .mockImplementation(() => {});
     mocks.stateless.mockResolvedValue('updated-base64');

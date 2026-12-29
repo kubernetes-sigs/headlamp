@@ -1,5 +1,5 @@
 /*
- * Copyright 2025 The Kubernetes Authors
+ * Copyright 2026 The Kubernetes Authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,19 +14,10 @@
  * limitations under the License.
  */
 
-import { defineConfig } from 'vitest/config';
+import { rs } from '@rstest/core';
 
-export default defineConfig({
-  test: {
-    include: ['tests/**/*.test.ts'],
-    coverage: {
-      provider: 'istanbul',
-      reporter: ['text'],
-      include: ['tests/a11yHelper.ts'],
-      exclude: ['tests/**/*.test.ts'],
-      thresholds: {
-        branches: 80,
-      },
-    },
-  },
-});
+declare global {
+  const testRunner: typeof rs;
+}
+
+Object.assign(globalThis, { testRunner: rs });

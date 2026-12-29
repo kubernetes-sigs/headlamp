@@ -14,20 +14,20 @@
  * limitations under the License.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import type { ApiError } from '../v2/ApiError';
 import { clusterRequest } from './clusterRequests';
 
-vi.mock('../../../../helpers/addBackstageAuthHeaders', () => ({
-  addBackstageAuthHeaders: vi.fn((headers: Record<string, string>) => headers),
+rstest.mock('../../../../helpers/addBackstageAuthHeaders', () => ({
+  addBackstageAuthHeaders: testRunner.fn((headers: Record<string, string>) => headers),
 }));
 
-vi.mock('../../../../helpers/getHeadlampAPIHeaders', () => ({
-  getHeadlampAPIHeaders: vi.fn(() => ({})),
+rstest.mock('../../../../helpers/getHeadlampAPIHeaders', () => ({
+  getHeadlampAPIHeaders: testRunner.fn(() => ({})),
 }));
 
-vi.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
-  findKubeconfigByClusterName: vi.fn(async () => null),
+rstest.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
+  findKubeconfigByClusterName: testRunner.fn(async () => null),
 }));
 
 function abortError() {
@@ -37,21 +37,21 @@ function abortError() {
 }
 
 describe('clusterRequest failure handling', () => {
-  let consoleError: ReturnType<typeof vi.spyOn>;
+  let consoleError: ReturnType<typeof testRunner.spyOn>;
 
   beforeEach(() => {
-    consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
   });
 
   afterEach(() => {
     consoleError.mockRestore();
-    vi.unstubAllGlobals();
+    testRunner.unstubAllGlobals();
   });
 
   it('reports an aborted request as a timeout', async () => {
-    vi.stubGlobal(
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn(() => Promise.reject(abortError()))
+      testRunner.fn(() => Promise.reject(abortError()))
     );
 
     const err: ApiError = await clusterRequest('/version').catch(e => e);
@@ -61,9 +61,9 @@ describe('clusterRequest failure handling', () => {
   });
 
   it('reports an abort as a timeout even when it is not an Error', async () => {
-    vi.stubGlobal(
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn(() => Promise.reject({ name: 'AbortError', message: 'The operation was aborted.' }))
+      testRunner.fn(() => Promise.reject({ name: 'AbortError', message: 'The operation was aborted.' }))
     );
 
     const err: ApiError = await clusterRequest('/version').catch(e => e);
@@ -74,9 +74,9 @@ describe('clusterRequest failure handling', () => {
 
   it('does not report a cancellation through the caller signal as a timeout', async () => {
     const caller = new AbortController();
-    vi.stubGlobal(
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn(() => {
+      testRunner.fn(() => {
         caller.abort();
         return Promise.reject(abortError());
       })
@@ -91,9 +91,9 @@ describe('clusterRequest failure handling', () => {
   it('preserves a custom caller abort reason when fetch rejects', async () => {
     const caller = new AbortController();
     const reason = new TypeError('application cancellation');
-    vi.stubGlobal(
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn((_url: string, init: RequestInit) => {
+      testRunner.fn((_url: string, init: RequestInit) => {
         caller.abort(reason);
         return Promise.reject(init.signal?.reason);
       })
@@ -105,9 +105,9 @@ describe('clusterRequest failure handling', () => {
 
   it('applies the timeout even when the caller supplies a signal', async () => {
     const caller = new AbortController();
-    vi.stubGlobal(
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn(
+      testRunner.fn(
         (_url: string, init: RequestInit) =>
           new Promise((_resolve, reject) => {
             init.signal?.addEventListener('abort', () => reject(abortError()));
@@ -125,9 +125,9 @@ describe('clusterRequest failure handling', () => {
   });
 
   it('keeps the original message when the network fails', async () => {
-    vi.stubGlobal(
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn(() => Promise.reject(new TypeError('Failed to fetch')))
+      testRunner.fn(() => Promise.reject(new TypeError('Failed to fetch')))
     );
 
     const err: ApiError = await clusterRequest('/version').catch(e => e);
@@ -173,9 +173,9 @@ describe('clusterRequest failure handling', () => {
   // A request that never produced a response has no body to read, so the failure path
   // must not try to parse one and report the parse error instead of the real cause.
   it('does not log a body parse failure when there was no response', async () => {
-    vi.stubGlobal(
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn(() => Promise.reject(abortError()))
+      testRunner.fn(() => Promise.reject(abortError()))
     );
 
     await clusterRequest('/version').catch(() => {});
@@ -187,9 +187,9 @@ describe('clusterRequest failure handling', () => {
   });
 
   it('still reads the message from a real error response', async () => {
-    vi.stubGlobal(
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn(() =>
+      testRunner.fn(() =>
         Promise.resolve(
           new Response(JSON.stringify({ message: 'forbidden by RBAC' }), {
             status: 403,
@@ -208,10 +208,10 @@ describe('clusterRequest failure handling', () => {
   it('reports a network failure while reading a successful response body as 502', async () => {
     const response = new Response();
     const networkError = new TypeError('Failed to fetch');
-    vi.spyOn(response, 'json').mockRejectedValue(networkError);
-    vi.stubGlobal(
+    testRunner.spyOn(response, 'json').mockRejectedValue(networkError);
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn(() => Promise.resolve(response))
+      testRunner.fn(() => Promise.resolve(response))
     );
 
     const err: ApiError = await clusterRequest('/version').catch(e => e);
@@ -223,10 +223,10 @@ describe('clusterRequest failure handling', () => {
   it('preserves JSON syntax errors while reading a successful response body', async () => {
     const response = new Response();
     const syntaxError = new SyntaxError('Unexpected end of JSON input');
-    vi.spyOn(response, 'json').mockRejectedValue(syntaxError);
-    vi.stubGlobal(
+    testRunner.spyOn(response, 'json').mockRejectedValue(syntaxError);
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn(() => Promise.resolve(response))
+      testRunner.fn(() => Promise.resolve(response))
     );
 
     await expect(clusterRequest('/version')).rejects.toBe(syntaxError);
@@ -236,13 +236,13 @@ describe('clusterRequest failure handling', () => {
     const caller = new AbortController();
     const reason = new TypeError('application cancellation');
     const response = new Response();
-    vi.spyOn(response, 'json').mockImplementation(() => {
+    testRunner.spyOn(response, 'json').mockImplementation(() => {
       caller.abort(reason);
       return Promise.reject(reason);
     });
-    vi.stubGlobal(
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn(() => Promise.resolve(response))
+      testRunner.fn(() => Promise.resolve(response))
     );
 
     await expect(clusterRequest('/version', { signal: caller.signal })).rejects.toBe(reason);
@@ -251,10 +251,10 @@ describe('clusterRequest failure handling', () => {
 
   it('keeps caller cancellation connected while a raw response body is pending', async () => {
     const caller = new AbortController();
-    const removeAbortListener = vi.spyOn(caller.signal, 'removeEventListener');
-    vi.stubGlobal(
+    const removeAbortListener = testRunner.spyOn(caller.signal, 'removeEventListener');
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn((_url: string, init: RequestInit) =>
+      testRunner.fn((_url: string, init: RequestInit) =>
         Promise.resolve(
           new Response(
             new ReadableStream({
@@ -285,10 +285,10 @@ describe('clusterRequest failure handling', () => {
 
   it('detaches caller cancellation after a raw response body closes', async () => {
     const caller = new AbortController();
-    const removeAbortListener = vi.spyOn(caller.signal, 'removeEventListener');
-    vi.stubGlobal(
+    const removeAbortListener = testRunner.spyOn(caller.signal, 'removeEventListener');
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn(() => Promise.resolve(new Response('ok')))
+      testRunner.fn(() => Promise.resolve(new Response('ok')))
     );
 
     const response = await clusterRequest('/version', {
@@ -302,10 +302,10 @@ describe('clusterRequest failure handling', () => {
 
   it('detaches caller cancellation when a raw response body is cancelled', async () => {
     const caller = new AbortController();
-    const removeAbortListener = vi.spyOn(caller.signal, 'removeEventListener');
-    vi.stubGlobal(
+    const removeAbortListener = testRunner.spyOn(caller.signal, 'removeEventListener');
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn(() => Promise.resolve(new Response('unused')))
+      testRunner.fn(() => Promise.resolve(new Response('unused')))
     );
 
     const response = await clusterRequest('/version', {
@@ -319,11 +319,11 @@ describe('clusterRequest failure handling', () => {
 
   it('detaches caller cancellation when a raw response body errors', async () => {
     const caller = new AbortController();
-    const removeAbortListener = vi.spyOn(caller.signal, 'removeEventListener');
+    const removeAbortListener = testRunner.spyOn(caller.signal, 'removeEventListener');
     const bodyError = new TypeError('body failed');
-    vi.stubGlobal(
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn(() =>
+      testRunner.fn(() =>
         Promise.resolve(
           new Response(
             new ReadableStream({
@@ -347,9 +347,9 @@ describe('clusterRequest failure handling', () => {
 
   // The message is rendered in the auth chooser, so the url belongs in the log only.
   it('keeps the url out of the message and in the log', async () => {
-    vi.stubGlobal(
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn(() => Promise.reject(abortError()))
+      testRunner.fn(() => Promise.reject(abortError()))
     );
 
     const err: ApiError = await clusterRequest('/version').catch(e => e);
@@ -364,9 +364,9 @@ describe('clusterRequest failure handling', () => {
   });
 
   it('resolves the parsed body on success', async () => {
-    vi.stubGlobal(
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn(() => Promise.resolve(new Response(JSON.stringify({ gitVersion: 'v1.31.0' }))))
+      testRunner.fn(() => Promise.resolve(new Response(JSON.stringify({ gitVersion: 'v1.31.0' }))))
     );
 
     await expect(clusterRequest('/version')).resolves.toEqual({ gitVersion: 'v1.31.0' });

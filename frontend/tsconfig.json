@@ -15,7 +15,7 @@
     "noEmit": true,
     "jsx": "react-jsx",
     "noFallthroughCasesInSwitch": true,
-    "types": ["vitest/globals"]
+    "types": ["@rstest/core/globals"]
   },
   "include": ["src"],
   "typedocOptions": {

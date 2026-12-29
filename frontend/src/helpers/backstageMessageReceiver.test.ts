@@ -16,7 +16,7 @@
 
 import { IDBFactory } from 'fake-indexeddb';
 import jsyaml from 'js-yaml';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import type { KubeconfigObject } from '../lib/k8s/kubeconfig';
 import * as statelessFunctions from '../stateless';
 import { deleteClusterKubeconfig } from '../stateless/deleteClusterKubeconfig';
@@ -29,7 +29,7 @@ import {
 } from './backstageMessageReceiver';
 import { decodeBase64, encodeBase64 } from './base64';
 
-vi.mock('./isBackstage', () => ({
+rstest.mock('./isBackstage', () => ({
   isBackstage: () => true,
 }));
 
@@ -43,11 +43,11 @@ function dispatchMessage(data: unknown, origin: string) {
 describe('getTrustedBackstageOrigins / isTrustedBackstageOrigin', () => {
   afterEach(() => {
     setRuntimeBackstageOrigins(undefined);
-    vi.unstubAllEnvs();
+    testRunner.unstubAllEnvs();
   });
 
   it('trusts runtime origins configured via /config even when REACT_APP_BACKSTAGE_ORIGIN is unset', () => {
-    vi.stubEnv('REACT_APP_BACKSTAGE_ORIGIN', '');
+    testRunner.stubEnv('REACT_APP_BACKSTAGE_ORIGIN', '');
     setRuntimeBackstageOrigins(`${TRUSTED_ORIGIN}/app/, https://other-backstage.example.com`);
 
     expect(getTrustedBackstageOrigins()).toEqual([
@@ -59,14 +59,14 @@ describe('getTrustedBackstageOrigins / isTrustedBackstageOrigin', () => {
   });
 
   it('trusts no origin when REACT_APP_BACKSTAGE_ORIGIN is unset', () => {
-    vi.stubEnv('REACT_APP_BACKSTAGE_ORIGIN', '');
+    testRunner.stubEnv('REACT_APP_BACKSTAGE_ORIGIN', '');
 
     expect(getTrustedBackstageOrigins()).toEqual([]);
     expect(isTrustedBackstageOrigin(TRUSTED_ORIGIN)).toBe(false);
   });
 
   it('trusts a single configured origin', () => {
-    vi.stubEnv('REACT_APP_BACKSTAGE_ORIGIN', TRUSTED_ORIGIN);
+    testRunner.stubEnv('REACT_APP_BACKSTAGE_ORIGIN', TRUSTED_ORIGIN);
 
     expect(getTrustedBackstageOrigins()).toEqual([TRUSTED_ORIGIN]);
     expect(isTrustedBackstageOrigin(TRUSTED_ORIGIN)).toBe(true);
@@ -74,7 +74,7 @@ describe('getTrustedBackstageOrigins / isTrustedBackstageOrigin', () => {
   });
 
   it('trusts a comma-separated list of origins, trimming whitespace', () => {
-    vi.stubEnv(
+    testRunner.stubEnv(
       'REACT_APP_BACKSTAGE_ORIGIN',
       ` ${TRUSTED_ORIGIN} , https://other-backstage.example.com `
     );
@@ -87,7 +87,7 @@ describe('getTrustedBackstageOrigins / isTrustedBackstageOrigin', () => {
   });
 
   it('normalizes trailing slashes and paths and drops invalid or non-http(s) entries', () => {
-    vi.stubEnv(
+    testRunner.stubEnv(
       'REACT_APP_BACKSTAGE_ORIGIN',
       `${TRUSTED_ORIGIN}/app/, not-a-url, javascript:alert(1), https://other-backstage.example.com/`
     );
@@ -105,17 +105,17 @@ describe('setupBackstageMessageReceiver', () => {
   let cleanup: () => void;
 
   beforeEach(() => {
-    vi.stubEnv('REACT_APP_BACKSTAGE_ORIGIN', TRUSTED_ORIGIN);
-    vi.useFakeTimers();
-    vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
+    testRunner.stubEnv('REACT_APP_BACKSTAGE_ORIGIN', TRUSTED_ORIGIN);
+    testRunner.useFakeTimers();
+    testRunner.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
     cleanup = setupBackstageMessageReceiver();
   });
 
   afterEach(() => {
     cleanup();
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-    vi.unstubAllEnvs();
+    testRunner.useRealTimers();
+    testRunner.restoreAllMocks();
+    testRunner.unstubAllEnvs();
     localStorage.clear();
   });
 
@@ -124,7 +124,7 @@ describe('setupBackstageMessageReceiver', () => {
       { type: 'BACKSTAGE_AUTH_TOKEN', payload: { token: 'trusted-token' } },
       TRUSTED_ORIGIN
     );
-    await vi.runAllTimersAsync();
+    await testRunner.runAllTimersAsync();
 
     expect(getBackstageToken()).toBe('trusted-token');
   });
@@ -134,7 +134,7 @@ describe('setupBackstageMessageReceiver', () => {
       { type: 'BACKSTAGE_AUTH_TOKEN', payload: { token: 'malicious-token' } },
       UNTRUSTED_ORIGIN
     );
-    await vi.runAllTimersAsync();
+    await testRunner.runAllTimersAsync();
 
     expect(getBackstageToken()).toBeNull();
     expect(window.parent.postMessage).not.toHaveBeenCalled();
@@ -145,7 +145,7 @@ describe('setupBackstageMessageReceiver', () => {
       { type: 'BACKSTAGE_AUTH_TOKEN', payload: { token: 'trusted-token' } },
       TRUSTED_ORIGIN
     );
-    await vi.runAllTimersAsync();
+    await testRunner.runAllTimersAsync();
 
     expect(window.parent.postMessage).toHaveBeenCalledTimes(1);
     expect(window.parent.postMessage).toHaveBeenCalledWith(
@@ -155,7 +155,7 @@ describe('setupBackstageMessageReceiver', () => {
   });
 
   it('stores the kubeconfig and acknowledges a BACKSTAGE_KUBECONFIG message from the trusted origin', async () => {
-    const findAndReplaceKubeconfig = vi
+    const findAndReplaceKubeconfig = rs
       .spyOn(statelessFunctions, 'findAndReplaceKubeconfig')
       .mockResolvedValue(undefined as any);
 
@@ -173,7 +173,7 @@ describe('setupBackstageMessageReceiver', () => {
       { type: 'BACKSTAGE_KUBECONFIG', payload: { kubeconfig: kubeconfigBase64 } },
       TRUSTED_ORIGIN
     );
-    await vi.runAllTimersAsync();
+    await testRunner.runAllTimersAsync();
 
     expect(findAndReplaceKubeconfig).toHaveBeenCalledWith('test-context', expect.any(String), true);
     expect(window.parent.postMessage).toHaveBeenCalledWith(
@@ -183,7 +183,7 @@ describe('setupBackstageMessageReceiver', () => {
   });
 
   it('ignores a BACKSTAGE_KUBECONFIG message from an untrusted origin', async () => {
-    const findAndReplaceKubeconfig = vi
+    const findAndReplaceKubeconfig = rs
       .spyOn(statelessFunctions, 'findAndReplaceKubeconfig')
       .mockResolvedValue(undefined as any);
 
@@ -191,7 +191,7 @@ describe('setupBackstageMessageReceiver', () => {
       { type: 'BACKSTAGE_KUBECONFIG', payload: { kubeconfig: 'irrelevant' } },
       UNTRUSTED_ORIGIN
     );
-    await vi.runAllTimersAsync();
+    await testRunner.runAllTimersAsync();
 
     expect(findAndReplaceKubeconfig).not.toHaveBeenCalled();
     expect(window.parent.postMessage).not.toHaveBeenCalled();
@@ -199,7 +199,7 @@ describe('setupBackstageMessageReceiver', () => {
 
   it('ignores a null event.data from the trusted origin', async () => {
     dispatchMessage(null, TRUSTED_ORIGIN);
-    await vi.runAllTimersAsync();
+    await testRunner.runAllTimersAsync();
 
     expect(getBackstageToken()).toBeNull();
     expect(window.parent.postMessage).not.toHaveBeenCalled();
@@ -207,7 +207,7 @@ describe('setupBackstageMessageReceiver', () => {
 
   it('ignores a primitive event.data from the trusted origin', async () => {
     dispatchMessage('not-an-object', TRUSTED_ORIGIN);
-    await vi.runAllTimersAsync();
+    await testRunner.runAllTimersAsync();
 
     expect(getBackstageToken()).toBeNull();
     expect(window.parent.postMessage).not.toHaveBeenCalled();
@@ -215,7 +215,7 @@ describe('setupBackstageMessageReceiver', () => {
 
   it('ignores a message with a null payload field', async () => {
     dispatchMessage({ type: 'BACKSTAGE_AUTH_TOKEN', payload: null }, TRUSTED_ORIGIN);
-    await vi.runAllTimersAsync();
+    await testRunner.runAllTimersAsync();
 
     expect(getBackstageToken()).toBeNull();
     expect(window.parent.postMessage).not.toHaveBeenCalled();
@@ -223,7 +223,7 @@ describe('setupBackstageMessageReceiver', () => {
 
   it('ignores a message with a primitive payload field', async () => {
     dispatchMessage({ type: 'BACKSTAGE_AUTH_TOKEN', payload: 'trusted-token' }, TRUSTED_ORIGIN);
-    await vi.runAllTimersAsync();
+    await testRunner.runAllTimersAsync();
 
     expect(getBackstageToken()).toBeNull();
     expect(window.parent.postMessage).not.toHaveBeenCalled();
@@ -234,7 +234,7 @@ describe('setupBackstageMessageReceiver', () => {
       { type: 'BACKSTAGE_UNKNOWN_TYPE', payload: { token: 'trusted-token' } },
       TRUSTED_ORIGIN
     );
-    await vi.runAllTimersAsync();
+    await testRunner.runAllTimersAsync();
 
     expect(getBackstageToken()).toBeNull();
     expect(window.parent.postMessage).not.toHaveBeenCalled();
@@ -242,7 +242,7 @@ describe('setupBackstageMessageReceiver', () => {
 
   it('ignores a BACKSTAGE_AUTH_TOKEN message with no token', async () => {
     dispatchMessage({ type: 'BACKSTAGE_AUTH_TOKEN', payload: {} }, TRUSTED_ORIGIN);
-    await vi.runAllTimersAsync();
+    await testRunner.runAllTimersAsync();
 
     expect(getBackstageToken()).toBeNull();
     expect(window.parent.postMessage).not.toHaveBeenCalled();
@@ -250,14 +250,14 @@ describe('setupBackstageMessageReceiver', () => {
 
   it('ignores a BACKSTAGE_AUTH_TOKEN message with a non-string token', async () => {
     dispatchMessage({ type: 'BACKSTAGE_AUTH_TOKEN', payload: { token: 12345 } }, TRUSTED_ORIGIN);
-    await vi.runAllTimersAsync();
+    await testRunner.runAllTimersAsync();
 
     expect(getBackstageToken()).toBeNull();
     expect(window.parent.postMessage).not.toHaveBeenCalled();
   });
 
   it('ignores a BACKSTAGE_KUBECONFIG message with a non-string kubeconfig', async () => {
-    const findAndReplaceKubeconfig = vi
+    const findAndReplaceKubeconfig = rs
       .spyOn(statelessFunctions, 'findAndReplaceKubeconfig')
       .mockResolvedValue(undefined as any);
 
@@ -265,7 +265,7 @@ describe('setupBackstageMessageReceiver', () => {
       { type: 'BACKSTAGE_KUBECONFIG', payload: { kubeconfig: 12345 } },
       TRUSTED_ORIGIN
     );
-    await vi.runAllTimersAsync();
+    await testRunner.runAllTimersAsync();
 
     expect(findAndReplaceKubeconfig).not.toHaveBeenCalled();
     expect(window.parent.postMessage).not.toHaveBeenCalled();
@@ -276,17 +276,17 @@ describe('Backstage kubeconfig storage', () => {
   let cleanup: () => void;
 
   beforeEach(() => {
-    vi.stubGlobal('indexedDB', new IDBFactory());
-    vi.stubEnv('REACT_APP_BACKSTAGE_ORIGIN', TRUSTED_ORIGIN);
-    vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
+    testRunner.stubGlobal('indexedDB', new IDBFactory());
+    testRunner.stubEnv('REACT_APP_BACKSTAGE_ORIGIN', TRUSTED_ORIGIN);
+    testRunner.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
     cleanup = setupBackstageMessageReceiver();
   });
 
   afterEach(() => {
     cleanup();
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
+    testRunner.restoreAllMocks();
+    testRunner.unstubAllGlobals();
+    testRunner.unstubAllEnvs();
   });
 
   const document = (names: string[], token: string) =>
@@ -316,7 +316,7 @@ describe('Backstage kubeconfig storage', () => {
       TRUSTED_ORIGIN
     );
 
-    await vi.waitFor(async () => {
+    await testRunner.waitFor(async () => {
       expect(contexts(await inventory())).toEqual(
         expect.arrayContaining([
           ['a', 'updated-a'],
@@ -327,7 +327,7 @@ describe('Backstage kubeconfig storage', () => {
     expect(await inventory()).toHaveLength(2);
     await deleteClusterKubeconfig('b');
     expect(contexts(await inventory())).toEqual([['a', 'updated-a']]);
-    await vi.waitFor(
+    await testRunner.waitFor(
       () =>
         expect(window.parent.postMessage).toHaveBeenCalledWith(
           { type: 'BACKSTAGE_KUBECONFIG_ACK' },

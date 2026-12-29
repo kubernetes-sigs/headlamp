@@ -15,7 +15,7 @@
  */
 
 import { createRequire } from 'node:module';
-import base from './vitest.config.mjs';
+import base from './rstest.config.mjs';
 
 const require = createRequire(import.meta.url);
 const { createTestConfiguration } = require('../bin/test-config.js');

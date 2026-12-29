@@ -16,7 +16,7 @@
 
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { describe, expect, it, vi } from 'vitest';
+
 
 const installer = fs.readFileSync(
   new URL('../scripts/install-electron.js', import.meta.url),
@@ -24,7 +24,7 @@ const installer = fs.readFileSync(
 );
 
 function runInstaller(env: NodeJS.ProcessEnv) {
-  const loadInstaller = vi.fn((name: string) => {
+  const loadInstaller = testRunner.fn((name: string) => {
     expect(name).toBe('electron/install.js');
     return { ...env };
   });

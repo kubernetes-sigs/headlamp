@@ -18,15 +18,15 @@
     "prepare-bundle": "npm run bundle-examples && npm run fetch-official-plugins",
     "test:typescript": "node --test typescript.test.js",
     "test:typescript:compatibility": "node test-typescript-compatibility.js",
-    "test:storybook-mocks": "vitest run -c config/vitest.config.mjs storybookBaseMocks.test.ts",
+    "test:storybook-mocks": "rstest run -c config/rstest.config.mjs storybookBaseMocks.test.ts",
     "test:upgrade": "node --test test-upgrade.js",
     "test:i18n": "node --test test-i18n.js",
     "test:tooling": "node --test test/*.test.cjs",
     "test:coverage": "node scripts/test-coverage.cjs",
-    "test:vitest": "node --test test-vitest.js",
     "update-dependencies": "node dependencies-sync.js update && npm install && node scripts/copy-package-lock.js",
     "check-dependencies": "node dependencies-sync.js check",
-    "copy-package-lock": "node scripts/copy-package-lock.js"
+    "copy-package-lock": "node scripts/copy-package-lock.js",
+    "test:rstest": "node --test test-rstest.js"
   },
   "prettier": "@headlamp-k8s/eslint-config/prettier-config",
   "dependencies": {
@@ -73,7 +73,6 @@
     "@types/semver": "^7.3.8",
     "@typescript-eslint/eslint-plugin": "^8.77.0",
     "@typescript-eslint/parser": "^8.77.0",
-    "@vitest/coverage-istanbul": "^5.0.4",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/addon-search": "^0.15.0",
     "@xterm/xterm": "^5.5.0",
@@ -134,9 +133,10 @@
     "tar": "^8.1.12",
     "typescript": "5.6.2",
     "validate-npm-package-name": "^3.0.0",
-    "vitest": "^5.0.4",
     "yaml": "^2.7.0",
-    "yargs": "^17.7.2"
+    "yargs": "^17.7.2",
+    "@rstest/core": "1.0.0-rc.1",
+    "@rstest/coverage-istanbul": "1.0.0-rc.1"
   },
   "devDependencies": {
     "istanbul-lib-coverage": "^3.2.2",

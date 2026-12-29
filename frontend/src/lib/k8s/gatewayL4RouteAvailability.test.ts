@@ -24,14 +24,14 @@ import {
   useGatewayL4RouteAvailability,
 } from './gatewayL4RouteAvailability';
 
-vi.mock('@tanstack/react-query', () => ({
-  useQuery: vi.fn(),
+rstest.mock('@tanstack/react-query', () => ({
+  useQuery: testRunner.fn(),
 }));
-vi.mock('./api/v1/hooks', () => ({
-  useSelectedClusters: vi.fn(),
+rstest.mock('./api/v1/hooks', () => ({
+  useSelectedClusters: testRunner.fn(),
 }));
-vi.mock('./api/v2/fetch', () => ({
-  clusterFetch: vi.fn(),
+rstest.mock('./api/v2/fetch', () => ({
+  clusterFetch: testRunner.fn(),
 }));
 
 const resource = (kind: 'TCPRoute' | 'UDPRoute', verbs = ['list']) => ({
@@ -42,11 +42,11 @@ const resource = (kind: 'TCPRoute' | 'UDPRoute', verbs = ['list']) => ({
 });
 
 function response(resources: unknown) {
-  return { json: vi.fn().mockResolvedValue({ resources }) } as unknown as Response;
+  return { json: testRunner.fn().mockResolvedValue({ resources }) } as unknown as Response;
 }
 
 function mockDiscovery(resourcesByClusterAndVersion: Record<string, Record<string, unknown>>) {
-  vi.mocked(clusterFetch).mockImplementation(async (url, { cluster }) => {
+  testRunner.mocked(clusterFetch).mockImplementation(async (url, { cluster }) => {
     const version = String(url).split('/').pop()!;
     const value = resourcesByClusterAndVersion[cluster]?.[version];
     if (value instanceof Error) {
@@ -58,7 +58,7 @@ function mockDiscovery(resourcesByClusterAndVersion: Record<string, Record<strin
 
 describe('gatewayL4RouteAvailability', () => {
   beforeEach(() => {
-    vi.resetAllMocks();
+    testRunner.resetAllMocks();
   });
 
   it('finds a listable TCPRoute in v1alpha2 when preferred v1 lacks it', async () => {
@@ -134,8 +134,8 @@ describe('gatewayL4RouteAvailability', () => {
 
 describe('useGatewayL4RouteAvailability', () => {
   it('uses the shared canonical query key for selected clusters', () => {
-    vi.mocked(useSelectedClusters).mockReturnValue(['cluster-b', 'cluster-a', 'cluster-b']);
-    vi.mocked(useQuery).mockReturnValue({ data: [] } as ReturnType<typeof useQuery>);
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['cluster-b', 'cluster-a', 'cluster-b']);
+    testRunner.mocked(useQuery).mockReturnValue({ data: [] } as ReturnType<typeof useQuery>);
 
     renderHook(() => useGatewayL4RouteAvailability());
 

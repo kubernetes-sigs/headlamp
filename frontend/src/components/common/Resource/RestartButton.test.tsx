@@ -14,18 +14,20 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from 'react-router' with { rstest: 'importActual' };
+import * as __rstestActual1 from 'react-redux' with { rstest: 'importActual' };
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+
 import Deployment from '../../../lib/k8s/deployment';
 import { RestartButton } from './RestartButton';
 
-vi.mock('react-i18next', () => ({
+rstest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.split('|')[1] || key,
   }),
 }));
-const { MockKubeObject } = vi.hoisted(() => {
+const { MockKubeObject } = rstest.hoisted(() => {
   class MockKubeObject {
     jsonData: any;
 
@@ -63,11 +65,11 @@ const { MockKubeObject } = vi.hoisted(() => {
   return { MockKubeObject };
 });
 
-vi.mock('../../../lib/k8s/KubeObject', () => ({
+rstest.mock('../../../lib/k8s/KubeObject', () => ({
   KubeObject: MockKubeObject,
 }));
 
-vi.mock('../../../lib/k8s/deployment', () => {
+rstest.mock('../../../lib/k8s/deployment', () => {
   class Deployment extends MockKubeObject {
     static kind = 'Deployment';
   }
@@ -78,7 +80,7 @@ vi.mock('../../../lib/k8s/deployment', () => {
   };
 });
 
-vi.mock('../../../lib/k8s/statefulSet', () => {
+rstest.mock('../../../lib/k8s/statefulSet', () => {
   class StatefulSet extends MockKubeObject {
     static kind = 'StatefulSet';
   }
@@ -89,7 +91,7 @@ vi.mock('../../../lib/k8s/statefulSet', () => {
   };
 });
 
-vi.mock('../../../lib/k8s/daemonSet', () => {
+rstest.mock('../../../lib/k8s/daemonSet', () => {
   class DaemonSet extends MockKubeObject {
     static kind = 'DaemonSet';
   }
@@ -100,10 +102,10 @@ vi.mock('../../../lib/k8s/daemonSet', () => {
   };
 });
 
-const mockDispatch = vi.fn();
+const mockDispatch = testRunner.fn();
 
-vi.mock('react-redux', async importOriginal => {
-  const actual = await importOriginal<typeof import('react-redux')>();
+rstest.mock('react-redux', () => {
+  const actual = __rstestActual1;
   return {
     ...actual,
     useDispatch: Object.assign(() => mockDispatch, {
@@ -112,8 +114,8 @@ vi.mock('react-redux', async importOriginal => {
   };
 });
 
-vi.mock('react-router', async importOriginal => {
-  const actual = await importOriginal<typeof import('react-router')>();
+rstest.mock('react-router', () => {
+  const actual = __rstestActual0;
   return {
     ...actual,
     useLocation: () => ({
@@ -139,7 +141,7 @@ describe('RestartButton', () => {
         namespace: 'default',
       },
     } as any);
-    const getAuthorizationMock = vi.fn(async (verb: string) => ({
+    const getAuthorizationMock = testRunner.fn(async (verb: string) => ({
       status: {
         allowed: verb === 'patch',
         reason: verb === 'patch' ? 'Allowed' : 'Forbidden',

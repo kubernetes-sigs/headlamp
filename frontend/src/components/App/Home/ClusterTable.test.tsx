@@ -14,13 +14,14 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import MenuItem from '@mui/material/MenuItem';
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SnackbarProvider } from 'notistack';
 import { ComponentType, ReactNode } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { deleteCluster } from '../../../lib/k8s/api/v1/clusterApi';
 import { Cluster } from '../../../lib/k8s/cluster';
 import { getDefaultRoutes, setDefaultRoutes } from '../../../lib/router/getDefaultRoutes';
@@ -35,7 +36,7 @@ let ClusterDialogs: ComponentType<any>[] = [];
 let ClusterDeleteHandlers: { owns: (cluster: any) => boolean; dialog: string }[] = [];
 let isElectron = true;
 let allowKubeconfigChanges = true;
-const { dispatchMock } = vi.hoisted(() => ({ dispatchMock: vi.fn() }));
+const { dispatchMock } = rstest.hoisted(() => ({ dispatchMock: testRunner.fn() }));
 
 function renderWithTheme(ui: ReactNode) {
   return render(<ThemeProvider theme={theme}>{ui}</ThemeProvider>);
@@ -45,8 +46,8 @@ function LocationDisplay() {
   return <div data-testid="location">{useLocation().pathname}</div>;
 }
 
-vi.mock('react-i18next', async importOriginal => {
-  const actual = await importOriginal<typeof import('react-i18next')>();
+rstest.mock('react-i18next', () => {
+  const actual = __rstestActual0;
   return {
     ...actual,
     useTranslation: () => ({
@@ -55,21 +56,21 @@ vi.mock('react-i18next', async importOriginal => {
   };
 });
 
-vi.mock('react-redux', () => ({
+rstest.mock('react-redux', () => ({
   useDispatch: () => dispatchMock,
 }));
 
-vi.mock('../../../lib/k8s/api/v1/clusterApi', () => ({
-  deleteCluster: vi.fn(),
+rstest.mock('../../../lib/k8s/api/v1/clusterApi', () => ({
+  deleteCluster: testRunner.fn(),
 }));
 
-vi.mock('../../../helpers', () => ({
+rstest.mock('../../../helpers', () => ({
   default: {
     isElectron: () => isElectron,
   },
 }));
 
-vi.mock('../../../redux/hooks', () => ({
+rstest.mock('../../../redux/hooks', () => ({
   useTypedSelector: (selector: (state: any) => any) =>
     selector({
       clusterProvider: {
@@ -86,11 +87,11 @@ vi.mock('../../../redux/hooks', () => ({
     }),
 }));
 
-vi.mock('../../common', () => ({
+rstest.mock('../../common', () => ({
   Loader: ({ title }: { title: string }) => <div>{title}</div>,
 }));
 
-vi.mock('../../common/Table', () => ({
+rstest.mock('../../common/Table', () => ({
   default: ({ columns, data }: { columns: any[]; data: Cluster[] }) => {
     const originColumn = columns.find(column => column.id === 'origin');
     const statusColumn = columns.find(column => column.id === 'status');
@@ -141,7 +142,7 @@ describe('ClusterTable', () => {
 
   afterEach(() => {
     setDefaultRoutes(originalRoutes);
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     ClusterEmptyState = null;
   });
 
@@ -530,7 +531,7 @@ describe('ClusterTable', () => {
       auth_type: '',
       meta_data: { source: 'kubeconfig' },
     } as Cluster;
-    const onConnectCluster = vi.fn();
+    const onConnectCluster = testRunner.fn();
 
     renderWithTheme(
       <MemoryRouter>
@@ -569,7 +570,7 @@ describe('ClusterTable', () => {
           errors={{ 'spoke-a': null }}
           warningLabels={{}}
           connectedClusterNames={new Set(['spoke-a'])}
-          onConnectCluster={vi.fn()}
+          onConnectCluster={testRunner.fn()}
         />
       </MemoryRouter>
     );
@@ -580,7 +581,7 @@ describe('ClusterTable', () => {
 
 describe('ClusterContextMenu', () => {
   afterEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     ClusterMenuItems = [];
     ClusterDialogs = [];
     ClusterDeleteHandlers = [];
@@ -618,7 +619,7 @@ describe('ClusterContextMenu', () => {
   });
 
   it('keeps context removal when no delete handler owns the cluster', () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const errorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     ClusterDialogs = [PluginDeleteDialog];
     ClusterDeleteHandlers = [
       {
@@ -680,7 +681,7 @@ describe('ClusterContextMenu', () => {
   });
 
   it('keeps the built-in Remove Cluster alongside a plugin action and routes each independently', () => {
-    const pluginAction = vi.fn();
+    const pluginAction = testRunner.fn();
     ClusterMenuItems = [
       ({ handleMenuClose }) => (
         <MenuItem
@@ -773,8 +774,8 @@ describe('ClusterContextMenu', () => {
   });
 
   it('updates the config before notifying the page after deleting a cluster', async () => {
-    vi.mocked(deleteCluster).mockResolvedValue({} as Awaited<ReturnType<typeof deleteCluster>>);
-    const onClusterRemoved = vi.fn();
+    testRunner.mocked(deleteCluster).mockResolvedValue({} as Awaited<ReturnType<typeof deleteCluster>>);
+    const onClusterRemoved = testRunner.fn();
 
     render(
       <SnackbarProvider>
@@ -808,8 +809,8 @@ describe('ClusterContextMenu', () => {
   });
 
   it('keeps the page open when deleting a cluster fails', async () => {
-    vi.mocked(deleteCluster).mockRejectedValue(new Error('request failed'));
-    const onClusterRemoved = vi.fn();
+    testRunner.mocked(deleteCluster).mockRejectedValue(new Error('request failed'));
+    const onClusterRemoved = testRunner.fn();
 
     render(
       <SnackbarProvider>

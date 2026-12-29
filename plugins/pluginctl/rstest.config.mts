@@ -14,16 +14,14 @@
  * limitations under the License.
  */
 
-import { defineConfig } from 'vitest/config';
+import { defineConfig } from '@rstest/core';
 
 export default defineConfig({
-  test: {
-    include: ['src/**/*.test.ts'],
-    setupFiles: process.env.PLUGINCTL_COVERAGE_DIRECTORY
-      ? ['./scripts/vitest-coverage-setup.ts']
-      : [],
-    fileParallelism: false,
+  include: ['src/**/*.test.ts'],
+  globals: true,
+  setupFiles: ['./scripts/testRunner.ts'],
+  pool: {
+    type: 'forks',
     maxWorkers: 1,
-    pool: 'forks',
   },
 });

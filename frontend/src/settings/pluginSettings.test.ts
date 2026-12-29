@@ -18,7 +18,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { act, renderHook } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { Provider } from 'react-redux';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { setPluginConfig } from '../plugin/pluginConfigSlice';
 import { setPluginSettings } from '../plugin/pluginsSlice';
 import store from '../redux/stores/store';
@@ -61,7 +61,7 @@ function setSchema(settingsSchema: Record<string, unknown>) {
 }
 
 describe('PluginSettingsAPI', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => { testRunner.restoreAllMocks(); });
 
   beforeEach(() => {
     // Put the real store back to a state without any admin or plugin settings.
@@ -662,7 +662,7 @@ describe('PluginSettingsAPI', () => {
 
   describe('inherited properties', () => {
     it('does not read inherited plugin or cluster settings', () => {
-      vi.spyOn(store, 'getState').mockReturnValue({
+      testRunner.spyOn(store, 'getState').mockReturnValue({
         pluginConfigs: Object.create({
           constructor: { secret: 'inherited-user-value' },
         }),
@@ -686,7 +686,7 @@ describe('PluginSettingsAPI', () => {
     });
 
     it('does not read inherited display modes', () => {
-      vi.spyOn(store, 'getState').mockReturnValue({
+      testRunner.spyOn(store, 'getState').mockReturnValue({
         adminSettings: {
           ...initialAdminSettingsState,
           display: Object.create({ 'plugins.constructor.secret': 'hidden' }),

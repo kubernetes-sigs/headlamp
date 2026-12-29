@@ -16,20 +16,20 @@
 
 import { configureStore } from '@reduxjs/toolkit';
 import { render, screen } from '@testing-library/react';
-import { vi } from 'vitest';
+
 import reducers from '../../redux/reducers/reducers';
 import { TestContext } from '../../test';
 import NavigationTabs from './NavigationTabs';
 import { DefaultSidebars } from './sidebarSlice';
 import { useSidebarItems } from './useSidebarItems';
 
-vi.mock('./useSidebarItems', () => ({
-  useSidebarItems: vi.fn(),
+rstest.mock('./useSidebarItems', () => ({
+  useSidebarItems: testRunner.fn(),
 }));
 
-vi.mock('../../lib/router', () => ({
-  getRoute: vi.fn().mockReturnValue(undefined),
-  createRouteURL: vi.fn().mockReturnValue('/mock-path'),
+rstest.mock('../../lib/router', () => ({
+  getRoute: testRunner.fn().mockReturnValue(undefined),
+  createRouteURL: testRunner.fn().mockReturnValue('/mock-path'),
 }));
 
 describe('NavigationTabs', () => {
@@ -74,7 +74,7 @@ describe('NavigationTabs', () => {
       },
     ];
 
-    vi.mocked(useSidebarItems).mockReturnValue(mockItems);
+    testRunner.mocked(useSidebarItems).mockReturnValue(mockItems);
 
     const store = mockStore('NetworkPolicies');
 

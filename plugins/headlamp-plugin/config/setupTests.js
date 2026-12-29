@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
-import { vi } from 'vitest';
+import { rs } from '@rstest/core';
 
-Object.assign(globalThis, { jest: vi });
+Object.assign(globalThis, { jest: rs });
+Object.assign(globalThis, { testRunner: rs });

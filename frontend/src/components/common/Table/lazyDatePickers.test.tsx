@@ -16,10 +16,9 @@
 
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
 import { DatePicker, DateTimePicker, TimePicker } from './lazyDatePickers';
 
-vi.mock('@mui/x-date-pickers/DatePicker/DatePicker', () => ({
+rstest.mock('@mui/x-date-pickers/DatePicker/DatePicker', () => ({
   DatePicker: React.forwardRef((props: { label?: string }, ref: React.Ref<HTMLDivElement>) => (
     <div ref={ref} data-testid="date-picker">
       {props.label}
@@ -27,7 +26,7 @@ vi.mock('@mui/x-date-pickers/DatePicker/DatePicker', () => ({
   )),
 }));
 
-vi.mock('@mui/x-date-pickers/DateTimePicker/DateTimePicker', () => ({
+rstest.mock('@mui/x-date-pickers/DateTimePicker/DateTimePicker', () => ({
   DateTimePicker: React.forwardRef((props: { label?: string }, ref: React.Ref<HTMLDivElement>) => (
     <div ref={ref} data-testid="datetime-picker">
       {props.label}
@@ -35,7 +34,7 @@ vi.mock('@mui/x-date-pickers/DateTimePicker/DateTimePicker', () => ({
   )),
 }));
 
-vi.mock('@mui/x-date-pickers/TimePicker/TimePicker', () => ({
+rstest.mock('@mui/x-date-pickers/TimePicker/TimePicker', () => ({
   TimePicker: React.forwardRef((props: { label?: string }, ref: React.Ref<HTMLDivElement>) => (
     <div ref={ref} data-testid="time-picker">
       {props.label}

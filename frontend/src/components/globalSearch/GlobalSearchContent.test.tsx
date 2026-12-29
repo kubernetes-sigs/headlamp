@@ -18,7 +18,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { FixedSizeList } from 'react-window';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import App from '../../App';
 import { getDefaultRoutes } from '../../lib/router/getDefaultRoutes';
 import { setConfig } from '../../redux/configSlice';
@@ -104,7 +104,7 @@ describe('GlobalSearchContent virtualized navigation', () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
     localStorage.clear();
   });
 
@@ -118,7 +118,7 @@ describe('GlobalSearchContent virtualized navigation', () => {
       'search-recent-items',
       JSON.stringify(Object.fromEntries(recentIds.map((id, index) => [id, index + 1])))
     );
-    const scrollToItem = vi.spyOn(FixedSizeList.prototype, 'scrollToItem');
+    const scrollToItem = testRunner.spyOn(FixedSizeList.prototype, 'scrollToItem');
 
     renderSearch(true);
     const input = screen.getByRole('combobox');
@@ -141,7 +141,7 @@ describe('GlobalSearchContent virtualized navigation', () => {
       'search-recent-items',
       JSON.stringify(Object.fromEntries(recentIds.map((id, index) => [id, index + 1])))
     );
-    const scrollToItem = vi.spyOn(FixedSizeList.prototype, 'scrollToItem');
+    const scrollToItem = testRunner.spyOn(FixedSizeList.prototype, 'scrollToItem');
 
     renderSearch(true);
     const input = screen.getByRole('combobox');

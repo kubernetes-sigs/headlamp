@@ -14,25 +14,27 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '../k8s' with { rstest: 'importActual' };
+import * as __rstestActual1 from 'react-router' with { rstest: 'importActual' };
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { TestContext } from '../../test';
 
-const mockHistoryReplace = vi.fn();
-const { mockUseCluster } = vi.hoisted(() => ({ mockUseCluster: vi.fn<() => string | null>() }));
+const mockHistoryReplace = testRunner.fn();
+const { mockUseCluster } = rstest.hoisted(() => ({ mockUseCluster: testRunner.fn<() => string | null>() }));
 
-vi.mock('react-router', async importOriginal => {
+rstest.mock('react-router', () => {
   type ReactRouterModule = typeof import('react-router');
   return {
-    ...(await importOriginal<ReactRouterModule>()),
+    ...(__rstestActual1),
     useHistory: () => ({ replace: mockHistoryReplace }),
   };
 });
 
-vi.mock('../k8s', async importOriginal => {
+rstest.mock('../k8s', () => {
   type K8sModule = typeof import('../k8s');
   return {
-    ...(await importOriginal<K8sModule>()),
+    ...(__rstestActual0),
     useCluster: () => mockUseCluster(),
   };
 });

@@ -17,7 +17,7 @@
 import PriorityClass from './priorityClass';
 
 // Avoid loading the UI age formatter when testing the resource model.
-vi.mock('../util', () => ({ timeAgo: vi.fn() }));
+rstest.mock('../util', () => ({ timeAgo: testRunner.fn() }));
 
 describe('PriorityClass creation defaults', () => {
   it('uses the API default preemption policy instead of an invalid empty policy', () => {

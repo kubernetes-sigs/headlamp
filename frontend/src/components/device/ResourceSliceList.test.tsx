@@ -17,23 +17,23 @@
 import '../../i18n/config';
 import '../../lib/router';
 import { render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import ResourceSlice from '../../lib/k8s/resourceSlice';
 import { TestContext } from '../../test';
 import ResourceSliceList from './ResourceSliceList';
 import { RESOURCE_SLICE_DUMMY_DATA } from './storyHelper';
 
-const { mockListView, mockPoolStatusClusters } = vi.hoisted(() => ({
-  mockListView: vi.fn(),
-  mockPoolStatusClusters: vi.fn(),
+const { mockListView, mockPoolStatusClusters } = rstest.hoisted(() => ({
+  mockListView: testRunner.fn(),
+  mockPoolStatusClusters: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/resourceAvailability', () => ({
+rstest.mock('../../lib/k8s/resourceAvailability', () => ({
   useClustersServing: (resourceClass: { kind: string }) =>
     resourceClass.kind === 'ResourcePoolStatusRequest' ? mockPoolStatusClusters() : undefined,
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rstest.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

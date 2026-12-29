@@ -14,16 +14,16 @@
  * limitations under the License.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { testAuth } from '../../lib/k8s/api/v1/clusterApi';
 import type { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { testAuthWithRetry } from './testAuthWithRetry';
 
-vi.mock('../../lib/k8s/api/v1/clusterApi', () => ({
-  testAuth: vi.fn(),
+rstest.mock('../../lib/k8s/api/v1/clusterApi', () => ({
+  testAuth: testRunner.fn(),
 }));
 
-const testAuthMock = vi.mocked(testAuth);
+const testAuthMock = testRunner.mocked(testAuth);
 
 function apiError(status?: number) {
   const err = new Error(`failed with ${status}`) as ApiError;
@@ -34,11 +34,11 @@ function apiError(status?: number) {
 describe('testAuthWithRetry', () => {
   beforeEach(() => {
     testAuthMock.mockReset();
-    vi.spyOn(console, 'debug').mockImplementation(() => {});
+    testRunner.spyOn(console, 'debug').mockImplementation(() => {});
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('does not retry when the first attempt succeeds', async () => {

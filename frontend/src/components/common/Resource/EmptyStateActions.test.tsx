@@ -14,12 +14,13 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('react-i18next', async () => {
-  const actual = await vi.importActual<typeof import('react-i18next')>('react-i18next');
+
+rstest.mock('react-i18next', () => {
+  const actual = __rstestActual0;
   return {
     ...actual,
     useTranslation: () => ({
@@ -33,7 +34,7 @@ vi.mock('react-i18next', async () => {
 // chain. The stub is enough to prove EmptyStateActions renders it (or omits
 // it) based on the resourceClass prop. The real labeled variant is exercised
 // in CreateResourceButton.test.tsx.
-vi.mock('../CreateResourceButton', () => ({
+rstest.mock('../CreateResourceButton', () => ({
   CreateResourceButton: ({ variant }: { variant?: string }) => (
     <button data-testid="create-btn" data-variant={variant}>
       Create
@@ -77,7 +78,7 @@ describe('EmptyStateActions', () => {
 
   it('refetches only kube-object list queries when Refresh is clicked', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const spy = vi.spyOn(client, 'refetchQueries').mockResolvedValue();
+    const spy = testRunner.spyOn(client, 'refetchQueries').mockResolvedValue();
     renderWith(<EmptyStateActions />, client);
     fireEvent.click(screen.getByRole('button', { name: /Refresh list/i }));
 
@@ -95,10 +96,10 @@ describe('EmptyStateActions', () => {
   });
 
   it('disables the button and swaps label while a refresh is in flight', async () => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     let resolveRefetch: () => void = () => {};
-    vi.spyOn(client, 'refetchQueries').mockImplementation(
+    testRunner.spyOn(client, 'refetchQueries').mockImplementation(
       () => new Promise<void>(resolve => (resolveRefetch = resolve))
     );
     try {
@@ -115,13 +116,13 @@ describe('EmptyStateActions', () => {
       // clears.
       await act(async () => {
         resolveRefetch();
-        vi.advanceTimersByTime(500);
+        testRunner.advanceTimersByTime(500);
       });
 
       await waitFor(() => expect(btn).not.toBeDisabled());
       expect(btn).toHaveTextContent('Refresh');
     } finally {
-      vi.useRealTimers();
+      testRunner.useRealTimers();
     }
   });
 });

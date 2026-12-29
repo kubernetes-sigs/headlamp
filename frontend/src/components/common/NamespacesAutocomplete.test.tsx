@@ -15,7 +15,7 @@
  */
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { setDiscoveredNamespaces, storeClusterSettings } from '../../helpers/clusterSettings';
 import { AllowedNamespacesResolutionContext } from '../../lib/k8s/allowedNamespacesContext';
 import Namespace from '../../lib/k8s/namespace';
@@ -28,7 +28,7 @@ import { NamespacesAutocomplete } from './NamespacesAutocomplete';
 
 /** Makes the namespace list (of all the selected clusters) return these names. */
 function listNamespaces(names: string[]) {
-  vi.spyOn(Namespace, 'useList').mockReturnValue([
+  testRunner.spyOn(Namespace, 'useList').mockReturnValue([
     names.map(name => ({ metadata: { name } })),
     null,
   ] as unknown as ReturnType<typeof Namespace.useList>);
@@ -54,13 +54,13 @@ describe('NamespacesAutocomplete', () => {
 
   afterEach(() => {
     localStorage.clear();
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it.each(['east+west', 'team+prod', 'team%2Bprod'])(
     'preserves the cluster pathname %s while updating the query',
     cluster => {
-      const history = { push: vi.fn() };
+      const history = { push: testRunner.fn() };
       const pathname = `/c/${cluster}/pods`;
 
       addQuery({ namespace: 'default' }, {}, history, { pathname, search: '' });
@@ -117,7 +117,7 @@ describe('NamespacesAutocomplete', () => {
     );
     storeClusterSettings('cluster-a', { allowedNamespaces: ['team-a'] });
     // cluster-a may not list namespaces, and cluster-b hasn't answered yet.
-    vi.spyOn(Namespace, 'useList').mockReturnValue([
+    testRunner.spyOn(Namespace, 'useList').mockReturnValue([
       [],
       { status: 403, message: 'forbidden' },
     ] as unknown as ReturnType<typeof Namespace.useList>);
@@ -194,7 +194,7 @@ describe('NamespacesAutocomplete', () => {
 
     /** Makes the namespace list return these names together with a failure of some clusters. */
     function listWithFailures(names: string[], failedClusters: string[]) {
-      vi.spyOn(Namespace, 'useList').mockReturnValue(
+      testRunner.spyOn(Namespace, 'useList').mockReturnValue(
         Object.assign(
           [names.map(name => ({ metadata: { name } })), { status: 403, message: 'forbidden' }],
           { errors: failedClusters.map(cluster => ({ cluster })) }

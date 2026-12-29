@@ -50,9 +50,9 @@ function document(name: string) {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('indexedDB', new IDBFactory());
+  testRunner.stubGlobal('indexedDB', new IDBFactory());
   resetPreparedClusterConnections();
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_path, options) => {
+  testRunner.spyOn(globalThis, 'fetch').mockImplementation(async (_path, options) => {
     const documents = JSON.parse(String(options?.body)).kubeconfigs as string[];
     return new Response(
       JSON.stringify({
@@ -75,8 +75,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
+  testRunner.unstubAllGlobals();
+  testRunner.restoreAllMocks();
 });
 
 it('publishes the SDK-appended import at the revision advanced by the loader', async () => {
@@ -103,7 +103,7 @@ it('publishes the SDK-appended import at the revision advanced by the loader', a
   await screen.findByText('Clusters successfully set up!');
 
   const revision = store.getState().config.statelessConfigRevision ?? 0;
-  const submitted = JSON.parse(String(vi.mocked(fetch).mock.lastCall?.[1]?.body))
+  const submitted = JSON.parse(String(testRunner.mocked(fetch).mock.lastCall?.[1]?.body))
     .kubeconfigs[0] as string;
   const snapshot = [existing, submitted];
   expect(revision).toBe(baseline + 1);

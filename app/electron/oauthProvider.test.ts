@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+
 import {
   dispatchOAuthCallback,
   OAuthProviderRegistration,
@@ -35,7 +35,7 @@ function registration(
   return {
     id: 'example',
     callback: { hostname: 'oauth', pathname: '/callback' },
-    handleCallback: vi.fn(),
+    handleCallback: testRunner.fn(),
     ...overrides,
   };
 }
@@ -56,7 +56,7 @@ afterEach(() => {
   for (const unregister of unregisterProviders.splice(0)) {
     unregister();
   }
-  vi.restoreAllMocks();
+  testRunner.restoreAllMocks();
 });
 
 describe('registerOAuthProvider', () => {
@@ -110,7 +110,7 @@ describe('registerOAuthProvider', () => {
   it('does not let stale cleanup remove a replacement provider', () => {
     const firstUnregister = register(registration());
     firstUnregister();
-    const replacementHandler = vi.fn();
+    const replacementHandler = testRunner.fn();
     register(registration({ id: 'replacement', handleCallback: replacementHandler }));
 
     firstUnregister();
@@ -120,7 +120,7 @@ describe('registerOAuthProvider', () => {
   });
 
   it('does not let stale cleanup remove a re-registration of the same object', () => {
-    const handleCallback = vi.fn();
+    const handleCallback = testRunner.fn();
     const reused = registration({ handleCallback });
     const firstUnregister = register(reused);
     firstUnregister();
@@ -135,7 +135,7 @@ describe('registerOAuthProvider', () => {
 
 describe('dispatchOAuthCallback', () => {
   it('dispatches an exact callback with its query parameters', () => {
-    const handleCallback = vi.fn();
+    const handleCallback = testRunner.fn();
     register(
       registration({
         callback: { hostname: 'OAuth.Example', pathname: '/callback' },
@@ -155,7 +155,7 @@ describe('dispatchOAuthCallback', () => {
     { url: 'headlamp://oauth/callback/extra', scheme: 'headlamp' },
     { url: 'headlamp://oauth/Callback', scheme: 'headlamp' },
   ])('does not dispatch an unregistered callback: $url', ({ url, scheme }) => {
-    const handleCallback = vi.fn();
+    const handleCallback = testRunner.fn();
     register(registration({ handleCallback }));
 
     expect(dispatchOAuthCallback(new URL(url), scheme)).toBe(false);
@@ -164,8 +164,8 @@ describe('dispatchOAuthCallback', () => {
 
   it('reports a synchronous provider failure after claiming the callback', () => {
     const error = new Error('sync failure');
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const reportError = vi.fn();
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    const reportError = testRunner.fn();
     register(
       registration({
         handleCallback: () => {
@@ -183,14 +183,14 @@ describe('dispatchOAuthCallback', () => {
 
   it('reports an asynchronous provider failure after claiming the callback', async () => {
     const error = new Error('async failure');
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const reportError = vi.fn();
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    const reportError = testRunner.fn();
     register(registration({ handleCallback: () => Promise.reject(error) }));
 
     expect(
       dispatchOAuthCallback(new URL('headlamp://oauth/callback'), 'headlamp', reportError)
     ).toBe(true);
-    await vi.waitFor(() => {
+    await testRunner.waitFor(() => {
       expect(consoleError).toHaveBeenCalledWith(
         'OAuth callback failed for provider example:',
         error

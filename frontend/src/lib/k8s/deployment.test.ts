@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as __rstestActual0 from './api/v1/clusterRequests' with { rstest: 'importActual' };
+
 import App from '../../App';
 import { jsonPatch } from './api/v1/clusterRequests';
 import Deployment from './deployment';
@@ -24,11 +25,11 @@ import ReplicaSet from './replicaSet';
 // eslint-disable-next-line no-unused-vars
 const _dont_delete_me = App;
 
-vi.mock('./api/v1/clusterRequests', async importOriginal => {
-  const actual = await importOriginal<typeof import('./api/v1/clusterRequests')>();
+rstest.mock('./api/v1/clusterRequests', () => {
+  const actual = __rstestActual0;
   return {
     ...actual,
-    jsonPatch: vi.fn().mockResolvedValue({ kind: 'Deployment' }),
+    jsonPatch: testRunner.fn().mockResolvedValue({ kind: 'Deployment' }),
   };
 });
 
@@ -85,7 +86,7 @@ describe('Deployment class', () => {
     );
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
   });
 
   it('exposes spec, status, containers, matchLabels, currentRevision, and baseObject', () => {
@@ -109,13 +110,13 @@ describe('Deployment class', () => {
   });
 
   it('lists owned ReplicaSets and caches revision history', async () => {
-    const cancelFn = vi.fn();
+    const cancelFn = testRunner.fn();
     const rs1 = makeReplicaSet('rs1', 'dep-uid', '1', 'nginx:1.0');
     const rs2 = makeReplicaSet('rs2', 'dep-uid', '2', 'nginx:2.0');
     const rsUnowned = makeReplicaSet('rs3', 'other-uid', '3');
     const rsNoRev = makeReplicaSet('rs4', 'dep-uid');
 
-    const spy = vi.spyOn(ReplicaSet, 'apiList').mockImplementation((cb: any) => {
+    const spy = testRunner.spyOn(ReplicaSet, 'apiList').mockImplementation((cb: any) => {
       return async () => {
         setTimeout(() => cb([rs1, rs2, rsUnowned, rsNoRev]), 0);
         return cancelFn;
@@ -144,7 +145,7 @@ describe('Deployment class', () => {
     });
 
     const rs2 = makeReplicaSet('rs2', 'dep-uid', '2');
-    const spy = vi.spyOn(ReplicaSet, 'apiList').mockImplementation((cb: any) => {
+    const spy = testRunner.spyOn(ReplicaSet, 'apiList').mockImplementation((cb: any) => {
       return async () => {
         cb([rs2]);
         return () => {};
@@ -170,7 +171,7 @@ describe('Deployment class', () => {
   it('rolls back to previous or specific revision and supports dryRun', async () => {
     const rs1 = makeReplicaSet('rs1', 'dep-uid', '1', 'nginx:1.0');
     const rs2 = makeReplicaSet('rs2', 'dep-uid', '2', 'nginx:2.0');
-    const spy = vi.spyOn(ReplicaSet, 'apiList').mockImplementation((cb: any) => {
+    const spy = testRunner.spyOn(ReplicaSet, 'apiList').mockImplementation((cb: any) => {
       return async () => {
         cb([rs1, rs2]);
         return () => {};
@@ -211,7 +212,7 @@ describe('Deployment class', () => {
     });
 
     // Error handling when jsonPatch rejects
-    vi.mocked(jsonPatch).mockRejectedValueOnce(new Error('forbidden'));
+    testRunner.mocked(jsonPatch).mockRejectedValueOnce(new Error('forbidden'));
     expect(await dep.rollback()).toEqual({
       success: false,
       message: 'Failed to rollback: forbidden',

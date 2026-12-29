@@ -33,9 +33,9 @@ import store from '../../../redux/stores/store';
 import ClusterRouter from '../ClusterRouter';
 import Home from './index';
 
-vi.mock('../../../helpers/isElectron', () => ({ isElectron: vi.fn(() => false) }));
-vi.mock('./RecentClusters', () => ({ default: () => null }));
-vi.mock('../../project/ProjectList', () => ({ default: () => null }));
+rstest.mock('../../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => false) }));
+rstest.mock('./RecentClusters', () => ({ default: () => null }));
+rstest.mock('../../project/ProjectList', () => ({ default: () => null }));
 
 const clusterA = { name: 'cluster-a', auth_type: '' };
 const clusterB = { name: 'cluster-b', auth_type: '' };
@@ -80,9 +80,9 @@ describe('Home destination polling', () => {
     );
     store.dispatch(pluginsLoaded());
     requests = [];
-    vi.stubGlobal(
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) => {
+      testRunner.fn(async (url: string) => {
         requests.push(String(url));
         return new Response(String(url).includes('/events') ? '{"items":[]}' : '{}', {
           status: 200,
@@ -97,7 +97,7 @@ describe('Home destination polling', () => {
     await client.cancelQueries();
     client.clear();
     resetClusterPreOpenHooksForTests();
-    vi.unstubAllGlobals();
+    testRunner.unstubAllGlobals();
     window.history.replaceState({}, '', previousPath);
   });
 
@@ -122,7 +122,7 @@ describe('Home destination polling', () => {
 
   function pauseB() {
     const gate = deferred();
-    const hook = vi.fn(async ({ cluster }: { cluster: string }) =>
+    const hook = testRunner.fn(async ({ cluster }: { cluster: string }) =>
       cluster === 'cluster-b' ? gate.promise : undefined
     );
     registerClusterPreOpenHook(hook);

@@ -20,7 +20,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
 import { instrumentCode, mergeCoverage } from '../scripts/coverage';
 
 const scripts = path.resolve(__dirname, '../scripts');
@@ -125,13 +125,13 @@ it('fails explicitly when a selected E2E suite produces no coverage', async () =
 
 it('flushes the main process on quit and the sandboxed preload on unload', () => {
   const raw = path.join(directory, 'raw');
-  const app = Object.assign(new EventEmitter(), { quit: vi.fn() });
+  const app = Object.assign(new EventEmitter(), { quit: testRunner.fn() });
   const ipcMain = new EventEmitter();
   const processEvents = Object.assign(new EventEmitter(), {
     env: { HEADLAMP_E2E_COVERAGE_DIR: raw },
     pid: 123,
     platform: 'linux',
-    kill: vi.fn(),
+    kill: testRunner.fn(),
   });
   const mainCoverage = { main: { s: { 0: 1 } } };
   vm.runInNewContext(fs.readFileSync(path.join(scripts, 'coverage-main.js'), 'utf8'), {
@@ -190,8 +190,8 @@ it.each([true, false])(
   failPreload => {
     const raw = path.join(directory, 'raw');
     const ipcMain = new EventEmitter();
-    const logError = vi.fn();
-    const app = Object.assign(new EventEmitter(), { quit: vi.fn() });
+    const logError = testRunner.fn();
+    const app = Object.assign(new EventEmitter(), { quit: testRunner.fn() });
     const processEvents = Object.assign(new EventEmitter(), {
       env: { HEADLAMP_E2E_COVERAGE_DIR: raw },
       pid: 123,
@@ -242,12 +242,12 @@ it.each([0, 1])(
       argv: ['node', 'test-coverage.js'],
       exitCode: undefined,
     });
-    const restorationKill = vi.fn();
+    const restorationKill = testRunner.fn();
     let calls = 0;
-    const spawn = vi.fn(() => {
+    const spawn = testRunner.fn(() => {
       calls++;
       const child = Object.assign(new EventEmitter(), {
-        kill: calls === 4 ? restorationKill : vi.fn(),
+        kill: calls === 4 ? restorationKill : testRunner.fn(),
       });
       const current = calls;
       queueMicrotask(() => {
@@ -262,10 +262,10 @@ it.each([0, 1])(
     const fakeRequire = Object.assign(
       (id: string) => {
         if (id === 'node:child_process') return { spawn };
-        if (id === 'node:fs') return { rmSync: vi.fn(), mkdirSync: vi.fn() };
+        if (id === 'node:fs') return { rmSync: testRunner.fn(), mkdirSync: testRunner.fn() };
         if (id === './coverage')
           return {
-            mergeCoverage: vi.fn().mockResolvedValue({
+            mergeCoverage: testRunner.fn().mockResolvedValue({
               statements: { covered: 1, total: 1, pct: 100 },
             }),
           };
@@ -273,16 +273,16 @@ it.each([0, 1])(
       },
       { resolve: () => 'playwright-cli.js' }
     );
-    const log = vi.fn();
+    const log = testRunner.fn();
 
     vm.runInNewContext(fs.readFileSync(path.join(scripts, 'test-coverage.js'), 'utf8'), {
       require: fakeRequire,
       process: processEvents,
       __dirname: scripts,
-      console: { log, error: vi.fn() },
+      console: { log, error: testRunner.fn() },
       Promise,
     });
-    await vi.waitFor(() => expect(processEvents.exitCode).toBe(1));
+    await testRunner.waitFor(() => expect(processEvents.exitCode).toBe(1));
 
     expect(spawn).toHaveBeenCalledTimes(4);
     expect(restorationKill).not.toHaveBeenCalled();
@@ -299,18 +299,18 @@ it('runs the Electron E2E suite with playwright.electron.config.ts and without P
     argv: ['node', 'test-coverage.js', 'tests/listenerCleanup.spec.ts'],
     exitCode: undefined,
   });
-  const spawn = vi.fn(() => {
-    const child = Object.assign(new EventEmitter(), { kill: vi.fn() });
+  const spawn = testRunner.fn(() => {
+    const child = Object.assign(new EventEmitter(), { kill: testRunner.fn() });
     queueMicrotask(() => child.emit('close', 0, null));
     return child;
   });
   const fakeRequire = Object.assign(
     (id: string) => {
       if (id === 'node:child_process') return { spawn };
-      if (id === 'node:fs') return { rmSync: vi.fn(), mkdirSync: vi.fn() };
+      if (id === 'node:fs') return { rmSync: testRunner.fn(), mkdirSync: testRunner.fn() };
       if (id === './coverage')
         return {
-          mergeCoverage: vi.fn().mockResolvedValue({
+          mergeCoverage: testRunner.fn().mockResolvedValue({
             statements: { covered: 1, total: 1, pct: 100 },
           }),
         };
@@ -323,10 +323,10 @@ it('runs the Electron E2E suite with playwright.electron.config.ts and without P
     require: fakeRequire,
     process: processEvents,
     __dirname: scripts,
-    console: { log: vi.fn(), error: vi.fn() },
+    console: { log: testRunner.fn(), error: testRunner.fn() },
     Promise,
   });
-  await vi.waitFor(() => expect(processEvents.exitCode).toBe(0));
+  await testRunner.waitFor(() => expect(processEvents.exitCode).toBe(0));
 
   expect(spawn).toHaveBeenCalledTimes(4);
   const e2eCall = spawn.mock.calls[2] as unknown as [

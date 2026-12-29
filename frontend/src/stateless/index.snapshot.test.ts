@@ -52,9 +52,9 @@ function document(names: string[], server = 'https://old.example') {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('indexedDB', new IDBFactory());
+  testRunner.stubGlobal('indexedDB', new IDBFactory());
   resetPreparedClusterConnections();
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (path, options) => {
+  testRunner.spyOn(globalThis, 'fetch').mockImplementation(async (path, options) => {
     if (String(path).endsWith('/parseKubeConfig')) {
       const documents = JSON.parse(String(options?.body)).kubeconfigs as string[];
       return new Response(
@@ -80,8 +80,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
+  testRunner.unstubAllGlobals();
+  testRunner.restoreAllMocks();
 });
 
 it('makes replacement immediately available to the gate and outgoing PUT while preserving siblings', async () => {
@@ -125,7 +125,7 @@ it('makes replacement immediately available to the gate and outgoing PUT while p
     expect(gate().queryKey).not.toEqual(oldGate.queryKey);
     await client.fetchQuery(gate());
     await put('/api/v1/test', {}, false, { cluster: 'target' });
-    expect(new Headers(vi.mocked(fetch).mock.lastCall?.[1]?.headers).get('KUBECONFIG')).toBe(
+    expect(new Headers(testRunner.mocked(fetch).mock.lastCall?.[1]?.headers).get('KUBECONFIG')).toBe(
       replacement
     );
   } finally {

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -21,7 +22,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import nock from 'nock';
 import { Provider } from 'react-redux';
 import { MemoryRouter, Route, useLocation } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { getAppUrl } from '../../helpers/getAppUrl';
 import { useClustersConf } from '../../lib/k8s';
 import { createMuiTheme } from '../../lib/themes';
@@ -30,38 +31,38 @@ import store from '../../redux/stores/store';
 import OIDCAuth, { resetHandledAuthUrls } from '../oidcauth';
 import AuthChooser, { PureAuthChooser } from './index';
 
-vi.mock('../../lib/k8s/api/v1/clusterApi', () => ({
-  testAuth: vi.fn(),
-  getClusterUserInfo: vi.fn().mockResolvedValue({ username: 'unknown' }),
+rstest.mock('../../lib/k8s/api/v1/clusterApi', () => ({
+  testAuth: testRunner.fn(),
+  getClusterUserInfo: testRunner.fn().mockResolvedValue({ username: 'unknown' }),
 }));
 
-vi.mock('../../lib/cluster', () => ({
-  formatClusterPathParam: vi.fn((clusters: string[]) => clusters.join('+')),
-  getCluster: vi.fn(() => 'test-cluster'),
-  getClusterPrefixedPath: vi.fn((path?: string | null) => {
+rstest.mock('../../lib/cluster', () => ({
+  formatClusterPathParam: testRunner.fn((clusters: string[]) => clusters.join('+')),
+  getCluster: testRunner.fn(() => 'test-cluster'),
+  getClusterPrefixedPath: testRunner.fn((path?: string | null) => {
     const base = '/c/test-cluster';
     if (!path) {
       return base;
     }
     return base + (path[0] === '/' ? '' : '/') + path;
   }),
-  getClusterGroup: vi.fn(() => ''),
+  getClusterGroup: testRunner.fn(() => ''),
 }));
 
-vi.mock('../../lib/k8s', () => ({
-  useCluster: vi.fn(() => null),
-  useClustersConf: vi.fn(() => {
+rstest.mock('../../lib/k8s', () => ({
+  useCluster: testRunner.fn(() => null),
+  useClustersConf: testRunner.fn(() => {
     const clusters = store.getState().config.clusters;
     if (!clusters) return clusters;
     return Object.fromEntries(Object.entries(clusters).map(([k, v]) => [k, { ...v }]));
   }),
-  useClustersVersion: vi.fn(() => ({})),
-  useConnectApi: vi.fn(),
-  useSelectedClusters: vi.fn(() => []),
+  useClustersVersion: testRunner.fn(() => ({})),
+  useConnectApi: testRunner.fn(),
+  useSelectedClusters: testRunner.fn(() => []),
 }));
 
-vi.mock('react-i18next', async importOriginal => {
-  const actual: any = await importOriginal();
+rstest.mock('react-i18next', () => {
+  const actual: any = __rstestActual0;
   return {
     ...actual,
     useTranslation: () => ({
@@ -88,9 +89,9 @@ describe('AuthChooser component', () => {
   const originalLocation = window.location;
 
   beforeEach(() => {
-    vi.clearAllMocks();
-    vi.stubGlobal('indexedDB', new IDBFactory());
-    vi.mocked(useClustersConf).mockImplementation(() => {
+    testRunner.clearAllMocks();
+    testRunner.stubGlobal('indexedDB', new IDBFactory());
+    testRunner.mocked(useClustersConf).mockImplementation(() => {
       const clusters = store.getState().config.clusters;
       if (!clusters) return clusters;
       return Object.fromEntries(Object.entries(clusters).map(([k, v]) => [k, { ...v }]));
@@ -140,7 +141,7 @@ describe('AuthChooser component', () => {
       configurable: true,
     });
     nock.cleanAll();
-    vi.unstubAllGlobals();
+    testRunner.unstubAllGlobals();
   });
 
   const theme = createMuiTheme({ name: 'light', base: 'light' });
@@ -148,7 +149,7 @@ describe('AuthChooser component', () => {
   it('redirects to IdP when testAuth fails with 401 Unauthorized', async () => {
     const error: any = new Error('Unauthorized');
     error.status = 401;
-    vi.mocked(testAuth).mockRejectedValueOnce(error);
+    testRunner.mocked(testAuth).mockRejectedValueOnce(error);
 
     render(
       <Provider store={store}>
@@ -184,7 +185,7 @@ describe('AuthChooser component', () => {
   it('redirects to IdP when testAuth fails with 403 Forbidden', async () => {
     const error: any = new Error('Forbidden');
     error.status = 403;
-    vi.mocked(testAuth).mockRejectedValueOnce(error);
+    testRunner.mocked(testAuth).mockRejectedValueOnce(error);
 
     render(
       <Provider store={store}>
@@ -234,7 +235,7 @@ describe('AuthChooser component', () => {
       );
       const error: any = new Error('Service account token is unauthorized');
       error.status = 403;
-      vi.mocked(testAuth).mockRejectedValueOnce(error);
+      testRunner.mocked(testAuth).mockRejectedValueOnce(error);
 
       render(
         <Provider store={store}>
@@ -266,8 +267,8 @@ describe('AuthChooser component', () => {
   );
 
   it('redirects from the login route to the cluster root after successful authentication', async () => {
-    vi.mocked(testAuth).mockResolvedValueOnce({} as any);
-    vi.mocked(useClustersConf).mockReturnValue({
+    testRunner.mocked(testAuth).mockResolvedValueOnce({} as any);
+    testRunner.mocked(useClustersConf).mockReturnValue({
       'test-cluster': {
         name: 'test-cluster',
         auth_type: '',
@@ -306,7 +307,7 @@ describe('AuthChooser component', () => {
   it.each([false, true])(
     'shows the service-account auth error when useToken is cached as %s',
     async useToken => {
-      vi.mocked(useClustersConf).mockReturnValue({
+      testRunner.mocked(useClustersConf).mockReturnValue({
         'test-cluster': {
           name: 'test-cluster',
           auth_type: '',
@@ -316,7 +317,7 @@ describe('AuthChooser component', () => {
       });
       const error: any = new Error('Service account token is unauthorized');
       error.status = 403;
-      vi.mocked(testAuth).mockRejectedValue(error);
+      testRunner.mocked(testAuth).mockRejectedValue(error);
 
       render(
         <Provider store={store}>
@@ -350,7 +351,7 @@ describe('AuthChooser component', () => {
   it('does NOT redirect to IdP when testAuth fails with 502 Bad Gateway and shows error UI', async () => {
     const error: any = new Error('Bad Gateway');
     error.status = 502;
-    vi.mocked(testAuth).mockRejectedValue(error);
+    testRunner.mocked(testAuth).mockRejectedValue(error);
 
     render(
       <Provider store={store}>
@@ -388,7 +389,7 @@ describe('AuthChooser component', () => {
   it('does NOT redirect to IdP when testAuth fails with network/server error and shows error UI', async () => {
     const error: any = new Error('Network timeout');
     error.status = 504;
-    vi.mocked(testAuth).mockRejectedValue(error);
+    testRunner.mocked(testAuth).mockRejectedValue(error);
 
     render(
       <Provider store={store}>
@@ -464,14 +465,14 @@ describe('AuthChooser component', () => {
     await waitFor(() => {
       expect(screen.getByText('Sign In')).toBeInTheDocument();
     });
-    expect(vi.mocked(testAuth)).not.toHaveBeenCalled();
+    expect(testRunner.mocked(testAuth)).not.toHaveBeenCalled();
   });
 
   it.each(['loading', 'shadowed'])(
     'preserves the discovery origin when saving auth while the management route is %s',
     async state => {
-      const realK8s = await vi.importActual<typeof import('../../lib/k8s')>('../../lib/k8s');
-      vi.mocked(useClustersConf).mockImplementation(realK8s.useClustersConf);
+      const realK8s = await rstest.importActual<typeof import('../../lib/k8s')>('../../lib/k8s');
+      testRunner.mocked(useClustersConf).mockImplementation(realK8s.useClustersConf);
       const previous = store.getState().config;
       const hub = { name: 'hub', auth_type: '' };
       const origin = {
@@ -499,7 +500,7 @@ describe('AuthChooser component', () => {
             state === 'loading' ? null : { hub: { ...hub, server: 'https://browser.example' } },
         })
       );
-      vi.mocked(testAuth).mockResolvedValueOnce(undefined as any);
+      testRunner.mocked(testAuth).mockResolvedValueOnce(undefined as any);
       try {
         render(
           <Provider store={store}>
@@ -551,7 +552,7 @@ describe('AuthChooser component', () => {
     );
 
     // 1) testAuth succeeds -> useToken = false and redirects to from
-    vi.mocked(testAuth).mockResolvedValueOnce(undefined as any);
+    testRunner.mocked(testAuth).mockResolvedValueOnce(undefined as any);
     render(
       <Provider store={store}>
         <ThemeProvider theme={theme}>
@@ -586,7 +587,7 @@ describe('AuthChooser component', () => {
     );
     const err401: any = new Error('Unauthorized');
     err401.status = 401;
-    vi.mocked(testAuth).mockRejectedValueOnce(err401);
+    testRunner.mocked(testAuth).mockRejectedValueOnce(err401);
 
     render(
       <Provider store={store}>
@@ -620,7 +621,7 @@ describe('AuthChooser component', () => {
     );
     const err504: any = new Error('Gateway Timeout');
     err504.status = 504;
-    vi.mocked(testAuth).mockRejectedValue(err504);
+    testRunner.mocked(testAuth).mockRejectedValue(err504);
 
     render(
       <Provider store={store}>
@@ -640,19 +641,19 @@ describe('AuthChooser component', () => {
       expect(screen.getByRole('button', { name: 'translation|Try Again' })).toBeInTheDocument();
     });
 
-    vi.mocked(testAuth).mockClear();
-    vi.mocked(testAuth).mockResolvedValueOnce(undefined as any);
+    testRunner.mocked(testAuth).mockClear();
+    testRunner.mocked(testAuth).mockResolvedValueOnce(undefined as any);
     fireEvent.click(screen.getByRole('button', { name: 'translation|Try Again' }));
     await waitFor(() => {
-      expect(vi.mocked(testAuth)).toHaveBeenCalledTimes(1);
+      expect(testRunner.mocked(testAuth)).toHaveBeenCalledTimes(1);
     });
   });
 
   it('handles PureAuthChooser token button and Back button click/keyboard events', () => {
-    const handleOidcAuth = vi.fn();
-    const handleTokenAuth = vi.fn();
-    const handleTryAgain = vi.fn();
-    const handleBackButtonPress = vi.fn();
+    const handleOidcAuth = testRunner.fn();
+    const handleTokenAuth = testRunner.fn();
+    const handleTryAgain = testRunner.fn();
+    const handleBackButtonPress = testRunner.fn();
 
     render(
       <Provider store={store}>
@@ -718,10 +719,10 @@ describe('AuthChooser component', () => {
     }
 
     it('real restricted 403 gets one IdP attempt; actual callback prevents a repeat or credential clear', async () => {
-      const actual = await vi.importActual<typeof import('../../lib/k8s/api/v1/clusterApi')>(
+      const actual = await rstest.importActual<typeof import('../../lib/k8s/api/v1/clusterApi')>(
         '../../lib/k8s/api/v1/clusterApi'
       );
-      vi.mocked(testAuth).mockImplementation(actual.testAuth);
+      testRunner.mocked(testAuth).mockImplementation(actual.testAuth);
       nock(getAppUrl()).post(identityPath, identityBody).twice().reply(403, forbidden);
       const unusedRules = nock(getAppUrl())
         .post('/clusters/test-cluster/apis/authorization.k8s.io/v1/selfsubjectrulesreviews')

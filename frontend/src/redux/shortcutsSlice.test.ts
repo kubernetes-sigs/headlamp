@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-import { vi } from 'vitest';
 
-vi.mock('i18next', () => ({
+
+rstest.mock('i18next', () => ({
   default: {
     t: (key: string) => key,
   },

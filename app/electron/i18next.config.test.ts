@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from 'vitest';
+
 import i18n from './i18next.config';
 
 describe('electron i18n', () => {

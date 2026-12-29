@@ -14,18 +14,19 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '../../lib/util' with { rstest: 'importActual' };
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+
 import { timeAgo } from '../../lib/util';
 import { TestContext } from '../../test';
 import { DateLabel } from './Label';
 
-vi.mock('../../lib/util', async importOriginal => {
-  const actual = await importOriginal<typeof import('../../lib/util')>();
+rstest.mock('../../lib/util', () => {
+  const actual = __rstestActual0;
 
   return {
     ...actual,
-    timeAgo: vi.fn((date: string) => `time ago for ${date}`),
+    timeAgo: testRunner.fn((date: string) => `time ago for ${date}`),
   };
 });
 

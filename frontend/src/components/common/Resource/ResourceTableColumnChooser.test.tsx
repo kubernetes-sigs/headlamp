@@ -16,7 +16,7 @@
 
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, it, vi } from 'vitest';
+
 import { ResourceTableColumn } from './ResourceTable';
 import ColumnsPopup from './ResourceTableColumnChooser';
 
@@ -25,12 +25,12 @@ const columns: ResourceTableColumn<any>[] = [
   { id: 'status', label: 'Status', show: false, getValue: () => '' },
 ];
 
-function renderPopup(onToggleColumn = vi.fn()) {
+function renderPopup(onToggleColumn = testRunner.fn()) {
   render(
     <ColumnsPopup
       columns={columns}
       onToggleColumn={onToggleColumn}
-      onClose={vi.fn()}
+      onClose={testRunner.fn()}
       anchorEl={document.body}
     />
   );

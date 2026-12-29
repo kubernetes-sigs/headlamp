@@ -14,26 +14,17 @@
  * limitations under the License.
  */
 
-import { fileURLToPath } from 'node:url';
-import { svgTestTransform } from './vitest-svg-transform.mjs';
-import { defineConfig } from 'vitest/config';
+import { defineConfig } from '@rstest/core';
 
 export default defineConfig({
-  plugins: [svgTestTransform({ componentByDefault: true })],
-  define: {
-    global: 'globalThis',
-  },
-  resolve: {
-    alias: [
-      {
-        find: /^@kinvolk\/headlamp-plugin\/lib\/[Kk]8s(\/.+)?$/,
-        replacement: fileURLToPath(new URL('../lib/lib/k8s', import.meta.url)) + '$1',
-      },
-    ],
-  },
-  test: {
-    globals: true,
-    environment: 'jsdom',
-    setupFiles: import.meta.dirname + '/setupTests.js',
-  },
+  include: ['electron/**/*.test.ts'],
+  globals: true,
+  setupFiles: ['./electron/testRunner.ts'],
+  coverage: process.env.HEADLAMP_COVERAGE_BRANCHES
+    ? {
+        thresholds: {
+          branches: Number(process.env.HEADLAMP_COVERAGE_BRANCHES),
+        },
+      }
+    : undefined,
 });

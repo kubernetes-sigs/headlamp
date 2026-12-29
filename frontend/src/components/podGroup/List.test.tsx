@@ -14,28 +14,29 @@
  * limitations under the License.
  */
 
+import * as __rstestActual0 from '../common/Label' with { rstest: 'importActual' };
 import { render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { TestContext } from '../../test';
 import PodGroupList from './List';
 
-const { mockListView } = vi.hoisted(() => ({
-  mockListView: vi.fn(),
+const { mockListView } = rstest.hoisted(() => ({
+  mockListView: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/podGroup', () => ({
+rstest.mock('../../lib/k8s/podGroup', () => ({
   default: { kind: 'PodGroup' },
 }));
 
 // Render the severity where a test can read it, as the real label only turns it into colors.
-vi.mock('../common/Label', async importOriginal => ({
-  ...(await importOriginal<typeof import('../common/Label')>()),
+rstest.mock('../common/Label', () => ({
+  ...(__rstestActual0),
   StatusLabel: ({ status, children }: { status: string; children: React.ReactNode }) => (
     <span data-status={status}>{children}</span>
   ),
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rstest.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

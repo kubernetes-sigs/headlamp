@@ -14,15 +14,15 @@
  * limitations under the License.
  */
 
-import { describe, expect, it, vi } from 'vitest';
+
 import { getServiceAccountSubjects } from './Details';
 
 // Importing the real k8s classes here runs into the lib/k8s import cycle, so only stub what
 // this page imports from there. getServiceAccountSubjects only reads plain fields.
-vi.mock('../../lib/k8s', () => ({ ResourceClasses: {} }));
-vi.mock('../../lib/k8s/serviceAccount', () => ({ default: {} }));
-vi.mock('../../lib/k8s/roleBinding', () => ({ default: {} }));
-vi.mock('../../lib/k8s/clusterRoleBinding', () => ({ default: {} }));
+rstest.mock('../../lib/k8s', () => ({ ResourceClasses: {} }));
+rstest.mock('../../lib/k8s/serviceAccount', () => ({ default: {} }));
+rstest.mock('../../lib/k8s/roleBinding', () => ({ default: {} }));
+rstest.mock('../../lib/k8s/clusterRoleBinding', () => ({ default: {} }));
 
 const RBAC_GROUP = 'rbac.authorization.k8s.io';
 

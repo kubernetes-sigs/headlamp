@@ -15,7 +15,7 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { vi } from 'vitest';
+
 import { KubeObject } from '../../lib/k8s/KubeObject';
 import { ResourceCategory } from '../../lib/k8s/ResourceCategory';
 import { TestContext } from '../../test';
@@ -42,7 +42,7 @@ describe('ProjectResourcesTab', () => {
 
 describe('ResourceCategoriesList', () => {
   it('shows every health state and selects a category', () => {
-    const onCategoryClick = vi.fn();
+    const onCategoryClick = testRunner.fn();
     const categories = [
       {
         category: { ...category, label: 'Errors' },

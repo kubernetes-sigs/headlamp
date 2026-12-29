@@ -14,20 +14,18 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+const mockTerminal = testRunner.fn();
+const mockFitAddon = testRunner.fn();
+const mockSearchAddon = testRunner.fn();
 
-const mockTerminal = vi.fn();
-const mockFitAddon = vi.fn();
-const mockSearchAddon = vi.fn();
-
-vi.mock('@xterm/xterm', () => ({ Terminal: mockTerminal }));
-vi.mock('@xterm/addon-fit', () => ({ FitAddon: mockFitAddon }));
-vi.mock('@xterm/addon-search', () => ({ SearchAddon: mockSearchAddon }));
-vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
+rstest.mock('@xterm/xterm', () => ({ Terminal: mockTerminal }));
+rstest.mock('@xterm/addon-fit', () => ({ FitAddon: mockFitAddon }));
+rstest.mock('@xterm/addon-search', () => ({ SearchAddon: mockSearchAddon }));
+rstest.mock('@xterm/xterm/css/xterm.css', () => ({}));
 
 describe('loadXterm', () => {
   beforeEach(() => {
-    vi.resetModules();
+    testRunner.resetModules();
   });
 
   it('loads and caches xterm core modules synchronously after first load', async () => {
@@ -55,11 +53,11 @@ describe('loadXterm', () => {
   });
 
   it('tries again after a failed load', async () => {
-    vi.doMock('@xterm/xterm', () => Promise.reject(new Error('chunk failed')));
+    rstest.doMock('@xterm/xterm', () => Promise.reject(new Error('chunk failed')));
     const mod = await import('./loadXterm');
     await expect(mod.loadXtermCore()).rejects.toThrow();
 
-    vi.doMock('@xterm/xterm', () => ({ Terminal: mockTerminal }));
+    rstest.doMock('@xterm/xterm', () => ({ Terminal: mockTerminal }));
 
     expect(await mod.loadXtermCore()).toEqual({ Terminal: mockTerminal, FitAddon: mockFitAddon });
   });
