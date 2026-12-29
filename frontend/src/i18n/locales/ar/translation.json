@@ -1235,6 +1235,7 @@
   "This action cannot be undone! Do you want to proceed?": "لا يمكن التراجع عن هذا الإجراء! هل تريد المتابعة؟",
   "This action will remove cluster \"{{ clusterName }}\".": "سيؤدي هذا الإجراء إلى إزالة الكتلة \"{{ clusterName }}\".",
   "This action will remove context \"{{ clusterName }}\" from \"{{ source }}\". It will not delete the cluster.": "",
+  "This action will remove context \"{{ clusterName }}\" from its kubeconfig file. It will not delete the cluster.": "",
   "This bundle carries no certificates.": "",
   "This claim requests no devices.": "",
   "This class has no selectors, so it matches every device.": "",

@@ -592,19 +592,32 @@ describe('ClusterContextMenu', () => {
     return openConfirmDialog === 'deletePlugin' ? <div role="dialog">Plugin delete</div> : null;
   }
 
-  function renderKubeconfigClusterMenu(action = 'Delete') {
+  function renderKubeconfigClusterMenu(action = 'Delete', kubeconfig?: string) {
+    const meta_data = {
+      source: 'kubeconfig',
+      ...(kubeconfig !== undefined && { origin: { kubeconfig } }),
+    };
     render(
       <SnackbarProvider>
         <MemoryRouter>
-          <ClusterContextMenu
-            cluster={{ name: 'dev', auth_type: '', meta_data: { source: 'kubeconfig' } } as Cluster}
-          />
+          <ClusterContextMenu cluster={{ name: 'dev', auth_type: '', meta_data } as Cluster} />
         </MemoryRouter>
       </SnackbarProvider>
     );
     fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
     fireEvent.click(screen.getByText(action));
   }
+
+  // t is not interpolated here, so the keys show which message was picked.
+  it.each([
+    ['/home/test/.kube/config', 'from "{{ source }}"', 'from its kubeconfig file'],
+    ['', 'from its kubeconfig file', 'from "{{ source }}"'],
+  ])('names the kubeconfig origin %j when removing a context', (origin, expected, unexpected) => {
+    renderKubeconfigClusterMenu('Remove Context', origin);
+
+    expect(screen.getByRole('dialog')).toHaveTextContent(expected);
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(unexpected);
+  });
 
   it('opens only the plugin dialog for a cluster a delete handler owns', () => {
     ClusterMenuItems = [() => <div role="menuitem">Start proxy</div>];
