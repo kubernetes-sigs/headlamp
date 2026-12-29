@@ -579,10 +579,15 @@ func (f *fakeCache) Get(_ context.Context, key string) (interface{}, error) {
 	}
 
 	if f.store == nil {
-		return nil, nil
+		return nil, cache.ErrNotFound
 	}
 
-	return f.store[key], nil
+	val, ok := f.store[key]
+	if !ok {
+		return nil, cache.ErrNotFound
+	}
+
+	return val, nil
 }
 
 func (f *fakeCache) Set(_ context.Context, key string, val interface{}) error {
@@ -591,7 +596,17 @@ func (f *fakeCache) Set(_ context.Context, key string, val interface{}) error {
 		val interface{}
 	}{key, val})
 
-	return f.errOnSet
+	if f.errOnSet != nil {
+		return f.errOnSet
+	}
+
+	if f.store == nil {
+		f.store = make(map[string]interface{})
+	}
+
+	f.store[key] = val
+
+	return nil
 }
 
 func (f *fakeCache) UpdateIf(ctx context.Context, key string, val interface{}, matches func(interface{}) bool) error {
@@ -624,7 +639,17 @@ func (f *fakeCache) SetWithTTL(_ context.Context, key string, val interface{}, t
 		ttl time.Duration
 	}{key, val, ttl})
 
-	return f.errOnSetWithTTL
+	if f.errOnSetWithTTL != nil {
+		return f.errOnSetWithTTL
+	}
+
+	if f.store == nil {
+		f.store = make(map[string]interface{})
+	}
+
+	f.store[key] = val
+
+	return nil
 }
 
 func (f *fakeCache) Delete(_ context.Context, key string) error {
@@ -954,7 +979,7 @@ func TestGetNewToken_PreHTTPFailures(t *testing.T) {
 			&fakeCache{store: map[string]interface{}{
 				"oidc-token-binding-OLD": auth.RefreshTokenBinding{IssuerURL: "https://issuer.example", ClientID: "cid"},
 			}},
-			"failed to get refresh token",
+			"getting refresh token: key not found",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

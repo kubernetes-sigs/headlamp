@@ -31,6 +31,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -374,10 +375,13 @@ func (c *ownerUpdateTrackingCache) UpdateTTL(ctx context.Context, key string, tt
 	return c.Cache.UpdateTTL(ctx, key, ttl)
 }
 
-func newInternalOIDCTestServer(t *testing.T, responseBody map[string]any) *httptest.Server {
+func newInternalOIDCTestServer(t *testing.T, responseBodies ...map[string]any) *httptest.Server {
 	t.Helper()
+	require.NotEmpty(t, responseBodies)
 
 	var srvURL string
+
+	var tokenCall atomic.Int32
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -391,7 +395,12 @@ func newInternalOIDCTestServer(t *testing.T, responseBody map[string]any) *httpt
 			return
 		}
 
-		require.NoError(t, json.NewEncoder(w).Encode(responseBody))
+		idx := int(tokenCall.Add(1) - 1)
+		if idx >= len(responseBodies) {
+			idx = len(responseBodies) - 1
+		}
+
+		require.NoError(t, json.NewEncoder(w).Encode(responseBodies[idx]))
 	}))
 	t.Cleanup(srv.Close)
 
@@ -403,29 +412,40 @@ func newInternalOIDCTestServer(t *testing.T, responseBody map[string]any) *httpt
 //nolint:funlen // Covers rotated and same-token owner-update races deterministically.
 func TestRefreshAndCacheNewToken_StaleOwnerUpdateDoesNotOverwriteOrExpireNewerOwner(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		responseBody map[string]any
+		name           string
+		responseBodies []map[string]any
 	}{
 		{
 			name: "rotated token does not expire newer owner",
 			// #nosec G101 -- test fixture token payload
-			responseBody: map[string]any{
-				"access_token":  "AT_NEW",
-				"token_type":    "Bearer",
-				"expires_in":    3600,
-				"refresh_token": "REFRESH_STALE_ROTATED",
-				"id_token":      "TOK_ROTATED",
+			responseBodies: []map[string]any{
+				{
+					"access_token":  "AT_NEW",
+					"token_type":    "Bearer",
+					"expires_in":    3600,
+					"refresh_token": "REFRESH_STALE_ROTATED",
+					"id_token":      "TOK_ROTATED",
+				},
+				{
+					"access_token":  "AT_CONTROL",
+					"token_type":    "Bearer",
+					"expires_in":    3600,
+					"refresh_token": "REFRESH_CONTROL",
+					"id_token":      "TOK_ROTATED_CONTROL",
+				},
 			},
 		},
 		{
 			name: "same token does not overwrite newer owner",
 			// #nosec G101 -- test fixture token payload
-			responseBody: map[string]any{
-				"access_token":  "AT_SAME",
-				"token_type":    "Bearer",
-				"expires_in":    3600,
-				"refresh_token": "REFRESH_STALE_SAME",
-				"id_token":      "TOK_OWNER",
+			responseBodies: []map[string]any{
+				{
+					"access_token":  "AT_SAME",
+					"token_type":    "Bearer",
+					"expires_in":    3600,
+					"refresh_token": "REFRESH_STALE_SAME",
+					"id_token":      "TOK_OWNER",
+				},
 			},
 		},
 	} {
@@ -435,7 +455,7 @@ func TestRefreshAndCacheNewToken_StaleOwnerUpdateDoesNotOverwriteOrExpireNewerOw
 			t.Cleanup(func() { require.NoError(t, base.Close()) })
 
 			trackedCache := &ownerUpdateTrackingCache{Cache: base}
-			srv := newInternalOIDCTestServer(t, tc.responseBody)
+			srv := newInternalOIDCTestServer(t, tc.responseBodies...)
 
 			cfgOld := &kubeconfig.OidcConfig{ClientID: "cid-old", ClientSecret: "secret"}
 			bindingOld := NewRefreshTokenBinding(srv.URL, "", cfgOld)
@@ -498,4 +518,160 @@ func TestRefreshAndCacheNewToken_StaleOwnerUpdateDoesNotOverwriteOrExpireNewerOw
 			require.NotNil(t, tok)
 		})
 	}
+}
+
+func assertTokenBindingRefreshAndOwner(
+	t *testing.T,
+	tokenCache cache.Cache[interface{}],
+	token, expectedRefresh string,
+	expectedBinding RefreshTokenBinding,
+	clientID, issuerURL string,
+) {
+	t.Helper()
+
+	gotBinding, gotRefresh, err := getRefreshTokenAndBinding(context.Background(), tokenCache, token)
+	require.NoError(t, err)
+	assert.Equal(t, expectedBinding, gotBinding)
+	assert.Equal(t, expectedRefresh, gotRefresh)
+	require.NoError(t, requireOIDCRefreshOwner(context.Background(), tokenCache, token, clientID, issuerURL))
+}
+
+func newBlockingOIDCTestServer(
+	t *testing.T,
+	exchangeStarted, releaseExchange chan struct{},
+) *httptest.Server {
+	t.Helper()
+
+	var srvURL string
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"issuer": srvURL, "token_endpoint": srvURL + "/token"})
+			return
+		}
+
+		if r.URL.Path == "/token" {
+			close(exchangeStarted)
+			<-releaseExchange
+			// #nosec G101 -- test fixture token payload
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"access_token": "ACCESS_NEW", "token_type": "Bearer", "expires_in": 3600,
+				"refresh_token": "REFRESH_STALE_NEW", "id_token": "TOK_NEW",
+			})
+
+			return
+		}
+
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	srvURL = srv.URL
+
+	return srv
+}
+
+func TestRefreshAndCacheNewToken_DestinationTokenReboundBeforePersistDoesNotOverwrite(t *testing.T) {
+	tokenCache := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
+	exchangeStarted := make(chan struct{})
+	releaseExchange := make(chan struct{})
+
+	var releaseOnce sync.Once
+
+	t.Cleanup(func() { releaseOnce.Do(func() { close(releaseExchange) }) })
+
+	srv := newBlockingOIDCTestServer(t, exchangeStarted, releaseExchange)
+
+	skipTLSTrue := true
+	cfgOld := &kubeconfig.OidcConfig{ClientID: "cid-old", ClientSecret: "secret", SkipTLSVerify: &skipTLSTrue}
+	bindingOld := NewRefreshTokenBinding(srv.URL, "", cfgOld)
+	require.NoError(t, CacheRefreshTokenWithBindingAndOwner(
+		context.Background(), tokenCache, "TOK_OLD", "REFRESH_OLD", bindingOld, cfgOld.ClientID, srv.URL, time.Hour))
+
+	errCh := make(chan error, 1)
+
+	go func() {
+		_, err := RefreshAndCacheNewToken(
+			context.Background(), cfgOld, tokenCache, "id_token", "TOK_OLD", srv.URL, "", time.Hour)
+		errCh <- err
+	}()
+
+	<-exchangeStarted
+
+	cfgNew := &kubeconfig.OidcConfig{ClientID: "cid-new", ClientSecret: "secret", SkipTLSVerify: &skipTLSTrue}
+	bindingNew := NewRefreshTokenBinding(srv.URL, "", cfgNew)
+	require.NoError(t, CacheRefreshTokenWithBindingAndOwner(
+		context.Background(), tokenCache, "TOK_NEW", "REFRESH_CALLBACK", bindingNew, cfgNew.ClientID, srv.URL, time.Hour))
+
+	releaseOnce.Do(func() { close(releaseExchange) })
+
+	require.ErrorContains(t, <-errCh, "refresh token state changed during refresh")
+	assertTokenBindingRefreshAndOwner(t, tokenCache, "TOK_NEW", "REFRESH_CALLBACK", bindingNew, cfgNew.ClientID, srv.URL)
+	assertTokenBindingRefreshAndOwner(t, tokenCache, "TOK_OLD", "REFRESH_OLD", bindingOld, cfgOld.ClientID, srv.URL)
+}
+
+func TestRefreshAndCacheNewToken_DestinationTokenReboundBeforeOwnerUpdateDoesNotOverwriteOrExpire(t *testing.T) {
+	// #nosec G101 -- test fixture token payload
+	srv := newInternalOIDCTestServer(t, map[string]any{
+		"access_token":  "AT_NEW",
+		"id_token":      "TOK_NEW",
+		"refresh_token": "REFRESH_STALE_NEW",
+		"token_type":    "Bearer",
+		"expires_in":    300,
+	})
+
+	base := cache.New[interface{}]()
+
+	t.Cleanup(func() { require.NoError(t, base.Close()) })
+
+	trackedCache := &ownerUpdateTrackingCache{Cache: base}
+	skipTLSTrue := true
+	cfgOld := &kubeconfig.OidcConfig{ClientID: "cid-old", ClientSecret: "secret", SkipTLSVerify: &skipTLSTrue}
+	bindingOld := NewRefreshTokenBinding(srv.URL, "", cfgOld)
+	require.NoError(t, CacheRefreshTokenWithBindingAndOwner(
+		context.Background(), trackedCache, "TOK_OLD", "REFRESH_OLD", bindingOld, cfgOld.ClientID, srv.URL, time.Hour))
+
+	pausedBeforeOwner := make(chan struct{})
+	resumeOwner := make(chan struct{})
+
+	beforeOwnerUpdateTestHook = func() {
+		close(pausedBeforeOwner)
+		<-resumeOwner
+	}
+
+	t.Cleanup(func() { beforeOwnerUpdateTestHook = nil })
+
+	errCh := make(chan error, 1)
+
+	go func() {
+		_, err := RefreshAndCacheNewToken(
+			context.Background(), cfgOld, trackedCache, "id_token", "TOK_OLD", srv.URL, "", time.Hour)
+		errCh <- err
+	}()
+
+	select {
+	case <-pausedBeforeOwner:
+	case err := <-errCh:
+		require.FailNowf(t, "refresh returned before owner update hook", "err=%v", err)
+	}
+
+	cfgNew := &kubeconfig.OidcConfig{ClientID: "cid-new", ClientSecret: "secret", SkipTLSVerify: &skipTLSTrue}
+	bindingNew := NewRefreshTokenBinding(srv.URL, "", cfgNew)
+	require.NoError(t, CacheRefreshTokenWithBindingAndOwner(
+		context.Background(), trackedCache, "TOK_NEW", "REFRESH_CALLBACK", bindingNew, cfgNew.ClientID, srv.URL, time.Hour))
+
+	close(resumeOwner)
+
+	require.ErrorContains(t, <-errCh, "refresh token state changed during refresh")
+	assertTokenBindingRefreshAndOwner(t, trackedCache, "TOK_NEW", "REFRESH_CALLBACK", bindingNew, cfgNew.ClientID, srv.URL)
+	assertTokenBindingRefreshAndOwner(t, trackedCache, "TOK_OLD", "REFRESH_OLD", bindingOld, cfgOld.ClientID, srv.URL)
+
+	trackedCache.mu.Lock()
+	assert.Empty(t, trackedCache.ownerTTLUpdates, "stale refresh must not expire oldToken owner")
+	trackedCache.mu.Unlock()
 }

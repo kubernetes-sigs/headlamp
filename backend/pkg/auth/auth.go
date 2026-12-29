@@ -623,19 +623,13 @@ func persistRefreshedTokenState(
 		return nil, errors.New("refresh token state changed during refresh")
 	}
 
-	newAuthToken := oauthTokenValue(newToken, tokenType)
-	if newAuthToken == "" && tokenType == "id_token" {
-		newAuthToken = oldToken
-	}
-
-	retainedToken, err := retainIDTokenForRefreshedToken(
-		ctx, newToken, oldToken, newAuthToken, tokenCache, sessionTTL,
+	retainedToken, effectiveNewToken, newAuthToken, err := retainAndValidateRefreshedTokenLocked(
+		ctx, tokenCache, newToken, tokenType, oldToken, binding, sessionTTL,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("retaining refreshed ID token: %w", err)
+		return nil, err
 	}
 
-	effectiveNewToken := oauthTokenValue(retainedToken, tokenType)
 	if effectiveNewToken == "" {
 		return retainedToken, nil
 	}
@@ -664,6 +658,46 @@ func persistRefreshedTokenState(
 	}
 
 	return retainedToken, nil
+}
+
+func retainAndValidateRefreshedTokenLocked(
+	ctx context.Context,
+	tokenCache cache.Cache[interface{}],
+	newToken *oauth2.Token,
+	tokenType, oldToken string,
+	binding RefreshTokenBinding,
+	sessionTTL time.Duration,
+) (*oauth2.Token, string, string, error) {
+	newAuthToken := oauthTokenValue(newToken, tokenType)
+	if newAuthToken == "" && tokenType == "id_token" {
+		newAuthToken = oldToken
+	}
+
+	if newAuthToken != "" && newAuthToken != oldToken {
+		if err := validateRefreshedDestinationLocked(
+			ctx, tokenCache, newAuthToken, newToken.RefreshToken, binding,
+		); err != nil {
+			return nil, "", "", err
+		}
+	}
+
+	retainedToken, err := retainIDTokenForRefreshedToken(
+		ctx, newToken, oldToken, newAuthToken, tokenCache, sessionTTL,
+	)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("retaining refreshed ID token: %w", err)
+	}
+
+	effectiveNewToken := oauthTokenValue(retainedToken, tokenType)
+	if effectiveNewToken != "" && effectiveNewToken != oldToken && effectiveNewToken != newAuthToken {
+		if err := validateRefreshedDestinationLocked(
+			ctx, tokenCache, effectiveNewToken, retainedToken.RefreshToken, binding,
+		); err != nil {
+			return nil, "", "", err
+		}
+	}
+
+	return retainedToken, effectiveNewToken, newAuthToken, nil
 }
 
 // GetNewToken uses the provided credentials and fetches the old refresh
@@ -882,6 +916,14 @@ func updateRefreshedTokenOwner(
 		return errors.New("refresh token state changed during refresh")
 	}
 
+	if newAuthToken != oldToken {
+		if err := validateUpdatedDestinationLocked(
+			ctx, tokenCache, newAuthToken, newToken.RefreshToken, expectedBinding, clientID, issuerURL,
+		); err != nil {
+			return err
+		}
+	}
+
 	if err := cacheOIDCRefreshOwnerLocked(ctx, tokenCache, newAuthToken, clientID, issuerURL, sessionTTL); err != nil {
 		return fmt.Errorf("binding refreshed token: %w", err)
 	}
@@ -890,6 +932,78 @@ func updateRefreshedTokenOwner(
 		if err := expireOIDCRefreshOwnerLocked(ctx, tokenCache, oldToken); err != nil {
 			return fmt.Errorf("expiring previous refresh owner: %w", err)
 		}
+	}
+
+	return nil
+}
+
+func validateRefreshedDestinationLocked(
+	ctx context.Context,
+	tokenCache cache.Cache[interface{}],
+	destToken string,
+	expectedRefreshToken string,
+	expectedBinding RefreshTokenBinding,
+) error {
+	destBinding, err := getRefreshTokenBindingLocked(ctx, tokenCache, destToken)
+	if err == nil {
+		if !destBinding.Matches(expectedBinding) {
+			return errors.New("refresh token state changed during refresh")
+		}
+	} else if !errors.Is(err, cache.ErrNotFound) {
+		return errors.New("refresh token state changed during refresh")
+	}
+
+	rawRefresh, err := tokenCache.Get(ctx, oidcKeyPrefix+destToken)
+	if err == nil {
+		destRefresh, ok := rawRefresh.(string)
+		if !ok || destRefresh != expectedRefreshToken {
+			return errors.New("refresh token state changed during refresh")
+		}
+	} else if !errors.Is(err, cache.ErrNotFound) {
+		return errors.New("refresh token state changed during refresh")
+	}
+
+	return validateDestinationOwnerLocked(
+		ctx, tokenCache, destToken, expectedBinding.ClientID, expectedBinding.IssuerURL,
+	)
+}
+
+func validateUpdatedDestinationLocked(
+	ctx context.Context,
+	tokenCache cache.Cache[interface{}],
+	destToken string,
+	expectedRefreshToken string,
+	expectedBinding RefreshTokenBinding,
+	clientID string,
+	issuerURL string,
+) error {
+	destBinding, destRefresh, err := getRefreshTokenAndBindingLocked(ctx, tokenCache, destToken)
+	if err != nil || !destBinding.Matches(expectedBinding) || destRefresh != expectedRefreshToken {
+		return errors.New("refresh token state changed during refresh")
+	}
+
+	return validateDestinationOwnerLocked(ctx, tokenCache, destToken, clientID, issuerURL)
+}
+
+func validateDestinationOwnerLocked(
+	ctx context.Context,
+	tokenCache cache.Cache[interface{}],
+	destToken string,
+	clientID string,
+	issuerURL string,
+) error {
+	rawOwner, err := tokenCache.Get(ctx, oidcOwnerKeyPrefix+destToken)
+	if err == nil {
+		destOwner, ok := rawOwner.(string)
+		if !ok || destOwner != oidcRefreshOwnerValue(clientID, issuerURL) {
+			return errors.New("refresh token state changed during refresh")
+		}
+
+		return nil
+	}
+
+	if !errors.Is(err, cache.ErrNotFound) {
+		return errors.New("refresh token state changed during refresh")
 	}
 
 	return nil
