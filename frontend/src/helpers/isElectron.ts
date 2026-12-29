@@ -24,6 +24,7 @@ export function isElectron(): boolean {
   if (
     typeof window !== 'undefined' &&
     typeof window.process === 'object' &&
+    window.process !== null &&
     (window.process as any).type === 'renderer'
   ) {
     return true;
@@ -32,7 +33,9 @@ export function isElectron(): boolean {
   // Main process
   if (
     typeof process !== 'undefined' &&
+    process !== null &&
     typeof process.versions === 'object' &&
+    process.versions !== null &&
     !!(process.versions as any).electron
   ) {
     return true;
@@ -41,6 +44,7 @@ export function isElectron(): boolean {
   // Detect the user agent when the `nodeIntegration` option is set to true
   if (
     typeof navigator === 'object' &&
+    navigator !== null &&
     typeof navigator.userAgent === 'string' &&
     navigator.userAgent.indexOf('Electron') >= 0
   ) {
