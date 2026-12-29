@@ -116,7 +116,7 @@
 
 {{- $booleanFlags := list
     "version" "in-cluster" "dev" "cache-enabled" "no-browser" "insecure-ssl"
-    "enable-dynamic-clusters" "allow-kubeconfig-changes" "watch-plugins-changes"
+    "enable-dynamic-clusters" "allow-kubeconfig-changes" "hide-kubeconfig-path" "watch-plugins-changes"
     "enable-namespace-discovery"
     "enable-helm" "enable-service-proxy" "unsafe-use-service-account-token" "oidc-auto-login"
     "oidc-skip-tls-verify" "oidc-skip-logout" "oidc-api-proxy-skip-tls-verify"
