@@ -373,6 +373,16 @@ fall back to the pod's service account or forward that credential to an external
 context. Legacy unscoped routes remain available for existing callers, but
 cookie-only browser clients should use the cluster-scoped routes.
 
+For status polling in safe in-cluster mode, the API server must serve
+`SelfSubjectReview` (`authentication.k8s.io/v1`, with a `v1beta1` fallback
+when `v1` is not served). The caller must be permitted to create
+`SelfSubjectReview` and `SelfSubjectAccessReview` requests and to `get` the
+requested node. The backend verifies both identity and node access before
+returning cached drain status. Missing or rejected credentials return `401`,
+access denials return `403`, and unavailable review APIs return `503`.
+These checks are specific to status polling; successful drain initiation
+alone does not imply that polling is authorized.
+
 ## Helm release history
 
 `GET /clusters/<cluster>/helm/release/history` requires non-empty `name` and
