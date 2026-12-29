@@ -94,4 +94,26 @@ describe('VolumeClaimDetails', () => {
     expect(r['Volume Attributes Class Change'].hide).toBe(false);
     expect(r['Volume Attributes Class Change'].value).toBe('gold (Infeasible)');
   });
+
+  it('shows Capacity only once the claim reports one', () => {
+    const isHidden = (row: any) =>
+      typeof row.hide === 'function' ? row.hide(row.value) : Boolean(row.hide);
+
+    const pending = rows({
+      spec: { resources: { requests: { storage: '20Gi' } }, storageClassName: 'standard' },
+      status: { phase: 'Pending' },
+    });
+    expect(pending['Requested'].value).toBe('20Gi');
+    expect(isHidden(pending['Requested'])).toBe(false);
+    expect(pending['Capacity'].value).toBeUndefined();
+    expect(isHidden(pending['Capacity'])).toBe(true);
+
+    const bound = rows({
+      spec: { resources: { requests: { storage: '20Gi' } }, volumeName: 'pv-1' },
+      status: { phase: 'Bound', capacity: { storage: '25Gi' } },
+    });
+    expect(bound['Requested'].value).toBe('20Gi');
+    expect(bound['Capacity'].value).toBe('25Gi');
+    expect(isHidden(bound['Capacity'])).toBe(false);
+  });
 });
