@@ -27,6 +27,7 @@ const electronExecutable = process.platform === 'win32' ? 'electron.cmd' : 'elec
 const electronPath = path.resolve(appPath, `node_modules/.bin/${electronExecutable}`);
 
 test('loads the default frontend production build in Electron', async () => {
+  test.setTimeout(180_000);
   const configHome = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-frontend-build-e2e-'));
   const indexFile = path.join(frontendBuild, 'index.html');
   expect(fs.existsSync(indexFile)).toBe(true);
@@ -54,6 +55,7 @@ test('loads the default frontend production build in Electron', async () => {
     // The reload below applies both; the Welcome modal would hide the page from role queries.
     await page.evaluate(welcomeKey => {
       localStorage.setItem('disable_update_check', 'true');
+      localStorage.setItem('i18nextLng', 'en');
       localStorage.setItem(welcomeKey, 'true');
     }, WELCOME_DISMISSED_KEY);
     const rendererErrors: string[] = [];
@@ -82,6 +84,9 @@ test('loads the default frontend production build in Electron', async () => {
     await page.reload();
     await expect(page.locator('#root .splash')).toHaveCount(0);
     await expect(page.locator('#root')).not.toBeEmpty();
+    const appLogo = page.locator('#root svg[viewBox="0 0 184 38"]');
+    await expect(appLogo).toBeVisible();
+    await expect(appLogo.locator('path')).not.toHaveCount(0);
     await page.waitForTimeout(1000);
     expect(rendererErrors).toEqual([]);
 
@@ -102,6 +107,23 @@ test('loads the default frontend production build in Electron', async () => {
     });
     await expect(page.getByRole('heading', { name: 'Create new Project from YAML' })).toBeVisible();
     await expect.poll(() => loadedScripts.length).toBeGreaterThan(initialScriptCount);
+    expect(rendererErrors).toEqual([]);
+
+    await page.evaluate(() => {
+      window.location.hash = '/e2e-route-that-does-not-exist';
+    });
+    await expect(
+      page.getByRole('heading', { name: "Whoops! This page doesn't exist" })
+    ).toBeVisible();
+    const notFoundGraphic = page.locator('#root img[src*="headlamp-404"]');
+    await expect(notFoundGraphic).toBeVisible();
+    await expect
+      .poll(() => notFoundGraphic.evaluate((image: HTMLImageElement) => image.naturalWidth))
+      .toBeGreaterThan(0);
+
+    await page.evaluate(() => localStorage.setItem('i18nextLng', 'es'));
+    await page.reload();
+    await expect(page.getByRole('heading', { name: '¡Ups! Esta pagina no existe' })).toBeVisible();
     expect(rendererErrors).toEqual([]);
   } finally {
     await electronApp.close();
