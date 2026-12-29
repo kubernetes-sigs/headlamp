@@ -150,6 +150,7 @@
   "Kube Proxy Version": "Kube-proxy verziója",
   "Kubelet Version": "Kubelet-verzió",
   "Kubernetes Version": "Kubernetes-verzió",
+  "Last Probe": "",
   "Last Schedule": "Legutóbbi ütemezés",
   "Last Successful Time": "",
   "Last Transition": "Legutóbbi váltás",

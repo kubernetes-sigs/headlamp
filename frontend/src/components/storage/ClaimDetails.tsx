@@ -21,7 +21,7 @@ import PersistentVolumeClaim, {
   type KubeTypedObjectReference,
 } from '../../lib/k8s/persistentVolumeClaim';
 import Link from '../common/Link';
-import { DetailsGrid } from '../common/Resource';
+import { ConditionsSection, DetailsGrid } from '../common/Resource';
 import { StatusLabelByPhase } from './utils';
 
 export function formatObjectReference(
@@ -178,6 +178,23 @@ export default function VolumeClaimDetails(props: {
             hide: value => !value,
           },
         ]
+      }
+      extraSections={item =>
+        // A claim only reports conditions at times, for example during a resize.
+        item?.status?.conditions?.length
+          ? [
+              {
+                id: 'headlamp.persistentvolumeclaim-conditions',
+                section: (
+                  <ConditionsSection
+                    resource={item.jsonData}
+                    showLastUpdate={false}
+                    showLastProbe
+                  />
+                ),
+              },
+            ]
+          : []
       }
     />
   );

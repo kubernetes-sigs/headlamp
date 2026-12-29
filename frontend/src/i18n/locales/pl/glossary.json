@@ -150,6 +150,7 @@
   "Kube Proxy Version": "Wersja serwera proxy platformy Kube",
   "Kubelet Version": "Wersja składnika kubelet",
   "Kubernetes Version": "Wersja platformy Kubernetes",
+  "Last Probe": "",
   "Last Schedule": "Ostatni harmonogram",
   "Last Successful Time": "",
   "Last Transition": "Ostatnie przejście",
