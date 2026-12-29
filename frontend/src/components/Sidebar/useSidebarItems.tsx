@@ -40,10 +40,10 @@ import { selectEffectiveSettings } from '../../settings/useAdminSettings';
 import { DefaultSidebars, SidebarEntryProps, SidebarItemProps } from '.';
 import ClusterBadge from './ClusterBadge';
 
-/** Iterates over every entry in the list, including children */
 /** Stable empty list, so CRD.useList does not see a new array on every render. */
 const NO_CLUSTERS: string[] = [];
 
+/** Iterates over every entry in the list, including children */
 const forEachEntry = (items: SidebarItemProps[], cb: (item: SidebarItemProps) => void) => {
   items.forEach(it => {
     cb(it);
