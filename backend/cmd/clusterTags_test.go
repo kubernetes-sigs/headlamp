@@ -360,6 +360,22 @@ func TestUpdateClusterTagsRejectsSameIDConnectionReplacement(t *testing.T) {
 	)
 }
 
+func addUnusedInvalidCredential(t *testing.T, path string) []byte {
+	t.Helper()
+
+	before, err := os.ReadFile(path) //nolint:gosec // Test-owned kubeconfig.
+	require.NoError(t, err)
+	// An invalid credential that no context uses must not block a valid tag save.
+	const unusedUser = "users:\n- name: unused\n  user:\n    client-certificate-data: invalid%base64\n"
+
+	withUnused := strings.Replace(string(before), "users:\n", unusedUser, 1)
+	require.NotEqual(t, string(before), withUnused)
+	before = []byte(withUnused)
+	require.NoError(t, os.WriteFile(path, before, 0o600)) //nolint:gosec // Test-owned kubeconfig.
+
+	return before
+}
+
 func TestUpdateClusterTagsSplitReferences(t *testing.T) {
 	dir := t.TempDir()
 	path, other := filepath.Join(dir, "context"), filepath.Join(dir, "connection")
@@ -375,15 +391,7 @@ func TestUpdateClusterTagsSplitReferences(t *testing.T) {
 	}}
 	require.NoError(t, clientcmd.WriteToFile(*connection, other))
 
-	before, err := os.ReadFile(other) //nolint:gosec // Test-owned kubeconfig.
-	require.NoError(t, err)
-	// An invalid credential that no context uses must not block a valid tag save.
-	const unusedUser = "users:\n- name: unused\n  user:\n    client-certificate-data: invalid%base64\n"
-
-	withUnused := strings.Replace(string(before), "users:\n", unusedUser, 1)
-	require.NotEqual(t, string(before), withUnused)
-	before = []byte(withUnused)
-	require.NoError(t, os.WriteFile(other, before, 0o600)) //nolint:gosec // Test-owned kubeconfig.
+	before := addUnusedInvalidCredential(t, other)
 
 	paths := path + string(os.PathListSeparator) + other
 	store := kubeconfig.NewContextStore()
