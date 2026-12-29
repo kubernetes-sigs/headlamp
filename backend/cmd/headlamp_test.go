@@ -5425,6 +5425,20 @@ func TestHandleClusterServiceProxy(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	// The in-cluster context must not fall back to Headlamp's service account
+	// token, so it needs the user's token.
+	err = cfg.KubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:   "in-cluster",
+		Source: kubeconfig.InCluster,
+		KubeContext: &api.Context{
+			Cluster:  "in-cluster",
+			AuthInfo: "in-cluster",
+		},
+		Cluster:  &api.Cluster{Server: kubeAPI.URL},
+		AuthInfo: &api.AuthInfo{TokenFile: "/var/run/secrets/token"}, //nolint:gosec // Test fixture path.
+	})
+	require.NoError(t, err)
+
 	router := mux.NewRouter()
 	handleClusterServiceProxy(cfg, router)
 
@@ -5442,10 +5456,10 @@ func TestHandleClusterServiceProxy(t *testing.T) {
 		assert.Empty(t, rr.Header().Get("Cache-Control"))
 	}
 
-	// Case 2: ?request present but missing Authorization => 401, headers set
+	// Case 2: ?request present but missing Authorization for the in-cluster context => 401, headers set
 	{
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
-			"/clusters/"+cluster+"/serviceproxy/"+ns+"/"+svc+"?request=/healthz", nil)
+			"/clusters/in-cluster/serviceproxy/"+ns+"/"+svc+"?request=/healthz", nil)
 		req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", backendToken)
 
 		rr := httptest.NewRecorder()
@@ -5456,7 +5470,19 @@ func TestHandleClusterServiceProxy(t *testing.T) {
 		assert.Equal(t, "0", rr.Header().Get("X-Accel-Expires"))
 	}
 
-	// Case 3 (Happy path): ?request present and Authorization provided => proxy reaches backend => 200 OK
+	// Case 3: missing Authorization for a kubeconfig context => its own credentials are used => 200 OK
+	{
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+			"/clusters/"+cluster+"/serviceproxy/"+ns+"/"+svc+"?request=/healthz", nil)
+		req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", backendToken)
+
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.Equal(t, "OK", rr.Body.String())
+	}
+
+	// Case 4 (Happy path): ?request present and Authorization provided => proxy reaches backend => 200 OK
 	{
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
 			"/clusters/"+cluster+"/serviceproxy/"+ns+"/"+svc+"?request=/healthz", nil)
