@@ -50,6 +50,8 @@
     "@rsbuild/plugin-react": "^2.0.0",
     "@rsbuild/plugin-svgr": "^2.0.1",
     "@rsbuild/plugin-umd": "^1.0.7",
+    "@rstest/core": "1.0.0-rc.1",
+    "@rstest/coverage-istanbul": "1.0.0-rc.1",
     "@storybook/addon-docs": "^10.6.3",
     "@storybook/addon-links": "^10.6.3",
     "@storybook/react": "^10.6.11",
@@ -134,9 +136,7 @@
     "typescript": "5.6.2",
     "validate-npm-package-name": "^3.0.0",
     "yaml": "^2.7.0",
-    "yargs": "^17.7.2",
-    "@rstest/core": "1.0.0-rc.1",
-    "@rstest/coverage-istanbul": "1.0.0-rc.1"
+    "yargs": "^17.7.2"
   },
   "devDependencies": {
     "istanbul-lib-coverage": "^3.2.2",
