@@ -105,11 +105,14 @@ Headlamp desktop development builds started from source, such as with
 
 ### Step 5: See Your Plugin in Action
 
+Keep the plugin watcher running in this terminal. Launch Headlamp separately:
+
 1. **Packaged desktop app**: Open Headlamp Desktop after enabling **Load development plugins**
    under **Advanced** in **Settings > Plugins**;
-2. **Headlamp from source**: Run `npm run start:app` for the desktop development
-   build, or `npm start` for the web development server, and open the Headlamp UI
-   (see [development guide](../index.md)).
+2. **Headlamp from source**: In a separate terminal, from the Headlamp repository root
+   (not the `my-first-plugin` directory), run `npm run start:app` for the desktop
+   development build, or `npm start` for the web development server, then open the
+   Headlamp UI (see [development guide](../index.md)).
 
 You should see "Hello" text in the top navigation bar!
 
