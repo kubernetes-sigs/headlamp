@@ -25,7 +25,11 @@ import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import ResourceClaimAllocatedDevices from './ResourceClaimAllocatedDevices';
 import ResourceClaimConsumers from './ResourceClaimConsumers';
-import { DEVICE_HEALTH_POD, RESOURCE_CLAIM_DUMMY_DATA } from './storyHelper';
+import {
+  DEVICE_HEALTH_POD,
+  RESOURCE_CLAIM_DEVICE_STATUS,
+  RESOURCE_CLAIM_DUMMY_DATA,
+} from './storyHelper';
 
 // cyclic imports fix
 // eslint-disable-next-line no-unused-vars
@@ -225,6 +229,27 @@ describe('ResourceClaimAllocatedDevices', () => {
     expect(screen.getByText(/driver\.example\.com\/Ready: False/)).toHaveTextContent(
       'ProbeFailed: Device readiness probe failed'
     );
+  });
+
+  it('shows the network data the driver reports, only when it reports it', () => {
+    const { unmount } = renderInContext(
+      <ResourceClaimAllocatedDevices
+        claim={new ResourceClaim(RESOURCE_CLAIM_DUMMY_DATA[1], cluster)}
+      />
+    );
+    expect(screen.queryByText('Network')).not.toBeInTheDocument();
+    unmount();
+
+    renderInContext(
+      <ResourceClaimAllocatedDevices
+        claim={new ResourceClaim(RESOURCE_CLAIM_DEVICE_STATUS, cluster)}
+      />
+    );
+    expect(screen.getByText('Network')).toBeVisible();
+    const row = within(screen.getByText('gpu-5').closest('tr')!);
+    expect(row.getByText('Interface: net1')).toBeVisible();
+    expect(row.getByText('IPs: 10.10.0.5/24, fd00::5/64')).toBeVisible();
+    expect(row.getByText('Hardware Address: 0a:58:0a:0a:00:05')).toBeVisible();
   });
 });
 

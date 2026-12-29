@@ -85,6 +85,7 @@ export default function ResourceClaimAllocatedDevices({ claim }: { claim: Resour
   const hasDeviceConditions = results.some(
     result => !!claim.getDeviceStatus(result)?.conditions?.length
   );
+  const hasNetworkData = results.some(result => !!claim.getDeviceStatus(result)?.networkData);
   const podConsumers = results.length ? claim.consumers.filter(isPod) : [];
   const [loadedPods, setLoadedPods] = useState<Record<string, Pod | null>>({});
   const onLoad = useCallback(
@@ -189,6 +190,38 @@ export default function ResourceClaimAllocatedDevices({ claim }: { claim: Resour
                         {condition.message && `: ${condition.message}`}
                       </div>
                     )),
+                },
+              ]
+            : []),
+          ...(hasNetworkData
+            ? [
+                {
+                  label: t('translation|Network'),
+                  getter: (result: DeviceRequestAllocationResult) => {
+                    const network = claim.getDeviceStatus(result)?.networkData;
+                    if (!network) {
+                      return null;
+                    }
+                    return (
+                      <>
+                        {network.interfaceName && (
+                          <div>
+                            {t('translation|Interface')}: {network.interfaceName}
+                          </div>
+                        )}
+                        {!!network.ips?.length && (
+                          <div>
+                            {t('translation|IPs')}: {network.ips.join(', ')}
+                          </div>
+                        )}
+                        {network.hardwareAddress && (
+                          <div>
+                            {t('translation|Hardware Address')}: {network.hardwareAddress}
+                          </div>
+                        )}
+                      </>
+                    );
+                  },
                 },
               ]
             : []),
