@@ -1180,15 +1180,7 @@
                 </td>
                 <td
                   class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1idyspx-MuiTableCell-root"
-                >
-                  <span
-                    aria-label="ReadWriteOnce"
-                    class=""
-                    data-mui-internal-clone-element="true"
-                  >
-                    ReadWriteOnce
-                  </span>
-                </td>
+                />
                 <td
                   class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-1l6djgn-MuiTableCell-root"
                 >
