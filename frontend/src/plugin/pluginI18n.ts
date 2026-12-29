@@ -54,6 +54,15 @@ const pluginPaths: { [pluginName: string]: string } = Object.create(null);
 const pluginSupportedLocales: { [pluginName: string]: string[] } = Object.create(null);
 
 /**
+ * Other names plugins use for the app's Chinese locales. Listed rather than
+ * inferred, so that `pt`, `pt-BR` and `pt-PT` stay distinct.
+ */
+const pluginLocaleAliases: { [appLocale: string]: string } = {
+  zh: 'zh-Hans',
+  'zh-TW': 'zh-Hant',
+};
+
+/**
  * In-flight locale loads, keyed by `${pluginName}:${locale}`. Sharing these
  * promises avoids duplicate requests from callers reacting to one switch.
  */
@@ -79,6 +88,17 @@ const latestRequestedLanguageChain: { [pluginName: string]: string } = Object.cr
 const languageRequestVersions: { [pluginName: string]: number } = Object.create(null);
 /** Callbacks waiting for a newer request for each plugin. */
 const languageRequestWaiters: { [pluginName: string]: Set<() => void> } = Object.create(null);
+
+/**
+ * Find the name a plugin declares for an app locale, preferring an exact match.
+ *
+ * @param declared The locales the plugin declares.
+ * @param locale The app locale.
+ * @returns The plugin's name for the locale, or undefined when it has none.
+ */
+function findDeclaredLocale(declared: string[] | undefined, locale: string): string | undefined {
+  return [locale, pluginLocaleAliases[locale]].find(name => declared?.includes(name));
+}
 
 /**
  * Load a plugin's translations from beside its package.json.
@@ -112,6 +132,7 @@ async function loadPluginTranslations(
  * @param instance The plugin's i18next instance.
  * @param pluginName The plugin package name and translation namespace.
  * @param pluginPath The plugin's resource directory.
+ * @param declared The locales declared by the plugin at `pluginPath`.
  * @param locale The locale to load.
  * @returns A promise that resolves after the resource bundle is available.
  */
@@ -119,6 +140,7 @@ async function ensurePluginLocaleLoaded(
   instance: i18n,
   pluginName: string,
   pluginPath: string,
+  declared: string[],
   locale: string
 ): Promise<void> {
   if (instance.hasResourceBundle(locale, pluginName)) {
@@ -132,7 +154,10 @@ async function ensurePluginLocaleLoaded(
   const key = `${pluginName}:${locale}`;
   if (!pendingLocaleLoads[key]) {
     pendingLocaleLoads[key] = (async () => {
-      const translations = await loadPluginTranslations(pluginPath, locale);
+      const translations = await loadPluginTranslations(
+        pluginPath,
+        findDeclaredLocale(declared, locale) ?? locale
+      );
       // Register the bundle even when it is empty. It records that the locale
       // has been attempted, so `hasResourceBundle` short-circuits any later
       // switch back to it; otherwise a plugin whose file is missing gets
@@ -179,15 +204,15 @@ async function applyPluginLanguage(
   }
 
   const pluginPath = pluginPaths[pluginName];
-  const supportedLocales = pluginSupportedLocales[pluginName];
+  const declared = pluginSupportedLocales[pluginName];
   if (pluginPath) {
-    const localesToLoad = languageChain.filter(locale => supportedLocales?.includes(locale));
+    const localesToLoad = languageChain.filter(locale => findDeclaredLocale(declared, locale));
     const [targetLocale, ...fallbackLocales] = localesToLoad;
     if (targetLocale) {
-      await ensurePluginLocaleLoaded(instance, pluginName, pluginPath, targetLocale);
+      await ensurePluginLocaleLoaded(instance, pluginName, pluginPath, declared, targetLocale);
     }
     for (const locale of fallbackLocales) {
-      const load = ensurePluginLocaleLoaded(instance, pluginName, pluginPath, locale);
+      const load = ensurePluginLocaleLoaded(instance, pluginName, pluginPath, declared, locale);
       if (loadFallbacks || (locale === i18next.language && locale !== resolvedLanguage)) {
         await load;
       }
@@ -263,7 +288,7 @@ function hasCurrentPluginLanguage(
   return (
     instance.language === language &&
     (requireFallbacks ? getAppLanguageChain(language) : [language])
-      .filter(locale => supportedLocales.includes(locale))
+      .filter(locale => findDeclaredLocale(supportedLocales, locale))
       .every(locale => instance.hasResourceBundle(locale, pluginName))
   );
 }
