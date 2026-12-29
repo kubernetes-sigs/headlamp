@@ -215,11 +215,13 @@ function EditorActivityContent({
   // version the user actually started from.
   // The editor only rebases onto the version it shows, so `editorSource` is that version's
   // whole object. If the versions don't match, fall back to the rebased object itself.
+  // A rebased object without a version (hidden by `readOnlyFields`) is the shown one.
   const handleBaselineAccepted = React.useCallback(
     (rebasedItem: KubeObjectInterface) => {
       originalItemRef.current = normalizeBaselineForPatch(rebasedItem);
+      const rebasedVersion = rebasedItem.metadata?.resourceVersion;
       const sameVersion =
-        editorSource?.metadata?.resourceVersion === rebasedItem.metadata?.resourceVersion;
+        !rebasedVersion || editorSource?.metadata?.resourceVersion === rebasedVersion;
       serverItemRef.current = sameVersion ? editorSource : rebasedItem;
     },
     [editorSource]

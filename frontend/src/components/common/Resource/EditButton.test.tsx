@@ -624,6 +624,44 @@ describe('EditButton', () => {
     );
   });
 
+  it('keeps the whole server object when the editor hides the resourceVersion', async () => {
+    const item = makeItem('10');
+    item.jsonData = { kind: 'ConfigMap', metadata: { ...item.metadata }, hidden: 'read-only' };
+    item.getEditableObject = () => ({ kind: 'ConfigMap', metadata: { name: 'test' } });
+    mockFetchLatestKubeObject.mockResolvedValue(item);
+
+    render(
+      <TestContext>
+        <EditButton item={item} />
+      </TestContext>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() => expect(mockActivityLaunch).toHaveBeenCalledTimes(1));
+    const content = mockActivityLaunch.mock.calls[0][0].content;
+    const { rerender } = render(<TestContext>{content}</TestContext>);
+
+    // A newer version arrives; the editor's copy has no version to compare.
+    const newer = makeItem('20');
+    newer.jsonData = { kind: 'ConfigMap', metadata: { ...newer.metadata }, hidden: 'newer' };
+    newer.getEditableObject = () => ({
+      kind: 'ConfigMap',
+      metadata: { name: 'test' },
+      data: { added: 'yes' },
+    });
+    mockWatchedItem = newer;
+    rerender(<TestContext>{content}</TestContext>);
+    fireEvent.click(screen.getByTestId('editor-accept'));
+
+    fireEvent.click(screen.getByTestId('editor-save'));
+    await mockDispatch.mock.calls[0][0].fn();
+    expect(item.patchUpdate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: { added: 'yes' } }),
+      expect.anything(),
+      newer.jsonData
+    );
+  });
+
   it('prefers fresher watchedItem and ignores stale numeric watchedItem', async () => {
     const item = makeItem('10');
     mockWatchedItem = makeItem('5'); // stale

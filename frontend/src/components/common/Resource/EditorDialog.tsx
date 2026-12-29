@@ -139,6 +139,9 @@ export default function EditorDialog(props: EditorDialogProps) {
   // same version to the save-baseline owner (see `onBaselineAccepted`). Only Undo
   // consumes this — plain edits never rebase the save baseline while they're unsaved.
   const pendingBaselineItemRef = React.useRef<KubeObjectInterface | null>(null);
+  // The item the editor last synced to. Without a resourceVersion, comparing to it is the
+  // only way to tell newer content apart from the same content shown in another format.
+  const previousItemRef = React.useRef(item);
   const [error, setError] = React.useState('');
   const [resourceModifiedWarning, setResourceModifiedWarning] = React.useState(false);
   const [docSpecs, setDocSpecs] = React.useState<
@@ -207,6 +210,8 @@ export default function EditorDialog(props: EditorDialogProps) {
   // Update the code when the item changes, but only if the code hasn't been touched.
   React.useEffect(() => {
     const clonedItem = _.cloneDeep(item);
+    const itemChanged = !_.isEqual(item, previousItemRef.current);
+    previousItemRef.current = item;
     if (!item || Object.keys(item || {}).length === 0) {
       const defaultCode = '# Enter your YAML or JSON here';
       originalCodeRef.current = { code: defaultCode, format: 'yaml' };
@@ -280,10 +285,14 @@ export default function EditorDialog(props: EditorDialogProps) {
         originalCodeRef.current = { code: itemCode, format };
         // The editor now shows a newer version and the user hasn't changed anything,
         // so a save should be diffed against it and not the version it opened with.
-        if (
-          isKubeObjectIsh(clonedItem) &&
-          (clonedItem.metadata?.resourceVersion || '') !== previousVersionRef.current
-        ) {
+        // An item without a version (e.g. hidden by the class's `readOnlyFields`) can't
+        // be compared, so take any change in its content as a newer version.
+        const shownVersion = isKubeObjectIsh(clonedItem)
+          ? clonedItem.metadata?.resourceVersion || ''
+          : '';
+        const isNewer =
+          shownVersion === '' ? itemChanged : shownVersion !== previousVersionRef.current;
+        if (isKubeObjectIsh(clonedItem) && isNewer) {
           pendingBaselineItemRef.current = null;
           onBaselineAccepted?.(clonedItem as KubeObjectInterface);
         }

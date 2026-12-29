@@ -473,6 +473,50 @@ describe('EditorDialog', () => {
     expect(onBaselineAccepted).toHaveBeenCalledWith(newerItem);
   });
 
+  it('calls onBaselineAccepted for newer content when the item has no resourceVersion', () => {
+    const onBaselineAccepted = vi.fn();
+    const props = {
+      open: true,
+      keepMounted: true,
+      noDialog: true,
+      onClose: vi.fn(),
+      onSave: vi.fn<(...args: any[]) => void>(),
+      onBaselineAccepted,
+    };
+    // A class whose `readOnlyFields` hides `metadata.resourceVersion`.
+    const initialItem = {
+      apiVersion: 'v1',
+      kind: 'Pod',
+      metadata: { name: 'my-pod' },
+      spec: { containers: [{ name: 'app' }] },
+    };
+
+    const { rerender } = render(
+      <TestContext>
+        <EditorDialog {...props} item={initialItem} />
+      </TestContext>
+    );
+    expect(onBaselineAccepted).not.toHaveBeenCalled();
+
+    const newerItem = {
+      ...initialItem,
+      spec: { containers: [{ name: 'app' }, { name: 'sidecar' }] },
+    };
+    act(() => {
+      rerender(
+        <TestContext>
+          <EditorDialog {...props} item={newerItem} />
+        </TestContext>
+      );
+    });
+
+    expect(
+      (screen.getByRole('textbox', { name: /code$/i }) as HTMLTextAreaElement).value
+    ).toContain('sidecar');
+    expect(onBaselineAccepted).toHaveBeenCalledTimes(1);
+    expect(onBaselineAccepted).toHaveBeenCalledWith(newerItem);
+  });
+
   it('does not call onBaselineAccepted when Undo discards a plain edit with no external conflict', () => {
     const onBaselineAccepted = vi.fn();
     renderEditorDialog({ onSave: vi.fn<(...args: any[]) => void>(), onBaselineAccepted });
