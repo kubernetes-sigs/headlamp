@@ -1042,8 +1042,8 @@ func compileProxyURLHostMatcher(
 		scheme: schemeGlob, userinfo: userinfoGlob, host: hostGlob, hostPort: hostPort,
 		hostCaseInsensitive: hostCaseInsensitive,
 		hostHasPort:         hostHasPort,
-		hostAllowsPort: hostAllowsPort,
-		path:           pathGlob, pathPattern: pathPattern,
+		hostAllowsPort:      hostAllowsPort,
+		path:                pathGlob, pathPattern: pathPattern,
 		pathGlobCache: pathGlobCache,
 		query:         queryGlob,
 		hasUserinfo:   hasUserinfo,
@@ -1704,9 +1704,12 @@ func (c *HeadlampConfig) proxyURLAllowed(proxyURL string) (bool, error) {
 
 	for _, m := range compiledProxyURLs {
 		hostname := requestHostname
+		matchHost := requestHost
 		if m.hostCaseInsensitive {
 			hostname = strings.ToLower(hostname)
+			matchHost = strings.ToLower(matchHost)
 		}
+
 		hostMatches := m.host.Match(hostname)
 
 		if requestHostIsBracketed {
@@ -1718,7 +1721,7 @@ func (c *HeadlampConfig) proxyURLAllowed(proxyURL string) (bool, error) {
 			}
 
 			requestZone := escapeProxyURLZone(address.Zone())
-			hostMatches = m.host.Match(requestHost)
+			hostMatches = m.host.Match(matchHost)
 			hostMatches = hostMatches && addressErr == nil && address.Is6() &&
 				m.ipv6Address != nil && m.ipv6Address.Match(requestAddress) &&
 				m.ipv6Port.Match(requestPort) &&
@@ -1729,7 +1732,7 @@ func (c *HeadlampConfig) proxyURLAllowed(proxyURL string) (bool, error) {
 
 		switch {
 		case requestHasPort && !m.hostHasPort && m.hostAllowsPort:
-			hostMatches = hostMatches && m.host.Match(requestHost)
+			hostMatches = hostMatches && m.host.Match(matchHost)
 		case m.hostHasPort != requestHasPort:
 			hostMatches = false
 		case m.hostPort != nil:

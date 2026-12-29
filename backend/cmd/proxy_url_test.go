@@ -3969,3 +3969,23 @@ func TestExternalProxyTimeout(t *testing.T) {
 	assert.Equal(t, http.StatusBadGateway, rr.Code)
 	assert.Contains(t, rr.Body.String(), "context deadline exceeded")
 }
+
+func TestProxyURLTrailingWildcardCaseInsensitiveWithPort(t *testing.T) {
+	t.Parallel()
+
+	cfg := &HeadlampConfig{
+		HeadlampConfig: &headlampconfig.HeadlampConfig{
+			HeadlampCFG: &headlampconfig.HeadlampCFG{
+				ProxyURLs: []string{"http://API*/*"},
+			},
+		},
+	}
+
+	allowed, err := cfg.proxyURLAllowed("http://API:9090/api")
+	require.NoError(t, err)
+	assert.True(t, allowed)
+
+	allowedLower, err := cfg.proxyURLAllowed("http://api:9090/api")
+	require.NoError(t, err)
+	assert.True(t, allowedLower)
+}
