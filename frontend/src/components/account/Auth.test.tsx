@@ -15,7 +15,6 @@
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import * as __rstestActual0 from '../../lib/cluster' with { rstest: 'importActual' };
 import { TestContext } from '../../test';
 import AuthToken, { PureAuthToken, PureAuthTokenProps } from './Auth';
 
@@ -83,7 +82,7 @@ rstest.mock('../../lib/k8s/api/v1/clusterApi', () => ({
 }));
 
 rstest.mock('../../lib/cluster', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('../../lib/cluster')>('../../lib/cluster'),
   getCluster: () => mockGetCluster(),
   getClusterPrefixedPath: () => '/c/:cluster',
 }));

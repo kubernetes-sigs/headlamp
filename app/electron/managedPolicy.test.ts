@@ -291,7 +291,9 @@ describe('managed desktop policy', () => {
 
   it('loads a macOS managed preference', async () => {
     const filename = macOSManagedPreference('{"backend":{"cache-enabled":true}}');
-    const run = testRunner.fn(async () => commandResult(macOSPlist('{"backend":{"cache-enabled":true}}')));
+    const run = testRunner.fn(async () =>
+      commandResult(macOSPlist('{"backend":{"cache-enabled":true}}'))
+    );
 
     const policy = await loadManagedPolicy({
       platform: 'darwin',
@@ -405,7 +407,9 @@ describe('managed desktop policy', () => {
     const explicit = path.join(directory, 'user-policy.json');
     fs.writeFileSync(explicit, '{"defaults":{"theme":"light"}}');
     const filename = macOSManagedPreference('{"defaults":{"theme":"dark"}}');
-    const run = testRunner.fn(async () => commandResult(macOSPlist('{"defaults":{"theme":"dark"}}')));
+    const run = testRunner.fn(async () =>
+      commandResult(macOSPlist('{"defaults":{"theme":"dark"}}'))
+    );
 
     const policy = await loadManagedPolicy({
       platform: 'darwin',
@@ -524,7 +528,9 @@ describe('managed desktop policy', () => {
 
   it('uses the app bundle identifier for macOS managed preferences', async () => {
     const filename = macOSManagedPreference('{"backend":{"cache-enabled":true}}');
-    const run = testRunner.fn(async () => commandResult(macOSPlist('{"backend":{"cache-enabled":true}}')));
+    const run = testRunner.fn(async () =>
+      commandResult(macOSPlist('{"backend":{"cache-enabled":true}}'))
+    );
 
     await loadManagedPolicy({
       platform: 'darwin',

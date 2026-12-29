@@ -65,7 +65,9 @@ function renderSettings(
   return { ...hook, store, queryClient };
 }
 
-beforeEach(() => { testRunner.mocked(clusterFetch).mockReset(); });
+beforeEach(() => {
+  testRunner.mocked(clusterFetch).mockReset();
+});
 
 afterEach(async () => {
   cleanup();
@@ -151,11 +153,13 @@ describe('cluster settings sources', () => {
   });
 
   it('merges wildcard sources before cluster-specific sources without modifying another cluster', async () => {
-    testRunner.mocked(clusterFetch).mockImplementation(async url =>
-      String(url).endsWith('/specific')
-        ? response({ plugins: { example: { endpoint: 'prod', list: [2] } } })
-        : response({ plugins: { example: { endpoint: 'shared', keep: true, list: [1] } } })
-    );
+    testRunner
+      .mocked(clusterFetch)
+      .mockImplementation(async url =>
+        String(url).endsWith('/specific')
+          ? response({ plugins: { example: { endpoint: 'prod', list: [2] } } })
+          : response({ plugins: { example: { endpoint: 'shared', keep: true, list: [1] } } })
+      );
     const { store } = renderSettings({
       '*': [{ name: 'shared' }],
       prod: [{ name: 'specific' }],
@@ -172,7 +176,8 @@ describe('cluster settings sources', () => {
   it.each([null, [], ['not-settings'], 'not-settings', 42, true])(
     'treats non-object JSON (%j) as a failed source',
     async invalid => {
-      testRunner.mocked(clusterFetch)
+      testRunner
+        .mocked(clusterFetch)
         .mockResolvedValueOnce(response(invalid))
         .mockResolvedValueOnce(response({ timezone: 'UTC' }));
       const { store, queryClient } = renderSettings({
@@ -198,9 +203,11 @@ describe('cluster settings sources', () => {
   });
 
   it('falls back when Secret data is not base64', async () => {
-    testRunner.mocked(clusterFetch).mockResolvedValue(
-      new Response(JSON.stringify({ data: { 'settings.json': '!!!invalid!!!' } }))
-    );
+    testRunner
+      .mocked(clusterFetch)
+      .mockResolvedValue(
+        new Response(JSON.stringify({ data: { 'settings.json': '!!!invalid!!!' } }))
+      );
     const { store, queryClient } = renderSettings({ prod: [{ name: 'policy', type: 'Secret' }] });
 
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
@@ -234,9 +241,11 @@ describe('cluster settings sources', () => {
   });
 
   it('does not become ready after the initial configured source fetch fails', async () => {
-    testRunner.mocked(clusterFetch).mockResolvedValue(
-      new Response(JSON.stringify({ data: { 'settings.json': '!!!invalid!!!' } }))
-    );
+    testRunner
+      .mocked(clusterFetch)
+      .mockResolvedValue(
+        new Response(JSON.stringify({ data: { 'settings.json': '!!!invalid!!!' } }))
+      );
     const { store, queryClient } = renderSettings({
       prod: [{ name: 'policy', type: 'Secret' }],
     });
@@ -285,7 +294,8 @@ describe('cluster settings sources', () => {
   });
 
   it('does not apply partial settings after an RBAC denial', async () => {
-    testRunner.mocked(clusterFetch)
+    testRunner
+      .mocked(clusterFetch)
       .mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }))
       .mockResolvedValueOnce(response({ timezone: 'UTC' }));
     const { store } = renderSettings({
@@ -300,7 +310,8 @@ describe('cluster settings sources', () => {
     testRunner.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
     });
-    testRunner.mocked(clusterFetch)
+    testRunner
+      .mocked(clusterFetch)
       .mockResolvedValueOnce(response({ timezone: 'UTC' }))
       .mockResolvedValueOnce(response({ timezone: 'Asia/Tokyo' }))
       .mockRejectedValueOnce(new ApiError('Not Found', { status: 404 }));
@@ -331,7 +342,8 @@ describe('cluster settings sources', () => {
   });
 
   it('clears stale cluster settings when a cluster source changes and the new source fails', async () => {
-    testRunner.mocked(clusterFetch)
+    testRunner
+      .mocked(clusterFetch)
       .mockResolvedValueOnce(response({ timezone: 'UTC' }))
       .mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }));
     const { store } = renderSettings({ prod: [{ name: 'source-a' }] });
@@ -385,7 +397,8 @@ describe('cluster settings sources', () => {
   });
 
   it('clears cached values when a wildcard source changes', async () => {
-    testRunner.mocked(clusterFetch)
+    testRunner
+      .mocked(clusterFetch)
       .mockResolvedValueOnce(response({ timezone: 'UTC' }))
       .mockResolvedValueOnce(response({ locale: 'en-US' }))
       .mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }));

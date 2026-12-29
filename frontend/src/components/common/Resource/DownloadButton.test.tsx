@@ -62,7 +62,9 @@ describe('DownloadButton', () => {
     testRunner.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   });
 
-  afterEach(() => { testRunner.restoreAllMocks(); });
+  afterEach(() => {
+    testRunner.restoreAllMocks();
+  });
 
   it('fetches a full Secret instead of downloading a metadata-only list row', async () => {
     mockFetchLatestKubeObject.mockResolvedValue(latestSecret);

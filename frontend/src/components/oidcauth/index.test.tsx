@@ -15,7 +15,6 @@
  */
 
 import { render, screen, waitFor } from '@testing-library/react';
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { Provider } from 'react-redux';
 import { MemoryRouter, Route } from 'react-router-dom';
 import { setConfig } from '../../redux/configSlice';
@@ -23,7 +22,7 @@ import store from '../../redux/stores/store';
 import OIDCAuth, { resetHandledAuthUrls } from './index';
 
 rstest.mock('react-i18next', () => {
-  const actual: any = __rstestActual0;
+  const actual: any = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({ t: (key: string) => key }),

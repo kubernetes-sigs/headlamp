@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import App from '../../App';
 import ResourceQuota from './resourceQuota';
 

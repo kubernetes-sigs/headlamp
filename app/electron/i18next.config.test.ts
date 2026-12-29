@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import i18n from './i18next.config';
 
 describe('electron i18n', () => {

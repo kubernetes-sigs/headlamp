@@ -21,14 +21,13 @@ import type { KubeMetrics } from '../../lib/k8s/cluster';
 import Node from '../../lib/k8s/node';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
-import * as __rstestActual0 from '../common/Chart' with { rstest: 'importActual' };
 import NodeList from './List';
 
 const theme = createMuiTheme({ base: 'light', name: 'light' });
 
 // Recharts has no size in jsdom, so show the numbers the bar is given instead.
 rstest.mock('../common/Chart', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('../common/Chart')>('../common/Chart'),
   PercentageBar: ({ data, total }: { data: { value: number }[]; total: number }) => (
     <span data-testid="usage">{`${data[0].value}/${total}`}</span>
   ),
@@ -94,9 +93,9 @@ describe('NodeList usage bars', () => {
 
   it('fills the CPU and memory bars when the metrics arrive after the list was rendered', async () => {
     const items = [makeNode('node-1')];
-    testRunner.spyOn(Node, 'useList').mockReturnValue({ items } as unknown as ReturnType<
-      typeof Node.useList
-    >);
+    testRunner
+      .spyOn(Node, 'useList')
+      .mockReturnValue({ items } as unknown as ReturnType<typeof Node.useList>);
     const useMetrics = testRunner.spyOn(Node, 'useMetrics').mockReturnValue([null, null]);
 
     const { rerender } = render(view());
@@ -118,9 +117,9 @@ describe('NodeList usage bars', () => {
 
   it('keeps the bars up to date on every metrics poll', async () => {
     const items = [makeNode('node-1')];
-    testRunner.spyOn(Node, 'useList').mockReturnValue({ items } as unknown as ReturnType<
-      typeof Node.useList
-    >);
+    testRunner
+      .spyOn(Node, 'useList')
+      .mockReturnValue({ items } as unknown as ReturnType<typeof Node.useList>);
     const useMetrics = rs
       .spyOn(Node, 'useMetrics')
       .mockReturnValue([[makeMetrics('node-1', '1', '1Gi')], null]);

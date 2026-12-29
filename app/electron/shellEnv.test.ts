@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { getShell, getShellEnv, ShellEnvironmentDependencies } from './shellEnv';
 
 afterEach(() => {
@@ -94,7 +93,9 @@ describe('getShellEnv', () => {
   });
 
   it('reads null-delimited variables from an interactive zsh login shell', async () => {
-    const execute = testRunner.fn().mockResolvedValue('FROM_SHELL=result\0WITH_EQUALS=one=two\0invalid\0');
+    const execute = testRunner
+      .fn()
+      .mockResolvedValue('FROM_SHELL=result\0WITH_EQUALS=one=two\0invalid\0');
 
     await expect(getShellEnv(dependencies({ execute }))).resolves.toEqual({
       EXISTING: 'value',
@@ -111,7 +112,9 @@ describe('getShellEnv', () => {
     const execute = testRunner.fn().mockResolvedValue('FROM_BASH=result\0');
 
     await expect(
-      getShellEnv(dependencies({ getShell: testRunner.fn().mockResolvedValue('/bin/bash'), execute }))
+      getShellEnv(
+        dependencies({ getShell: testRunner.fn().mockResolvedValue('/bin/bash'), execute })
+      )
     ).resolves.toMatchObject({ FROM_BASH: 'result' });
     expect(execute).toHaveBeenCalledWith(
       '/bin/bash',
@@ -124,7 +127,9 @@ describe('getShellEnv', () => {
     const execute = testRunner.fn().mockResolvedValue('FROM_SHELL=result\0');
     const shell = "/opt/My Shell/bin/zsh'; touch /tmp/injected; '";
 
-    await getShellEnv(dependencies({ getShell: testRunner.fn().mockResolvedValue(shell), execute }));
+    await getShellEnv(
+      dependencies({ getShell: testRunner.fn().mockResolvedValue(shell), execute })
+    );
 
     expect(execute).toHaveBeenCalledWith(
       shell,

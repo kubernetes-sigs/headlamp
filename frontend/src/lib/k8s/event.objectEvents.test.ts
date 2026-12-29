@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { request } from './api/v1/clusterRequests';
 import Event from './event';
 import type { KubeObject } from './KubeObject';
@@ -53,11 +52,13 @@ describe('Event.objectEvents resource identity', () => {
   it('does not return events for an earlier resource with the same name', async () => {
     const oldEvent = { involvedObject: { uid: 'old-uid' } };
     const currentEvent = { involvedObject: { uid: 'current-uid' } };
-    testRunner.mocked(request).mockImplementation(async (_path, _params, _logout, _cluster, query) => ({
-      items: query?.fieldSelector?.includes('involvedObject.uid=current-uid')
-        ? [currentEvent]
-        : [oldEvent, currentEvent],
-    }));
+    testRunner
+      .mocked(request)
+      .mockImplementation(async (_path, _params, _logout, _cluster, query) => ({
+        items: query?.fieldSelector?.includes('involvedObject.uid=current-uid')
+          ? [currentEvent]
+          : [oldEvent, currentEvent],
+      }));
     await expect(Event.objectEvents(object('current-uid'))).resolves.toEqual([currentEvent]);
   });
 

@@ -17,7 +17,6 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 
-
 const packageJson = JSON.parse(
   fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8')
 ) as {

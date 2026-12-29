@@ -238,7 +238,9 @@ describe('AuthVisible', () => {
     const mockItem = {
       _class: () => ({ apiName: 'deviceclasses', apiVersion: 'resource.k8s.io/v1' }),
       cluster: 'legacy',
-      getAuthorization: testRunner.fn().mockResolvedValue({ status: { allowed: true, reason: '' } }),
+      getAuthorization: testRunner
+        .fn()
+        .mockResolvedValue({ status: { allowed: true, reason: '' } }),
     };
 
     render(

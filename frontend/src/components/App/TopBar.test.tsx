@@ -53,7 +53,9 @@ rstest.mock('../../helpers/getProductInfo', () => ({
   getDisplayVersion: testRunner.fn(() => '0.0.0'),
   getProductName: testRunner.fn(() => 'Headlamp'),
 }));
-rstest.mock('../../lib/router/createRouteURL', () => ({ createRouteURL: testRunner.fn(() => '/') }));
+rstest.mock('../../lib/router/createRouteURL', () => ({
+  createRouteURL: testRunner.fn(() => '/'),
+}));
 rstest.mock('../../redux/hooks', () => ({
   useTypedSelector: testRunner.fn((selector: (state: Record<string, unknown>) => unknown) =>
     selector({
@@ -68,7 +70,9 @@ rstest.mock('../../redux/hooks', () => ({
     })
   ),
 }));
-rstest.mock('../../redux/uiSlice', () => ({ uiSlice: { actions: { setVersionDialogOpen: testRunner.fn() } } }));
+rstest.mock('../../redux/uiSlice', () => ({
+  uiSlice: { actions: { setVersionDialogOpen: testRunner.fn() } },
+}));
 rstest.mock('../cluster/Chooser', () => ({
   ClusterTitle: () => null,
   useClusterTitleVisible: testRunner.fn(() => false),
@@ -92,7 +96,9 @@ rstest.mock('react-redux', () => ({
 rstest.mock('react-router-dom', () => ({
   useHistory: testRunner.fn(() => ({ push: testRunner.fn(), location: { pathname: '/' } })),
 }));
-rstest.mock('react-i18next', () => ({ useTranslation: testRunner.fn(() => ({ t: (k: string) => k })) }));
+rstest.mock('react-i18next', () => ({
+  useTranslation: testRunner.fn(() => ({ t: (k: string) => k })),
+}));
 rstest.mock('@mui/material/useMediaQuery', () => ({ default: testRunner.fn(() => false) }));
 
 // ErrorBoundary uses a React class component — render it as a pass-through in tests.

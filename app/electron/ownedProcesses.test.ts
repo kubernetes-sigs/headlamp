@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-
-
 const execFileMock = rstest.hoisted(() => testRunner.fn());
 const userInfoMock = rstest.hoisted(() => testRunner.fn());
 

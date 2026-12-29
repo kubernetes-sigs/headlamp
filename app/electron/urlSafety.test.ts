@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { isAppUrl, isSafeExternalUrl } from './urlSafety';
 
 /** The startUrl of a packaged build, where the frontend is loaded from disk. */

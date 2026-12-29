@@ -18,20 +18,20 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import App from '../../App';
-import * as __rstestActual1 from './api/v1/clusterRequests' with { rstest: 'importActual' };
-import * as __rstestActual0 from './api/v1/hooks' with { rstest: 'importActual' };
 import { useSelectedClusters } from './api/v1/hooks';
 import { isResourceServed, useClustersServing, useIsResourceServed } from './resourceAvailability';
 
 const { mockRequest } = rstest.hoisted(() => ({ mockRequest: testRunner.fn() }));
 
 rstest.mock('./api/v1/clusterRequests', () => ({
-  ...(__rstestActual1),
+  ...testRunner.requireActual<typeof import('./api/v1/clusterRequests')>(
+    './api/v1/clusterRequests'
+  ),
   request: mockRequest,
 }));
 
 rstest.mock('./api/v1/hooks', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('./api/v1/hooks')>('./api/v1/hooks'),
   useSelectedClusters: testRunner.fn(),
 }));
 
@@ -106,7 +106,9 @@ const deviceClasses = {
 };
 
 describe('useClustersServing', () => {
-  afterEach(() => { testRunner.restoreAllMocks(); });
+  afterEach(() => {
+    testRunner.restoreAllMocks();
+  });
 
   it('keeps only the selected clusters that serve the resource', async () => {
     testRunner.mocked(useSelectedClusters).mockReturnValue(['legacy', 'dra', 'other-dra']);
@@ -164,7 +166,9 @@ describe('useClustersServing', () => {
 });
 
 describe('useIsResourceServed', () => {
-  afterEach(() => { testRunner.restoreAllMocks(); });
+  afterEach(() => {
+    testRunner.restoreAllMocks();
+  });
 
   it('is true once any selected cluster serves the resource', async () => {
     testRunner.mocked(useSelectedClusters).mockReturnValue(['legacy', 'dra']);

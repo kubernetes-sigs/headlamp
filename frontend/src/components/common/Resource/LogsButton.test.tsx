@@ -15,7 +15,6 @@
  */
 
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
-import * as __rstestActual0 from 'i18next' with { rstest: 'importActual' };
 import React from 'react';
 import { labelSelectorToQuery } from '../../../lib/k8s';
 import Deployment from '../../../lib/k8s/deployment';
@@ -154,7 +153,7 @@ rstest.mock('../../../lib/k8s/leaderWorkerSet', () => {
 // from the real module intact (other code, e.g. the redux store, calls
 // i18next.t() too) and only patch t() to do simple key interpolation.
 rstest.mock('i18next', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('i18next')>('i18next');
   const fakeT = (key: string, options?: { itemName?: string }) => {
     // Keep existing tests stable by defaulting to returning the key unchanged.
     if (key !== 'glossary|Logs: {{ itemName }}') {

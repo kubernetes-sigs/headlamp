@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { getClusterRegistrationArgValues } from './clusterRegistration';
 
 describe('cluster registration capability', () => {

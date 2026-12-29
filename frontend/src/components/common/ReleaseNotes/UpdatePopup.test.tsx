@@ -192,7 +192,10 @@ describe('UpdatePopup', () => {
   it('persists disable_update_check and closes when Disable update notifications is clicked', async () => {
     render(
       <TestContext>
-        <UpdatePopup releaseDownloadURL="https://example.com/release" skipUpdateHandler={testRunner.fn()} />
+        <UpdatePopup
+          releaseDownloadURL="https://example.com/release"
+          skipUpdateHandler={testRunner.fn()}
+        />
       </TestContext>
     );
 
@@ -206,7 +209,10 @@ describe('UpdatePopup', () => {
   it('closes without disabling future update checks when Dismiss is clicked', async () => {
     render(
       <TestContext>
-        <UpdatePopup releaseDownloadURL="https://example.com/release" skipUpdateHandler={testRunner.fn()} />
+        <UpdatePopup
+          releaseDownloadURL="https://example.com/release"
+          skipUpdateHandler={testRunner.fn()}
+        />
       </TestContext>
     );
 

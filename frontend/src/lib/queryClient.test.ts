@@ -149,7 +149,9 @@ describe('credential auth cache lifecycle', () => {
       }
       await writing;
       const current = observer ?? observe(async () => 'current-success');
-      await testRunner.waitFor(() => expect(current.getCurrentResult().data).toBe('current-success'));
+      await testRunner.waitFor(() =>
+        expect(current.getCurrentResult().data).toBe('current-success')
+      );
       expect(queryClient.getQueryData(['auth', 'other'])).toBe(
         mode === 'popup' ? undefined : 'other-success'
       );

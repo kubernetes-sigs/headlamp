@@ -16,9 +16,6 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
-import * as __rstestActual1 from 'react-router' with { rstest: 'importActual' };
-
 
 const { mockUseTypedSelector } = rstest.hoisted(() => ({
   mockUseTypedSelector: testRunner.fn(),
@@ -34,14 +31,14 @@ rstest.mock('../../lib/k8s/namespace', () => ({
 rstest.mock('../../lib/k8s/api/v1/apply', () => ({ apply: testRunner.fn() }));
 rstest.mock('../../lib/k8s', () => ({ useClustersConf: testRunner.fn().mockReturnValue({}) }));
 rstest.mock('react-router', () => {
-  const actual = __rstestActual1;
+  const actual = testRunner.requireActual<typeof import('react-router')>('react-router');
   return {
     ...(actual as object),
     useHistory: () => ({ push: testRunner.fn() }),
   };
 });
 rstest.mock('react-i18next', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...(actual as object),
     useTranslation: () => ({ t: (key: string) => key }),

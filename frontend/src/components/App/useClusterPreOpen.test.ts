@@ -458,9 +458,9 @@ users:
   it('rejects a stored snapshot changed during preparation and restarts on the next revision', async () => {
     config.statelessClusters = { 'cluster-a': clusterConf };
     testRunner.mocked(useClustersConf).mockReturnValue({ 'cluster-a': clusterConf });
-    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(
-      kubeconfig('replacement', 'https://replacement.example')
-    );
+    testRunner
+      .mocked(findKubeconfigByClusterName)
+      .mockResolvedValue(kubeconfig('replacement', 'https://replacement.example'));
     const { result, rerender } = renderHook(() => useClusterPreOpen(), { wrapper });
 
     await waitFor(() =>

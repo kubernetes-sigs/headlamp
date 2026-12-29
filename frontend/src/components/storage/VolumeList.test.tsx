@@ -15,7 +15,6 @@
  */
 
 import { render } from '@testing-library/react';
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import PersistentVolume from '../../lib/k8s/persistentVolume';
 import VolumeList from './VolumeList';
 
@@ -31,7 +30,7 @@ rstest.mock('../common/Resource/ResourceListView', () => ({
 }));
 
 rstest.mock('react-i18next', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('react-i18next')>('react-i18next'),
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 

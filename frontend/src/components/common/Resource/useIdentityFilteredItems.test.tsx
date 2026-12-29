@@ -42,8 +42,12 @@ function pod(cluster: string, name: string) {
 }
 
 describe('useIdentityFilteredItems', () => {
-  beforeEach(() => { testRunner.useFakeTimers(); });
-  afterEach(() => { testRunner.useRealTimers(); });
+  beforeEach(() => {
+    testRunner.useFakeTimers();
+  });
+  afterEach(() => {
+    testRunner.useRealTimers();
+  });
 
   it('filters retained throttled rows immediately on cluster and global resets', () => {
     const oldA = pod('cluster-a', 'old-a');

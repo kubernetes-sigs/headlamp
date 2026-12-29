@@ -80,9 +80,11 @@ describe('useWebSockets', () => {
   beforeEach(() => {
     testRunner.clearAllMocks();
     resetPreparedClusterConnections();
-    testRunner.mocked(ensureClusterConnectionCapability).mockImplementation(async (cluster, kubeconfig) =>
-      getClusterConnectionCapability(cluster, kubeconfig)
-    );
+    testRunner
+      .mocked(ensureClusterConnectionCapability)
+      .mockImplementation(async (cluster, kubeconfig) =>
+        getClusterConnectionCapability(cluster, kubeconfig)
+      );
   });
 
   describe('openWebSocket protocols', () => {
@@ -186,9 +188,9 @@ describe('useWebSockets', () => {
       testRunner.stubGlobal('WebSocket', WebSocketMock);
       (findKubeconfigByClusterName as TestMock).mockResolvedValue('accepted-kubeconfig');
       (getUserIdFromLocalStorage as TestMock).mockReturnValue('stateless-user');
-      testRunner.mocked(ensureClusterConnectionCapability).mockResolvedValue(
-        `connection-${'b'.repeat(64)}`
-      );
+      testRunner
+        .mocked(ensureClusterConnectionCapability)
+        .mockResolvedValue(`connection-${'b'.repeat(64)}`);
 
       await openWebSocket('/api/v1/pods', {
         cluster: 'test-cluster',
@@ -339,9 +341,11 @@ describe('useWebSockets', () => {
       const gate = new Promise<string>(resolve => {
         finish = resolve;
       });
-      testRunner.mocked(findKubeconfigByClusterName).mockImplementation(() =>
-        phase === 'lookup' ? gate : Promise.resolve('browser-kubeconfig')
-      );
+      testRunner
+        .mocked(findKubeconfigByClusterName)
+        .mockImplementation(() =>
+          phase === 'lookup' ? gate : Promise.resolve('browser-kubeconfig')
+        );
       testRunner.mocked(ensureClusterConnectionCapability).mockImplementation(() => gate);
       testRunner.mocked(getUserIdFromLocalStorage).mockReturnValue('browser-user');
       const socket = testRunner.fn(function () {

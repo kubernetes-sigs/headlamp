@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import type { PluginCommandCapability } from './commandCapabilities';
 import {
   captureGitHubOAuthBridge,
@@ -47,7 +46,10 @@ const granted: PluginCommandCapability = {
 };
 
 function bridge(result: unknown = TOKENS) {
-  return { start: testRunner.fn().mockResolvedValue(result), refresh: testRunner.fn().mockResolvedValue(TOKENS) };
+  return {
+    start: testRunner.fn().mockResolvedValue(result),
+    refresh: testRunner.fn().mockResolvedValue(TOKENS),
+  };
 }
 
 describe('getPluginGitHubOAuthArgValues', () => {

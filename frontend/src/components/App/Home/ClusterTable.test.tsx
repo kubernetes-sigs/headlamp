@@ -19,7 +19,6 @@ import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SnackbarProvider } from 'notistack';
 import { ComponentType, ReactNode } from 'react';
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { deleteCluster } from '../../../lib/k8s/api/v1/clusterApi';
 import { Cluster } from '../../../lib/k8s/cluster';
@@ -46,7 +45,7 @@ function LocationDisplay() {
 }
 
 rstest.mock('react-i18next', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({
@@ -773,7 +772,9 @@ describe('ClusterContextMenu', () => {
   });
 
   it('updates the config before notifying the page after deleting a cluster', async () => {
-    testRunner.mocked(deleteCluster).mockResolvedValue({} as Awaited<ReturnType<typeof deleteCluster>>);
+    testRunner
+      .mocked(deleteCluster)
+      .mockResolvedValue({} as Awaited<ReturnType<typeof deleteCluster>>);
     const onClusterRemoved = testRunner.fn();
 
     render(

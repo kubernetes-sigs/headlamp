@@ -206,7 +206,12 @@ describe('ClusterTagsDialog', () => {
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
-          <ClusterTagsDialog open cluster="my-cluster" clusterInfo={info} onClose={testRunner.fn()} />
+          <ClusterTagsDialog
+            open
+            cluster="my-cluster"
+            clusterInfo={info}
+            onClose={testRunner.fn()}
+          />
         </ThemeProvider>
       </TestContext>
     );
@@ -274,7 +279,12 @@ describe('ClusterTagsDialog', () => {
     const dialog = (info: Cluster) => (
       <TestContext>
         <ThemeProvider theme={theme}>
-          <ClusterTagsDialog open cluster="my-cluster" clusterInfo={info} onClose={testRunner.fn()} />
+          <ClusterTagsDialog
+            open
+            cluster="my-cluster"
+            clusterInfo={info}
+            onClose={testRunner.fn()}
+          />
         </ThemeProvider>
       </TestContext>
     );

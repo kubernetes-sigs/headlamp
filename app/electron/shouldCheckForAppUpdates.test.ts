@@ -43,7 +43,9 @@ describe('shouldCheckForAppUpdates', () => {
 
   it('uses the environment setting when product metadata is unavailable', () => {
     expect(
-      shouldCheckForAppUpdates('/path/that/does/not/exist', { HEADLAMP_CHECK_FOR_UPDATES: 'false' })
+      shouldCheckForAppUpdates('/path/that/does/not/exist', {
+        HEADLAMP_CHECK_FOR_UPDATES: 'false',
+      })
     ).toBe(false);
   });
 

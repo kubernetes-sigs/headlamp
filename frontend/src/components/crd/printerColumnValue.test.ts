@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { localeDate } from '../../lib/util';
 import { getPrinterColumnTime, getPrinterColumnValue } from './printerColumnValue';
 

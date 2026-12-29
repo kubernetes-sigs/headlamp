@@ -125,9 +125,9 @@ it('makes replacement immediately available to the gate and outgoing PUT while p
     expect(gate().queryKey).not.toEqual(oldGate.queryKey);
     await client.fetchQuery(gate());
     await put('/api/v1/test', {}, false, { cluster: 'target' });
-    expect(new Headers(testRunner.mocked(fetch).mock.lastCall?.[1]?.headers).get('KUBECONFIG')).toBe(
-      replacement
-    );
+    expect(
+      new Headers(testRunner.mocked(fetch).mock.lastCall?.[1]?.headers).get('KUBECONFIG')
+    ).toBe(replacement);
   } finally {
     release();
     client.clear();

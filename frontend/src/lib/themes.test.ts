@@ -221,7 +221,9 @@ describe('themes.ts', () => {
       const addEventListener = testRunner.fn();
       const removeEventListener = testRunner.fn();
       Object.defineProperty(window, 'matchMedia', {
-        value: testRunner.fn().mockReturnValue({ matches: false, addEventListener, removeEventListener }),
+        value: testRunner
+          .fn()
+          .mockReturnValue({ matches: false, addEventListener, removeEventListener }),
         writable: true,
         configurable: true,
       });

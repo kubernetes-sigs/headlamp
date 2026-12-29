@@ -116,12 +116,14 @@ users:
     setSources({ 'cluster-a': [{ name: 'settings' }] });
     client = new QueryClient();
     hook = testRunner.fn(async () => {});
-    testRunner.mocked(clusterFetch).mockImplementation(
-      async (_url, { cluster }) =>
-        new Response(
-          JSON.stringify({ data: { 'settings.json': JSON.stringify({ theme: cluster }) } })
-        )
-    );
+    testRunner
+      .mocked(clusterFetch)
+      .mockImplementation(
+        async (_url, { cluster }) =>
+          new Response(
+            JSON.stringify({ data: { 'settings.json': JSON.stringify({ theme: cluster }) } })
+          )
+      );
   });
 
   afterEach(async () => {
@@ -243,9 +245,9 @@ users:
     store.dispatch(pluginsLoaded());
     register();
     let resolveRead!: (response: Response) => void;
-    testRunner.mocked(clusterFetch).mockReturnValueOnce(
-      new Promise(resolve => (resolveRead = resolve)) as Promise<Response>
-    );
+    testRunner
+      .mocked(clusterFetch)
+      .mockReturnValueOnce(new Promise(resolve => (resolveRead = resolve)) as Promise<Response>);
     renderHook(() => useClusterDefinedSettings(), { wrapper });
     await waitFor(() => expect(clusterFetch).toHaveBeenCalledOnce());
 
@@ -349,9 +351,11 @@ users:
     );
 
     hook.mockResolvedValue(undefined);
-    testRunner.mocked(clusterFetch).mockResolvedValue(
-      new Response(JSON.stringify({ data: { 'settings.json': '{"theme":"replacement"}' } }))
-    );
+    testRunner
+      .mocked(clusterFetch)
+      .mockResolvedValue(
+        new Response(JSON.stringify({ data: { 'settings.json': '{"theme":"replacement"}' } }))
+      );
     act(() => store.dispatch(clusterPreOpenHooksChanged()));
     await waitFor(() =>
       expect(store.getState().adminSettings.clusterSettings['cluster-a']).toEqual({
@@ -410,9 +414,9 @@ users:
     setSources({ 'cluster-a': [{ name: 'first' }, { name: 'second' }] });
     register();
     let finishFirst!: (response: Response) => void;
-    testRunner.mocked(clusterFetch).mockImplementationOnce(
-      () => new Promise(resolve => (finishFirst = resolve))
-    );
+    testRunner
+      .mocked(clusterFetch)
+      .mockImplementationOnce(() => new Promise(resolve => (finishFirst = resolve)));
     renderHook(() => useClusterDefinedSettings(), { wrapper });
     await waitFor(() => expect(clusterFetch).toHaveBeenCalledOnce());
 
@@ -466,9 +470,9 @@ users:
     });
     expect(store.getState().adminSettings.clusterSettingsReady['cluster-a']).toBe(true);
 
-    testRunner.mocked(clusterFetch).mockResolvedValue(
-      Response.json({ data: { 'settings.json': '{"theme":"recovered"}' } })
-    );
+    testRunner
+      .mocked(clusterFetch)
+      .mockResolvedValue(Response.json({ data: { 'settings.json': '{"theme":"recovered"}' } }));
     act(() => store.dispatch(setStatelessConfigError(null)));
     await waitFor(() => expect(clusterFetch).toHaveBeenCalledTimes(2));
     await waitFor(() =>
@@ -491,7 +495,8 @@ users:
     register();
     let finishOld!: (response: Response) => void;
     let finishFresh!: (response: Response) => void;
-    testRunner.mocked(clusterFetch)
+    testRunner
+      .mocked(clusterFetch)
       .mockImplementationOnce(() => new Promise(resolve => (finishOld = resolve)))
       .mockImplementationOnce(() => new Promise(resolve => (finishFresh = resolve)));
     renderHook(() => useClusterDefinedSettings(), { wrapper });
@@ -532,9 +537,9 @@ users:
     store.dispatch(setStatelessConfig({ statelessClusters: {} }));
     register();
     let finish!: (response: Response) => void;
-    testRunner.mocked(clusterFetch).mockImplementationOnce(
-      () => new Promise(resolve => (finish = resolve))
-    );
+    testRunner
+      .mocked(clusterFetch)
+      .mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
     renderHook(() => useClusterDefinedSettings(), { wrapper });
     await waitFor(() => expect(clusterFetch).toHaveBeenCalledOnce());
 
@@ -578,9 +583,9 @@ users:
 
     const preparation = deferred();
     hook.mockImplementationOnce(() => preparation.promise);
-    testRunner.mocked(clusterFetch).mockResolvedValue(
-      Response.json({ data: { 'settings.json': '{"theme":"new-lifetime"}' } })
-    );
+    testRunner
+      .mocked(clusterFetch)
+      .mockResolvedValue(Response.json({ data: { 'settings.json': '{"theme":"new-lifetime"}' } }));
     act(() =>
       store.dispatch(
         setConfig({
@@ -636,9 +641,9 @@ users:
       readError
     );
 
-    testRunner.mocked(clusterFetch).mockImplementation(
-      async () => new Response(JSON.stringify({ data: {} }))
-    );
+    testRunner
+      .mocked(clusterFetch)
+      .mockImplementation(async () => new Response(JSON.stringify({ data: {} })));
     act(() => store.dispatch(clusterPreOpenHooksChanged()));
     await waitFor(() => expect(store.getState().adminSettings.clusterSettings).toEqual({}));
   });

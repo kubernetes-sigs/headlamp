@@ -14,14 +14,15 @@
  * limitations under the License.
  */
 
-import * as deploymentActual from './deployment' with { rstest: 'importActual' };
 import HPA from './hpa';
 import VPA from './vpa';
 
 // These model tests do not render the application or format resource ages.
 rstest.mock('../util', () => ({ timeAgo: testRunner.fn() }));
 rstest.mock('.', () => ({
-  ResourceClasses: { Deployment: deploymentActual.default },
+  ResourceClasses: {
+    Deployment: testRunner.requireActual<typeof import('./deployment')>('./deployment').default,
+  },
 }));
 
 describe.each([

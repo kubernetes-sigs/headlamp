@@ -14,13 +14,11 @@
  * limitations under the License.
  */
 
-import * as __rstestActual3 from '@tanstack/react-query' with { rstest: 'importActual' };
 import { useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import App from '../../../../App';
 import { useCluster, useSelectedClusters } from '../../../../lib/k8s';
-import * as __rstestActual2 from '../../../../lib/k8s/api/v1/hooks' with { rstest: 'importActual' };
 import ClusterTrustBundle from '../../../../lib/k8s/clusterTrustBundle';
 import CompositePodGroup from '../../../../lib/k8s/compositePodGroup';
 import ConfigMap from '../../../../lib/k8s/configMap';
@@ -29,36 +27,40 @@ import { useGatewayL4RouteAvailability } from '../../../../lib/k8s/gatewayL4Rout
 import Pod from '../../../../lib/k8s/pod';
 import PodGroup from '../../../../lib/k8s/podGroup';
 import ResourceClaim from '../../../../lib/k8s/resourceClaim';
-import * as __rstestActual0 from '../../../../lib/k8s/schedulingApis' with { rstest: 'importActual' };
 import {
   useCompositePodGroupClustersByVersion,
   usePodGroupClustersByVersion,
   useSchedulingWorkloadClustersByVersion,
 } from '../../../../lib/k8s/schedulingApis';
 import VPA from '../../../../lib/k8s/vpa';
-import * as __rstestActual1 from '../../../../redux/filterSlice' with { rstest: 'importActual' };
 import { useNamespaces } from '../../../../redux/filterSlice';
 import { GraphSource } from '../../graph/graphModel';
 import { useGetAllSources } from './sources';
 
 rstest.mock('@tanstack/react-query', () => ({
-  ...(__rstestActual3),
+  ...testRunner.requireActual<typeof import('@tanstack/react-query')>('@tanstack/react-query'),
   useQuery: testRunner.fn(),
 }));
 rstest.mock('../../../../lib/k8s/api/v1/hooks', () => ({
-  ...(__rstestActual2),
+  ...testRunner.requireActual<typeof import('../../../../lib/k8s/api/v1/hooks')>(
+    '../../../../lib/k8s/api/v1/hooks'
+  ),
   useCluster: testRunner.fn(),
   useSelectedClusters: testRunner.fn(),
 }));
 rstest.mock('../../../../redux/filterSlice', () => ({
-  ...(__rstestActual1),
+  ...testRunner.requireActual<typeof import('../../../../redux/filterSlice')>(
+    '../../../../redux/filterSlice'
+  ),
   useNamespaces: testRunner.fn(),
 }));
 rstest.mock('../../../../lib/k8s/gatewayL4RouteAvailability', () => ({
   useGatewayL4RouteAvailability: testRunner.fn(),
 }));
 rstest.mock('../../../../lib/k8s/schedulingApis', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('../../../../lib/k8s/schedulingApis')>(
+    '../../../../lib/k8s/schedulingApis'
+  ),
   usePodGroupClustersByVersion: testRunner.fn(),
   useSchedulingWorkloadClustersByVersion: testRunner.fn(),
   useCompositePodGroupClustersByVersion: testRunner.fn(),
@@ -127,17 +129,21 @@ describe('useGetAllSources', () => {
     testRunner.mocked(useQuery).mockReturnValue({
       data: [],
     } as ReturnType<typeof useQuery>);
-    testRunner.mocked(useGatewayL4RouteAvailability).mockReturnValue({ data: [] } as unknown as ReturnType<
-      typeof useGatewayL4RouteAvailability
-    >);
-    testRunner.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    testRunner
+      .mocked(useGatewayL4RouteAvailability)
+      .mockReturnValue({ data: [] } as unknown as ReturnType<typeof useGatewayL4RouteAvailability>);
+    testRunner
+      .spyOn(CRD, 'useList')
+      .mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     testRunner.mocked(usePodGroupClustersByVersion).mockReturnValue({});
     testRunner.mocked(useSchedulingWorkloadClustersByVersion).mockReturnValue({});
     testRunner.mocked(useCompositePodGroupClustersByVersion).mockReturnValue({});
     testRunner.spyOn(VPA, 'isEnabled').mockResolvedValue(false);
   });
 
-  afterEach(() => { testRunner.restoreAllMocks(); });
+  afterEach(() => {
+    testRunner.restoreAllMocks();
+  });
 
   it('returns built-in groups with their default selection settings', () => {
     const { result } = renderHook(() => useGetAllSources());
@@ -196,7 +202,9 @@ describe('useGetAllSources', () => {
       },
       'cluster-b'
     );
-    const useList = testRunner.spyOn(ClusterTrustBundle, 'useList').mockReturnValue([[bundle]] as any);
+    const useList = testRunner
+      .spyOn(ClusterTrustBundle, 'useList')
+      .mockReturnValue([[bundle]] as any);
     const { result: data } = renderHook(() => bundleSource!.useData());
 
     expect(useList).toHaveBeenCalledWith({ namespace: ['namespace-a'], clusters: ['cluster-b'] });
@@ -228,7 +236,9 @@ describe('useGetAllSources', () => {
     expect(findGroup(withoutApis.current, 'scheduling')).toBeUndefined();
 
     testRunner.mocked(usePodGroupClustersByVersion).mockReturnValue({ [V1BETA1]: ['cluster-a'] });
-    testRunner.mocked(useCompositePodGroupClustersByVersion).mockReturnValue({ [V1ALPHA3]: ['cluster-a'] });
+    testRunner
+      .mocked(useCompositePodGroupClustersByVersion)
+      .mockReturnValue({ [V1ALPHA3]: ['cluster-a'] });
     const { result } = renderHook(() => useGetAllSources());
     const scheduling = findGroup(result.current, 'scheduling');
 
@@ -283,8 +293,12 @@ describe('useGetAllSources', () => {
 
   it('asks the CompositePodGroup source only for the clusters that serve it', () => {
     testRunner.mocked(useSelectedClusters).mockReturnValue(['gang', 'composite']);
-    testRunner.mocked(usePodGroupClustersByVersion).mockReturnValue({ [V1BETA1]: ['gang', 'composite'] });
-    testRunner.mocked(useCompositePodGroupClustersByVersion).mockReturnValue({ [V1ALPHA3]: ['composite'] });
+    testRunner
+      .mocked(usePodGroupClustersByVersion)
+      .mockReturnValue({ [V1BETA1]: ['gang', 'composite'] });
+    testRunner
+      .mocked(useCompositePodGroupClustersByVersion)
+      .mockReturnValue({ [V1ALPHA3]: ['composite'] });
     const useList = testRunner.spyOn(CompositePodGroup, 'useList').mockReturnValue([null] as any);
 
     const { result: sources } = renderHook(() => useGetAllSources());
@@ -365,9 +379,9 @@ describe('useGetAllSources', () => {
 
   it('ignores a stale VPA availability result after the cluster changes', async () => {
     const resolvers: ((enabled: boolean) => void)[] = [];
-    testRunner.spyOn(VPA, 'isEnabled').mockImplementation(
-      () => new Promise(resolve => resolvers.push(resolve))
-    );
+    testRunner
+      .spyOn(VPA, 'isEnabled')
+      .mockImplementation(() => new Promise(resolve => resolvers.push(resolve)));
     const { result, rerender } = renderHook(() => useGetAllSources());
 
     testRunner.mocked(useCluster).mockReturnValue('cluster-b');
@@ -438,12 +452,14 @@ describe('useGetAllSources', () => {
   });
   it('adds the Devices group, listing only the clusters that serve DRA', () => {
     testRunner.mocked(useSelectedClusters).mockReturnValue(['cluster-a', 'cluster-b']);
-    testRunner.mocked(useQuery).mockImplementation(
-      ({ queryKey }) =>
-        ({ data: queryKey[0] === 'clustersServing' ? ['cluster-b'] : [] } as ReturnType<
-          typeof useQuery
-        >)
-    );
+    testRunner
+      .mocked(useQuery)
+      .mockImplementation(
+        ({ queryKey }) =>
+          ({ data: queryKey[0] === 'clustersServing' ? ['cluster-b'] : [] } as ReturnType<
+            typeof useQuery
+          >)
+      );
     const useList = testRunner.spyOn(ResourceClaim, 'useList').mockReturnValue([null] as any);
 
     const { result } = renderHook(() => useGetAllSources());

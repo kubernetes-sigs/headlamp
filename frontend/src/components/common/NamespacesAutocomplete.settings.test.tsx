@@ -16,25 +16,26 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, waitFor } from '@testing-library/react';
-import * as __rstestActual2 from '../../lib/k8s' with { rstest: 'importActual' };
-import * as __rstestActual1 from '../../lib/k8s/api/v1/hooks' with { rstest: 'importActual' };
-import * as __rstestActual0 from '../../lib/k8s/api/v2/fetch' with { rstest: 'importActual' };
 import { clusterFetch } from '../../lib/k8s/api/v2/fetch';
 import { TestContext } from '../../test';
 import { NamespacesAutocomplete } from './NamespacesAutocomplete';
 
 rstest.mock('../../lib/k8s', () => ({
-  ...(__rstestActual2),
+  ...testRunner.requireActual<typeof import('../../lib/k8s')>('../../lib/k8s'),
   useCluster: () => 'test',
   useClustersConf: () => ({}),
 }));
 rstest.mock('../../lib/k8s/api/v1/hooks', () => ({
-  ...(__rstestActual1),
+  ...testRunner.requireActual<typeof import('../../lib/k8s/api/v1/hooks')>(
+    '../../lib/k8s/api/v1/hooks'
+  ),
   useSelectedClusters: () => ['test'],
   useCluster: () => 'test',
 }));
 rstest.mock('../../lib/k8s/api/v2/fetch', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('../../lib/k8s/api/v2/fetch')>(
+    '../../lib/k8s/api/v2/fetch'
+  ),
   clusterFetch: testRunner.fn(async (url: string) => ({
     json: async () => ({ metadata: { name: String(url).split('/').pop() } }),
   })),

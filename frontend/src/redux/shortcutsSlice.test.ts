@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-
-
 rstest.mock('i18next', () => ({
   default: {
     t: (key: string) => key,

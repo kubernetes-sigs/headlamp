@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { ApiError } from './ApiError';
 import { shouldRetryKubeRequest } from './retry';
 

@@ -53,7 +53,9 @@ test('renders application UI after startup is ready', async () => {
 
 test('subscribes and cleans up discovery route-change observer on mount and unmount', async () => {
   const stop = testRunner.fn();
-  const spy = testRunner.spyOn(discoveryOrigin, 'observeDiscoveryRouteChanges').mockReturnValue(stop);
+  const spy = testRunner
+    .spyOn(discoveryOrigin, 'observeDiscoveryRouteChanges')
+    .mockReturnValue(stop);
 
   try {
     const { unmount } = render(

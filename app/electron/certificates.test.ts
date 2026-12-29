@@ -18,17 +18,13 @@
  * Tests for certificate handling module.
  */
 
-import * as __rstestActual1 from 'node:fs' with { rstest: 'importActual' };
-import * as __rstestActual0 from 'node:tls' with { rstest: 'importActual' };
-
-
 // Mock fs module using testRunner.hoisted for proper hoisting
 const { mockReadFileSync } = rstest.hoisted(() => ({
   mockReadFileSync: testRunner.fn(),
 }));
 
 rstest.mock('node:fs', () => {
-  const actual = __rstestActual1;
+  const actual = testRunner.requireActual<typeof import('node:fs')>('node:fs');
   return {
     ...actual,
     readFileSync: mockReadFileSync,
@@ -42,7 +38,7 @@ const { mockGetCACertificates, mockSetDefaultCACertificates } = rstest.hoisted((
 }));
 
 rstest.mock('node:tls', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('node:tls')>('node:tls');
   return {
     ...actual,
     rootCertificates: ['-----BEGIN CERTIFICATE-----\nmock-node-ca\n-----END CERTIFICATE-----'],

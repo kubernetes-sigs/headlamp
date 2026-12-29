@@ -22,7 +22,6 @@ import { isElectron } from '../../helpers/isElectron';
 import { getRecentClusters, setRecentCluster } from '../../helpers/recentClusters';
 import { useClustersConf } from '../../lib/k8s';
 import { useShortcut } from '../../lib/useShortcut';
-import * as __rstestActual0 from '../../lib/util' with { rstest: 'importActual' };
 import { TestContext } from '../../test';
 import Chooser, { ClusterDialog, ClusterTitle, useClusterTitleVisible } from './Chooser';
 
@@ -54,10 +53,14 @@ rstest.mock('../../helpers/clusterAppearance', () => ({
 rstest.mock('../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => false) }));
 rstest.mock('../../lib/router/createRouteURL', () => ({
   createRouteURL: testRunner.fn(() => '/load'),
-  generateClusterPath: testRunner.fn((path: string, cluster: string) => path.replace(':cluster', cluster)),
+  generateClusterPath: testRunner.fn((path: string, cluster: string) =>
+    path.replace(':cluster', cluster)
+  ),
 }));
 rstest.mock('../../lib/util', () => {
-  const actual = (__rstestActual0) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('../../lib/util')>(
+    '../../lib/util'
+  ) as Record<string, any>;
   return {
     ...actual,
     getCluster: testRunner.fn(() => null),

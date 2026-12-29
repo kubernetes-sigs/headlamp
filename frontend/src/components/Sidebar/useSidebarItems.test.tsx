@@ -20,9 +20,7 @@ import { cleanup, renderHook, waitFor } from '@testing-library/react';
 import React from 'react';
 import { Provider } from 'react-redux';
 import App from '../../App';
-import * as __rstestActual0 from '../../lib/k8s/api/v1/clusterRequests' with { rstest: 'importActual' };
 import { request } from '../../lib/k8s/api/v1/clusterRequests';
-import * as __rstestActual1 from '../../lib/k8s/api/v1/hooks' with { rstest: 'importActual' };
 import { useSelectedClusters } from '../../lib/k8s/api/v1/hooks';
 import ClusterTrustBundle from '../../lib/k8s/clusterTrustBundle';
 import CRD from '../../lib/k8s/crd';
@@ -41,7 +39,9 @@ import { useSidebarItems } from './useSidebarItems';
 const DontDeleteMe = App;
 
 rstest.mock('../../lib/k8s/api/v1/hooks', () => {
-  const actual = __rstestActual1;
+  const actual = testRunner.requireActual<typeof import('../../lib/k8s/api/v1/hooks')>(
+    '../../lib/k8s/api/v1/hooks'
+  );
   return { ...actual, useSelectedClusters: testRunner.fn(actual.useSelectedClusters) };
 });
 
@@ -50,7 +50,9 @@ const { servedSchedulingVersions } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('../../lib/k8s/api/v1/clusterRequests', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('../../lib/k8s/api/v1/clusterRequests')>(
+    '../../lib/k8s/api/v1/clusterRequests'
+  );
   return {
     ...actual,
     request: testRunner.fn(async (path: string, ...rest: any[]) => {
@@ -128,12 +130,12 @@ describe('useSidebarItems', () => {
         status: 'success' as const,
       })
     );
-    testRunner.spyOn(globalThis, 'fetch').mockRejectedValue(
-      new Error('Sidebar unit tests must not make network requests')
-    );
-    testRunner.mocked(useGatewayL4RouteAvailability).mockReturnValue({ data: [] } as unknown as ReturnType<
-      typeof useGatewayL4RouteAvailability
-    >);
+    testRunner
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new Error('Sidebar unit tests must not make network requests'));
+    testRunner
+      .mocked(useGatewayL4RouteAvailability)
+      .mockReturnValue({ data: [] } as unknown as ReturnType<typeof useGatewayL4RouteAvailability>);
   });
 
   afterEach(async () => {
@@ -204,7 +206,9 @@ describe('useSidebarItems', () => {
     });
 
     it('is left out when the cluster does not serve trust bundles', async () => {
-      const bundlesEnabled = testRunner.spyOn(ClusterTrustBundle, 'isEnabled').mockResolvedValue(false);
+      const bundlesEnabled = testRunner
+        .spyOn(ClusterTrustBundle, 'isEnabled')
+        .mockResolvedValue(false);
       const { result } = renderHook(() => useSidebarItems(), {
         wrapper: wrapper(mockStore({}, [])),
       });

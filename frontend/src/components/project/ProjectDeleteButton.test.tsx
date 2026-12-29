@@ -18,7 +18,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 
-
 const { mockUseList } = rstest.hoisted(() => ({
   mockUseList: testRunner.fn(),
 }));

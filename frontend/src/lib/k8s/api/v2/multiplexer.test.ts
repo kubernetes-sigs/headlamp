@@ -962,7 +962,9 @@ users:
       (findKubeconfigByClusterName as ReturnType<typeof testRunner.fn>).mockResolvedValue(
         'desktop-kubeconfig'
       );
-      (getUserIdFromLocalStorage as ReturnType<typeof testRunner.fn>).mockReturnValue('desktop-user');
+      (getUserIdFromLocalStorage as ReturnType<typeof testRunner.fn>).mockReturnValue(
+        'desktop-user'
+      );
 
       await WebSocketManager.subscribe(clusterName, '/pods', 'watch=1', onMessage, onError);
 
@@ -1303,7 +1305,9 @@ users:
         readyListeners: new Set(),
       });
       WebSocketManager.overloadRecoveries = 3;
-      const connect = testRunner.spyOn(WebSocketManager, 'connect').mockResolvedValue({} as WebSocket);
+      const connect = testRunner
+        .spyOn(WebSocketManager, 'connect')
+        .mockResolvedValue({} as WebSocket);
 
       WebSocketManager.reconnectForCredentials(clusterName);
       await waitFor(() => expect(connect).toHaveBeenCalledOnce());
@@ -1446,9 +1450,16 @@ users:
       expect(WebSocketManager.inFlightWatchRequest).toBeNull();
       expect(WebSocketManager.watchRequestTimeout).toBeNull();
       const send = testRunner.spyOn(WebSocketManager.socketMultiplexer!, 'send');
-      await WebSocketManager.subscribe(clusterName, '/events', queries[0], testRunner.fn(), onError, {
-        retryWatch: true,
-      });
+      await WebSocketManager.subscribe(
+        clusterName,
+        '/events',
+        queries[0],
+        testRunner.fn(),
+        onError,
+        {
+          retryWatch: true,
+        }
+      );
       expect(send).not.toHaveBeenCalled();
     });
 
@@ -1901,7 +1912,9 @@ users:
         const originalSocket = WebSocketManager.socketMultiplexer!;
         const initial = await receiveAckedWatch(mockServer);
         const send = testRunner.spyOn(originalSocket, 'send');
-        (getUserIdFromLocalStorage as ReturnType<typeof testRunner.fn>).mockReturnValue('changed-user');
+        (getUserIdFromLocalStorage as ReturnType<typeof testRunner.fn>).mockReturnValue(
+          'changed-user'
+        );
         const connected = {
           clusterId: clusterName,
           path,

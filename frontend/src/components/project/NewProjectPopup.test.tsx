@@ -16,10 +16,6 @@
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
-import * as __rstestActual1 from 'react-router' with { rstest: 'importActual' };
-import * as __rstestActual2 from '../../lib/k8s/api/v2/useKubeObjectList' with { rstest: 'importActual' };
-
 
 const {
   MockKubeObject,
@@ -69,14 +65,16 @@ rstest.mock('../../lib/k8s/namespace', () => ({
   default: MockKubeObject,
 }));
 rstest.mock('../../lib/k8s/api/v2/useKubeObjectList', () => ({
-  ...(__rstestActual2),
+  ...testRunner.requireActual<typeof import('../../lib/k8s/api/v2/useKubeObjectList')>(
+    '../../lib/k8s/api/v2/useKubeObjectList'
+  ),
   isUnverifiedNamespace: (namespace: object) => mockUnverifiedNamespaces.has(namespace),
 }));
 rstest.mock('../../lib/k8s', () => ({
   useClustersConf: testRunner.fn().mockReturnValue({ 'cluster-1': { name: 'cluster-1' } }),
 }));
 rstest.mock('react-router', () => {
-  const actual = __rstestActual1;
+  const actual = testRunner.requireActual<typeof import('react-router')>('react-router');
   return {
     ...(actual as any),
     useHistory: () => ({
@@ -85,7 +83,7 @@ rstest.mock('react-router', () => {
   };
 });
 rstest.mock('react-i18next', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...(actual as any),
     useTranslation: () => ({

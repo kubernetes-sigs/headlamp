@@ -17,7 +17,6 @@
 import '../../i18n/config';
 import { fireEvent, render } from '@testing-library/react';
 
-
 // See CreateResourceForm.test.tsx: avoid the lib/k8s barrel cycle.
 rstest.mock('../../lib/k8s/namespace', () => ({
   default: { useList: () => [[], null] },

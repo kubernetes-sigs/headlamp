@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import type { CRDSpecLike } from './crdSpec';
 import { resolveCRDApiGroup, selectMainAPIGroup, validateCRDSpec } from './crdSpec';
 

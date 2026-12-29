@@ -21,7 +21,6 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-
 const frontendDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 async function reservePort() {

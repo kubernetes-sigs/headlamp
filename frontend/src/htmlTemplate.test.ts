@@ -17,7 +17,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-
 describe('HTML template', () => {
   it('leaves the title empty until the backend inserts the product name', () => {
     const template = readFileSync(resolve('index.html'), 'utf8');

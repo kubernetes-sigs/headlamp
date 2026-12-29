@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { makeUrl } from './makeUrl';
 
 describe('makeUrl', () => {

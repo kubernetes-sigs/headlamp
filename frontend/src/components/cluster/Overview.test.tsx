@@ -16,26 +16,26 @@
 
 import { render } from '@testing-library/react';
 import type React from 'react';
-import * as __rstestActual1 from 'react-i18next' with { rstest: 'importActual' };
 import { MemoryRouter } from 'react-router-dom';
-import * as __rstestActual0 from '../../redux/filterSlice' with { rstest: 'importActual' };
 import Overview from './Overview';
 
-const { chartMocks, eventUseList, nodeUseList, nodeUseMetrics, podUseList } = rstest.hoisted(() => ({
-  chartMocks: {
-    CpuCircularChart: () => <div>cpu</div>,
-    MemoryCircularChart: () => <div>memory</div>,
-    NodesStatusCircleChart: () => <div>nodes</div>,
-    PodsStatusCircleChart: () => <div>pods</div>,
-  },
-  eventUseList: testRunner.fn(() => ({ items: [], errors: null })),
-  nodeUseList: testRunner.fn(() => [[]]),
-  nodeUseMetrics: testRunner.fn(() => [[], null]),
-  podUseList: testRunner.fn(() => [[]]),
-}));
+const { chartMocks, eventUseList, nodeUseList, nodeUseMetrics, podUseList } = rstest.hoisted(
+  () => ({
+    chartMocks: {
+      CpuCircularChart: () => <div>cpu</div>,
+      MemoryCircularChart: () => <div>memory</div>,
+      NodesStatusCircleChart: () => <div>nodes</div>,
+      PodsStatusCircleChart: () => <div>pods</div>,
+    },
+    eventUseList: testRunner.fn(() => ({ items: [], errors: null })),
+    nodeUseList: testRunner.fn(() => [[]]),
+    nodeUseMetrics: testRunner.fn(() => [[], null]),
+    podUseList: testRunner.fn(() => [[]]),
+  })
+);
 
 rstest.mock('react-i18next', () => ({
-  ...(__rstestActual1),
+  ...testRunner.requireActual<typeof import('react-i18next')>('react-i18next'),
   useTranslation: () => ({
     t: (key: string) => key,
   }),
@@ -66,7 +66,7 @@ rstest.mock('../../lib/util', () => ({
 }));
 
 rstest.mock('../../redux/filterSlice', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('../../redux/filterSlice')>('../../redux/filterSlice'),
   useNamespaces: () => [],
 }));
 

@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { KubeObjectEndpoint } from './KubeObjectEndpoint';
 
 describe('KubeObjectEndpoint', () => {

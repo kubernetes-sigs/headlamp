@@ -91,7 +91,12 @@ describe('createProtocolHandler', () => {
         protocolScheme: 'headlamp',
         startUrl: 'file:///headlamp/index.html',
         getMainWindow: () =>
-          ({ focus: testRunner.fn(), isMinimized: () => false, loadURL, restore: testRunner.fn() } as never),
+          ({
+            focus: testRunner.fn(),
+            isMinimized: () => false,
+            loadURL,
+            restore: testRunner.fn(),
+          } as never),
       });
 
       protocolHandler.setReady([]);
@@ -108,7 +113,12 @@ describe('createProtocolHandler', () => {
       protocolScheme: 'headlamp',
       startUrl: 'file:///headlamp/index.html/',
       getMainWindow: () =>
-        ({ focus: testRunner.fn(), isMinimized: () => false, loadURL, restore: testRunner.fn() } as never),
+        ({
+          focus: testRunner.fn(),
+          isMinimized: () => false,
+          loadURL,
+          restore: testRunner.fn(),
+        } as never),
     });
     const callbackUrl = new URL('headlamp://cluster?name=local');
 
@@ -182,7 +192,12 @@ describe('createProtocolHandler', () => {
       protocolScheme: 'headlamp',
       startUrl: 'file:///headlamp/index.html',
       getMainWindow: () =>
-        ({ focus, isMinimized: () => false, loadURL: testRunner.fn(), restore: testRunner.fn() } as never),
+        ({
+          focus,
+          isMinimized: () => false,
+          loadURL: testRunner.fn(),
+          restore: testRunner.fn(),
+        } as never),
     });
     const unregister = registerOAuthProvider({
       id: 'failed-load',
@@ -325,7 +340,8 @@ describe('createProtocolHandler', () => {
     const protocolHandler = createProtocolHandler({
       protocolScheme: 'headlamp',
       startUrl: 'file:///headlamp/index.html',
-      getMainWindow: () => ({ focus, isMinimized: () => true, loadURL: testRunner.fn(), restore } as never),
+      getMainWindow: () =>
+        ({ focus, isMinimized: () => true, loadURL: testRunner.fn(), restore } as never),
     });
     const unregister = registerOAuthProvider({
       id: 'second-instance',

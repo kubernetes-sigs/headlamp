@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { getSelectedResourcesValue } from './selectedResources';
 
 describe('selectedResources', () => {

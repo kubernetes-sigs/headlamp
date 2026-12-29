@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { PluginRunCommand } from '../components/App/runCommand';
 import {
   commandCapabilityRegistration,
@@ -159,16 +158,17 @@ describe('preparePluginCommandCapabilities', () => {
 describe('createPluginRunCommand', () => {
   it('exposes only command, arguments, and empty options to plugins', () => {
     const parameters = null as unknown as Parameters<PluginRunCommand>;
-    const publicParameters: [
-      command: string,
-      args: string[],
-      options: Record<string, never>,
-    ] = parameters;
+    const publicParameters: [command: string, args: string[], options: Record<string, never>] =
+      parameters;
     void publicParameters;
   });
 
   it('forwards the private capability through the captured bridge', () => {
-    const internalRunCommand = testRunner.fn(() => ({ stdout: {}, stderr: {}, on: testRunner.fn() }));
+    const internalRunCommand = testRunner.fn(() => ({
+      stdout: {},
+      stderr: {},
+      on: testRunner.fn(),
+    }));
     const send = testRunner.fn();
     const receive = testRunner.fn();
     const pluginRunCommand = createPluginRunCommand(
@@ -193,6 +193,14 @@ describe('createPluginRunCommand', () => {
   });
 
   it('does not create a bridge without a product capability', () => {
-    expect(createPluginRunCommand(undefined, testRunner.fn() as any, {}, testRunner.fn(), testRunner.fn())).toBeUndefined();
+    expect(
+      createPluginRunCommand(
+        undefined,
+        testRunner.fn() as any,
+        {},
+        testRunner.fn(),
+        testRunner.fn()
+      )
+    ).toBeUndefined();
   });
 });

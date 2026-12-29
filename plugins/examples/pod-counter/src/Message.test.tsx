@@ -16,8 +16,6 @@
 
 // A react testing lib example test for the Message component.
 // @see https://testing-library.com/docs/react-testing-library/intro
-
-import * as __rstestActual0 from '@kinvolk/headlamp-plugin/lib' with { rstest: 'importActual' };
 import '@testing-library/jest-dom';
 import * as PluginLib from '@kinvolk/headlamp-plugin/lib';
 import { configureStore } from '@reduxjs/toolkit';
@@ -31,7 +29,7 @@ const { mockSetting } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('@kinvolk/headlamp-plugin/lib', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('@kinvolk/headlamp-plugin/lib')>('@kinvolk/headlamp-plugin/lib');
   return {
     ...actual,
     Settings: {

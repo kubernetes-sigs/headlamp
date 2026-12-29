@@ -14,9 +14,6 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../redux/filterSlice' with { rstest: 'importActual' };
-import * as __rstestActual1 from 'react-i18next' with { rstest: 'importActual' };
-import * as __rstestActual2 from '../common/' with { rstest: 'importActual' };
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
@@ -35,7 +32,8 @@ rstest.mock('../../lib/k8s/crd', () => ({
 }));
 
 rstest.mock('../../redux/filterSlice', () => {
-  const actual: any = __rstestActual0;
+  const actual: any =
+    testRunner.requireActual<typeof import('../../redux/filterSlice')>('../../redux/filterSlice');
   return {
     ...actual,
     useNamespaces: () => [] as string[],
@@ -43,7 +41,7 @@ rstest.mock('../../redux/filterSlice', () => {
 });
 
 rstest.mock('react-i18next', () => {
-  const actual: any = __rstestActual1;
+  const actual: any = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({
@@ -61,7 +59,7 @@ let latestColumns: Array<any> = [];
 // Mock heavy presentational components so the test focuses on branch logic
 // rather than re-rendering MUI/theme internals.
 rstest.mock('../common/', () => {
-  const actual: any = __rstestActual2;
+  const actual: any = testRunner.requireActual<typeof import('../common/')>('../common/');
   return {
     ...actual,
     Loader: ({ title }: { title: string }) => <div data-testid="mock-loader">{title}</div>,
@@ -136,13 +134,15 @@ function setOuterCrdsList(
   crds: ReturnType<typeof makeMockCrd>[] | null,
   state: Omit<QueryResult, 'items'> = {}
 ) {
-  (CustomResourceDefinition.useList as unknown as ReturnType<typeof testRunner.fn>).mockReturnValue({
-    items: crds,
-    clusterResults: crds ? { 'test-cluster': { items: crds } } : {},
-    error: null,
-    isLoading: false,
-    ...state,
-  });
+  (CustomResourceDefinition.useList as unknown as ReturnType<typeof testRunner.fn>).mockReturnValue(
+    {
+      items: crds,
+      clusterResults: crds ? { 'test-cluster': { items: crds } } : {},
+      error: null,
+      isLoading: false,
+      ...state,
+    }
+  );
 }
 
 function renderList() {
@@ -203,11 +203,13 @@ describe('CrInstanceList', () => {
 
     it('keeps the loader for a pending initial LIST and blocks when all initial LISTs fail', async () => {
       const pending = Promise.withResolvers<Response>();
-      testRunner.spyOn(apiFetch, 'clusterFetch').mockImplementation((_url, options) =>
-        options.cluster === 'pending-cluster'
-          ? pending.promise
-          : Promise.reject(new ApiError('Initial LIST forbidden', { status: 403 }))
-      );
+      testRunner
+        .spyOn(apiFetch, 'clusterFetch')
+        .mockImplementation((_url, options) =>
+          options.cluster === 'pending-cluster'
+            ? pending.promise
+            : Promise.reject(new ApiError('Initial LIST forbidden', { status: 403 }))
+        );
       const client = renderRealList([
         makeMockCrd('widgets.example.com', {}, Widget),
         { ...makeMockCrd('widgets.example.com', {}, Widget), cluster: 'pending-cluster' },
@@ -269,7 +271,8 @@ describe('CrInstanceList', () => {
 
     it('keeps a successfully loaded empty snapshot through a pending and failed real LIST', async () => {
       const refresh = Promise.withResolvers<Response>();
-      testRunner.spyOn(apiFetch, 'clusterFetch')
+      testRunner
+        .spyOn(apiFetch, 'clusterFetch')
         .mockResolvedValueOnce(
           new Response(
             JSON.stringify({

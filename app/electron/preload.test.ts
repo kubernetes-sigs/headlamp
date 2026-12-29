@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-
-
 const electronMocks = rstest.hoisted(() => ({
   exposeInMainWorld: testRunner.fn(),
   invoke: testRunner.fn(),

@@ -1269,7 +1269,9 @@ describe('cluster registration providers', () => {
       handlers.clear();
       mainFrame.url = startUrl;
       testRunner.mocked(provider.register).mockReset();
-      testRunner.mocked(provider.register).mockResolvedValue({ success: true, message: 'registered' });
+      testRunner
+        .mocked(provider.register)
+        .mockResolvedValue({ success: true, message: 'registered' });
       setupClusterRegistrationHandler(
         mainWindow,
         ipcMain,

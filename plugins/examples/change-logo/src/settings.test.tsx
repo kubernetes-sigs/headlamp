@@ -13,8 +13,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
-import * as __rstestActual0 from '@kinvolk/headlamp-plugin/lib' with { rstest: 'importActual' };
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -26,7 +24,7 @@ const { setConfig, storedConfig } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('@kinvolk/headlamp-plugin/lib', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('@kinvolk/headlamp-plugin/lib')>('@kinvolk/headlamp-plugin/lib');
   return {
     ...actual,
     ConfigStore: class {

@@ -97,14 +97,18 @@ it('updates dynamic cluster mode when a restarted backend returns the same clust
   store.dispatch(
     setConfig({ clusters: { hub }, clusterSources: [], isDynamicClusterEnabled: false })
   );
-  testRunner.mocked(request).mockResolvedValueOnce({ clusters: [hub], isDynamicClusterEnabled: true });
+  testRunner
+    .mocked(request)
+    .mockResolvedValueOnce({ clusters: [hub], isDynamicClusterEnabled: true });
   await fetchClusterConfig(store.dispatch);
   expect(store.getState().config.isDynamicClusterEnabled).toBe(true);
 
   const local: Cluster = { name: 'local', auth_type: '' };
   store.dispatch(setStatelessConfig({ statelessClusters: { local } }));
 
-  testRunner.mocked(request).mockResolvedValueOnce({ clusters: [hub], isDynamicClusterEnabled: false });
+  testRunner
+    .mocked(request)
+    .mockResolvedValueOnce({ clusters: [hub], isDynamicClusterEnabled: false });
   await fetchClusterConfig(store.dispatch);
   expect(store.getState().config).toMatchObject({
     isDynamicClusterEnabled: false,
@@ -114,7 +118,9 @@ it('updates dynamic cluster mode when a restarted backend returns the same clust
 });
 
 it('starts only one stored config load for a dynamic poll', async () => {
-  const stored = testRunner.spyOn(stateless, 'fetchStatelessClusterKubeConfigs').mockResolvedValue();
+  const stored = testRunner
+    .spyOn(stateless, 'fetchStatelessClusterKubeConfigs')
+    .mockResolvedValue();
   testRunner.mocked(request).mockResolvedValueOnce({ clusters: [], isDynamicClusterEnabled: true });
   try {
     await fetchClusterConfig(store.dispatch);

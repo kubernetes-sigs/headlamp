@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { searchWithQuery } from './searchWithQuery';
 
 describe('searchWithQuery', () => {

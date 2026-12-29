@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import App from '../../App';
 import type { KubeSchedulingWorkload } from './schedulingWorkload';
 import Workload from './schedulingWorkload';

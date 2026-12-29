@@ -16,7 +16,6 @@
 
 import { createRequire } from 'node:module';
 
-
 const require = createRequire(import.meta.url);
 const { derivePackageVerificationName } = require('../scripts/package-verification-name.ts');
 const currentPackageMetadata = require('../package.json');

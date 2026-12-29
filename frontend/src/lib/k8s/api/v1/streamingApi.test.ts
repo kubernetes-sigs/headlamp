@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
 import { setConfig, setStatelessConfig } from '../../../../redux/configSlice';
@@ -64,9 +63,11 @@ describe('connectStreamWithParams protocols', () => {
   beforeEach(() => {
     testRunner.clearAllMocks();
     resetPreparedClusterConnections();
-    testRunner.mocked(ensureClusterConnectionCapability).mockImplementation(async (cluster, kubeconfig) =>
-      getClusterConnectionCapability(cluster, kubeconfig)
-    );
+    testRunner
+      .mocked(ensureClusterConnectionCapability)
+      .mockImplementation(async (cluster, kubeconfig) =>
+        getClusterConnectionCapability(cluster, kubeconfig)
+      );
   });
   afterEach(() => {
     setBackendToken(null);
@@ -118,7 +119,9 @@ describe('connectStreamWithParams protocols', () => {
     testRunner.stubGlobal('WebSocket', WebSocketMock);
     (findKubeconfigByClusterName as TestMock).mockResolvedValue('accepted-kubeconfig');
     (getUserIdFromLocalStorage as TestMock).mockReturnValue('stateless-user');
-    testRunner.mocked(ensureClusterConnectionCapability).mockResolvedValue(`connection-${'a'.repeat(64)}`);
+    testRunner
+      .mocked(ensureClusterConnectionCapability)
+      .mockResolvedValue(`connection-${'a'.repeat(64)}`);
 
     await connectStreamWithParams('/api/v1/pods', testRunner.fn(), testRunner.fn(), {
       cluster: 'test-cluster',
@@ -246,9 +249,14 @@ describe('connectStreamWithParams protocols', () => {
     );
     (findKubeconfigByClusterName as TestMock).mockResolvedValue(null);
 
-    const connection = await connectStreamWithParams('/api/v1/pods', testRunner.fn(), testRunner.fn(), {
-      cluster: 'test-cluster',
-    });
+    const connection = await connectStreamWithParams(
+      '/api/v1/pods',
+      testRunner.fn(),
+      testRunner.fn(),
+      {
+        cluster: 'test-cluster',
+      }
+    );
 
     expect(connection.socket).toBeNull();
     expect(connection.close).not.toThrow();
@@ -642,9 +650,11 @@ describe('streamResults, watch updates, limits, errors, and reconnection', () =>
     const gate = new Promise<string>(resolve => {
       finish = resolve;
     });
-    testRunner.mocked(findKubeconfigByClusterName).mockImplementation(() =>
-      phase === 'lookup' ? gate : Promise.resolve('browser-kubeconfig')
-    );
+    testRunner
+      .mocked(findKubeconfigByClusterName)
+      .mockImplementation(() =>
+        phase === 'lookup' ? gate : Promise.resolve('browser-kubeconfig')
+      );
     testRunner.mocked(ensureClusterConnectionCapability).mockImplementation(() => gate);
     testRunner.mocked(getUserIdFromLocalStorage).mockReturnValue('browser-user');
     const socket = testRunner.fn(function () {
@@ -656,7 +666,9 @@ describe('streamResults, watch updates, limits, errors, and reconnection', () =>
         cluster: 'management',
       });
       if (phase === 'bootstrap')
-        await testRunner.waitFor(() => expect(ensureClusterConnectionCapability).toHaveBeenCalled());
+        await testRunner.waitFor(() =>
+          expect(ensureClusterConnectionCapability).toHaveBeenCalled()
+        );
       else expect(findKubeconfigByClusterName).toHaveBeenCalledWith('management');
       store.dispatch(setConfig({ clusters: { management: hub, spoke: member } }));
       finish(phase === 'lookup' ? 'browser-kubeconfig' : `connection-${'a'.repeat(64)}`);

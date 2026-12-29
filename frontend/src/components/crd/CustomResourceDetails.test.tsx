@@ -16,11 +16,9 @@
 
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-import * as __rstestActual1 from 'react-i18next' with { rstest: 'importActual' };
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import CustomResourceDefinition from '../../lib/k8s/crd';
 import { TestContext } from '../../test';
-import * as __rstestActual0 from '../common/Resource' with { rstest: 'importActual' };
 import { CustomResourceDetails } from './CustomResourceDetails';
 
 // Mock the CRD hooks
@@ -32,7 +30,7 @@ rstest.mock('../../lib/k8s/crd', () => ({
 
 // Mock the translation hook correctly
 rstest.mock('react-i18next', () => {
-  const actual: any = __rstestActual1;
+  const actual: any = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({
@@ -43,7 +41,8 @@ rstest.mock('react-i18next', () => {
 
 // Mock complex child components to isolate the test
 rstest.mock('../common/Resource', () => {
-  const actual: any = __rstestActual0;
+  const actual: any =
+    testRunner.requireActual<typeof import('../common/Resource')>('../common/Resource');
   return {
     ...actual,
     MainInfoSection: ({ resource, extraInfo }: any) => (

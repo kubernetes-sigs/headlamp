@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { handleLogoutPathUpdate } from './TopBar.utils';
 
 describe('handleLogoutPathUpdate', () => {

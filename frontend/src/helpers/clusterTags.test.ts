@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { loadClusterSettings, storeClusterSettings } from './clusterSettings';
 import {
   CLUSTER_TAGS_CHANGED_EVENT,

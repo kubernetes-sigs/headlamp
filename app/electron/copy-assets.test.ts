@@ -20,7 +20,6 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
-
 const require = createRequire(import.meta.url);
 const { copyIcons, copyPlugins } = require('../scripts/copy-assets.js') as {
   copyIcons: (options?: { sourceDir?: string; destinationDir?: string }) => string[];

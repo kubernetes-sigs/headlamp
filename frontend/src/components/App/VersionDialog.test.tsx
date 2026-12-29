@@ -111,7 +111,9 @@ describe('VersionDialog', () => {
     window.desktopApi = {
       ...desktopApiBase,
       getLegalDocuments: testRunner.fn().mockResolvedValue([{ id: 'license', title: 'License' }]),
-      getLegalDocument: testRunner.fn().mockResolvedValue({ success: true, content: 'license text' }),
+      getLegalDocument: testRunner
+        .fn()
+        .mockResolvedValue({ success: true, content: 'license text' }),
     };
     renderVersionDialog();
 

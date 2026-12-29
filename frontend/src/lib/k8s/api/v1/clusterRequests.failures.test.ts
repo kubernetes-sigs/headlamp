@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import type { ApiError } from '../v2/ApiError';
 import { clusterRequest } from './clusterRequests';
 
@@ -63,7 +62,9 @@ describe('clusterRequest failure handling', () => {
   it('reports an abort as a timeout even when it is not an Error', async () => {
     testRunner.stubGlobal(
       'fetch',
-      testRunner.fn(() => Promise.reject({ name: 'AbortError', message: 'The operation was aborted.' }))
+      testRunner.fn(() =>
+        Promise.reject({ name: 'AbortError', message: 'The operation was aborted.' })
+      )
     );
 
     const err: ApiError = await clusterRequest('/version').catch(e => e);

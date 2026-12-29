@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import App from '../../App';
 import { jsonPatch } from './api/v1/clusterRequests';
 import ControllerRevision from './controllerRevision';
@@ -202,10 +201,12 @@ describe('StatefulSet class', () => {
 
     it('rolls back to the previous revision', async () => {
       const sts = makeStatefulSet();
-      testRunner.spyOn(sts as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3, makeTemplate('postgres:17')),
-        makeRevision(2, makeTemplate('postgres:16')),
-      ]);
+      testRunner
+        .spyOn(sts as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([
+          makeRevision(3, makeTemplate('postgres:17')),
+          makeRevision(2, makeTemplate('postgres:16')),
+        ]);
       mockedJsonPatch.mockResolvedValue({} as any);
 
       const result = await sts.rollback();
@@ -240,11 +241,13 @@ describe('StatefulSet class', () => {
 
     it('rolls back to a specific older revision', async () => {
       const sts = makeStatefulSet();
-      testRunner.spyOn(sts as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3, makeTemplate('postgres:17')),
-        makeRevision(2, makeTemplate('postgres:16')),
-        makeRevision(1, makeTemplate('postgres:15')),
-      ]);
+      testRunner
+        .spyOn(sts as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([
+          makeRevision(3, makeTemplate('postgres:17')),
+          makeRevision(2, makeTemplate('postgres:16')),
+          makeRevision(1, makeTemplate('postgres:15')),
+        ]);
       mockedJsonPatch.mockResolvedValue({} as any);
 
       const result = await sts.rollback(1);
@@ -259,7 +262,9 @@ describe('StatefulSet class', () => {
 
     it('returns failure when no previous revision is available', async () => {
       const sts = makeStatefulSet();
-      testRunner.spyOn(sts as any, 'getOwnedControllerRevisions').mockResolvedValue([makeRevision(3)]);
+      testRunner
+        .spyOn(sts as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3)]);
 
       const result = await sts.rollback();
 
@@ -272,10 +277,9 @@ describe('StatefulSet class', () => {
 
     it('returns failure when the target revision is not found', async () => {
       const sts = makeStatefulSet();
-      testRunner.spyOn(sts as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3),
-        makeRevision(2),
-      ]);
+      testRunner
+        .spyOn(sts as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3), makeRevision(2)]);
 
       const result = await sts.rollback(1);
 
@@ -288,10 +292,9 @@ describe('StatefulSet class', () => {
 
     it('returns failure when rolling back to the current revision', async () => {
       const sts = makeStatefulSet();
-      testRunner.spyOn(sts as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3),
-        makeRevision(2),
-      ]);
+      testRunner
+        .spyOn(sts as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3), makeRevision(2)]);
 
       const result = await sts.rollback(3);
 
@@ -304,10 +307,9 @@ describe('StatefulSet class', () => {
 
     it('returns failure when the target revision has no pod template', async () => {
       const sts = makeStatefulSet();
-      testRunner.spyOn(sts as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3),
-        makeRevision(2, null),
-      ]);
+      testRunner
+        .spyOn(sts as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3), makeRevision(2, null)]);
 
       const result = await sts.rollback();
 
@@ -321,10 +323,12 @@ describe('StatefulSet class', () => {
     it('supports dry run rollback', async () => {
       const sts = makeStatefulSet();
       const dryRunResult = { metadata: { name: 'test-statefulset' } };
-      testRunner.spyOn(sts as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3, makeTemplate('postgres:17')),
-        makeRevision(2, makeTemplate('postgres:16')),
-      ]);
+      testRunner
+        .spyOn(sts as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([
+          makeRevision(3, makeTemplate('postgres:17')),
+          makeRevision(2, makeTemplate('postgres:16')),
+        ]);
       mockedJsonPatch.mockResolvedValue(dryRunResult as any);
 
       const result = await sts.rollback({ dryRun: true });
@@ -348,10 +352,9 @@ describe('StatefulSet class', () => {
 
     it('returns failure when the patch request fails', async () => {
       const sts = makeStatefulSet();
-      testRunner.spyOn(sts as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3),
-        makeRevision(2),
-      ]);
+      testRunner
+        .spyOn(sts as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3), makeRevision(2)]);
       mockedJsonPatch.mockRejectedValue(new Error('patch failed'));
 
       const result = await sts.rollback();
@@ -377,11 +380,9 @@ describe('StatefulSet class', () => {
 
     it('ignores revisions with revision number <= 0', async () => {
       const sts = makeStatefulSet();
-      testRunner.spyOn(sts as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(2),
-        makeRevision(0),
-        makeRevision(-1),
-      ]);
+      testRunner
+        .spyOn(sts as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(2), makeRevision(0), makeRevision(-1)]);
 
       const result = await sts.rollback();
 
@@ -394,11 +395,13 @@ describe('StatefulSet class', () => {
 
     it('correctly sorts unsorted revisions and picks the second highest', async () => {
       const sts = makeStatefulSet();
-      testRunner.spyOn(sts as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(1, makeTemplate('postgres:15')),
-        makeRevision(3, makeTemplate('postgres:17')),
-        makeRevision(2, makeTemplate('postgres:16')),
-      ]);
+      testRunner
+        .spyOn(sts as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([
+          makeRevision(1, makeTemplate('postgres:15')),
+          makeRevision(3, makeTemplate('postgres:17')),
+          makeRevision(2, makeTemplate('postgres:16')),
+        ]);
       mockedJsonPatch.mockResolvedValue({} as any);
 
       const result = await sts.rollback();
@@ -413,10 +416,9 @@ describe('StatefulSet class', () => {
 
     it('handles non-Error exceptions gracefully', async () => {
       const sts = makeStatefulSet();
-      testRunner.spyOn(sts as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3),
-        makeRevision(2),
-      ]);
+      testRunner
+        .spyOn(sts as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3), makeRevision(2)]);
       mockedJsonPatch.mockRejectedValue('string error');
 
       const result = await sts.rollback();
@@ -429,10 +431,9 @@ describe('StatefulSet class', () => {
 
     it('strips controller-revision-hash label from the patched template', async () => {
       const sts = makeStatefulSet();
-      testRunner.spyOn(sts as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3),
-        makeRevision(2),
-      ]);
+      testRunner
+        .spyOn(sts as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3), makeRevision(2)]);
       mockedJsonPatch.mockResolvedValue({} as any);
 
       await sts.rollback();
@@ -461,10 +462,9 @@ describe('StatefulSet class', () => {
     it('invalidates the revision history cache after a real rollback', async () => {
       const sts = makeStatefulSet();
       (sts as any).revisionHistoryCache = { resourceVersion: '789', history: [] };
-      testRunner.spyOn(sts as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3),
-        makeRevision(2),
-      ]);
+      testRunner
+        .spyOn(sts as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3), makeRevision(2)]);
       mockedJsonPatch.mockResolvedValue({} as any);
 
       await sts.rollback();
@@ -476,10 +476,9 @@ describe('StatefulSet class', () => {
       const sts = makeStatefulSet();
       const existingCache = { resourceVersion: '789', history: [] };
       (sts as any).revisionHistoryCache = existingCache;
-      testRunner.spyOn(sts as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3),
-        makeRevision(2),
-      ]);
+      testRunner
+        .spyOn(sts as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3), makeRevision(2)]);
       mockedJsonPatch.mockResolvedValue({} as any);
 
       await sts.rollback({ dryRun: true });
@@ -489,11 +488,13 @@ describe('StatefulSet class', () => {
 
     it('accepts RollbackOptions object with toRevision', async () => {
       const sts = makeStatefulSet();
-      testRunner.spyOn(sts as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3, makeTemplate('postgres:17')),
-        makeRevision(2, makeTemplate('postgres:16')),
-        makeRevision(1, makeTemplate('postgres:15')),
-      ]);
+      testRunner
+        .spyOn(sts as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([
+          makeRevision(3, makeTemplate('postgres:17')),
+          makeRevision(2, makeTemplate('postgres:16')),
+          makeRevision(1, makeTemplate('postgres:15')),
+        ]);
       mockedJsonPatch.mockResolvedValue({} as any);
 
       const result = await sts.rollback({ toRevision: 1 });
@@ -508,9 +509,9 @@ describe('StatefulSet class', () => {
 
     it('returns failure when getOwnedControllerRevisions rejects', async () => {
       const sts = makeStatefulSet();
-      testRunner.spyOn(sts as any, 'getOwnedControllerRevisions').mockRejectedValue(
-        new Error('failed to list revisions')
-      );
+      testRunner
+        .spyOn(sts as any, 'getOwnedControllerRevisions')
+        .mockRejectedValue(new Error('failed to list revisions'));
 
       const result = await sts.rollback();
 

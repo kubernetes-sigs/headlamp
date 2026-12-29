@@ -15,13 +15,12 @@
  */
 
 import { render, screen } from '@testing-library/react';
-import * as __rstestActual0 from '../../lib/util' with { rstest: 'importActual' };
 import { timeAgo } from '../../lib/util';
 import { TestContext } from '../../test';
 import { DateLabel } from './Label';
 
 rstest.mock('../../lib/util', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('../../lib/util')>('../../lib/util');
 
   return {
     ...actual,

@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import type { KubeObjectInterface } from './KubeObject';
 import {
   computePatchOperations,

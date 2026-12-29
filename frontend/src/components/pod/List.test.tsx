@@ -16,7 +16,6 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type Pod from '../../lib/k8s/pod';
-import * as __rstestActual0 from '../common/Tooltip' with { rstest: 'importActual' };
 import {
   filterPod,
   getMaxContainerCpuLimitPercent,
@@ -61,7 +60,8 @@ rstest.mock('../common', () => ({
 }));
 
 rstest.mock('../common/Tooltip', () => {
-  const original = __rstestActual0;
+  const original =
+    testRunner.requireActual<typeof import('../common/Tooltip')>('../common/Tooltip');
   if (typeof original !== 'object' || original === null) {
     throw new Error('Tooltip module is not an object');
   }

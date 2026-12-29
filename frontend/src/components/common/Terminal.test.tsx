@@ -426,7 +426,9 @@ describe('Terminal', () => {
 
     it('handles clipboard copy/paste errors gracefully and closes context menu', async () => {
       const errorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
-      getSelectionSpy = testRunner.spyOn(XTerminal.prototype, 'getSelection').mockReturnValue('sel');
+      getSelectionSpy = testRunner
+        .spyOn(XTerminal.prototype, 'getSelection')
+        .mockReturnValue('sel');
       Object.assign(navigator, {
         clipboard: {
           writeText: testRunner.fn().mockRejectedValue(new Error('copy fail')),
@@ -764,23 +766,23 @@ describe('Terminal', () => {
       let resizeHandler: ((size: { cols: number; rows: number }) => void) | undefined;
       let keyHandler: ((ev: KeyboardEvent) => boolean) | undefined;
 
-      testRunner.spyOn(XTerminal.prototype as any, 'onData', 'get').mockReturnValue(
-        (cb: (data: string) => void) => {
+      testRunner
+        .spyOn(XTerminal.prototype as any, 'onData', 'get')
+        .mockReturnValue((cb: (data: string) => void) => {
           dataHandler = cb;
           return { dispose: () => {} };
-        }
-      );
-      testRunner.spyOn(XTerminal.prototype as any, 'onResize', 'get').mockReturnValue(
-        (cb: (size: { cols: number; rows: number }) => void) => {
+        });
+      testRunner
+        .spyOn(XTerminal.prototype as any, 'onResize', 'get')
+        .mockReturnValue((cb: (size: { cols: number; rows: number }) => void) => {
           resizeHandler = cb;
           return { dispose: () => {} };
-        }
-      );
-      testRunner.spyOn(XTerminal.prototype, 'attachCustomKeyEventHandler').mockImplementation(
-        (cb: (ev: KeyboardEvent) => boolean) => {
+        });
+      testRunner
+        .spyOn(XTerminal.prototype, 'attachCustomKeyEventHandler')
+        .mockImplementation((cb: (ev: KeyboardEvent) => boolean) => {
           keyHandler = cb;
-        }
-      );
+        });
       testRunner.spyOn(XTerminal.prototype, 'getSelection').mockReturnValue('copied');
       const fitSpy = testRunner.spyOn(FitAddon.prototype, 'fit').mockImplementation(() => {});
 

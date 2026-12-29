@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import type { ApiResource } from '../lib/k8s/api/v2/ApiResource';
 import projectsReducer, {
   addCustomCreateProject,

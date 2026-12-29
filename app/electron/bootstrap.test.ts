@@ -16,7 +16,6 @@
 
 import fs from 'node:fs';
 
-
 const initializationOrder = rstest.hoisted(() => [] as string[]);
 
 rstest.mock('./runtimeProductIdentity', () => {

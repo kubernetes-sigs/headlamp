@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from './lib/k8s/api/v1/clusterRequests' with { rstest: 'importActual' };
 import { composeStories, type Meta, setProjectAnnotations, type StoryFn } from '@storybook/react';
 import { act, render as testingLibraryRender, waitFor } from '@testing-library/react';
 import { getWorker } from 'msw-storybook-addon';
@@ -23,7 +22,9 @@ import * as previewAnnotations from '../.storybook/preview';
 import { loadXtermWithSearch } from './components/common/loadXterm';
 
 rstest.mock('./lib/k8s/api/v1/clusterRequests', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('./lib/k8s/api/v1/clusterRequests')>(
+    './lib/k8s/api/v1/clusterRequests'
+  );
   return {
     ...(actual as any),
     clusterRequest: testRunner.fn((url, ...args) => {

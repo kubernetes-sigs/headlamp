@@ -47,7 +47,9 @@ describe('pluginI18n', () => {
   beforeEach(() => {
     // Default: every translation file request 404s, mirroring a plugin (e.g. the
     // Prometheus plugin in #4854) whose locale files are not present.
-    fetchSpy = testRunner.fn().mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
+    fetchSpy = testRunner
+      .fn()
+      .mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
     testRunner.stubGlobal('fetch', fetchSpy);
     mainI18n.language = 'en';
     mainI18n.resolvedLanguage = 'en';

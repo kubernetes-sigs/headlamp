@@ -16,21 +16,21 @@
 
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import * as __rstestActual1 from 'react-router-dom' with { rstest: 'importActual' };
-import * as __rstestActual0 from '../../../lib/cluster' with { rstest: 'importActual' };
 import { TestContext } from '../../../test';
 import SettingsButton from './SettingsButton';
 
 const mockHistoryPush = testRunner.fn();
-const { mockGetCluster } = rstest.hoisted(() => ({ mockGetCluster: testRunner.fn<() => string | null>() }));
+const { mockGetCluster } = rstest.hoisted(() => ({
+  mockGetCluster: testRunner.fn<() => string | null>(),
+}));
 
 rstest.mock('react-router-dom', () => ({
-  ...(__rstestActual1),
+  ...testRunner.requireActual<typeof import('react-router-dom')>('react-router-dom'),
   useHistory: () => ({ push: mockHistoryPush }),
 }));
 
 rstest.mock('../../../lib/cluster', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('../../../lib/cluster')>('../../../lib/cluster'),
   getCluster: () => mockGetCluster(),
 }));
 

@@ -23,7 +23,10 @@ rstest.mock('../../lib/k8s/event', () => ({
 
 rstest.mock('../../lib/k8s/pod', () => ({
   default: class Pod {
-    static useList: ReturnType<typeof testRunner.fn> = testRunner.fn(() => ({ items: [], errors: [] }));
+    static useList: ReturnType<typeof testRunner.fn> = testRunner.fn(() => ({
+      items: [],
+      errors: [],
+    }));
   },
   __esModule: true,
 }));

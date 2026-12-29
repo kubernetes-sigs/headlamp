@@ -19,7 +19,6 @@ import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import * as __rstestActual0 from '../../lib/k8s/api/v1/clusterRequests' with { rstest: 'importActual' };
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import type {
   KubeResourcePoolStatusRequest,
@@ -40,7 +39,9 @@ const { mockPost, mockRemove, mockRequest } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('../../lib/k8s/api/v1/clusterRequests', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('../../lib/k8s/api/v1/clusterRequests')>(
+    '../../lib/k8s/api/v1/clusterRequests'
+  ),
   post: mockPost,
   remove: mockRemove,
   request: mockRequest,
@@ -326,9 +327,9 @@ describe('PoolAvailability', () => {
   });
 
   it('shows why it could not check whether the user is allowed to ask', async () => {
-    testRunner.spyOn(ResourcePoolStatusRequest, 'getAuthorization').mockRejectedValue(
-      new Error('Bad gateway')
-    );
+    testRunner
+      .spyOn(ResourcePoolStatusRequest, 'getAuthorization')
+      .mockRejectedValue(new Error('Bad gateway'));
 
     renderPage();
 
@@ -416,9 +417,9 @@ describe('PoolAvailability', () => {
     const clusters = 'cpu-cluster+gpu-cluster+tpu-cluster';
 
     beforeEach(() => {
-      testRunner.spyOn(ResourcePoolStatusRequest, 'isEnabled').mockImplementation(
-        async name => name !== 'cpu-cluster'
-      );
+      testRunner
+        .spyOn(ResourcePoolStatusRequest, 'isEnabled')
+        .mockImplementation(async name => name !== 'cpu-cluster');
       mockPost.mockResolvedValue(complete([pool('worker-0')]));
     });
 

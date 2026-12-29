@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { __FINGERPRINT_JOIN_LIMIT_FOR_TESTS, fingerprint, sortKey } from './crInstancesKey';
 
 // The join path's actual budget is `LIMIT - \`${keys.length}:j:\`.length`,

@@ -39,7 +39,6 @@ import {
   resolveClusterRequestKubeconfig,
   retainPreparedClusterConnection,
 } from '../../../preparedClusterConnection';
-import * as __rstestActual0 from './clusterRequests' with { rstest: 'importActual' };
 import { put, request } from './clusterRequests';
 
 rstest.mock('../../../../plugin/clusterPreOpen', () => ({
@@ -47,7 +46,7 @@ rstest.mock('../../../../plugin/clusterPreOpen', () => ({
   runClusterPreOpenHooks: testRunner.fn(),
 }));
 rstest.mock('./clusterRequests', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('./clusterRequests')>('./clusterRequests'),
   request: testRunner.fn(),
 }));
 

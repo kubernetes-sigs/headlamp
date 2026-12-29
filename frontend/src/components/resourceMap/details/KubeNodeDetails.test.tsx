@@ -105,7 +105,9 @@ rstest.mock('../../secret/Details', () => ({ default: makeDetails('Secret') }));
 rstest.mock('../../service/Details', () => ({ default: makeDetails('Service') }));
 rstest.mock('../../serviceaccount/Details', () => ({ default: makeDetails('ServiceAccount') }));
 rstest.mock('../../statefulset/Details', () => ({ default: makeDetails('StatefulSet') }));
-rstest.mock('../../storage/ClaimDetails', () => ({ default: makeDetails('PersistentVolumeClaim') }));
+rstest.mock('../../storage/ClaimDetails', () => ({
+  default: makeDetails('PersistentVolumeClaim'),
+}));
 rstest.mock('../../storage/ClassDetails', () => ({ default: makeDetails('StorageClass') }));
 rstest.mock('../../storage/VolumeAttributesClassDetails', () => ({
   default: makeDetails('VolumeAttributesClass'),

@@ -19,7 +19,6 @@ import { waitFor } from '@testing-library/react';
 import { IDBDatabase } from 'fake-indexeddb';
 import * as jsyaml from 'js-yaml';
 import { clusterPreOpenOptions } from '../lib/clusterPreOpen';
-import * as __rstestActual0 from '../lib/k8s/api/v1/clusterRequests' with { rstest: 'importActual' };
 import type { Cluster } from '../lib/k8s/cluster';
 import { getRequestKubeconfig, observeDiscoveryRouteChanges } from '../lib/k8s/discoveryOrigin';
 import {
@@ -56,7 +55,9 @@ import {
 import { updateStatelessClusterKubeconfig } from './updateStatelessClusterKubeconfig';
 
 rstest.mock('../lib/k8s/api/v1/clusterRequests', () => {
-  const actual = (__rstestActual0) as any;
+  const actual = testRunner.requireActual<typeof import('../lib/k8s/api/v1/clusterRequests')>(
+    '../lib/k8s/api/v1/clusterRequests'
+  ) as any;
   return { ...actual, request: testRunner.fn() };
 });
 
@@ -287,7 +288,9 @@ contexts:
       onsuccess?: (event: any) => void;
       onerror?: (event: Event) => void;
     } = {};
-    const openSpy = testRunner.spyOn(indexedDB, 'open').mockReturnValue(openRequest as IDBOpenDBRequest);
+    const openSpy = testRunner
+      .spyOn(indexedDB, 'open')
+      .mockReturnValue(openRequest as IDBOpenDBRequest);
     const errorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const cursorError = new DOMException('Cursor failed', 'UnknownError');
 
@@ -1629,7 +1632,9 @@ describe('fetchStatelessClusterKubeConfigs', () => {
     beginPreparationOwnedKubeconfigMutation(document, 'cluster-a').commit();
     await storeStatelessClusterKubeconfig(other);
     await deleteClusterKubeconfig('cluster-a');
-    testRunner.mocked(request).mockResolvedValueOnce({ clusters: [{ name: 'cluster-b', auth_type: '' }] });
+    testRunner
+      .mocked(request)
+      .mockResolvedValueOnce({ clusters: [{ name: 'cluster-b', auth_type: '' }] });
     await fetchStatelessClusterKubeConfigs(store.dispatch);
     expect(store.getState().config.statelessClusters).toHaveProperty('cluster-b');
     await expect(resolveClusterRequestKubeconfig('cluster-a')).resolves.toBeNull();
@@ -1951,9 +1956,9 @@ describe('fetchStatelessClusterKubeConfigs corner cases', () => {
     ]);
     testRunner.mocked(request).mockResolvedValueOnce({ clusters: [savedCluster] });
     await fetchStatelessClusterKubeConfigs(dispatch);
-    expect(JSON.parse(testRunner.mocked(request).mock.calls[1][1]!.body as string).kubeconfigs).toEqual([
-      'new-kubeconfig',
-    ]);
+    expect(
+      JSON.parse(testRunner.mocked(request).mock.calls[1][1]!.body as string).kubeconfigs
+    ).toEqual(['new-kubeconfig']);
     expect(store.getState().config.statelessClusters?.test).toEqual(savedCluster);
   });
 
@@ -2349,11 +2354,13 @@ users: []
     let finishHook!: () => void;
     let hookSignal: AbortSignal | undefined;
     let hookRun: number | undefined;
-    testRunner.mocked(runClusterPreOpenHooks).mockImplementationOnce(({ signal, preparationRunId }) => {
-      hookSignal = signal;
-      hookRun = preparationRunId;
-      return new Promise(resolve => (finishHook = resolve));
-    });
+    testRunner
+      .mocked(runClusterPreOpenHooks)
+      .mockImplementationOnce(({ signal, preparationRunId }) => {
+        hookSignal = signal;
+        hookRun = preparationRunId;
+        return new Promise(resolve => (finishHook = resolve));
+      });
     const client = new QueryClient();
     const dispatch = store.dispatch;
     await storeStatelessClusterKubeconfig(original);
@@ -2626,7 +2633,9 @@ users:
           reject = fail;
         })
     );
-    testRunner.mocked(request).mockResolvedValueOnce({ clusters: [{ name: 'current', auth_type: '' }] });
+    testRunner
+      .mocked(request)
+      .mockResolvedValueOnce({ clusters: [{ name: 'current', auth_type: '' }] });
     const loading = fetchStatelessClusterKubeConfigs(store.dispatch);
     await waitFor(() => expect(request).toHaveBeenCalledOnce());
     await clearIndexedDB();
@@ -2712,7 +2721,8 @@ users:
     let rejectOlder!: (error: Error) => void;
     let resolveNewer!: (value: object) => void;
     let rejectNewer!: (error: Error) => void;
-    testRunner.mocked(request)
+    testRunner
+      .mocked(request)
       .mockImplementationOnce(
         () =>
           new Promise((resolve, reject) => {
@@ -2766,7 +2776,8 @@ users:
       const cluster = { name: 'slow-cluster', auth_type: '' };
       let resolveParse!: (value: object) => void;
       let rejectParse!: (error: Error) => void;
-      testRunner.mocked(request)
+      testRunner
+        .mocked(request)
         .mockResolvedValue({ clusters: [cluster] })
         .mockImplementationOnce(
           () =>
@@ -2777,7 +2788,9 @@ users:
         );
       const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
       const dispatch = testRunner.fn(store.dispatch);
-      const poll = testRunner.fn(() => fetchStatelessClusterKubeConfigs(dispatch, { coalesce: true }));
+      const poll = testRunner.fn(() =>
+        fetchStatelessClusterKubeConfigs(dispatch, { coalesce: true })
+      );
       const first = poll();
       await testRunner.waitFor(() => expect(request).toHaveBeenCalledOnce());
       testRunner.useFakeTimers({

@@ -131,7 +131,9 @@ it('keeps an unrelated stored revision from changing a target preparation key', 
   const first = clusterPreOpenOptions('cluster-a', null, true, 0, testRunner.fn(), true, 0);
   const second = clusterPreOpenOptions('cluster-a', null, true, 0, testRunner.fn(), true, 1);
   expect(second.queryKey).toEqual(first.queryKey);
-  expect(clusterPreOpenOptions('cluster-b', null, true, 0, testRunner.fn(), true, 1).queryKey).not.toEqual(
+  expect(
+    clusterPreOpenOptions('cluster-b', null, true, 0, testRunner.fn(), true, 1).queryKey
+  ).not.toEqual(
     clusterPreOpenOptions('cluster-b', null, true, 0, testRunner.fn(), true, 0).queryKey
   );
 });
@@ -329,18 +331,26 @@ it('preserves a sibling from a multi-context document when a hook publishes one 
 it('invalidates an exact external rollback after a hook endpoint was accepted', () => {
   const updated = encodeBase64('contexts:\n- name: cluster-a\n  context:\n    cluster: tunnel');
   rememberAcceptedStoredKubeconfigs(1, [accepted]);
-  const before = clusterPreOpenOptions('cluster-a', null, true, 0, testRunner.fn(), true, 1).queryKey;
+  const before = clusterPreOpenOptions(
+    'cluster-a',
+    null,
+    true,
+    0,
+    testRunner.fn(),
+    true,
+    1
+  ).queryKey;
   const run = beginClusterPreparationRun('cluster-a', new AbortController().signal);
   beginPreparationOwnedKubeconfigMutation(updated, 'cluster-a', run.id).commit();
   completeClusterConnectionPreparation('cluster-a', { stored: true, kubeconfig: updated });
   run.release();
-  expect(clusterPreOpenOptions('cluster-a', null, true, 0, testRunner.fn(), true, 1).queryKey).toEqual(
-    before
-  );
+  expect(
+    clusterPreOpenOptions('cluster-a', null, true, 0, testRunner.fn(), true, 1).queryKey
+  ).toEqual(before);
   rememberAcceptedStoredKubeconfigs(2, [accepted]);
-  expect(clusterPreOpenOptions('cluster-a', null, true, 0, testRunner.fn(), true, 2).queryKey).not.toEqual(
-    before
-  );
+  expect(
+    clusterPreOpenOptions('cluster-a', null, true, 0, testRunner.fn(), true, 2).queryKey
+  ).not.toEqual(before);
 });
 
 it('accepts a kubeconfig endpoint update committed by the current preparation run', async () => {

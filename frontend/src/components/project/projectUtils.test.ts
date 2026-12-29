@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import App from '../../App';
 import DaemonSet from '../../lib/k8s/daemonSet';
 import Deployment from '../../lib/k8s/deployment';

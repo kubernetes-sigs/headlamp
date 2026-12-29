@@ -160,7 +160,9 @@ describe('ResourceListView emptyActions defaulting', () => {
   });
 
   describe('direct list consumers', () => {
-    afterEach(() => { testRunner.restoreAllMocks(); });
+    afterEach(() => {
+      testRunner.restoreAllMocks();
+    });
 
     function listResponse({
       items,
@@ -318,7 +320,9 @@ describe('ResourceListView emptyActions defaulting', () => {
       'preserves the initial no-snapshot $name error',
       ({ resourceClass, Page }) => {
         const error = new ApiError('Initial list forbidden', { status: 403 });
-        testRunner.spyOn(resourceClass, 'useList').mockReturnValue(listResponse({ items: null, error }));
+        testRunner
+          .spyOn(resourceClass, 'useList')
+          .mockReturnValue(listResponse({ items: null, error }));
 
         render(
           <TestContext>
@@ -339,9 +343,9 @@ describe('ResourceListView emptyActions defaulting', () => {
       { name: 'ResourceQuota', resourceClass: ResourceQuota, Page: ResourceQuotaList },
     ])('forwards $name watch errors alongside its snapshot', ({ resourceClass, Page }) => {
       const warning = new ApiError('Watch unavailable');
-      testRunner.spyOn(resourceClass, 'useList').mockReturnValue(
-        listResponse({ items: [], watchErrors: [warning] })
-      );
+      testRunner
+        .spyOn(resourceClass, 'useList')
+        .mockReturnValue(listResponse({ items: [], watchErrors: [warning] }));
       testRunner.spyOn(PodMetrics, 'useList').mockReturnValue(listResponse({ items: null }));
 
       render(

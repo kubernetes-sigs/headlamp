@@ -34,9 +34,6 @@ import {
   useClustersVersion,
 } from '.';
 import * as clusterApi from './api/v1/clusterApi';
-import * as clusterRequestsActual from './api/v1/clusterRequests' with {
-  rstest: 'importActual',
-};
 import { clusterRequest } from './api/v1/clusterRequests';
 import { Cluster, LabelSelector } from './cluster';
 import { KubeObjectClass } from './KubeObject';
@@ -327,7 +324,12 @@ it('isolates delayed save failures and busy state across selection changes with 
 });
 
 rstest.mock('./api/v1/clusterRequests', () => {
-  return { ...clusterRequestsActual, clusterRequest: testRunner.fn() };
+  return {
+    ...testRunner.requireActual<typeof import('./api/v1/clusterRequests')>(
+      './api/v1/clusterRequests'
+    ),
+    clusterRequest: testRunner.fn(),
+  };
 });
 
 // Remove NetworkPolicy and ControllerRevision since we don't have list/details pages for them.

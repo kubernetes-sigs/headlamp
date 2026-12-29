@@ -16,7 +16,6 @@
 
 import { createTheme } from '@mui/material/styles';
 import { act, render, screen } from '@testing-library/react';
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import ThemeProviderNexti18n from './ThemeProviderNexti18n';
 
 const mockI18n = rstest.hoisted(() => ({
@@ -26,7 +25,7 @@ const mockI18n = rstest.hoisted(() => ({
 }));
 
 rstest.mock('react-i18next', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
 
   return {
     ...actual,

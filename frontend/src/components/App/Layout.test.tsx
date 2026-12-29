@@ -17,20 +17,16 @@
 import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, waitFor } from '@testing-library/react';
-import * as __rstestActual0 from 'react' with { rstest: 'importActual' };
 import React from 'react';
 import {
   getBackstageToken,
   setRuntimeBackstageOrigins,
 } from '../../helpers/backstageMessageReceiver';
-import * as __rstestActual3 from '../../lib/storage' with { rstest: 'importActual' };
-import * as __rstestActual2 from '../../lib/themes' with { rstest: 'importActual' };
 import { pluginsLoaded } from '../../plugin/pluginsSlice';
 import { setConfig, setStatelessConfig, setStatelessConfigError } from '../../redux/configSlice';
 import reducers from '../../redux/reducers/reducers';
 import store from '../../redux/stores/store';
 import { uiSlice } from '../../redux/uiSlice';
-import * as __rstestActual1 from '../../stateless/' with { rstest: 'importActual' };
 import { TestContext } from '../../test';
 import { applyAdminTheme, applyBackendThemeConfig } from './themeSlice';
 
@@ -50,7 +46,9 @@ rstest.mock('../../lib/cluster', () => ({
 }));
 
 rstest.mock('../../lib/storage', () => {
-  const actual = (__rstestActual3) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('../../lib/storage')>(
+    '../../lib/storage'
+  ) as Record<string, any>;
   return {
     ...actual,
     getSavedNamespaces: testRunner.fn(() => []),
@@ -58,7 +56,9 @@ rstest.mock('../../lib/storage', () => {
 });
 
 rstest.mock('../../lib/themes', () => {
-  const actual = (__rstestActual2) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('../../lib/themes')>(
+    '../../lib/themes'
+  ) as Record<string, any>;
   return {
     ...actual,
     getUserSelectedThemeName: testRunner.fn(() => null),
@@ -66,7 +66,9 @@ rstest.mock('../../lib/themes', () => {
 });
 
 rstest.mock('../../stateless/', () => {
-  const actual = (__rstestActual1) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('../../stateless/')>(
+    '../../stateless/'
+  ) as Record<string, any>;
   return {
     ...actual,
     fetchStatelessClusterKubeConfigs: testRunner.fn(),
@@ -94,7 +96,7 @@ rstest.mock('../Sidebar', () => ({
 
 rstest.mock('./TopBar', () => ({ default: () => <div data-testid="topbar" /> }));
 rstest.mock('./RouteSwitcher', () => {
-  const ReactModule = __rstestActual0;
+  const ReactModule = testRunner.requireActual<typeof import('react')>('react');
   return {
     default: function MockRouteSwitcher({ requiresToken }: { requiresToken: () => boolean }) {
       ReactModule.useEffect(() => mockRouteMount(), []);
@@ -430,7 +432,9 @@ describe('Layout rendering, config merging, and theme handling', () => {
     });
     expect(store.getState().theme.name).toBe('dark');
 
-    testRunner.mocked(useSetting).mockReturnValue({ value: 'dark', disabled: false, hidden: false });
+    testRunner
+      .mocked(useSetting)
+      .mockReturnValue({ value: 'dark', disabled: false, hidden: false });
     testRunner.mocked(getUserSelectedThemeName).mockReturnValue('light');
     await act(async () => {
       renderLayout();
@@ -461,7 +465,9 @@ describe('Layout rendering, config merging, and theme handling', () => {
     expect(mockRouteMount).not.toHaveBeenCalled();
 
     testRunner.mocked(useCluster).mockReturnValue('cluster-a');
-    testRunner.mocked(useClustersConf).mockReturnValue({ 'cluster-a': { name: 'cluster-a' } } as any);
+    testRunner
+      .mocked(useClustersConf)
+      .mockReturnValue({ 'cluster-a': { name: 'cluster-a' } } as any);
     await act(async () => {
       view.rerender(tree());
     });
@@ -486,7 +492,9 @@ describe('Layout rendering, config merging, and theme handling', () => {
     expect(view.queryByTestId('loader')).not.toBeInTheDocument();
     expect(mockRouteMount).not.toHaveBeenCalled();
 
-    testRunner.mocked(useClustersConf).mockReturnValue({ 'cluster-a': { name: 'cluster-a' } } as any);
+    testRunner
+      .mocked(useClustersConf)
+      .mockReturnValue({ 'cluster-a': { name: 'cluster-a' } } as any);
     await act(async () => {
       view.rerender(tree());
     });

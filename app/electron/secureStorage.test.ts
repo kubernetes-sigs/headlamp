@@ -18,7 +18,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-
 const { backend, encryptionAvailable, handlers, userDataPath } = rstest.hoisted(() => ({
   backend: { value: 'secret_service' },
   encryptionAvailable: { value: true },
@@ -195,10 +194,12 @@ describe('PluginSecureStorage', () => {
     storage = new PluginSecureStorage(storagePath);
     backend.value = 'secret_service';
     encryptionAvailable.value = true;
-    testRunner.mocked(safeStorage.encryptString)
+    testRunner
+      .mocked(safeStorage.encryptString)
       .mockReset()
       .mockImplementation(value => Buffer.from(`encrypted:${value}`));
-    testRunner.mocked(safeStorage.decryptString)
+    testRunner
+      .mocked(safeStorage.decryptString)
       .mockReset()
       .mockImplementation(value => value.toString().replace(/^encrypted:/, ''));
   });
@@ -340,7 +341,8 @@ describe('PluginSecureStorage', () => {
       } finally {
         if (failure === 'persistence') failedOperation.mockRestore();
         else
-          testRunner.mocked(safeStorage.encryptString)
+          testRunner
+            .mocked(safeStorage.encryptString)
             .mockReset()
             .mockImplementation(value => Buffer.from(`encrypted:${value}`));
       }

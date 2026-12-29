@@ -58,9 +58,11 @@ describe('Layout stateless read readiness', () => {
     testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const parsing = Promise.withResolvers<Response>();
     const originalFetch = globalThis.fetch;
-    testRunner.spyOn(globalThis, 'fetch').mockImplementation((url, init) =>
-      String(url).endsWith('/parseKubeConfig') ? parsing.promise : originalFetch(url, init)
-    );
+    testRunner
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation((url, init) =>
+        String(url).endsWith('/parseKubeConfig') ? parsing.promise : originalFetch(url, init)
+      );
     render(
       <QueryClientProvider client={client}>
         <TestContext urlPrefix="/c" routerMap={{ cluster: 'imported', page: 'protected' }}>

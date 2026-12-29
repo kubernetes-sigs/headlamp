@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-
-
 // Breaks mocker → KubeObject → util → node → KubeObject circular dep at module-load time.
 rstest.mock('../lib/k8s/KubeObject', () => {
   class KubeObject {

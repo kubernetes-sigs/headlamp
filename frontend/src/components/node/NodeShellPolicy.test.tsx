@@ -15,7 +15,6 @@
  */
 
 import { act, render, screen } from '@testing-library/react';
-import * as __rstestActual0 from 'notistack' with { rstest: 'importActual' };
 import type { ReactNode } from 'react';
 import { storeClusterSettings } from '../../helpers/clusterSettings';
 import { apply } from '../../lib/k8s/api/v1/apply';
@@ -49,7 +48,7 @@ rstest.mock('../common/Resource', () => ({
   AuthVisible: testRunner.fn(({ children }: { children: ReactNode }) => <>{children}</>),
 }));
 rstest.mock('notistack', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('notistack')>('notistack'),
   useSnackbar: () => ({ enqueueSnackbar }),
 }));
 rstest.mock('react-i18next', () => ({

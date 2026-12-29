@@ -17,10 +17,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import {
-  createElement, type ReactNode, Suspense, useEffect, useLayoutEffect, useState, } from 'react';
+  createElement,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useState,
+} from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import * as __rstestActual0 from './api/v1/hooks' with { rstest: 'importActual' };
-
 
 rstest.mock('../cluster', () => ({
   formatClusterPathParam: testRunner.fn(),
@@ -64,7 +68,8 @@ const { actualUseConnectApi } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('./api/v1/hooks', () => {
-  const actual: typeof import('./api/v1/hooks') = __rstestActual0;
+  const actual: typeof import('./api/v1/hooks') =
+    testRunner.requireActual<typeof import('./api/v1/hooks')>('./api/v1/hooks');
   // Keep the real hook reachable through a plain reference: mock implementations
   // are wiped by testRunner.resetAllMocks(), which other suites in this file call.
   actualUseConnectApi.current = actual.useConnectApi;
@@ -720,9 +725,9 @@ describe('KubeObject.useApiList namespace restriction', () => {
       deliver = callback;
       return Promise.resolve(() => {});
     });
-    testRunner.mocked(useConnectApi).mockImplementation((calls, deps) =>
-      actualUseConnectApi.current(calls, deps)
-    );
+    testRunner
+      .mocked(useConnectApi)
+      .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
     const pending = deferred<void>();
     let suspended = false;
     const onList = testRunner.fn();
@@ -784,9 +789,9 @@ describe('KubeObject.useApiList namespace restriction', () => {
         requests.push({ deliver, fail, cancel });
         return Promise.resolve(cancel);
       });
-      testRunner.mocked(useConnectApi).mockImplementation((calls, deps) =>
-        actualUseConnectApi.current(calls, deps)
-      );
+      testRunner
+        .mocked(useConnectApi)
+        .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
       testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
       testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
       const onList = testRunner.fn();
@@ -856,9 +861,9 @@ describe('KubeObject.useApiList namespace restriction', () => {
       deliver = onList;
       return Promise.resolve(testRunner.fn());
     });
-    testRunner.mocked(useConnectApi).mockImplementation((calls, deps) =>
-      actualUseConnectApi.current(calls, deps)
-    );
+    testRunner
+      .mocked(useConnectApi)
+      .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
     const onList = testRunner.fn();
     const rendered = testRunner.fn();
     renderHook(
@@ -883,15 +888,18 @@ describe('KubeObject.useApiList namespace restriction', () => {
         errors.push(onError);
         return Promise.resolve(testRunner.fn());
       });
-      testRunner.mocked(useConnectApi).mockImplementation((calls, deps) =>
-        actualUseConnectApi.current(calls, deps)
-      );
+      testRunner
+        .mocked(useConnectApi)
+        .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
       testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(namespaces);
       testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(namespaces.length > 0);
       const onError = testRunner.fn();
-      const { rerender } = renderHook(() => NamespacedResource.useApiList(testRunner.fn(), onError), {
-        wrapper: MemoryRouter,
-      });
+      const { rerender } = renderHook(
+        () => NamespacedResource.useApiList(testRunner.fn(), onError),
+        {
+          wrapper: MemoryRouter,
+        }
+      );
       const staleError = new ApiError('late failure');
 
       testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
@@ -918,9 +926,9 @@ describe('KubeObject.useApiList namespace restriction', () => {
       requests.push(onList);
       return Promise.resolve(cancel);
     });
-    testRunner.mocked(useConnectApi).mockImplementation((calls, deps) =>
-      actualUseConnectApi.current(calls, deps)
-    );
+    testRunner
+      .mocked(useConnectApi)
+      .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
     testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
     testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
     const pending = deferred<void>();
@@ -1061,9 +1069,9 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
     FreshTestResource.apiEndpoint = mockEndpoint as any;
     apiListSpy.mockRestore();
-    testRunner.mocked(useConnectApi).mockImplementation((calls, deps) =>
-      actualUseConnectApi.current(calls, deps)
-    );
+    testRunner
+      .mocked(useConnectApi)
+      .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
     testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
     testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
     const onList = testRunner.fn();
@@ -1187,9 +1195,9 @@ describe('KubeObject.useApiList namespace restriction', () => {
     // No restriction at first, so the request itself must be an unrestricted
     // cluster-wide list.
     testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(false);
-    testRunner.mocked(useConnectApi).mockImplementation((calls, deps) =>
-      actualUseConnectApi.current(calls, deps)
-    );
+    testRunner
+      .mocked(useConnectApi)
+      .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
     const onList = testRunner.fn();
 
     const { rerender } = renderHook(() => UnrestrictedTestResource.useApiList(onList), {
@@ -1261,12 +1269,12 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
   it('applies restriction from the current cluster when no opts.cluster is given', () => {
     // Current cluster ("my-cluster") is restricted.
-    testRunner.mocked(getCombinedAllowedNamespaces).mockImplementation(cluster =>
-      cluster === 'my-cluster' ? ['ns-current'] : []
-    );
-    testRunner.mocked(hasAllowedNamespacesRestriction).mockImplementation(
-      cluster => cluster === 'my-cluster'
-    );
+    testRunner
+      .mocked(getCombinedAllowedNamespaces)
+      .mockImplementation(cluster => (cluster === 'my-cluster' ? ['ns-current'] : []));
+    testRunner
+      .mocked(hasAllowedNamespacesRestriction)
+      .mockImplementation(cluster => cluster === 'my-cluster');
 
     renderHook(() => NamespacedResource.useApiList(() => {}));
 
@@ -1277,10 +1285,12 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
   it('applies restriction from opts.cluster when current cluster is unrestricted', () => {
     // Current cluster is unrestricted, but opts.cluster ("remote") is restricted.
-    testRunner.mocked(getCombinedAllowedNamespaces).mockImplementation(cluster =>
-      cluster === 'remote' ? ['ns-remote'] : []
-    );
-    testRunner.mocked(hasAllowedNamespacesRestriction).mockImplementation(cluster => cluster === 'remote');
+    testRunner
+      .mocked(getCombinedAllowedNamespaces)
+      .mockImplementation(cluster => (cluster === 'remote' ? ['ns-remote'] : []));
+    testRunner
+      .mocked(hasAllowedNamespacesRestriction)
+      .mockImplementation(cluster => cluster === 'remote');
 
     renderHook(() => NamespacedResource.useApiList(() => {}, undefined, { cluster: 'remote' }));
 
@@ -1291,12 +1301,12 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
   it('does unrestricted list on opts.cluster when only the current cluster is restricted', () => {
     // Current cluster is restricted, but opts.cluster ("remote") is unrestricted.
-    testRunner.mocked(getCombinedAllowedNamespaces).mockImplementation(cluster =>
-      cluster === 'my-cluster' ? ['ns-current'] : []
-    );
-    testRunner.mocked(hasAllowedNamespacesRestriction).mockImplementation(
-      cluster => cluster === 'my-cluster'
-    );
+    testRunner
+      .mocked(getCombinedAllowedNamespaces)
+      .mockImplementation(cluster => (cluster === 'my-cluster' ? ['ns-current'] : []));
+    testRunner
+      .mocked(hasAllowedNamespacesRestriction)
+      .mockImplementation(cluster => cluster === 'my-cluster');
 
     renderHook(() => NamespacedResource.useApiList(() => {}, undefined, { cluster: 'remote' }));
 
@@ -1310,7 +1320,9 @@ describe('KubeObject.useApiList namespace restriction', () => {
     // Current cluster is unrestricted, opts.cluster ("remote") has a restriction
     // that resolves to zero namespaces.
     testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
-    testRunner.mocked(hasAllowedNamespacesRestriction).mockImplementation(cluster => cluster === 'remote');
+    testRunner
+      .mocked(hasAllowedNamespacesRestriction)
+      .mockImplementation(cluster => cluster === 'remote');
     const onList = testRunner.fn();
 
     renderHook(() => NamespacedResource.useApiList(onList, undefined, { cluster: 'remote' }));
@@ -1330,9 +1342,9 @@ describe('KubeObject.useApiList namespace restriction', () => {
   // the current cluster too, not against a phantom "no cluster" entry.
 
   it('fails closed when an empty-string cluster resolves to the current cluster with an empty restriction', () => {
-    testRunner.mocked(hasAllowedNamespacesRestriction).mockImplementation(
-      cluster => cluster === 'my-cluster'
-    );
+    testRunner
+      .mocked(hasAllowedNamespacesRestriction)
+      .mockImplementation(cluster => cluster === 'my-cluster');
     testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
     const onList = testRunner.fn();
 
@@ -1351,12 +1363,12 @@ describe('KubeObject.useApiList namespace restriction', () => {
   });
 
   it("requests only the current cluster's allowed namespaces when an empty-string cluster has a non-empty allow-list", () => {
-    testRunner.mocked(hasAllowedNamespacesRestriction).mockImplementation(
-      cluster => cluster === 'my-cluster'
-    );
-    testRunner.mocked(getCombinedAllowedNamespaces).mockImplementation(cluster =>
-      cluster === 'my-cluster' ? ['ns-current'] : []
-    );
+    testRunner
+      .mocked(hasAllowedNamespacesRestriction)
+      .mockImplementation(cluster => cluster === 'my-cluster');
+    testRunner
+      .mocked(getCombinedAllowedNamespaces)
+      .mockImplementation(cluster => (cluster === 'my-cluster' ? ['ns-current'] : []));
 
     renderHook(() => NamespacedResource.useApiList(() => {}, undefined, { cluster: '' }));
 
@@ -1425,9 +1437,9 @@ describe('KubeObject.useApiList namespace restriction', () => {
      * actual useConnectApi reconnection under the given allowed-namespaces restriction. */
     function connectWithRealStreams(allowedNamespaces: string[]) {
       apiListSpy.mockRestore();
-      testRunner.mocked(useConnectApi).mockImplementation((calls, deps) =>
-        actualUseConnectApi.current(calls, deps)
-      );
+      testRunner
+        .mocked(useConnectApi)
+        .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
       testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
       testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(allowedNamespaces);
     }
@@ -1527,9 +1539,9 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
       ContextTransitionResource.apiEndpoint = mockEndpoint as any;
       apiListSpy.mockRestore();
-      testRunner.mocked(useConnectApi).mockImplementation((calls, deps) =>
-        actualUseConnectApi.current(calls, deps)
-      );
+      testRunner
+        .mocked(useConnectApi)
+        .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
       testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
       testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
       const onList = testRunner.fn();
@@ -1617,9 +1629,9 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
       ContextEmptyStartResource.apiEndpoint = mockEndpoint as any;
       apiListSpy.mockRestore();
-      testRunner.mocked(useConnectApi).mockImplementation((calls, deps) =>
-        actualUseConnectApi.current(calls, deps)
-      );
+      testRunner
+        .mocked(useConnectApi)
+        .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
       testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
       testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
       const onList = testRunner.fn();
@@ -1933,13 +1945,13 @@ describe('KubeObject.useApiList namespace restriction', () => {
           requests.push(onList);
           return Promise.resolve(cancel);
         });
-        testRunner.mocked(useConnectApi).mockImplementation((calls, deps) =>
-          actualUseConnectApi.current(calls, deps)
-        );
+        testRunner
+          .mocked(useConnectApi)
+          .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
         testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(mode !== 'unrestricted');
-        testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(
-          mode === 'restricted' ? ['ns-a'] : []
-        );
+        testRunner
+          .mocked(getCombinedAllowedNamespaces)
+          .mockReturnValue(mode === 'restricted' ? ['ns-a'] : []);
         const Resource = mode === 'cluster-scoped' ? ClusterScopedResource : NamespacedResource;
         const options = mode === 'explicit' ? { namespace: 'explicit' } : undefined;
         const onList = testRunner.fn();

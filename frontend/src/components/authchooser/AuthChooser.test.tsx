@@ -21,7 +21,6 @@ import { SnackbarProvider } from 'notistack';
 import React from 'react';
 import { Provider } from 'react-redux';
 import { MemoryRouter, Route, useLocation } from 'react-router-dom';
-import * as __rstestActual0 from '../../lib/cluster' with { rstest: 'importActual' };
 import { createMuiTheme } from '../../lib/themes';
 import store from '../../redux/stores/store';
 import Home from '../App/Home';
@@ -54,7 +53,7 @@ rstest.mock('../common/SectionBox', () => ({
 // getCluster() reads the browser URL rather than the router, which MemoryRouter
 // does not touch.
 rstest.mock('../../lib/cluster', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('../../lib/cluster')>('../../lib/cluster'),
   getCluster: () => 'main',
 }));
 

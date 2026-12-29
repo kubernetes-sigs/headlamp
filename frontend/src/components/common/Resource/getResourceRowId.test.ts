@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { getResourceRowId } from './getResourceRowId';
 
 describe('getResourceRowId', () => {

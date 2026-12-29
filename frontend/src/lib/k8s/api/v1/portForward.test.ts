@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { setConfig, setStatelessConfig } from '../../../../redux/configSlice';
 import store from '../../../../redux/stores/store';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';

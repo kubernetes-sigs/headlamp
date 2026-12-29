@@ -30,7 +30,9 @@ describe('getGraphForNamespaceSelection', () => {
   const filteredGraph = { nodes: [], edges: [] };
   const simplifiedGraph = { nodes: [], edges: [], simplified: true };
 
-  beforeEach(() => { testRunner.clearAllMocks(); });
+  beforeEach(() => {
+    testRunner.clearAllMocks();
+  });
 
   it('passes the namespace name for a selected Namespace UID', () => {
     getGraphForNamespaceSelection(

@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import * as electronHelpers from '../helpers/isElectron';
 import {
   filterDisabledDevelopmentPlugins,

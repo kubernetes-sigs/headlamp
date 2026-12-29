@@ -18,8 +18,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import App from '../../App';
-import * as __rstestActual1 from './api/v1/clusterRequests' with { rstest: 'importActual' };
-import * as __rstestActual0 from './api/v1/hooks' with { rstest: 'importActual' };
 import { useSelectedClusters } from './api/v1/hooks';
 import PodGroup from './podGroup';
 import {
@@ -34,12 +32,14 @@ import {
 const { mockRequest } = rstest.hoisted(() => ({ mockRequest: testRunner.fn() }));
 
 rstest.mock('./api/v1/clusterRequests', () => ({
-  ...(__rstestActual1),
+  ...testRunner.requireActual<typeof import('./api/v1/clusterRequests')>(
+    './api/v1/clusterRequests'
+  ),
   request: mockRequest,
 }));
 
 rstest.mock('./api/v1/hooks', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('./api/v1/hooks')>('./api/v1/hooks'),
   useSelectedClusters: testRunner.fn(),
 }));
 
@@ -74,7 +74,9 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 beforeEach(() => {
   mockRequest.mockReset();
 });
-afterEach(() => { testRunner.restoreAllMocks(); });
+afterEach(() => {
+  testRunner.restoreAllMocks();
+});
 
 describe('usePodGroupClustersByVersion', () => {
   it('groups the serving clusters by the newest version each serves', async () => {
@@ -188,11 +190,13 @@ describe('useListPerVersion', () => {
     const beta = { metadata: { uid: 'beta' } };
     const older = { metadata: { uid: 'older' } };
     let olderItems: unknown[] | null = null;
-    testRunner.spyOn(PodGroup, 'useList').mockImplementation(function (this: { apiVersion: string }) {
-      if (this.apiVersion === V1BETA1) return [[beta]] as any;
-      if (this.apiVersion === V1ALPHA2) return [olderItems] as any;
-      return [null] as any;
-    });
+    testRunner
+      .spyOn(PodGroup, 'useList')
+      .mockImplementation(function (this: { apiVersion: string }) {
+        if (this.apiVersion === V1BETA1) return [[beta]] as any;
+        if (this.apiVersion === V1ALPHA2) return [olderItems] as any;
+        return [null] as any;
+      });
     const clustersByVersion = { [V1BETA1]: ['beta'], [V1ALPHA2]: ['older'] };
 
     const { result, rerender } = renderHook(() => useListPerVersion(PodGroup, clustersByVersion));

@@ -18,11 +18,6 @@ import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ReactElement, ReactNode } from 'react';
-import * as kubeObjectStatusActual from '../resourceMap/nodes/KubeObjectStatus' with {
-  rstest: 'importActual',
-};
-import * as __rstestActual0 from './ProjectResourcesTab' with { rstest: 'importActual' };
-
 
 const { MockKubeObject } = rstest.hoisted(() => {
   class MockKubeObject {
@@ -96,7 +91,8 @@ rstest.mock('../resourceMap/GraphView', () => ({
 }));
 
 rstest.mock('./ProjectResourcesTab', () => {
-  const actual = __rstestActual0;
+  const actual =
+    testRunner.requireActual<typeof import('./ProjectResourcesTab')>('./ProjectResourcesTab');
   return {
     ...actual,
     ProjectResourcesTab: ({ selectedCategoryName }: { selectedCategoryName?: string }) => (
@@ -108,7 +104,9 @@ rstest.mock('./ProjectResourcesTab', () => {
 // Let tests choose a resource's health through `jsonData.testStatus`.
 rstest.mock('../resourceMap/nodes/KubeObjectStatus', () => {
   return {
-    ...kubeObjectStatusActual,
+    ...testRunner.requireActual<typeof import('../resourceMap/nodes/KubeObjectStatus')>(
+      '../resourceMap/nodes/KubeObjectStatus'
+    ),
     getStatus: (item: any) => item.jsonData?.testStatus ?? 'success',
   };
 });
@@ -970,7 +968,9 @@ describe('ProjectDetails resource quotas', () => {
       metadata: { name: 'compute-quota' },
     });
     testRunner.spyOn(ResourceQuota, 'getBaseObject').mockReturnValue({ metadata: {} } as any);
-    testRunner.mocked(useProjectItems).mockReturnValue({ items: [quota], errors: [], isLoading: false });
+    testRunner
+      .mocked(useProjectItems)
+      .mockReturnValue({ items: [quota], errors: [], isLoading: false });
 
     renderContent();
 

@@ -275,7 +275,9 @@ describe('MCPClient', () => {
     const MultiServerMCPClientMock = testRunner.fn().mockImplementation(function () {
       return { getTools, close };
     });
-    const makeMcpServersFromSettings = testRunner.fn().mockReturnValue({ serverA: { url: 'http://x' } });
+    const makeMcpServersFromSettings = testRunner
+      .fn()
+      .mockReturnValue({ serverA: { url: 'http://x' } });
 
     rstest.resetModules();
     rstest.doMock('@langchain/mcp-adapters', () => ({
@@ -548,7 +550,9 @@ describe('MCPClient', () => {
     const { default: MCPClient } = await import('./MCPClient');
     const client = new MCPClient(cfgPath, settingsPath) as any;
     const close = testRunner.fn().mockResolvedValue(undefined);
-    const initializeClient = testRunner.spyOn(client, 'initializeClient').mockResolvedValue(undefined);
+    const initializeClient = testRunner
+      .spyOn(client, 'initializeClient')
+      .mockResolvedValue(undefined);
     client.client = { close };
     client.setMainWindow({} as Electron.BrowserWindow);
 
@@ -651,7 +655,9 @@ describe('MCPClient', () => {
         process.env.HEADLAMP_MCP_DEBUG = 'true';
       }
       const MultiServerMCPClientMock = testRunner.fn().mockImplementation(function () {
-        return { getTools: testRunner.fn().mockResolvedValue([{ name: 'private-server__private-tool' }]) };
+        return {
+          getTools: testRunner.fn().mockResolvedValue([{ name: 'private-server__private-tool' }]),
+        };
       });
 
       rstest.resetModules();
@@ -743,7 +749,9 @@ describe('MCPClient', () => {
     await client['initializeClient']();
 
     testRunner.spyOn(console, 'info').mockImplementation(() => {});
-    const closeSpy = testRunner.spyOn((client as any).client, 'close').mockImplementation(async () => {});
+    const closeSpy = testRunner
+      .spyOn((client as any).client, 'close')
+      .mockImplementation(async () => {});
 
     await client.handleClustersChange(['same-cluster']);
 
@@ -1116,7 +1124,9 @@ describe('MCPClient#mcpExecuteTool', () => {
   it('returns error when tool not found', async () => {
     rstest.resetModules();
     rstest.doMock('./MCPToolStateStore', () => ({
-      parseServerNameToolName: testRunner.fn().mockReturnValue({ serverName: 'srv', toolName: 'missing' }),
+      parseServerNameToolName: testRunner
+        .fn()
+        .mockReturnValue({ serverName: 'srv', toolName: 'missing' }),
       validateToolArgs: testRunner.fn().mockReturnValue({ valid: true }),
       MCPToolStateStore: testRunner.fn().mockImplementation(function () {
         return {};

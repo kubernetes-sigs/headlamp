@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { makeGraphLookup } from './graphLookup';
 import { GraphEdge, GraphNode } from './graphModel';
 

@@ -30,7 +30,10 @@ const { serviceAccount, mockActivityLaunch, roleList, clusterRoleList } = rstest
 
 // Importing the real k8s classes here runs into the lib/k8s import cycle, so only stub what
 // this page imports from there.
-rstest.mock('../../lib/k8s', () => ({ ResourceClasses: {}, useSelectedClusters: () => ['cluster-b'] }));
+rstest.mock('../../lib/k8s', () => ({
+  ResourceClasses: {},
+  useSelectedClusters: () => ['cluster-b'],
+}));
 rstest.mock('../../lib/k8s/serviceAccount', () => ({ default: { kind: 'ServiceAccount' } }));
 rstest.mock('../../lib/k8s/roleBinding', () => ({ default: { useList: roleList } }));
 rstest.mock('../../lib/k8s/clusterRoleBinding', () => ({ default: { useList: clusterRoleList } }));

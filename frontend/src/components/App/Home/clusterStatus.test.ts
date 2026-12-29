@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import { canSelectCluster, getClusterStatus, getClusterStatusLabel } from './clusterStatus';
 

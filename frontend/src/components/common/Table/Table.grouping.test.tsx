@@ -34,7 +34,10 @@ rstest.mock('react-i18next', () => ({
 
 rstest.mock('../../../lib/useShortcut', () => ({ useShortcut: testRunner.fn() }));
 rstest.mock('../../../lib/util', () => ({
-  useURLState: (_key: string, options: { defaultValue: number }) => [options.defaultValue, testRunner.fn()],
+  useURLState: (_key: string, options: { defaultValue: number }) => [
+    options.defaultValue,
+    testRunner.fn(),
+  ],
 }));
 rstest.mock('../../../helpers/tablesRowsPerPage', () => ({
   getTablesRowsPerPage: () => 10,

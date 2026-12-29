@@ -35,10 +35,8 @@ export default defineConfig({
   resolve: {
     aliasStrategy: 'prefer-alias',
     alias: {
-      '@kinvolk/headlamp-plugin/lib/k8s':
-        fileURLToPath(new URL('../lib/lib/k8s', import.meta.url)),
-      '@kinvolk/headlamp-plugin/lib/K8s':
-        fileURLToPath(new URL('../lib/lib/k8s', import.meta.url)),
+      '@kinvolk/headlamp-plugin/lib/k8s': fileURLToPath(new URL('../lib/lib/k8s', import.meta.url)),
+      '@kinvolk/headlamp-plugin/lib/K8s': fileURLToPath(new URL('../lib/lib/k8s', import.meta.url)),
     },
   },
 });

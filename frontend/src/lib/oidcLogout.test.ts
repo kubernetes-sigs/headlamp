@@ -30,14 +30,15 @@
  * limitations under the License.
  */
 
-
 import { getAppUrl } from '../helpers/getAppUrl';
 import { backendFetch } from './k8s/api/v2/fetch';
 import { redirectToOIDCLogout } from './oidcLogout';
 
 rstest.mock('../helpers/getAppUrl', () => ({ getAppUrl: testRunner.fn() }));
 rstest.mock('./k8s/api/v2/fetch', () => ({ backendFetch: testRunner.fn() }));
-afterEach(() => { testRunner.unstubAllGlobals(); });
+afterEach(() => {
+  testRunner.unstubAllGlobals();
+});
 
 it('uses trusted desktop IPC rather than navigating the file renderer', async () => {
   const oidcLogout = testRunner.fn().mockResolvedValue(undefined);

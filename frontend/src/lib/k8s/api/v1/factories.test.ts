@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { getCluster } from '../../../cluster';
 import { clusterRequest, jsonPatch, patch, post, put, remove } from './clusterRequests';
 import {
@@ -118,20 +117,24 @@ describe('v1 api factories', () => {
     expect(multi.apiInfo).toHaveLength(2);
 
     // repeatFactoryMethod: 404 on first endpoint falls back to second
-    testRunner.mocked(post)
+    testRunner
+      .mocked(post)
       .mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }))
       .mockResolvedValueOnce({ ok: 'v1beta1' });
     expect(await multi.post({ metadata: { name: 'ing' } })).toEqual({ ok: 'v1beta1' });
     expect(post).toHaveBeenCalledTimes(2);
 
     // Non-404 error does not retry
-    testRunner.mocked(post).mockRejectedValueOnce(Object.assign(new Error('forbidden'), { status: 403 }));
+    testRunner
+      .mocked(post)
+      .mockRejectedValueOnce(Object.assign(new Error('forbidden'), { status: 403 }));
     await expect(multi.post({ metadata: { name: 'ing' } })).rejects.toThrow('forbidden');
 
     // repeatStreamFunc: 404 triggers next endpoint, non-404 calls errCb
     const cancelFirst = testRunner.fn();
     const cancelSecond = testRunner.fn();
-    testRunner.mocked(streamResultsForCluster)
+    testRunner
+      .mocked(streamResultsForCluster)
       .mockImplementationOnce(async (_url, { errCb: innerErrCb }) => {
         queueMicrotask(() =>
           innerErrCb(Object.assign(new Error('404'), { status: 404 }), cancelFirst)

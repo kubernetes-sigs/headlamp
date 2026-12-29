@@ -21,7 +21,9 @@ import type { KubeconfigObject } from '../lib/k8s/kubeconfig';
 import { getStatelessClusterKubeConfigs, storeStatelessClusterKubeconfig } from './index';
 import { updateStatelessClusterKubeconfig } from './updateStatelessClusterKubeconfig';
 
-beforeEach(() => { testRunner.stubGlobal('indexedDB', new IDBFactory()); });
+beforeEach(() => {
+  testRunner.stubGlobal('indexedDB', new IDBFactory());
+});
 afterEach(() => {
   testRunner.restoreAllMocks();
   testRunner.unstubAllGlobals();

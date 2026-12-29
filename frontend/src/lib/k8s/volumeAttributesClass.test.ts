@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import App from '../../App';
 import type { KubeVolumeAttributesClass } from './volumeAttributesClass';
 import VolumeAttributesClass from './volumeAttributesClass';

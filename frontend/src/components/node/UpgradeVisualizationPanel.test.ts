@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-
-
 // Mock the K8s modules to avoid circular import issues in the test environment
 rstest.mock('../../lib/k8s/event', () => ({ default: {} }));
 rstest.mock('../../lib/k8s/node', () => ({ default: {} }));

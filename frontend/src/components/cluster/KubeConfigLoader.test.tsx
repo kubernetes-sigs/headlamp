@@ -19,9 +19,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import * as yaml from 'js-yaml';
 import { decodeBase64, encodeBase64 } from '../../helpers/base64';
 import { clusterConfigReadiness } from '../../lib/clusterPreOpen';
-import * as __rstestActual1 from '../../lib/k8s/api/v1/clusterApi' with { rstest: 'importActual' };
 import { setCluster } from '../../lib/k8s/api/v1/clusterApi';
-import * as __rstestActual0 from '../../lib/preparedClusterConnection' with { rstest: 'importActual' };
 import { createMuiTheme } from '../../lib/themes';
 import { setStatelessConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
@@ -33,7 +31,9 @@ import { TestContext } from '../../test';
 import KubeConfigLoader, { PureKubeConfigLoader, Step } from './KubeConfigLoader';
 
 rstest.mock('../../lib/k8s/api/v1/clusterApi', () => ({
-  ...(__rstestActual1),
+  ...testRunner.requireActual<typeof import('../../lib/k8s/api/v1/clusterApi')>(
+    '../../lib/k8s/api/v1/clusterApi'
+  ),
   setCluster: testRunner.fn(),
 }));
 
@@ -42,7 +42,9 @@ const { mockGetAccepted, mockRememberImported } = rstest.hoisted(() => ({
   mockRememberImported: testRunner.fn(),
 }));
 rstest.mock('../../lib/preparedClusterConnection', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('../../lib/preparedClusterConnection')>(
+    '../../lib/preparedClusterConnection'
+  ),
   getAcceptedStoredKubeconfigs: mockGetAccepted,
   rememberImportedStoredKubeconfig: mockRememberImported,
 }));
@@ -183,9 +185,11 @@ describe('KubeConfigLoader', () => {
     const { input } = renderLoader();
     await importFiles(input, [file('accepted.yaml', config('accepted'))]);
     let resolveImport!: (value: { clusters: { name: string; auth_type: string }[] }) => void;
-    testRunner.mocked(setCluster).mockReturnValueOnce(
-      new Promise(resolve => (resolveImport = resolve)) as ReturnType<typeof setCluster>
-    );
+    testRunner
+      .mocked(setCluster)
+      .mockReturnValueOnce(
+        new Promise(resolve => (resolveImport = resolve)) as ReturnType<typeof setCluster>
+      );
 
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => expect(setCluster).toHaveBeenCalledOnce());
@@ -222,9 +226,11 @@ describe('KubeConfigLoader', () => {
     const { input } = renderLoader();
     await importFiles(input, [file('race.yaml', config('race'))]);
     let resolveImport!: (value: { clusters: (typeof first)[] }) => void;
-    testRunner.mocked(setCluster).mockReturnValueOnce(
-      new Promise(resolve => (resolveImport = resolve)) as ReturnType<typeof setCluster>
-    );
+    testRunner
+      .mocked(setCluster)
+      .mockReturnValueOnce(
+        new Promise(resolve => (resolveImport = resolve)) as ReturnType<typeof setCluster>
+      );
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => expect(setCluster).toHaveBeenCalledOnce());
     const submitted = testRunner.mocked(setCluster).mock.lastCall?.[0].kubeconfig;
@@ -284,9 +290,11 @@ describe('KubeConfigLoader', () => {
       const { input } = renderLoader();
       await importFiles(input, [file('race.yaml', config('race'))]);
       let resolveImport!: (value: { clusters: (typeof first)[] }) => void;
-      testRunner.mocked(setCluster).mockReturnValueOnce(
-        new Promise(resolve => (resolveImport = resolve)) as ReturnType<typeof setCluster>
-      );
+      testRunner
+        .mocked(setCluster)
+        .mockReturnValueOnce(
+          new Promise(resolve => (resolveImport = resolve)) as ReturnType<typeof setCluster>
+        );
       fireEvent.click(screen.getByRole('button', { name: 'Next' }));
       await waitFor(() => expect(setCluster).toHaveBeenCalledOnce());
       const submitted = testRunner.mocked(setCluster).mock.lastCall?.[0].kubeconfig;
@@ -472,7 +480,8 @@ describe('KubeConfigLoader', () => {
   it('reports read failures without rejecting the remaining files', async () => {
     testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const read = FileReader.prototype.readAsArrayBuffer;
-    testRunner.spyOn(FileReader.prototype, 'readAsArrayBuffer')
+    testRunner
+      .spyOn(FileReader.prototype, 'readAsArrayBuffer')
       .mockImplementationOnce(function (this: FileReader) {
         this.dispatchEvent(new ProgressEvent('error'));
       })
@@ -489,11 +498,11 @@ describe('KubeConfigLoader', () => {
 
   it('reports aborted reads without leaving the import pending', async () => {
     testRunner.spyOn(console, 'error').mockImplementation(() => {});
-    testRunner.spyOn(FileReader.prototype, 'readAsArrayBuffer').mockImplementationOnce(function (
-      this: FileReader
-    ) {
-      this.dispatchEvent(new ProgressEvent('abort'));
-    });
+    testRunner
+      .spyOn(FileReader.prototype, 'readAsArrayBuffer')
+      .mockImplementationOnce(function (this: FileReader) {
+        this.dispatchEvent(new ProgressEvent('abort'));
+      });
     const { input } = renderLoader();
     fireEvent.change(input, { target: { files: [file('aborted.yaml', config('bad'))] } });
     expect(await screen.findByRole('alert')).toHaveTextContent(

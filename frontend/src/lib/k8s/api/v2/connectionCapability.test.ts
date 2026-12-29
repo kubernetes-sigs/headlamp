@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import {
   rememberClusterConnectionCapability,
   resetPreparedClusterConnections,
@@ -106,9 +105,11 @@ describe('ensureClusterConnectionCapability', () => {
 
   it('coalesces concurrent bootstraps for the same accepted connection', async () => {
     let resolveBootstrap!: (value: Response) => void;
-    testRunner.mocked(clusterFetch).mockReturnValueOnce(
-      new Promise(resolve => (resolveBootstrap = resolve)) as Promise<Response>
-    );
+    testRunner
+      .mocked(clusterFetch)
+      .mockReturnValueOnce(
+        new Promise(resolve => (resolveBootstrap = resolve)) as Promise<Response>
+      );
 
     const first = ensureClusterConnectionCapability(cluster, kubeconfig);
     const second = ensureClusterConnectionCapability(cluster, kubeconfig);

@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-
-
 rstest.mock('../cluster', () => ({
   formatClusterPathParam: testRunner.fn(),
   getCluster: testRunner.fn(),

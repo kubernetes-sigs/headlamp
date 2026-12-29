@@ -1345,35 +1345,33 @@ describe('apiProxy', () => {
     ];
 
     beforeEach(() => {
-      (global.fetch as TestMocked<typeof fetch>) = rs
-        .fn()
-        .mockImplementation((url, options) => {
-          if (url.includes('portforward') && !url.includes('list')) {
-            if (options.method === 'POST' && url.includes('portforward')) {
-              return Promise.resolve(
-                new Response(JSON.stringify(mockStartResponse), {
-                  status: 200,
-                  headers: { 'content-type': 'application/json' },
-                })
-              );
-            } else if (options.method === 'DELETE' && url.includes('portforward')) {
-              return Promise.resolve(
-                new Response(JSON.stringify(mockStopResponse), {
-                  status: 200,
-                  headers: { 'content-type': 'application/json' },
-                })
-              );
-            }
-          } else if (url.includes('portforward') && url.includes('list')) {
+      (global.fetch as TestMocked<typeof fetch>) = rs.fn().mockImplementation((url, options) => {
+        if (url.includes('portforward') && !url.includes('list')) {
+          if (options.method === 'POST' && url.includes('portforward')) {
             return Promise.resolve(
-              new Response(JSON.stringify(mockListResponse), {
+              new Response(JSON.stringify(mockStartResponse), {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+              })
+            );
+          } else if (options.method === 'DELETE' && url.includes('portforward')) {
+            return Promise.resolve(
+              new Response(JSON.stringify(mockStopResponse), {
                 status: 200,
                 headers: { 'content-type': 'application/json' },
               })
             );
           }
-          return Promise.reject(new Error('Not Found'));
-        });
+        } else if (url.includes('portforward') && url.includes('list')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(mockListResponse), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            })
+          );
+        }
+        return Promise.reject(new Error('Not Found'));
+      });
     });
 
     afterEach(() => {
@@ -1437,29 +1435,27 @@ describe('apiProxy', () => {
     const drainNodeErrorResponse = 'Something went wrong';
 
     beforeEach(() => {
-      (global.fetch as TestMocked<typeof fetch>) = rs
-        .fn()
-        .mockImplementation((url, options) => {
-          if (options.method === 'POST' && url.includes('drain-node')) {
-            if (options.body.includes(nodeName)) {
-              return Promise.resolve(
-                new Response(JSON.stringify(mockResponse), {
-                  status: 200,
-                  headers: { 'content-type': 'application/json' },
-                })
-              );
-            }
-          } else if (url.includes('drain-node-status')) {
+      (global.fetch as TestMocked<typeof fetch>) = rs.fn().mockImplementation((url, options) => {
+        if (options.method === 'POST' && url.includes('drain-node')) {
+          if (options.body.includes(nodeName)) {
             return Promise.resolve(
               new Response(JSON.stringify(mockResponse), {
                 status: 200,
                 headers: { 'content-type': 'application/json' },
               })
             );
-          } else {
-            return Promise.reject(new Error('Not Found'));
           }
-        });
+        } else if (url.includes('drain-node-status')) {
+          return Promise.resolve(
+            new Response(JSON.stringify(mockResponse), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            })
+          );
+        } else {
+          return Promise.reject(new Error('Not Found'));
+        }
+      });
     });
 
     afterEach(() => {
@@ -1541,32 +1537,30 @@ describe('apiProxy', () => {
     const fakePluginName = 'fake-plugin';
 
     beforeEach(() => {
-      (global.fetch as TestMocked<typeof fetch>) = rs
-        .fn()
-        .mockImplementation((url, options) => {
-          const isSuccessfulDelete =
-            options.method === 'DELETE' &&
-            (url.endsWith(`/plugins/${pluginName}`) ||
-              url.endsWith(`/plugins/${pluginName}?type=${pluginType}`));
+      (global.fetch as TestMocked<typeof fetch>) = rs.fn().mockImplementation((url, options) => {
+        const isSuccessfulDelete =
+          options.method === 'DELETE' &&
+          (url.endsWith(`/plugins/${pluginName}`) ||
+            url.endsWith(`/plugins/${pluginName}?type=${pluginType}`));
 
-          if (isSuccessfulDelete) {
-            return Promise.resolve(
-              new Response(JSON.stringify(mockResponse), {
-                status: 200,
-                headers: { 'content-type': 'application/json' },
-              })
-            );
-          } else if (url.endsWith(`/plugins/${fakePluginName}`) && options.method === 'DELETE') {
-            return Promise.resolve(
-              new Response(JSON.stringify({ message: 'Plugin not found' }), {
-                status: 404,
-                headers: { 'content-type': 'application/json' },
-              })
-            );
-          } else {
-            return Promise.reject(new Error('Not Found'));
-          }
-        });
+        if (isSuccessfulDelete) {
+          return Promise.resolve(
+            new Response(JSON.stringify(mockResponse), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            })
+          );
+        } else if (url.endsWith(`/plugins/${fakePluginName}`) && options.method === 'DELETE') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ message: 'Plugin not found' }), {
+              status: 404,
+              headers: { 'content-type': 'application/json' },
+            })
+          );
+        } else {
+          return Promise.reject(new Error('Not Found'));
+        }
+      });
     });
 
     const baseUrl = getAppUrl();
@@ -1721,14 +1715,16 @@ describe('apiProxy', () => {
           queryClient.setQueryData(['pods', name], 'keep-resources');
           const realStore = stateless.storeStatelessClusterKubeconfig;
           let finish!: () => void;
-          testRunner.spyOn(stateless, 'storeStatelessClusterKubeconfig').mockImplementation(async value => {
-            await new Promise<void>(resolve => {
-              finish = resolve;
+          testRunner
+            .spyOn(stateless, 'storeStatelessClusterKubeconfig')
+            .mockImplementation(async value => {
+              await new Promise<void>(resolve => {
+                finish = resolve;
+              });
+              if (failed) throw new Error('storage failed');
+              await realStore(value);
+              return undefined;
             });
-            if (failed) throw new Error('storage failed');
-            await realStore(value);
-            return undefined;
-          });
           const parsed = nock(baseUrl)
             .post('/parseKubeConfig', { kubeconfigs: [kubeconfig] })
             .reply(200, { clusters: [] });

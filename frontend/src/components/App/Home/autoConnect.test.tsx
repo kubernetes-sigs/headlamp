@@ -72,7 +72,9 @@ describe('Home auto-connect gating', () => {
   it('does not poll any cluster when there are no recently-used clusters', () => {
     renderHome();
 
-    const polledVersions = (useClustersVersion as TestMock).mock.calls[0][0] as Array<{ name: string }>;
+    const polledVersions = (useClustersVersion as TestMock).mock.calls[0][0] as Array<{
+      name: string;
+    }>;
     expect(polledVersions.map(c => c.name)).toEqual([]);
 
     const polledWarnings = (useEventWarningList as TestMock).mock.calls[0][0] as string[];
@@ -84,7 +86,9 @@ describe('Home auto-connect gating', () => {
 
     renderHome();
 
-    const polledVersions = (useClustersVersion as TestMock).mock.calls[0][0] as Array<{ name: string }>;
+    const polledVersions = (useClustersVersion as TestMock).mock.calls[0][0] as Array<{
+      name: string;
+    }>;
     expect(polledVersions.map(c => c.name)).toEqual(['c2']);
 
     const polledWarnings = (useEventWarningList as TestMock).mock.calls[0][0] as string[];

@@ -16,11 +16,9 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
-
 
 rstest.mock('react-i18next', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({
@@ -99,9 +97,9 @@ describe('EmptyStateActions', () => {
     testRunner.useFakeTimers();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     let resolveRefetch: () => void = () => {};
-    testRunner.spyOn(client, 'refetchQueries').mockImplementation(
-      () => new Promise<void>(resolve => (resolveRefetch = resolve))
-    );
+    testRunner
+      .spyOn(client, 'refetchQueries')
+      .mockImplementation(() => new Promise<void>(resolve => (resolveRefetch = resolve)));
     try {
       renderWith(<EmptyStateActions />, client);
       const btn = screen.getByRole('button', { name: /Refresh list/i });

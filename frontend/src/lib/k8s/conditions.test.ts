@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { ConditionLike, getTopCondition, isConditionTrue } from './conditions';
 
 const condition = (type: string, status: string): ConditionLike => ({ type, status });

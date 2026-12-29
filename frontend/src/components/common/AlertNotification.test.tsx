@@ -16,12 +16,11 @@
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, useHistory } from 'react-router-dom';
-import * as __rstestActual0 from '../../lib/cluster' with { rstest: 'importActual' };
 import { TestContext } from '../../test';
 import { PureAlertNotification } from './AlertNotification';
 
 rstest.mock('../../lib/cluster', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('../../lib/cluster')>('../../lib/cluster'),
   getCluster: () => 'test-cluster',
 }));
 
@@ -45,7 +44,10 @@ describe('PureAlertNotification', () => {
   // the rest of the session and the banner lingers after recovery (issue #6445).
   it('resets the poll interval back to the base cadence after a recovery', async () => {
     // First check fails (→ next interval 10s), the rest succeed.
-    const checkerFunction = testRunner.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue({});
+    const checkerFunction = testRunner
+      .fn()
+      .mockRejectedValueOnce(new Error('down'))
+      .mockResolvedValue({});
 
     await act(async () => {
       render(

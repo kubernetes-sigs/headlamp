@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { KubeObjectClass, KubeObjectInterface } from '../../KubeObject';
 import { KubeList, KubeListUpdateEvent } from './KubeList';
 

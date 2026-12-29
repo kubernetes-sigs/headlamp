@@ -16,8 +16,6 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import * as __rstestActual1 from 'react-router' with { rstest: 'importActual' };
-import * as __rstestActual0 from '../../../lib/k8s/event' with { rstest: 'importActual' };
 import { getDefaultRoutes, setDefaultRoutes } from '../../../lib/router/getDefaultRoutes';
 import { createMuiTheme } from '../../../lib/themes';
 import { setConfig } from '../../../redux/configSlice';
@@ -32,7 +30,10 @@ const mockPush = testRunner.fn();
 let mockWarnings: Record<string, { warnings: any[] }> = {};
 
 rstest.mock('react-router', () => {
-  const actual = (__rstestActual1) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('react-router')>('react-router') as Record<
+    string,
+    any
+  >;
   return {
     ...actual,
     useHistory: () => ({ push: mockPush, location: { search: '' } }),
@@ -40,7 +41,9 @@ rstest.mock('react-router', () => {
 });
 
 rstest.mock('../../../lib/k8s/event', () => {
-  const actual = (__rstestActual0) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('../../../lib/k8s/event')>(
+    '../../../lib/k8s/event'
+  ) as Record<string, any>;
   return {
     ...actual,
     useEventWarningList: () => mockWarnings,

@@ -21,7 +21,6 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 
-
 const require = createRequire(import.meta.url);
 const launcherPath = require.resolve('../../tools/run-backend');
 const { backendExecutable } = require(launcherPath);

@@ -14,11 +14,9 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '@mui/material/styles' with { rstest: 'importActual' };
 import { configureStore } from '@reduxjs/toolkit';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { act, useReducer, useState } from 'react';
-import * as __rstestActual1 from 'react-i18next' with { rstest: 'importActual' };
 import { Provider } from 'react-redux';
 import clusterProviderReducer, {
   addClusterStatus,
@@ -28,7 +26,7 @@ import clusterProviderReducer, {
 import { ClusterStatus } from './ClusterTable';
 
 rstest.mock('react-i18next', () => {
-  const actual: any = __rstestActual1;
+  const actual: any = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({
@@ -39,7 +37,8 @@ rstest.mock('react-i18next', () => {
 });
 
 rstest.mock('@mui/material/styles', () => {
-  const actual: any = __rstestActual0;
+  const actual: any =
+    testRunner.requireActual<typeof import('@mui/material/styles')>('@mui/material/styles');
   return {
     ...actual,
     useTheme: () => ({

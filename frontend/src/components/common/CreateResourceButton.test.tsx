@@ -15,7 +15,6 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { Activity } from '../activity/Activity';
 import { CreateResourceButton } from './CreateResourceButton';
 
@@ -25,7 +24,7 @@ const { authVisibleProps, editorDialogProps } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('react-i18next', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({

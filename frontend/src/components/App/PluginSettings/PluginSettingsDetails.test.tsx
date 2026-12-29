@@ -19,7 +19,6 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
-import * as __rstestActual0 from 'react-router-dom' with { rstest: 'importActual' };
 import { createMuiTheme } from '../../../lib/themes';
 import { PluginInfo, setPluginSettings } from '../../../plugin/pluginsSlice';
 import { HeadlampEventType } from '../../../redux/headlampEventSlice';
@@ -35,7 +34,9 @@ const { mockPush, mockIsElectronRef } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('react-router-dom', () => {
-  const actual = (__rstestActual0) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('react-router-dom')>(
+    'react-router-dom'
+  ) as Record<string, any>;
   return {
     ...actual,
     useHistory: () => ({ push: mockPush }),

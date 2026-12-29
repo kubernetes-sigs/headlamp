@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { createBeforeQuitHandler } from './quitCleanup';
 
 it('resumes quit outside the original before-quit dispatch turn', async () => {

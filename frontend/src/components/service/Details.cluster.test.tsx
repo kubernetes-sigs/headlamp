@@ -55,7 +55,9 @@ const { service, unreachable, endpointsUseList, endpointSlicesUseList } = rstest
 });
 
 rstest.mock('../../lib/k8s/endpoints', () => ({ default: { useList: endpointsUseList } }));
-rstest.mock('../../lib/k8s/endpointSlices', () => ({ default: { useList: endpointSlicesUseList } }));
+rstest.mock('../../lib/k8s/endpointSlices', () => ({
+  default: { useList: endpointSlicesUseList },
+}));
 
 // DetailsGrid normally fetches the Service. Render its extra sections for a fixed item.
 rstest.mock('../common/Resource', () => ({

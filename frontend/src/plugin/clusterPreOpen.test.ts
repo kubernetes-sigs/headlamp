@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import type { ClusterPreOpenHook } from '../redux/clusterProviderSlice';
 import {
   registerClusterPreOpenHook,

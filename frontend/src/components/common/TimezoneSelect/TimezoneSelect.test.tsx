@@ -148,7 +148,9 @@ describe('TimezoneSelect', () => {
     const timezonesSpy = testRunner.spyOn(Intl, 'supportedValuesOf');
     timezonesSpy.mockClear();
 
-    const { rerender } = render(<TimezoneSelect initialTimezone="UTC" onChange={testRunner.fn()} />);
+    const { rerender } = render(
+      <TimezoneSelect initialTimezone="UTC" onChange={testRunner.fn()} />
+    );
 
     expect(timezonesSpy).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('combobox')).toHaveValue('(UTC+0) UTC');

@@ -118,7 +118,9 @@ function response(
   });
 }
 
-afterEach(() => { testRunner.restoreAllMocks(); });
+afterEach(() => {
+  testRunner.restoreAllMocks();
+});
 
 it('retains the loaded custom-resource page with a warning until watch recovery succeeds', () => {
   const resource = new CustomResourceDefinition(mockCRD, 'test');
@@ -142,9 +144,9 @@ it('retains the loaded custom-resource page with a warning until watch recovery 
 });
 
 it('still renders a fetch error when no CRD data is available', () => {
-  testRunner.spyOn(CustomResourceDefinition, 'useGet').mockReturnValue(
-    response(null, new ApiError('CRD forbidden', { status: 403 }))
-  );
+  testRunner
+    .spyOn(CustomResourceDefinition, 'useGet')
+    .mockReturnValue(response(null, new ApiError('CRD forbidden', { status: 403 })));
   render(
     <TestContext routerMap={{ crd: 'mydefinition.phonyresources.io' }}>
       <CustomResourceList />

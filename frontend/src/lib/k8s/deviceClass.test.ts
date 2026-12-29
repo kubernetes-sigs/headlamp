@@ -15,14 +15,15 @@
  */
 
 import App from '../../App';
-import * as __rstestActual0 from './api/v1/clusterRequests' with { rstest: 'importActual' };
 import type { KubeDeviceClass } from './deviceClass';
 import DeviceClass from './deviceClass';
 
 const { mockRequest } = rstest.hoisted(() => ({ mockRequest: testRunner.fn() }));
 
 rstest.mock('./api/v1/clusterRequests', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('./api/v1/clusterRequests')>(
+    './api/v1/clusterRequests'
+  ),
   request: mockRequest,
 }));
 

@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import type Node from '../../lib/k8s/node';
 import { filterNode } from './List';
 

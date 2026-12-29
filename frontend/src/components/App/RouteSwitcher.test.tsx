@@ -20,7 +20,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { Provider } from 'react-redux';
 import { MemoryRouter, Route, Switch, useLocation } from 'react-router-dom';
 import { encodeBase64 } from '../../helpers/base64';
-import * as __rstestActual0 from '../../lib/cluster' with { rstest: 'importActual' };
 import { getCluster } from '../../lib/cluster';
 import { useCluster, useClustersConf, useSelectedClusters } from '../../lib/k8s';
 import {
@@ -49,7 +48,9 @@ rstest.mock('../../lib/k8s', () => ({
 }));
 
 rstest.mock('../../lib/cluster', () => ({
-  ...((__rstestActual0) as typeof import('../../lib/cluster')),
+  ...(testRunner.requireActual<typeof import('../../lib/cluster')>(
+    '../../lib/cluster'
+  ) as typeof import('../../lib/cluster')),
   getCluster: testRunner.fn(() => null),
   getSelectedClusters: testRunner.fn(() => []),
 }));
@@ -261,9 +262,9 @@ describe('RouteSwitcher', () => {
       store.dispatch(setConfig({ clusters: null }));
       sessionStorage.setItem('oidc-login-attempted.sample', 'true');
       const loading = deferred();
-      testRunner.mocked(testAuthWithRetry).mockRejectedValueOnce(
-        Object.assign(new Error('Unavailable'), { status: 503 })
-      );
+      testRunner
+        .mocked(testAuthWithRetry)
+        .mockRejectedValueOnce(Object.assign(new Error('Unavailable'), { status: 503 }));
       const first = mount(() => loading.promise);
       await act(async () => {});
       expect(testAuthWithRetry).not.toHaveBeenCalled();
@@ -406,7 +407,8 @@ describe('AuthRoute pre-open hooks', () => {
     testRunner.mocked(useCluster).mockReturnValue('test-cluster');
     testRunner.mocked(useClustersConf).mockReturnValue({ 'test-cluster': {} } as any);
     testRunner.mocked(useSelectedClusters).mockReturnValue(['test-cluster']);
-    testRunner.mocked(testAuthWithRetry)
+    testRunner
+      .mocked(testAuthWithRetry)
       .mockClear()
       .mockResolvedValue(true as any);
   });
@@ -501,7 +503,9 @@ describe('AuthRoute pre-open hooks', () => {
     expect(hook).not.toHaveBeenCalled();
     expect(testAuthWithRetry).not.toHaveBeenCalled();
 
-    testRunner.mocked(useClustersConf).mockReturnValue({ 'test-cluster': { source: 'loaded' } } as any);
+    testRunner
+      .mocked(useClustersConf)
+      .mockReturnValue({ 'test-cluster': { source: 'loaded' } } as any);
     navigate('config-loaded');
 
     await waitFor(() => expect(hook).toHaveBeenCalledTimes(1));

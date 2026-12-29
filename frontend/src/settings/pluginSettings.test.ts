@@ -60,7 +60,9 @@ function setSchema(settingsSchema: Record<string, unknown>) {
 }
 
 describe('PluginSettingsAPI', () => {
-  afterEach(() => { testRunner.restoreAllMocks(); });
+  afterEach(() => {
+    testRunner.restoreAllMocks();
+  });
 
   beforeEach(() => {
     // Put the real store back to a state without any admin or plugin settings.

@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { apiDiscovery, MAX_SUMMARY_KEYS, type PayloadSummary } from './apiDiscovery';
 import { clusterFetch } from './fetch';
 

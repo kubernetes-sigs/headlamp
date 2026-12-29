@@ -259,13 +259,15 @@ describe('setCluster', () => {
     async explicit => {
       const kubeconfig = encodeBase64('contexts:\n- name: target\n  context: {}');
       testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
-      testRunner.mocked(request).mockResolvedValue({ clusters: [{ name: 'target', auth_type: '' }] });
-      testRunner.mocked(storeStatelessClusterKubeconfig).mockImplementation(
-        async (document, cluster, owned, runId) => {
+      testRunner
+        .mocked(request)
+        .mockResolvedValue({ clusters: [{ name: 'target', auth_type: '' }] });
+      testRunner
+        .mocked(storeStatelessClusterKubeconfig)
+        .mockImplementation(async (document, cluster, owned, runId) => {
           if (owned) beginPreparationOwnedKubeconfigMutation(document, cluster, runId).commit();
           return undefined;
-        }
-      );
+        });
       const run = beginClusterPreparationRun('target', new AbortController().signal);
       try {
         await Headlamp.setCluster(
@@ -301,12 +303,12 @@ describe('setCluster', () => {
     rememberAcceptedStoredKubeconfigs(1, [old]);
     testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
     testRunner.mocked(request).mockResolvedValue({ clusters: [{ name: 'target', auth_type: '' }] });
-    testRunner.mocked(storeStatelessClusterKubeconfig).mockImplementation(
-      async (document, cluster, owned, runId) => {
+    testRunner
+      .mocked(storeStatelessClusterKubeconfig)
+      .mockImplementation(async (document, cluster, owned, runId) => {
         if (owned) beginPreparationOwnedKubeconfigMutation(document, cluster, runId).commit();
         return undefined;
-      }
-    );
+      });
     testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(updated);
     testRunner.mocked(runClusterPreOpenHooks).mockImplementation(async context => {
       await Headlamp.setCluster({
@@ -402,7 +404,9 @@ describe('setCluster', () => {
       beginClusterConnectionKubeconfigMutation(stored).commit();
       return undefined;
     });
-    testRunner.mocked(request).mockResolvedValue({ clusters: [{ name: 'same-name', auth_type: '' }] });
+    testRunner
+      .mocked(request)
+      .mockResolvedValue({ clusters: [{ name: 'same-name', auth_type: '' }] });
     completeClusterConnectionPreparation('same-name', {
       stored: true,
       kubeconfig: 'old-kubeconfig',
@@ -427,7 +431,9 @@ describe('setCluster', () => {
       beginClusterConnectionKubeconfigMutation(stored).commit();
       return undefined;
     });
-    testRunner.mocked(request).mockResolvedValue({ clusters: [{ name: 'imported', auth_type: '' }] });
+    testRunner
+      .mocked(request)
+      .mockResolvedValue({ clusters: [{ name: 'imported', auth_type: '' }] });
     testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(kubeconfig);
     completeClusterConnectionPreparation('imported', {
       stored: false,
@@ -517,12 +523,15 @@ describe('renameCluster', () => {
     it('includes administrator deletion even without identity fields', async () => {
       await deleteCluster('selected', true);
 
-      expect(testRunner.mocked(request).mock.calls[0][0]).toBe('/cluster/selected?removeKubeConfig=true');
+      expect(testRunner.mocked(request).mock.calls[0][0]).toBe(
+        '/cluster/selected?removeKubeConfig=true'
+      );
     });
   });
 
   it('renames browser-owned stateless clusters without a global mutation request', async () => {
-    testRunner.mocked(findKubeconfigByClusterName)
+    testRunner
+      .mocked(findKubeconfigByClusterName)
       .mockResolvedValueOnce('base64-kubeconfig')
       .mockResolvedValueOnce('renamed-kubeconfig');
 

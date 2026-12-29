@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { hasCompleteListSnapshot } from './hasListSnapshot';
 
 describe('hasCompleteListSnapshot', () => {

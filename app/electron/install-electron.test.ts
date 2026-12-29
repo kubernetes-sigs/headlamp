@@ -17,7 +17,6 @@
 import fs from 'node:fs';
 import vm from 'node:vm';
 
-
 const installer = fs.readFileSync(
   new URL('../scripts/install-electron.js', import.meta.url),
   'utf8'

@@ -17,7 +17,6 @@
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
 
-
 const { handlers, openExternal, renderer } = rstest.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   openExternal: testRunner.fn(),

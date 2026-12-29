@@ -45,7 +45,9 @@ rstest.mock('./getRoutePath', () => ({
 }));
 
 rstest.mock('./getRouteUseClusterURL', () => ({
-  getRouteUseClusterURL: testRunner.fn((route: { useClusterURL?: boolean }) => !!route.useClusterURL),
+  getRouteUseClusterURL: testRunner.fn(
+    (route: { useClusterURL?: boolean }) => !!route.useClusterURL
+  ),
 }));
 
 describe('createRouteURL', () => {

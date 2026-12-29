@@ -177,9 +177,11 @@ function selectCustomMode() {
 
 /** The global test setup reports no OS color scheme; this simulates one. */
 function mockOsColorScheme(scheme: 'light' | 'dark') {
-  testRunner.spyOn(window, 'matchMedia').mockImplementation(
-    query => ({ matches: query === `(prefers-color-scheme: ${scheme})`, media: query } as any)
-  );
+  testRunner
+    .spyOn(window, 'matchMedia')
+    .mockImplementation(
+      query => ({ matches: query === `(prefers-color-scheme: ${scheme})`, media: query } as any)
+    );
 }
 
 describe(

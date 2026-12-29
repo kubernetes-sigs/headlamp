@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { addBackstageAuthHeaders } from '../../../../helpers/addBackstageAuthHeaders';
 import { encodeBase64 } from '../../../../helpers/base64';
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
@@ -169,9 +168,9 @@ describe('clusterRequest transports', () => {
         kubeconfig: 'prepared-kubeconfig',
       });
       let resolveLookup!: (value: string) => void;
-      testRunner.mocked(findKubeconfigByClusterName).mockReturnValueOnce(
-        new Promise(resolve => (resolveLookup = resolve)) as Promise<string>
-      );
+      testRunner
+        .mocked(findKubeconfigByClusterName)
+        .mockReturnValueOnce(new Promise(resolve => (resolveLookup = resolve)) as Promise<string>);
       const resolving = resolveClusterRequestKubeconfig('desktop-cluster');
       await testRunner.waitFor(() => expect(findKubeconfigByClusterName).toHaveBeenCalledOnce());
 

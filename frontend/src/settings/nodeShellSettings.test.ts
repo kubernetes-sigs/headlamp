@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import {
   DEFAULT_NODE_SHELL_LINUX_IMAGE,
   DEFAULT_NODE_SHELL_NAMESPACE,

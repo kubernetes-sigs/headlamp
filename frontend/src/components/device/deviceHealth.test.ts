@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import type { ResourceStatus } from '../../lib/k8s/cluster';
 import type { KubePod } from '../../lib/k8s/pod';
 import Pod from '../../lib/k8s/pod';

@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import type { LabelSelector } from './cluster';
 import PDB from './podDisruptionBudget';
 

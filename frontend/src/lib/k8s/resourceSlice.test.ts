@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import App from '../../App';
 import type { KubeResourceSlice, ResourceSliceSpec } from './resourceSlice';
 import ResourceSlice from './resourceSlice';

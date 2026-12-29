@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { withBackendMemoryDefaults } from './backendMemory';
 
 describe('withBackendMemoryDefaults', () => {

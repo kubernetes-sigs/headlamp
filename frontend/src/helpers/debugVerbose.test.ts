@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { debugVerbose, isDebugVerbose, verboseModDebug } from './debugVerbose';
 
 describe('isDebugVerbose', () => {

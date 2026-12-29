@@ -19,9 +19,6 @@ import { createMemoryHistory } from 'history';
 import { SnackbarProvider } from 'notistack';
 import { Provider } from 'react-redux';
 import { Route, Router } from 'react-router-dom';
-import * as headlampEventActual from '../../redux/headlampEventSlice' with {
-  rstest: 'importActual',
-};
 import defaultStore from '../../redux/stores/store';
 import { TestContext } from '../../test';
 
@@ -39,7 +36,9 @@ rstest.mock('../activity/Activity', () => ({
 
 rstest.mock('../../redux/headlampEventSlice', () => {
   return {
-    ...headlampEventActual,
+    ...testRunner.requireActual<typeof import('../../redux/headlampEventSlice')>(
+      '../../redux/headlampEventSlice'
+    ),
     useEventCallback: () => mockDispatchHeadlampEvent,
   };
 });

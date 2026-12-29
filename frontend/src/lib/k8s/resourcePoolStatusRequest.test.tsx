@@ -18,7 +18,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import App from '../../App';
-import * as __rstestActual0 from './api/v1/clusterRequests' with { rstest: 'importActual' };
 import type {
   KubeResourcePoolStatusRequest,
   ResourcePoolStatusRequestStatus,
@@ -37,7 +36,9 @@ const { mockPost, mockRemove, mockRequest } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('./api/v1/clusterRequests', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('./api/v1/clusterRequests')>(
+    './api/v1/clusterRequests'
+  ),
   post: mockPost,
   remove: mockRemove,
   request: mockRequest,

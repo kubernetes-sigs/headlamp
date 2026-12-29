@@ -15,9 +15,7 @@
  */
 
 import type { ChildProcessWithoutNullStreams } from 'child_process';
-import * as __rstestActual1 from 'child_process' with { rstest: 'importActual' };
 import { EventEmitter } from 'events';
-import * as __rstestActual0 from 'fs/promises' with { rstest: 'importActual' };
 import { mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import path from 'path';
@@ -36,14 +34,17 @@ const PROXY_CAPABILITY = '0123456789abcdef0123456789abcdef';
 const createdProxyChildren: ChildProcessWithoutNullStreams[] = [];
 
 rstest.mock('child_process', () => ({
-  ...(__rstestActual1),
+  ...testRunner.requireActual<typeof import('child_process')>('child_process'),
   execFile: execFileMock,
   spawn: spawnMock,
 }));
 
-rstest.mock('net', () => ({ createConnection: createConnectionMock, createServer: createServerMock }));
+rstest.mock('net', () => ({
+  createConnection: createConnectionMock,
+  createServer: createServerMock,
+}));
 rstest.mock('fs/promises', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('fs/promises')>('fs/promises'),
   stat: statMock,
 }));
 
@@ -140,12 +141,14 @@ function startHandler(capabilitySecret = PROXY_CAPABILITY) {
 function ipcMainMock() {
   const handlers = new Map<string, (...args: any[]) => Promise<StartProxyResult>>();
   const ipcMain = {
-    handle: testRunner.fn((channel: string, handler: (...args: any[]) => Promise<StartProxyResult>) => {
-      if (handlers.has(channel)) {
-        throw new Error(`Attempted to register a second handler for '${channel}'`);
+    handle: testRunner.fn(
+      (channel: string, handler: (...args: any[]) => Promise<StartProxyResult>) => {
+        if (handlers.has(channel)) {
+          throw new Error(`Attempted to register a second handler for '${channel}'`);
+        }
+        handlers.set(channel, handler);
       }
-      handlers.set(channel, handler);
-    }),
+    ),
     removeHandler: testRunner.fn((channel: string) => handlers.delete(channel)),
   } as unknown as Electron.IpcMain;
   return { handlers, ipcMain };

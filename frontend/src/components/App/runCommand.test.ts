@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { runCommand } from './runCommand';
 
 describe('runCommand', () => {

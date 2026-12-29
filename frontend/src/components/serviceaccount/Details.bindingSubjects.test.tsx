@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { getServiceAccountSubjects } from './Details';
 
 // Importing the real k8s classes here runs into the lib/k8s import cycle, so only stub what

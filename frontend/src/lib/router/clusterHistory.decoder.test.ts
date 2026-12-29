@@ -16,7 +16,6 @@
 
 import { createLocation } from 'history';
 
-
 it('leaves native URI decoding and unrelated URLs unchanged when the router is imported', async () => {
   const nativeDecoder = globalThis.decodeURI;
   const url = '/reports/July%20Report.pdf?next=/c/team%252Bprod#part%20one';

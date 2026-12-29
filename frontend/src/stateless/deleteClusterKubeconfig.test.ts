@@ -21,8 +21,12 @@ import type { KubeconfigObject } from '../lib/k8s/kubeconfig';
 import { deleteClusterKubeconfig } from './deleteClusterKubeconfig';
 import { getStatelessClusterKubeConfigs, storeStatelessClusterKubeconfig } from './index';
 
-beforeEach(() => { testRunner.stubGlobal('indexedDB', new IDBFactory()); });
-afterEach(() => { testRunner.unstubAllGlobals(); });
+beforeEach(() => {
+  testRunner.stubGlobal('indexedDB', new IDBFactory());
+});
+afterEach(() => {
+  testRunner.unstubAllGlobals();
+});
 
 function document(names: string[]) {
   return encodeBase64(

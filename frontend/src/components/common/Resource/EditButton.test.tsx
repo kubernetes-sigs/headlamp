@@ -15,13 +15,9 @@
  */
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import * as __rstestActual3 from 'notistack' with { rstest: 'importActual' };
 import React from 'react';
-import * as __rstestActual0 from '../../../lib/k8s/api/v2/useKubeObjectList' with { rstest: 'importActual' };
 import { KubeObject } from '../../../lib/k8s/KubeObject';
 import { IDENTITY_RESET_EVENT, resetAccessibleNamespaces } from '../../../lib/queryClient';
-import * as __rstestActual1 from '../../../redux/clusterActionSlice' with { rstest: 'importActual' };
-import * as __rstestActual2 from '../../../redux/headlampEventSlice' with { rstest: 'importActual' };
 import store from '../../../redux/stores/store';
 import { TestContext } from '../../../test';
 import EditButton from './EditButton';
@@ -37,7 +33,10 @@ let authProps: any = {};
 let mockWatchedItem: any = null;
 
 rstest.mock('notistack', () => {
-  const actual = (__rstestActual3) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('notistack')>('notistack') as Record<
+    string,
+    any
+  >;
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
@@ -45,10 +44,9 @@ rstest.mock('notistack', () => {
 });
 
 rstest.mock('../../../redux/headlampEventSlice', () => {
-  const actual = (__rstestActual2) as Record<
-    string,
-    any
-  >;
+  const actual = testRunner.requireActual<typeof import('../../../redux/headlampEventSlice')>(
+    '../../../redux/headlampEventSlice'
+  ) as Record<string, any>;
   return {
     ...actual,
     useEventCallback: () => mockDispatchEvent,
@@ -56,7 +54,9 @@ rstest.mock('../../../redux/headlampEventSlice', () => {
 });
 
 rstest.mock('../../../redux/clusterActionSlice', () => {
-  const actual = (__rstestActual1) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('../../../redux/clusterActionSlice')>(
+    '../../../redux/clusterActionSlice'
+  ) as Record<string, any>;
   return {
     ...actual,
     clusterAction: (fn: () => Promise<void>, opts: any) => ({ type: 'CLUSTER_ACTION', fn, opts }),
@@ -131,7 +131,9 @@ const { mockUnverifiedNamespaces } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('../../../lib/k8s/api/v2/useKubeObjectList', () => ({
-  ...((__rstestActual0) as Record<string, any>),
+  ...(testRunner.requireActual<typeof import('../../../lib/k8s/api/v2/useKubeObjectList')>(
+    '../../../lib/k8s/api/v2/useKubeObjectList'
+  ) as Record<string, any>),
   isUnverifiedNamespace: (item: object) => mockUnverifiedNamespaces.has(item),
 }));
 
@@ -143,8 +145,12 @@ const compactSecretItem = {
 } as unknown as KubeObject;
 
 describe('EditButton compact Secrets', () => {
-  beforeEach(() => { testRunner.clearAllMocks(); });
-  afterEach(() => { testRunner.restoreAllMocks(); });
+  beforeEach(() => {
+    testRunner.clearAllMocks();
+  });
+  afterEach(() => {
+    testRunner.restoreAllMocks();
+  });
 
   it.each([401, 403, 500])(
     'does not edit a partial Secret when fetching fails with %i',
@@ -194,8 +200,12 @@ describe('EditButton compact Secrets', () => {
 });
 
 describe('EditButton unverified namespaces', () => {
-  beforeEach(() => { testRunner.clearAllMocks(); });
-  afterEach(() => { testRunner.restoreAllMocks(); });
+  beforeEach(() => {
+    testRunner.clearAllMocks();
+  });
+  afterEach(() => {
+    testRunner.restoreAllMocks();
+  });
 
   it.each([401, 403])(
     'does not edit a namespace placeholder when fetching fails with %i',

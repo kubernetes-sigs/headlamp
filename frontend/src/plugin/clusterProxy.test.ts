@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { getClusterProxyArgValues, isTrustedClusterProxyPlugin } from './clusterProxy';
 
 describe('isTrustedClusterProxyPlugin', () => {

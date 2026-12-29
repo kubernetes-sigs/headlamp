@@ -16,7 +16,6 @@
 
 import { render, screen } from '@testing-library/react';
 
-
 const { mockDetailsGrid } = rstest.hoisted(() => ({
   mockDetailsGrid: testRunner.fn(),
 }));

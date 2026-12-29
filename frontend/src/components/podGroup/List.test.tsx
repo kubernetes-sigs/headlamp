@@ -16,7 +16,6 @@
 
 import { render, screen } from '@testing-library/react';
 import { TestContext } from '../../test';
-import * as __rstestActual0 from '../common/Label' with { rstest: 'importActual' };
 import PodGroupList from './List';
 
 const { mockListView } = rstest.hoisted(() => ({
@@ -29,7 +28,7 @@ rstest.mock('../../lib/k8s/podGroup', () => ({
 
 // Render the severity where a test can read it, as the real label only turns it into colors.
 rstest.mock('../common/Label', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('../common/Label')>('../common/Label'),
   StatusLabel: ({ status, children }: { status: string; children: React.ReactNode }) => (
     <span data-status={status}>{children}</span>
   ),

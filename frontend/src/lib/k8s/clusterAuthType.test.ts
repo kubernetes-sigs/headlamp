@@ -30,7 +30,6 @@
  * limitations under the License.
  */
 
-
 import store from '../../redux/stores/store';
 import {
   canLogoutFromProvider,

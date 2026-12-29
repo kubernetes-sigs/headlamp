@@ -15,23 +15,23 @@
  */
 
 import { render } from '@testing-library/react';
-import * as __rstestActual1 from 'react-router' with { rstest: 'importActual' };
 import { TestContext } from '../../test';
-import * as __rstestActual0 from '../k8s' with { rstest: 'importActual' };
 
 const mockHistoryReplace = testRunner.fn();
-const { mockUseCluster } = rstest.hoisted(() => ({ mockUseCluster: testRunner.fn<() => string | null>() }));
+const { mockUseCluster } = rstest.hoisted(() => ({
+  mockUseCluster: testRunner.fn<() => string | null>(),
+}));
 
 rstest.mock('react-router', () => {
   return {
-    ...(__rstestActual1),
+    ...testRunner.requireActual<typeof import('react-router')>('react-router'),
     useHistory: () => ({ replace: mockHistoryReplace }),
   };
 });
 
 rstest.mock('../k8s', () => {
   return {
-    ...(__rstestActual0),
+    ...testRunner.requireActual<typeof import('../k8s')>('../k8s'),
     useCluster: () => mockUseCluster(),
   };
 });

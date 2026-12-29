@@ -21,7 +21,6 @@ import {
   filterLogsBySeverity,
   LogSeverity,
 } from '../../components/common/Resource/logSeverityFilter';
-import * as streamingApiActual from './api/v1/streamingApi' with { rstest: 'importActual' };
 import { stream } from './api/v1/streamingApi';
 import Pod from './pod';
 
@@ -30,7 +29,10 @@ import Pod from './pod';
 const _dont_delete_me = App;
 
 rstest.mock('./api/v1/streamingApi', () => {
-  return { ...streamingApiActual, stream: testRunner.fn() };
+  return {
+    ...testRunner.requireActual<typeof import('./api/v1/streamingApi')>('./api/v1/streamingApi'),
+    stream: testRunner.fn(),
+  };
 });
 
 describe('pod log severity filtering', () => {

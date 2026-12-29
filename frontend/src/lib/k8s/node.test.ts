@@ -18,9 +18,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import React, { type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import App from '../../App';
-import * as __rstestActual0 from './api/v1/clusterRequests' with { rstest: 'importActual' };
 import { clusterRequest } from './api/v1/clusterRequests';
-import * as __rstestActual1 from './api/v2/fetch' with { rstest: 'importActual' };
 import { clusterFetch } from './api/v2/fetch';
 import Node from './node';
 import { NODE_POOL_LABEL_KEYS } from './nodeConstants';
@@ -30,12 +28,14 @@ import { NODE_POOL_LABEL_KEYS } from './nodeConstants';
 const _dont_delete_me = App;
 
 rstest.mock('./api/v2/fetch', () => ({
-  ...(__rstestActual1),
+  ...testRunner.requireActual<typeof import('./api/v2/fetch')>('./api/v2/fetch'),
   clusterFetch: testRunner.fn(),
 }));
 
 rstest.mock('./api/v1/clusterRequests', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('./api/v1/clusterRequests')>(
+    './api/v1/clusterRequests'
+  ),
   clusterRequest: testRunner.fn(),
 }));
 
@@ -211,10 +211,9 @@ describe('Node stats hooks', () => {
     await waitFor(() =>
       expect(result.current[0]).toEqual([{ metadata: { name: 'node-of-cluster-b' } }])
     );
-    expect(testRunner.mocked(clusterRequest).mock.calls.map(([, params]) => params?.cluster)).toEqual([
-      'cluster-a',
-      'cluster-b',
-    ]);
+    expect(
+      testRunner.mocked(clusterRequest).mock.calls.map(([, params]) => params?.cluster)
+    ).toEqual(['cluster-a', 'cluster-b']);
   });
 });
 

@@ -23,7 +23,6 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { storeClusterSettings } from '../../../helpers/clusterSettings';
 import i18n from '../../../i18n/config';
-import * as __rstestActual1 from '../../../lib/preparedClusterConnection' with { rstest: 'importActual' };
 import { createMuiTheme } from '../../../lib/themes';
 import {
   registerClusterPreOpenHook,
@@ -39,7 +38,6 @@ import {
 } from '../../../redux/configSlice';
 import reducers from '../../../redux/reducers/reducers';
 import store from '../../../redux/stores/store';
-import * as __rstestActual0 from '../../../stateless' with { rstest: 'importActual' };
 import { enqueueConfigOperation } from '../../../stateless/configOperationQueue';
 import { TestContext } from '../../../test';
 import SettingsCluster from './SettingsCluster';
@@ -98,7 +96,9 @@ rstest.mock('../../../lib/k8s/allowedNamespaces', () => ({
 
 rstest.mock('../../../lib/k8s/api/v1/clusterApi', () => ({ deleteCluster: mockDeleteCluster }));
 rstest.mock('../../../lib/preparedClusterConnection', () => {
-  const actual = __rstestActual1;
+  const actual = testRunner.requireActual<typeof import('../../../lib/preparedClusterConnection')>(
+    '../../../lib/preparedClusterConnection'
+  );
   return {
     ...actual,
     completeClusterConnectionPreparation: mockCompleteClusterConnectionPreparation,
@@ -108,7 +108,7 @@ rstest.mock('../../../lib/preparedClusterConnection', () => {
 });
 rstest.mock('../../../stateless', () => {
   return {
-    ...(__rstestActual0),
+    ...testRunner.requireActual<typeof import('../../../stateless')>('../../../stateless'),
     fetchStatelessClusterKubeConfigs: mockReloadStored,
   };
 });
@@ -117,7 +117,9 @@ rstest.mock('../../common/ConfirmButton', () => ({
     <button onClick={onConfirm}>{children}</button>
   ),
 }));
-rstest.mock('./ClusterNameEditor', () => ({ ClusterNameEditor: () => <div>Cluster name editor</div> }));
+rstest.mock('./ClusterNameEditor', () => ({
+  ClusterNameEditor: () => <div>Cluster name editor</div>,
+}));
 rstest.mock('./ColorPicker', () => ({
   default: ({
     open,

@@ -16,7 +16,6 @@
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createMemoryHistory, History } from 'history';
-import * as __rstestActual0 from 'notistack' with { rstest: 'importActual' };
 import React from 'react';
 import { Provider } from 'react-redux';
 import { Router } from 'react-router-dom';
@@ -32,7 +31,7 @@ const mockEnqueueSnackbar = testRunner.fn();
 const mockCloseSnackbar = testRunner.fn();
 
 rstest.mock('notistack', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('notistack')>('notistack');
   return {
     ...actual,
     useSnackbar: () => ({

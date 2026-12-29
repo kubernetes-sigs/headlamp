@@ -19,7 +19,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import nock from 'nock';
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { Provider } from 'react-redux';
 import { MemoryRouter, Route, useLocation } from 'react-router-dom';
 import { getAppUrl } from '../../helpers/getAppUrl';
@@ -61,7 +60,7 @@ rstest.mock('../../lib/k8s', () => ({
 }));
 
 rstest.mock('react-i18next', () => {
-  const actual: any = __rstestActual0;
+  const actual: any = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({

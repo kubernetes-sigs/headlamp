@@ -16,11 +16,9 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import * as __rstestActual1 from 'notistack' with { rstest: 'importActual' };
 import type { ReactNode } from 'react';
 import type { KubeContainer } from '../../lib/k8s/cluster';
 import { createMuiTheme } from '../../lib/themes';
-import * as __rstestActual0 from '../../redux/clusterActionSlice' with { rstest: 'importActual' };
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
 import NodeDetails, { NodeReadyLabel } from './Details';
@@ -83,7 +81,10 @@ const {
 });
 
 rstest.mock('notistack', () => {
-  const actual = (__rstestActual1) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('notistack')>('notistack') as Record<
+    string,
+    any
+  >;
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
@@ -100,7 +101,9 @@ rstest.mock('../../lib/k8s/api/v1/drainNode', () => ({
 }));
 
 rstest.mock('../../redux/clusterActionSlice', () => {
-  const actual = (__rstestActual0) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('../../redux/clusterActionSlice')>(
+    '../../redux/clusterActionSlice'
+  ) as Record<string, any>;
   return {
     ...actual,
     clusterAction: (fn: () => Promise<void>, opts: any) => ({ type: 'CLUSTER_ACTION', fn, opts }),

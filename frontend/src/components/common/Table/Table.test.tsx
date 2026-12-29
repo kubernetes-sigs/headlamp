@@ -854,7 +854,9 @@ describe('Table states and options', () => {
   });
 
   it('hides lower-priority columns when the container is narrow', () => {
-    const clientWidth = testRunner.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(150);
+    const clientWidth = testRunner
+      .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+      .mockReturnValue(150);
 
     renderTable({
       columns: [
@@ -879,7 +881,9 @@ describe('Table states and options', () => {
   });
 
   it('keeps columns visible when the container is wide enough', () => {
-    const clientWidth = testRunner.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
+    const clientWidth = testRunner
+      .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+      .mockReturnValue(1000);
 
     renderTable({
       columns: [
@@ -894,7 +898,9 @@ describe('Table states and options', () => {
   });
 
   it('does not responsively hide columns that disable hiding', () => {
-    const clientWidth = testRunner.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(150);
+    const clientWidth = testRunner
+      .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+      .mockReturnValue(150);
 
     renderTable({
       columns: [
@@ -916,7 +922,9 @@ describe('Table states and options', () => {
   });
 
   it('does not keep restoring the actions column while responsive layout hides it', () => {
-    const clientWidth = testRunner.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(150);
+    const clientWidth = testRunner
+      .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+      .mockReturnValue(150);
     tableMocks.columnVisibility = { actions: false };
 
     renderTable({

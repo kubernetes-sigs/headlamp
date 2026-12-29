@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import App from '../../App';
 import type { AllocationResult, KubeResourceClaim, ResourceClaimStatus } from './resourceClaim';
 import ResourceClaim, {

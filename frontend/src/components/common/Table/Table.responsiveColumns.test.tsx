@@ -70,7 +70,9 @@ function mockContainerWidth(width: number) {
       }
     }
   );
-  testRunner.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => currentWidth);
+  testRunner
+    .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+    .mockImplementation(() => currentWidth);
 
   return (nextWidth: number) => {
     currentWidth = nextWidth;

@@ -15,9 +15,6 @@
  */
 
 import { render } from '@testing-library/react';
-import * as __rstestActual2 from 'notistack' with { rstest: 'importActual' };
-import * as __rstestActual1 from '../../lib/cluster' with { rstest: 'importActual' };
-import * as __rstestActual0 from '../../lib/k8s/useTerminalStream' with { rstest: 'importActual' };
 import { Channel } from '../../lib/k8s/useTerminalStream';
 import store from '../../redux/stores/store';
 import { setAdminSettings } from '../../settings/adminSettingsSlice';
@@ -54,7 +51,10 @@ const {
 }));
 
 rstest.mock('notistack', () => {
-  const actual = (__rstestActual2) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('notistack')>('notistack') as Record<
+    string,
+    any
+  >;
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
@@ -62,7 +62,9 @@ rstest.mock('notistack', () => {
 });
 
 rstest.mock('../../lib/cluster', () => {
-  const actual = (__rstestActual1) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('../../lib/cluster')>(
+    '../../lib/cluster'
+  ) as Record<string, any>;
   return {
     ...actual,
     getCluster: () => mockGetCluster(),
@@ -82,7 +84,9 @@ rstest.mock('../../lib/k8s/api/v1/streamingApi', () => ({
 }));
 
 rstest.mock('../../lib/k8s/useTerminalStream', () => {
-  const actual = (__rstestActual0) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('../../lib/k8s/useTerminalStream')>(
+    '../../lib/k8s/useTerminalStream'
+  ) as Record<string, any>;
   return {
     ...actual,
     useTerminalStream: (args: any) => {
@@ -367,7 +371,10 @@ describe('NodeShellTerminal', () => {
       </TestContext>
     );
 
-    const pendingLaunch = terminalHookArgsRef.current.connectStream(testRunner.fn(), testRunner.fn());
+    const pendingLaunch = terminalHookArgsRef.current.connectStream(
+      testRunner.fn(),
+      testRunner.fn()
+    );
     await testRunner.waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
     const firstPodName = mockApply.mock.calls[0][0].metadata.name;
     const firstNamespace = mockApply.mock.calls[0][0].metadata.namespace;
@@ -393,12 +400,18 @@ describe('NodeShellTerminal', () => {
     );
     mockApply.mockResolvedValueOnce({});
 
-    const supersededLaunch = terminalHookArgsRef.current.connectStream(testRunner.fn(), testRunner.fn());
+    const supersededLaunch = terminalHookArgsRef.current.connectStream(
+      testRunner.fn(),
+      testRunner.fn()
+    );
     await testRunner.waitFor(() => expect(mockApply).toHaveBeenCalledTimes(2));
     const secondPodName = mockApply.mock.calls[1][0].metadata.name;
     const secondNamespace = mockApply.mock.calls[1][0].metadata.namespace;
 
-    const activeResult = await terminalHookArgsRef.current.connectStream(testRunner.fn(), testRunner.fn());
+    const activeResult = await terminalHookArgsRef.current.connectStream(
+      testRunner.fn(),
+      testRunner.fn()
+    );
     expect(mockApply).toHaveBeenCalledTimes(3);
     expect(mockStream).toHaveBeenCalledTimes(1);
     expect(activeResult.stream).toBeDefined();

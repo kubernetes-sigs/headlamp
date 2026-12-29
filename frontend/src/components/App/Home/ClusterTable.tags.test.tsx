@@ -22,7 +22,6 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect, useState } from 'react';
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { useLocation } from 'react-router-dom';
 import { storeClusterSettings } from '../../../helpers/clusterSettings';
 import { ClusterTags } from '../../../helpers/clusterTags';
@@ -33,7 +32,7 @@ import ClusterTable, { ClusterTableProps } from './ClusterTable';
 import { CLUSTERS, CLUSTERS_BY_NAME, VERSIONS, WARNING_LABELS } from './storyHelper';
 
 rstest.mock('react-i18next', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({

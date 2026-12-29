@@ -108,13 +108,19 @@ describe('SelectionBreadcrumbs', () => {
       ],
     };
 
-    render(<SelectionBreadcrumbs graph={graph} selectedNodeId="group" onNodeClick={testRunner.fn()} />);
+    render(
+      <SelectionBreadcrumbs graph={graph} selectedNodeId="group" onNodeClick={testRunner.fn()} />
+    );
 
     expect(screen.getByText('service-name')).toBeInTheDocument();
     expect(screen.getByTestId('kube-icon')).toHaveTextContent('Service:core');
 
     render(
-      <SelectionBreadcrumbs graph={graph} selectedNodeId="selected-group" onNodeClick={testRunner.fn()} />
+      <SelectionBreadcrumbs
+        graph={graph}
+        selectedNodeId="selected-group"
+        onNodeClick={testRunner.fn()}
+      />
     );
 
     expect(screen.getByText('main-deployment')).toBeInTheDocument();

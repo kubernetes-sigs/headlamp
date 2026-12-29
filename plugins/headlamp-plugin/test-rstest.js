@@ -88,7 +88,10 @@ it('uses the SDK runner and browser defaults', () => {
 test('runs the SDK-owned Rstest without a consumer installation or binary', t => {
   const consumer = fixture(t);
   write(consumer.project, 'src/default.test.ts', defaultTest);
-  assert.equal(fs.existsSync(path.join(consumer.project, 'node_modules', '@rstest', 'core')), false);
+  assert.equal(
+    fs.existsSync(path.join(consumer.project, 'node_modules', '@rstest', 'core')),
+    false
+  );
   assert.equal(fs.existsSync(path.join(consumer.project, 'node_modules', '.bin')), false);
   run(consumer, ['--run']);
 });

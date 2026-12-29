@@ -16,9 +16,7 @@
 
 import { Base64 } from 'js-base64';
 import App from '../../App';
-import * as __rstestActual1 from './api/v1/clusterRequests' with { rstest: 'importActual' };
 import { post } from './api/v1/clusterRequests';
-import * as __rstestActual0 from './api/v1/streamingApi' with { rstest: 'importActual' };
 import { stream } from './api/v1/streamingApi';
 import Pod, { LogOptions } from './pod';
 
@@ -30,7 +28,9 @@ const _dont_delete_me = App;
 const capturedPatchBodies: any[] = [];
 
 rstest.mock('./api/v1/clusterRequests', () => {
-  const actual = __rstestActual1;
+  const actual = testRunner.requireActual<typeof import('./api/v1/clusterRequests')>(
+    './api/v1/clusterRequests'
+  );
   return {
     ...actual,
     post: testRunner.fn().mockResolvedValue({}),
@@ -41,8 +41,12 @@ rstest.mock('./api/v1/clusterRequests', () => {
 });
 
 rstest.mock('./api/v1/streamingApi', () => {
-  const actual = __rstestActual0;
-  return { ...actual, stream: testRunner.fn(() => ({ cancel: testRunner.fn(), failed: () => false })) };
+  const actual =
+    testRunner.requireActual<typeof import('./api/v1/streamingApi')>('./api/v1/streamingApi');
+  return {
+    ...actual,
+    stream: testRunner.fn(() => ({ cancel: testRunner.fn(), failed: () => false })),
+  };
 });
 
 describe('Pod class', () => {

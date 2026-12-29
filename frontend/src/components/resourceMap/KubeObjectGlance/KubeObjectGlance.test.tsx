@@ -25,7 +25,9 @@ const mocks = rstest.hoisted(() => ({
 rstest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key.split('|').at(-1) }),
 }));
-rstest.mock('@iconify/react', () => ({ Icon: ({ icon }: { icon: string }) => <span>{icon}</span> }));
+rstest.mock('@iconify/react', () => ({
+  Icon: ({ icon }: { icon: string }) => <span>{icon}</span>,
+}));
 rstest.mock('../../../lib/k8s/deployment', () => ({
   default: { isClassOf: mocks.isClassOf('Deployment') },
 }));

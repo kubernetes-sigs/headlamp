@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { createPluginSecureStorage, getPluginSecureStorageNamespace } from './secureStorage';
 
 describe('getPluginSecureStorageNamespace', () => {

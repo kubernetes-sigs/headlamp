@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { testAuth } from '../../lib/k8s/api/v1/clusterApi';
 import type { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { testAuthWithRetry } from './testAuthWithRetry';

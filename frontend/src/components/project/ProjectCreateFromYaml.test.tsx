@@ -17,13 +17,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import * as __rstestActual0 from 'react-router' with { rstest: 'importActual' };
 import { KubeObjectInterface } from '../../lib/k8s/KubeObject';
-import * as __rstestActual2 from '../../lib/k8s/namespace' with { rstest: 'importActual' };
 import { setConfig, setStatelessClustersUnavailable } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
-import * as __rstestActual1 from '../App/AllowedNamespacesSelectorGate' with { rstest: 'importActual' };
 import { CreateNew, splitKubernetesResources } from './ProjectCreateFromYaml';
 import { PROJECT_ID_LABEL } from './projectUtils';
 
@@ -43,7 +40,8 @@ rstest.mock('../../lib/k8s', () => ({
   useClustersConf: () => ({ 'cluster-a': { name: 'cluster-a' } }),
 }));
 rstest.mock('../../lib/k8s/namespace', () => {
-  const actual = __rstestActual2;
+  const actual =
+    testRunner.requireActual<typeof import('../../lib/k8s/namespace')>('../../lib/k8s/namespace');
   return {
     ...actual,
     default: class extends actual.default {
@@ -53,11 +51,13 @@ rstest.mock('../../lib/k8s/namespace', () => {
 });
 rstest.mock('../../lib/k8s/api/v1/apply', () => ({ apply }));
 rstest.mock('../App/AllowedNamespacesSelectorGate', () => ({
-  ...(__rstestActual1),
+  ...testRunner.requireActual<typeof import('../App/AllowedNamespacesSelectorGate')>(
+    '../App/AllowedNamespacesSelectorGate'
+  ),
   useDiscoveryPendingClusters: pendingClusters,
 }));
 rstest.mock('react-router', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('react-router')>('react-router'),
   useHistory: () => ({ push }),
 }));
 rstest.mock('../../lib/router/createRouteURL', () => ({
@@ -380,9 +380,11 @@ it('logs malformed YAML uploads without adding invalid resources', async () => {
 
 it('reports file-reading failures without applying partial resources', async () => {
   const logError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
-  testRunner.spyOn(FileReader.prototype, 'readAsText').mockImplementation(function (this: FileReader) {
-    this.dispatchEvent(new ProgressEvent('error'));
-  });
+  testRunner
+    .spyOn(FileReader.prototype, 'readAsText')
+    .mockImplementation(function (this: FileReader) {
+      this.dispatchEvent(new ProgressEvent('error'));
+    });
   renderForm();
   const file = new File([yaml], 'project.yaml', { type: 'application/x-yaml' });
   fireEvent.change(screen.getByLabelText('Choose Files'), { target: { files: [file] } });

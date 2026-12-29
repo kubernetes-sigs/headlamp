@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import App from '../../App';
 import { request } from './api/v1/clusterRequests';
 import JobSet from './jobSet';
@@ -93,7 +92,9 @@ describe('JobSet class', () => {
     it('classifies a job set with no terminal condition as transitional', () => {
       expect(makeJobSet({}).getHealth()).toBe('transitional');
       expect(
-        makeJobSet({ conditions: [{ type: 'StartupPolicyCompleted', status: 'True' }] }).getHealth()
+        makeJobSet({
+          conditions: [{ type: 'StartupPolicyCompleted', status: 'True' }],
+        }).getHealth()
       ).toBe('transitional');
     });
 

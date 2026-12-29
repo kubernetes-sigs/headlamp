@@ -15,9 +15,7 @@
  */
 
 import { render } from '@testing-library/react';
-import * as __rstestActual1 from 'react-i18next' with { rstest: 'importActual' };
 import App from '../../App';
-import * as __rstestActual0 from '../../lib/k8s/crd' with { rstest: 'importActual' };
 import CRD from '../../lib/k8s/crd';
 import { TestContext } from '../../test';
 import CustomResourceDefinitionList from './List';
@@ -33,7 +31,7 @@ const { mockResourceListView, mockUseList } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('react-i18next', () => {
-  const actual: any = __rstestActual1;
+  const actual: any = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
 
   return {
     ...actual,
@@ -44,7 +42,7 @@ rstest.mock('react-i18next', () => {
 });
 
 rstest.mock('../../lib/k8s/crd', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('../../lib/k8s/crd')>('../../lib/k8s/crd');
   actual.default.useList = mockUseList;
   return actual;
 });

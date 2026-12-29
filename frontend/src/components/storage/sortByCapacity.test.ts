@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import type PersistentVolumeClaim from '../../lib/k8s/persistentVolumeClaim';
 import { compareCapacity, sortByCapacity } from './sortByCapacity';
 

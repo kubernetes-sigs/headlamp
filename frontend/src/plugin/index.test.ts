@@ -244,12 +244,15 @@ describe('plugin initialization', () => {
   it('rejects discovery failure instead of treating it as a successful zero-plugin load', async () => {
     testRunner.useFakeTimers();
     testRunner.stubGlobal('desktopApi', undefined);
-    testRunner.stubGlobal('fetch', testRunner.fn().mockResolvedValue(new Response('', { status: 503 })));
+    testRunner.stubGlobal(
+      'fetch',
+      testRunner.fn().mockResolvedValue(new Response('', { status: 503 }))
+    );
     window.plugins = {};
     const onSettingsChange = testRunner.fn();
-    const rejection = expect(fetchAndExecutePlugins([], onSettingsChange, testRunner.fn())).rejects.toThrow(
-      'HTTP error: 503'
-    );
+    const rejection = expect(
+      fetchAndExecutePlugins([], onSettingsChange, testRunner.fn())
+    ).rejects.toThrow('HTTP error: 503');
 
     await testRunner.advanceTimersByTimeAsync(30_000);
     await rejection;
@@ -522,7 +525,9 @@ describe('plugin initialization', () => {
       { name: 'other-pkg', folder: 'other-folder', source: '' },
     ]);
 
-    const error = await fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn()).catch(reason => reason);
+    const error = await fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn()).catch(
+      reason => reason
+    );
 
     expect(error).toMatchObject({ message: 'untracked initialization' });
     expect(getPluginInitializationFailure(error)).toBeUndefined();
@@ -544,7 +549,9 @@ describe('plugin initialization', () => {
       },
     ]);
 
-    const error = await fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn()).catch(reason => reason);
+    const error = await fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn()).catch(
+      reason => reason
+    );
 
     expect(error).toMatchObject({ message: 'module failed' });
     expect(getPluginInitializationFailure(error)).toBe('broken');
@@ -722,7 +729,9 @@ describe('plugin initialization', () => {
     testRunner.stubGlobal('desktopApi', undefined);
     testRunner.stubGlobal('fetch', testRunner.fn().mockResolvedValue(new Response('[]')));
     window.plugins = {};
-    await expect(fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn())).resolves.toBeUndefined();
+    await expect(
+      fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn())
+    ).resolves.toBeUndefined();
   });
 
   it('rejects failed plugin metadata downloads without publishing incomplete settings', async () => {
@@ -869,7 +878,11 @@ describe('plugin initialization', () => {
   it.each([false, true])(
     'clears a stale global development block without changing individual enablement (%s)',
     async isEnabled => {
-      testRunner.stubGlobal('process', { type: 'renderer', env: process.env, versions: process.versions });
+      testRunner.stubGlobal('process', {
+        type: 'renderer',
+        env: process.env,
+        versions: process.versions,
+      });
       let globallyEnabled = false;
       testRunner.stubGlobal('desktopApi', {
         isDevelopment: false,
@@ -970,27 +983,31 @@ describe('plugin initialization', () => {
     'loads $mode plugins without a backend token header',
     async ({ pluginPath, source, type, name }) => {
       const requestHeaders: Headers[] = [];
-      const fetch = testRunner.fn<typeof globalThis.fetch>().mockImplementation(async (input, init) => {
-        requestHeaders.push(new Headers(init?.headers));
-        const url = String(input);
-        if (url.endsWith('/plugins')) {
-          return new Response(JSON.stringify([{ path: pluginPath, name, source, type }]));
-        }
-        if (url.endsWith('/main.js')) return new Response('');
-        if (url.endsWith('/package.json')) {
-          return Response.json({
-            name: `example-${name}`,
-            version: '1.0.0',
-            devDependencies: { '@kinvolk/headlamp-plugin': '0.30.0' },
-          });
-        }
-        throw new Error(`Unexpected plugin request: ${url}`);
-      });
+      const fetch = testRunner
+        .fn<typeof globalThis.fetch>()
+        .mockImplementation(async (input, init) => {
+          requestHeaders.push(new Headers(init?.headers));
+          const url = String(input);
+          if (url.endsWith('/plugins')) {
+            return new Response(JSON.stringify([{ path: pluginPath, name, source, type }]));
+          }
+          if (url.endsWith('/main.js')) return new Response('');
+          if (url.endsWith('/package.json')) {
+            return Response.json({
+              name: `example-${name}`,
+              version: '1.0.0',
+              devDependencies: { '@kinvolk/headlamp-plugin': '0.30.0' },
+            });
+          }
+          throw new Error(`Unexpected plugin request: ${url}`);
+        });
       testRunner.stubGlobal('fetch', fetch);
       testRunner.stubGlobal('desktopApi', undefined);
       window.plugins = {};
 
-      await expect(fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn())).resolves.toBeUndefined();
+      await expect(
+        fetchAndExecutePlugins([], testRunner.fn(), testRunner.fn())
+      ).resolves.toBeUndefined();
 
       expect(fetch).toHaveBeenCalledTimes(3);
       expect(

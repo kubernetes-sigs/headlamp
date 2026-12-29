@@ -27,10 +27,11 @@ import { NamespacesAutocomplete } from './NamespacesAutocomplete';
 
 /** Makes the namespace list (of all the selected clusters) return these names. */
 function listNamespaces(names: string[]) {
-  testRunner.spyOn(Namespace, 'useList').mockReturnValue([
-    names.map(name => ({ metadata: { name } })),
-    null,
-  ] as unknown as ReturnType<typeof Namespace.useList>);
+  testRunner
+    .spyOn(Namespace, 'useList')
+    .mockReturnValue([names.map(name => ({ metadata: { name } })), null] as unknown as ReturnType<
+      typeof Namespace.useList
+    >);
 }
 
 /** Renders the filter for the clusters in the URL and returns the namespaces it offers. */
@@ -116,10 +117,11 @@ describe('NamespacesAutocomplete', () => {
     );
     storeClusterSettings('cluster-a', { allowedNamespaces: ['team-a'] });
     // cluster-a may not list namespaces, and cluster-b hasn't answered yet.
-    testRunner.spyOn(Namespace, 'useList').mockReturnValue([
-      [],
-      { status: 403, message: 'forbidden' },
-    ] as unknown as ReturnType<typeof Namespace.useList>);
+    testRunner
+      .spyOn(Namespace, 'useList')
+      .mockReturnValue([[], { status: 403, message: 'forbidden' }] as unknown as ReturnType<
+        typeof Namespace.useList
+      >);
 
     expect(offeredNamespaces('cluster-a+cluster-b')).toEqual(['team-a']);
     // Picking default would hide everything, since cluster-a only allows team-a.
@@ -193,12 +195,14 @@ describe('NamespacesAutocomplete', () => {
 
     /** Makes the namespace list return these names together with a failure of some clusters. */
     function listWithFailures(names: string[], failedClusters: string[]) {
-      testRunner.spyOn(Namespace, 'useList').mockReturnValue(
-        Object.assign(
-          [names.map(name => ({ metadata: { name } })), { status: 403, message: 'forbidden' }],
-          { errors: failedClusters.map(cluster => ({ cluster })) }
-        ) as unknown as ReturnType<typeof Namespace.useList>
-      );
+      testRunner
+        .spyOn(Namespace, 'useList')
+        .mockReturnValue(
+          Object.assign(
+            [names.map(name => ({ metadata: { name } })), { status: 403, message: 'forbidden' }],
+            { errors: failedClusters.map(cluster => ({ cluster })) }
+          ) as unknown as ReturnType<typeof Namespace.useList>
+        );
     }
 
     it.each(['cluster-a+cluster-b', 'cluster-b+cluster-a'])(

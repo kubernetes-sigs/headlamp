@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import type { KubeconfigObject } from '../lib/k8s/kubeconfig';
 import { findMatchingContexts, kubeconfigContextNames } from './findMatchingContexts';
 

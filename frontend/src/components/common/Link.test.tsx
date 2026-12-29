@@ -20,7 +20,6 @@ import { createBrowserHistory, createHashHistory } from 'history';
 import React from 'react';
 import { MemoryRouter, Router } from 'react-router-dom';
 import { getSelectedClusters } from '../../lib/cluster';
-import * as __rstestActual0 from '../../lib/k8s/api/v2/hooks' with { rstest: 'importActual' };
 import { kubeObjectQueryKey } from '../../lib/k8s/api/v2/hooks';
 import ConfigMap from '../../lib/k8s/configMap';
 import Secret from '../../lib/k8s/secret';
@@ -37,7 +36,9 @@ rstest.mock('../../lib/router/getRoute', () => ({
       : undefined,
 }));
 rstest.mock('../../lib/k8s/api/v2/hooks', () => ({
-  ...(__rstestActual0),
+  ...testRunner.requireActual<typeof import('../../lib/k8s/api/v2/hooks')>(
+    '../../lib/k8s/api/v2/hooks'
+  ),
   useEndpoints: () => ({ endpoint: { version: 'v1', resource: 'secrets' } }),
 }));
 

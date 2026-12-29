@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from 'notistack' with { rstest: 'importActual' };
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Terminal } from '@xterm/xterm';
@@ -82,7 +81,7 @@ rstest.mock('@xterm/addon-search', () => ({
 
 const mockEnqueueSnackbar = testRunner.fn();
 rstest.mock('notistack', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('notistack')>('notistack');
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),

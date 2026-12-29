@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { formatObjectReference } from './ClaimDetails';
 
 describe('formatObjectReference', () => {

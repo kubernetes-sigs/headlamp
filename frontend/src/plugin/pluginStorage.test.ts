@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-
-
 // These tests exercise the module-load path of the plugin slices: the initial
 // state is computed when the module is first imported, so we seed localStorage
 // (or remove it) and use a fresh module registry for each case.

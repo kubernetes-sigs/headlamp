@@ -16,8 +16,6 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, waitFor } from '@testing-library/react';
-import * as __rstestActual1 from 'react-redux' with { rstest: 'importActual' };
-import * as __rstestActual0 from 'react-router' with { rstest: 'importActual' };
 import Deployment from '../../../lib/k8s/deployment';
 import { RestartButton } from './RestartButton';
 
@@ -104,7 +102,7 @@ rstest.mock('../../../lib/k8s/daemonSet', () => {
 const mockDispatch = testRunner.fn();
 
 rstest.mock('react-redux', () => {
-  const actual = __rstestActual1;
+  const actual = testRunner.requireActual<typeof import('react-redux')>('react-redux');
   return {
     ...actual,
     useDispatch: Object.assign(() => mockDispatch, {
@@ -114,7 +112,7 @@ rstest.mock('react-redux', () => {
 });
 
 rstest.mock('react-router', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('react-router')>('react-router');
   return {
     ...actual,
     useLocation: () => ({

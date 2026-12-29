@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { splitAllocatedRequest } from './allocatedRequest';
 
 describe('splitAllocatedRequest', () => {

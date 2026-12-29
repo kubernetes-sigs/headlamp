@@ -16,7 +16,6 @@
 
 import path from 'node:path';
 
-
 const runtimeApp = rstest.hoisted(() => ({
   commandLine: { hasSwitch: testRunner.fn(() => false) },
   getName: testRunner.fn(() => 'Headlamp'),

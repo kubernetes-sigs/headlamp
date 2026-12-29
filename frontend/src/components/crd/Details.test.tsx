@@ -15,13 +15,12 @@
  */
 
 import { render } from '@testing-library/react';
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { TestContext } from '../../test';
 import CustomResourceDefinitionDetails from './Details';
 import { mockCRD } from './storyHelper';
 
 rstest.mock('react-i18next', () => {
-  const actual: any = __rstestActual0;
+  const actual: any = testRunner.requireActual<typeof import('react-i18next')>('react-i18next');
 
   return {
     ...actual,

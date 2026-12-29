@@ -257,7 +257,9 @@ function resourceResponse<T extends KubeObject>(
 }
 
 describe('environment variable resolution', () => {
-  afterEach(() => { testRunner.restoreAllMocks(); });
+  afterEach(() => {
+    testRunner.restoreAllMocks();
+  });
 
   it.each(['secret', 'configMap', 'secretRef', 'configMapRef'] as const)(
     'retains usable %s values when a recovery error accompanies the resource',
@@ -297,7 +299,9 @@ describe('environment variable resolution', () => {
     });
     const configMap = new ConfigMap({ kind: 'ConfigMap', metadata, data: { mode: 'cached-mode' } });
     const warning = new ApiError('Watch recovery failed', { status: 403 });
-    const getSecret = testRunner.spyOn(Secret, 'useGet').mockReturnValue(resourceResponse(secret, warning));
+    const getSecret = testRunner
+      .spyOn(Secret, 'useGet')
+      .mockReturnValue(resourceResponse(secret, warning));
     const getConfigMap = rs
       .spyOn(ConfigMap, 'useGet')
       .mockReturnValue(resourceResponse(configMap, warning));
@@ -345,7 +349,9 @@ describe('environment variable resolution', () => {
       data: { mode: 'old-mode' },
     });
     const getSecret = testRunner.spyOn(Secret, 'useGet').mockReturnValue(resourceResponse(secret));
-    const getConfigMap = testRunner.spyOn(ConfigMap, 'useGet').mockReturnValue(resourceResponse(configMap));
+    const getConfigMap = testRunner
+      .spyOn(ConfigMap, 'useGet')
+      .mockReturnValue(resourceResponse(configMap));
     const envContainer: KubeContainer = {
       ...container,
       env: [
@@ -770,10 +776,14 @@ describe('DetailsGrid', () => {
     return <output aria-label="Current path">{useLocation().pathname}</output>;
   }
 
-  afterEach(() => { testRunner.restoreAllMocks(); });
+  afterEach(() => {
+    testRunner.restoreAllMocks();
+  });
 
   it('updates the caller once per resource version or error, not once per wrapper instance', () => {
-    const get = testRunner.spyOn(ConfigMap, 'useGet').mockReturnValue(resourceResponse(makeResource()));
+    const get = testRunner
+      .spyOn(ConfigMap, 'useGet')
+      .mockReturnValue(resourceResponse(makeResource()));
     const onResourceUpdate = testRunner.fn();
     const store = makeStore();
     const content = () => (

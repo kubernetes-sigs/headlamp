@@ -15,12 +15,7 @@
  */
 
 import { render } from '@testing-library/react';
-import * as __rstestActual3 from 'notistack' with { rstest: 'importActual' };
-import * as __rstestActual1 from '../../helpers/clusterSettings' with { rstest: 'importActual' };
-import * as __rstestActual2 from '../../lib/cluster' with { rstest: 'importActual' };
-import * as __rstestActual4 from '../../lib/k8s/api/v1/clusterRequests' with { rstest: 'importActual' };
 import Pod from '../../lib/k8s/pod';
-import * as __rstestActual0 from '../../lib/k8s/useTerminalStream' with { rstest: 'importActual' };
 import { Channel } from '../../lib/k8s/useTerminalStream';
 import { TestContext } from '../../test';
 import { PodDebugTerminal } from './PodDebugTerminal';
@@ -52,7 +47,9 @@ const {
 }));
 
 rstest.mock('../../lib/k8s/api/v1/clusterRequests', () => {
-  const actual = (__rstestActual4) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('../../lib/k8s/api/v1/clusterRequests')>(
+    '../../lib/k8s/api/v1/clusterRequests'
+  ) as Record<string, any>;
   return {
     ...actual,
     clusterRequest: (...args: any[]) => mockClusterRequest(...args),
@@ -60,7 +57,10 @@ rstest.mock('../../lib/k8s/api/v1/clusterRequests', () => {
 });
 
 rstest.mock('notistack', () => {
-  const actual = (__rstestActual3) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('notistack')>('notistack') as Record<
+    string,
+    any
+  >;
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
@@ -68,7 +68,9 @@ rstest.mock('notistack', () => {
 });
 
 rstest.mock('../../lib/cluster', () => {
-  const actual = (__rstestActual2) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('../../lib/cluster')>(
+    '../../lib/cluster'
+  ) as Record<string, any>;
   return {
     ...actual,
     getCluster: () => mockGetCluster(),
@@ -76,7 +78,9 @@ rstest.mock('../../lib/cluster', () => {
 });
 
 rstest.mock('../../helpers/clusterSettings', () => {
-  const actual = (__rstestActual1) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('../../helpers/clusterSettings')>(
+    '../../helpers/clusterSettings'
+  ) as Record<string, any>;
   return {
     ...actual,
     loadClusterSettings: (...args: any[]) => mockLoadClusterSettings(...args),
@@ -84,7 +88,9 @@ rstest.mock('../../helpers/clusterSettings', () => {
 });
 
 rstest.mock('../../lib/k8s/useTerminalStream', () => {
-  const actual = (__rstestActual0) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('../../lib/k8s/useTerminalStream')>(
+    '../../lib/k8s/useTerminalStream'
+  ) as Record<string, any>;
   return {
     ...actual,
     useTerminalStream: (args: any) => {
@@ -125,7 +131,9 @@ function makePod(overrides: any = {}) {
       ephemeralContainerStatuses: [],
     },
     addEphemeralContainer: testRunner.fn().mockResolvedValue({}),
-    attach: testRunner.fn().mockReturnValue({ getSocket: () => mockSocketRef.current, cancel: mockCancel }),
+    attach: testRunner
+      .fn()
+      .mockReturnValue({ getSocket: () => mockSocketRef.current, cancel: mockCancel }),
     ...overrides,
   } as any;
 }

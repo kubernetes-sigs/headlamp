@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import { createPluginSettingsValidator, validatePluginSettings } from './pluginSettingsValidation';
 
 describe('validatePluginSettings', () => {

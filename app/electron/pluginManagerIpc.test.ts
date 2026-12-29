@@ -19,7 +19,6 @@ import type { BrowserWindow, IpcMain, IpcMainEvent } from 'electron';
 import { EventEmitter } from 'node:events';
 import os from 'node:os';
 
-
 const {
   defaultAddRunCmdConsent,
   defaultIpcMain,

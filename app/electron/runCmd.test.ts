@@ -21,7 +21,6 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-
 const {
   defaultPluginsDirMock,
   defaultUserPluginsDirMock,
@@ -1227,7 +1226,9 @@ describe('handleRunCommand', () => {
 
   it('reports a rejected exit when command consent was denied previously', async () => {
     const { loadSettings } = await import('./settings');
-    testRunner.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: { 'gh auth': false } });
+    testRunner
+      .mocked(loadSettings)
+      .mockReturnValueOnce({ confirmedCommands: { 'gh auth': false } });
     const eventData = {
       id: 'test-id',
       command: 'gh',
@@ -2271,7 +2272,9 @@ describe('handleRunCommand', () => {
     const capability = 'a'.repeat(64);
     fakeEvent.sender.id = 7;
     const { loadSettings } = await import('./settings');
-    testRunner.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: { 'gh auth': false } });
+    testRunner
+      .mocked(loadSettings)
+      .mockReturnValueOnce({ confirmedCommands: { 'gh auth': false } });
     showMessageBoxSyncMock.mockClear();
 
     await handleRunCommand(
@@ -2309,7 +2312,9 @@ describe('handleRunCommand', () => {
     const capability = 'a'.repeat(64);
     fakeEvent.sender.id = 7;
     const { loadSettings } = await import('./settings');
-    testRunner.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: { 'gh auth': false } });
+    testRunner
+      .mocked(loadSettings)
+      .mockReturnValueOnce({ confirmedCommands: { 'gh auth': false } });
     showMessageBoxSyncMock.mockReturnValueOnce(0);
 
     await handleRunCommand(
@@ -2346,7 +2351,9 @@ describe('handleRunCommand', () => {
     const capability = 'a'.repeat(64);
     fakeEvent.sender.id = 7;
     const { loadSettings } = await import('./settings');
-    testRunner.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: { 'gh auth': false } });
+    testRunner
+      .mocked(loadSettings)
+      .mockReturnValueOnce({ confirmedCommands: { 'gh auth': false } });
     showMessageBoxSyncMock.mockClear();
     showMessageBoxSyncMock.mockReturnValueOnce(0);
 

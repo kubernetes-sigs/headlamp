@@ -17,7 +17,6 @@
 import { createTheme, ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
-import * as __rstestActual0 from '../../../lib/k8s' with { rstest: 'importActual' };
 import { TestContext } from '../../../test';
 
 const testTheme = createTheme({
@@ -44,7 +43,9 @@ const { mockActivityLaunch, mockActivityClose, mockUseSelectedClusters } = rstes
 }));
 
 rstest.mock('../../../lib/k8s', () => {
-  const actual = (__rstestActual0) as Record<string, any>;
+  const actual = testRunner.requireActual<typeof import('../../../lib/k8s')>(
+    '../../../lib/k8s'
+  ) as Record<string, any>;
   return {
     ...actual,
     useSelectedClusters: () => mockUseSelectedClusters(),

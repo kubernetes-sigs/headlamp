@@ -16,8 +16,6 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import * as __rstestActual0 from '../../redux/clusterActionSlice' with { rstest: 'importActual' };
-
 
 // Hoist the MockKubeObject before any imports so rstest.mock can use it
 const { MockKubeObject, mockClusterAction } = rstest.hoisted(() => {
@@ -49,7 +47,9 @@ rstest.mock('../../lib/k8s/namespace', () => ({
 }));
 
 rstest.mock('../../redux/clusterActionSlice', () => {
-  const actual = __rstestActual0;
+  const actual = testRunner.requireActual<typeof import('../../redux/clusterActionSlice')>(
+    '../../redux/clusterActionSlice'
+  );
   return {
     ...actual,
     clusterAction: mockClusterAction,
