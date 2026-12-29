@@ -417,7 +417,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
                 {t('translation|Init Containers')}
               </MenuItem>
             )}
-            {item.spec.initContainers?.map(({ name }) => (
+            {item.spec?.initContainers?.map(({ name }) => (
               <MenuItem value={name} key={`init_container_${name}`}>
                 {name}
               </MenuItem>
@@ -427,7 +427,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
                 {t('glossary|Ephemeral Containers')}
               </MenuItem>
             )}
-            {item.spec.ephemeralContainers?.map(({ name }) => (
+            {item.spec?.ephemeralContainers?.map(({ name }) => (
               <MenuItem value={name} key={`eph_container_${name}`}>
                 {name}
               </MenuItem>
@@ -783,7 +783,7 @@ export default function PodDetails(props: PodDetailsProps) {
         },
         {
           name: t('Node'),
-          value: item.spec.nodeName ? (
+          value: item.spec?.nodeName ? (
             <Link
               routeName="node"
               params={{ name: item.spec.nodeName }}
@@ -798,11 +798,11 @@ export default function PodDetails(props: PodDetailsProps) {
         {
           name: t('Service Account'),
           value:
-            !!item.spec.serviceAccountName || !!item.spec.serviceAccount ? (
+            !!item.spec?.serviceAccountName || !!item.spec?.serviceAccount ? (
               <Link
                 routeName="serviceAccount"
                 params={{
-                  namespace: item.metadata.namespace,
+                  namespace: item.metadata?.namespace,
                   name: item.spec.serviceAccountName || item.spec.serviceAccount,
                 }}
                 activeCluster={item.cluster}
@@ -814,50 +814,50 @@ export default function PodDetails(props: PodDetailsProps) {
             ),
         },
         // Show Host IP only if Host IPs doesn't exist or is empty
-        ...(item.status.hostIPs && item.status.hostIPs.length > 0
+        ...(item.status?.hostIPs && item.status.hostIPs.length > 0
           ? []
           : [
               {
                 name: t('Host IP'),
-                value: item.status.hostIP ?? '',
+                value: item.status?.hostIP ?? '',
               },
             ]),
         // Always include Host IPs, but hide if empty
         {
           name: t('Host IPs'),
-          value: item.status.hostIPs
+          value: item.status?.hostIPs
             ? item.status.hostIPs.map((ipObj: { ip: string }) => ipObj.ip).join(', ')
             : '',
-          hideLabel: !item.status.hostIPs || item.status.hostIPs.length === 0,
+          hideLabel: !item.status?.hostIPs || item.status.hostIPs.length === 0,
         },
         // Show Pod IP only if Pod IPs doesn't exist or is empty
-        ...(item.status.podIPs && item.status.podIPs.length > 0
+        ...(item.status?.podIPs && item.status.podIPs.length > 0
           ? []
           : [
               {
                 name: t('Pod IP'),
-                value: item.status.podIP ?? '',
+                value: item.status?.podIP ?? '',
               },
             ]),
         // Always include Pod IPs, but hide if empty
         {
           name: t('Pod IPs'),
-          value: item.status.podIPs
+          value: item.status?.podIPs
             ? item.status.podIPs.map((ipObj: { ip: string }) => ipObj.ip).join(', ')
             : '',
-          hideLabel: !item.status.podIPs || item.status.podIPs.length === 0,
+          hideLabel: !item.status?.podIPs || item.status.podIPs.length === 0,
         },
         {
           name: t('QoS Class'),
-          value: item.status.qosClass,
+          value: item.status?.qosClass,
         },
         {
           name: t('Priority'),
-          value: item.spec.priority,
+          value: item.spec?.priority,
         },
         {
           name: t('Priority Class'),
-          value: item.spec.priorityClassName ? (
+          value: item.spec?.priorityClassName ? (
             <Link
               routeName="priorityClass"
               params={{ name: item.spec.priorityClassName }}
@@ -868,15 +868,15 @@ export default function PodDetails(props: PodDetailsProps) {
           ) : (
             ''
           ),
-          hide: !item.spec.priorityClassName,
+          hide: !item.spec?.priorityClassName,
         },
         {
           name: t('Pod Group'),
-          value: item.spec.schedulingGroup?.podGroupName ? (
+          value: item.spec?.schedulingGroup?.podGroupName ? (
             <Link
               routeName="PodGroup"
               params={{
-                namespace: item.metadata.namespace,
+                namespace: item.metadata?.namespace,
                 name: item.spec.schedulingGroup.podGroupName,
               }}
               activeCluster={item.cluster}
@@ -886,47 +886,47 @@ export default function PodDetails(props: PodDetailsProps) {
           ) : (
             ''
           ),
-          hide: !item.spec.schedulingGroup?.podGroupName,
+          hide: !item.spec?.schedulingGroup?.podGroupName,
         },
         {
           name: t('Runtime Class'),
-          value: item.spec.runtimeClassName,
-          hide: !item.spec.runtimeClassName,
+          value: item.spec?.runtimeClassName,
+          hide: !item.spec?.runtimeClassName,
         },
         {
           name: t('Nominated Node'),
-          value: item.status.nominatedNodeName,
-          hide: !item.status.nominatedNodeName,
+          value: item.status?.nominatedNodeName,
+          hide: !item.status?.nominatedNodeName,
         },
         {
           name: t('Start Time'),
-          value: item.status.startTime ? localeDate(item.status.startTime) : '',
-          hide: !item.status.startTime,
+          value: item.status?.startTime ? localeDate(item.status.startTime) : '',
+          hide: !item.status?.startTime,
         },
         {
           name: t('Termination Grace Period'),
           value:
-            item.spec.terminationGracePeriodSeconds !== undefined
+            item.spec?.terminationGracePeriodSeconds !== undefined
               ? t('translation|{{ seconds }}s', {
                   seconds: item.spec.terminationGracePeriodSeconds,
                 })
               : '',
-          hide: item.spec.terminationGracePeriodSeconds === undefined,
+          hide: item.spec?.terminationGracePeriodSeconds === undefined,
         },
         {
           name: t('translation|Reason'),
-          value: item.status.reason,
-          hide: !item.status.reason,
+          value: item.status?.reason,
+          hide: !item.status?.reason,
         },
         {
           name: t('translation|Message'),
-          value: item.status.message,
-          hide: !item.status.message,
+          value: item.status?.message,
+          hide: !item.status?.message,
         },
         {
           name: t('Node Selectors'),
-          value: <MetadataDictGrid dict={item.spec.nodeSelector ?? {}} />,
-          hide: _.isEmpty(item.spec.nodeSelector),
+          value: <MetadataDictGrid dict={item.spec?.nodeSelector ?? {}} />,
+          hide: _.isEmpty(item.spec?.nodeSelector),
         },
       ];
     }
@@ -1024,11 +1024,11 @@ export default function PodDetails(props: PodDetailsProps) {
             id: 'headlamp.pod-conditions',
             section: <ConditionsSection resource={item?.jsonData} />,
           },
-          ...(getPodResourceRows(item.spec.resources).length > 0
+          ...(getPodResourceRows(item.spec?.resources).length > 0
             ? [
                 {
                   id: 'headlamp.pod-resources',
-                  section: <PodResourcesSection resources={item.spec.resources} />,
+                  section: <PodResourcesSection resources={item.spec?.resources} />,
                 },
               ]
             : []),

@@ -23,6 +23,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getSelectedClusters } from '../../lib/cluster';
 import { kubeObjectQueryKey } from '../../lib/k8s/api/v2/hooks';
 import ConfigMap from '../../lib/k8s/configMap';
+import Pod from '../../lib/k8s/pod';
 import Secret from '../../lib/k8s/secret';
 import { createClusterHistory } from '../../lib/router/clusterHistory';
 import Link from './Link';
@@ -274,5 +275,37 @@ describe('Secret detail cache when following a resource link', () => {
     const { client, key, full } = renderSecretLink();
     expect(client.getQueryData(key)).toBe(full);
     expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
+  it('does not seed the detail cache with an event reference stub missing metadata.uid', () => {
+    const client = new QueryClient();
+    clients.push(client);
+    const stubPod = new Pod(
+      {
+        kind: 'Pod',
+        metadata: {
+          name: 'example',
+          namespace: 'default',
+        },
+      } as any,
+      'test'
+    );
+    vi.spyOn(stubPod, 'getDetailsLink').mockReturnValue('/c/test/pods/default/example');
+    const key = kubeObjectQueryKey({
+      cluster: 'test',
+      endpoint: { version: 'v1', resource: 'secrets' },
+      namespace: 'default',
+      name: 'example',
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <Link kubeObject={stubPod}>example</Link>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    fireEvent.click(screen.getByRole('link', { name: 'example' }));
+    expect(client.getQueryData(key)).toBeUndefined();
   });
 });
