@@ -240,8 +240,8 @@
     "typescript": "5.5.4",
     "yaml": "^2.6.1",
     "yargs": "^17.7.2",
-    "@rstest/core": "1.0.0-rc.1",
-    "@rstest/coverage-istanbul": "1.0.0-rc.1"
+    "@rstest/core": "1.0.0-rc.0",
+    "@rstest/coverage-istanbul": "1.0.0-rc.0"
   },
   "overrides": {
     "typescript": "5.5.4",

@@ -49,8 +49,8 @@
       "htmlparser2": "^12.0.0"
     },
     "fork-ts-checker-webpack-plugin": "~9.1.0",
-    "@rstest/core": "1.0.0-rc.1",
-    "@rstest/coverage-istanbul": "1.0.0-rc.1",
+    "@rstest/core": "1.0.0-rc.0",
+    "@rstest/coverage-istanbul": "1.0.0-rc.0",
     "vitest": "npm:dry-uninstall",
     "@vitest/coverage-istanbul": "npm:dry-uninstall",
     "vite": "npm:dry-uninstall"

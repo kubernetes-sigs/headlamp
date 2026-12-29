@@ -54,8 +54,8 @@
     "quick-temp": {
       "rimraf": "^6.1.6"
     },
-    "@rstest/core": "1.0.0-rc.1",
-    "@rstest/coverage-istanbul": "1.0.0-rc.1",
+    "@rstest/core": "1.0.0-rc.0",
+    "@rstest/coverage-istanbul": "1.0.0-rc.0",
     "vite": "npm:dry-uninstall"
   }
 }

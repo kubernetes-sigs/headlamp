@@ -46,8 +46,8 @@ function legacyPlugin(t) {
       devDependencies: { '@kinvolk/headlamp-plugin': '^0.14.0' },
       overrides: {
         typescript: '5.6.2',
-        '@rstest/core': '1.0.0',
-        '@rstest/coverage-istanbul': '1.0.0',
+        '@rstest/core': '1.0.0-rc.0',
+        '@rstest/coverage-istanbul': '1.0.0-rc.0',
         'webpack-dev-middleware': '^6.1.2',
       },
     })

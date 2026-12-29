@@ -53,8 +53,8 @@ const nativeDependency = { '@typescript/native': 'npm:typescript@^7.0.2' };
 
 const templateOverrides = {
   typescript: '5.6.2',
-  '@rstest/core': '1.0.0',
-  '@rstest/coverage-istanbul': '1.0.0',
+  '@rstest/core': '1.0.0-rc.0',
+  '@rstest/coverage-istanbul': '1.0.0-rc.0',
 };
 
 test('shared plugin config provides platform and Rsbuild types', t => {
@@ -189,8 +189,8 @@ test('plugin consumers infer the public cluster pre-open hook and context from t
 test('default upgrades retain the full template overrides', () => {
   assert.deepEqual(getUpgradeOverrides({}, templateOverrides), {
     typescript: '5.6.2',
-    '@rstest/core': '1.0.0',
-    '@rstest/coverage-istanbul': '1.0.0',
+    '@rstest/core': '1.0.0-rc.0',
+    '@rstest/coverage-istanbul': '1.0.0-rc.0',
   });
 });
 
@@ -199,19 +199,19 @@ for (const section of ['dependencies', 'devDependencies']) {
     const packageJson = { [section]: nativeDependency, overrides: { custom: '1.0.0' } };
     const result = getUpgradeOverrides(packageJson, templateOverrides);
     assert.deepEqual(result, {
-      '@rstest/core': '1.0.0',
-      '@rstest/coverage-istanbul': '1.0.0',
+      '@rstest/core': '1.0.0-rc.0',
+      '@rstest/coverage-istanbul': '1.0.0-rc.0',
     });
     assert.deepEqual(templateOverrides, {
       typescript: '5.6.2',
-      '@rstest/core': '1.0.0',
-      '@rstest/coverage-istanbul': '1.0.0',
+      '@rstest/core': '1.0.0-rc.0',
+      '@rstest/coverage-istanbul': '1.0.0-rc.0',
     });
     assert.deepEqual(
       getUpgradeOverrides({ ...packageJson, overrides: result }, templateOverrides),
       {
-        '@rstest/core': '1.0.0',
-        '@rstest/coverage-istanbul': '1.0.0',
+        '@rstest/core': '1.0.0-rc.0',
+        '@rstest/coverage-istanbul': '1.0.0-rc.0',
       }
     );
     assert.deepEqual(packageJson[section], nativeDependency);

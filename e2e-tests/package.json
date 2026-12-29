@@ -16,8 +16,8 @@
     "@axe-core/playwright": "^4.10.1",
     "@playwright/test": "^1.42.1",
     "@types/node": "^20.12.2",
-    "@rstest/core": "1.0.0-rc.1",
-    "@rstest/coverage-istanbul": "1.0.0-rc.1"
+    "@rstest/core": "1.0.0-rc.0",
+    "@rstest/coverage-istanbul": "1.0.0-rc.0"
   },
   "dependencies": {
     "yaml": "^2.3.4"
