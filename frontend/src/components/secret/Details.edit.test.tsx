@@ -486,6 +486,26 @@ describe('editing a Secret on its details page', () => {
     expect(update).toHaveBeenCalledTimes(1);
   });
 
+  it('drops a draft that matches the Secret after a delayed save response', async () => {
+    const view = await renderPage();
+    reveal(0);
+    type('password', 'new-pass');
+    clickSave();
+    const respond = sendQueuedSave();
+
+    // The watch reports the save, then another change, before the response.
+    await view.show(makeSecret('2', { password: 'new-pass', token: 'token-v1' }));
+    await view.show(makeSecret('3', { password: 'changed-elsewhere', token: 'token-v1' }));
+    type('password', 'changed-elsewhere');
+
+    await respond();
+
+    expect(field('password').value).toBe('changed-elsewhere');
+    await view.show(makeSecret('4', { password: 'later-elsewhere', token: 'token-v1' }));
+    expect(field('password').value).toBe('later-elsewhere');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('shows the saved value until the Secret is updated', async () => {
     const view = await renderPage();
     reveal(0);

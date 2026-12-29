@@ -94,21 +94,24 @@ function willBeReplaced(pending: Set<SecretEdits>, key: string, value: string): 
  * @param edits - The edits made so far.
  * @param sent - The edits whose values have been saved.
  * @param pending - The saves that have still to finish.
+ * @param present - The values the Secret holds now, including a save the watch has not delivered.
  * @returns The edits that remain.
  */
 function unsavedEdits(
   edits: SecretEdits,
   sent: SecretEdits,
-  pending: Set<SecretEdits>
+  pending: Set<SecretEdits>,
+  present: Record<string, string>
 ): SecretEdits {
   return Object.fromEntries(
     Object.entries(edits).flatMap(([key, edit]) => {
+      // A draft that already matches the Secret is finished, unless another save will replace it.
+      if (edit.value === ownValue(present, key) && !willBeReplaced(pending, key, edit.value)) {
+        return [];
+      }
       const saved = ownValue(sent, key);
       if (!saved || saved.draft !== edit.draft) {
         return [[key, edit]];
-      }
-      if (edit.value === saved.value && !willBeReplaced(pending, key, edit.value)) {
-        return [];
       }
       // A value typed after Save was clicked now builds on the saved one.
       return [[key, { ...edit, base: saved.value }]];
@@ -217,10 +220,18 @@ function SecretDataSection({ item }: SecretDataSectionProps) {
       lastSaveFinished.current = order;
       finish();
       const stillPending = new Set(pendingSaves.current);
-      setState(prev => ({
-        saved: { resourceVersion, values: _.mapValues(sent, edit => edit.value) },
-        edits: unsavedEdits(prev.edits, sent, stillPending),
-      }));
+      setState(prev => {
+        const saved = { resourceVersion, values: _.mapValues(sent, edit => edit.value) };
+        return {
+          saved,
+          edits: unsavedEdits(
+            prev.edits,
+            sent,
+            stillPending,
+            currentValues(latestItem.current, saved)
+          ),
+        };
+      });
       return response;
     };
     dispatch(
