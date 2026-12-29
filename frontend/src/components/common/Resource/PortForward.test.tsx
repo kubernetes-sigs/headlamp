@@ -748,11 +748,39 @@ describe('PortForward stop handler', () => {
     expect(await screen.findByLabelText(/Stop port forward/i)).toBeInTheDocument();
     runningRender.unmount();
   });
-  it('closes the start dialog when a Service switches to a different Pod', async () => {
+
+  it('discards the start confirmation when permission for the same Pod is revoked', async () => {
     mockListPortForward.mockResolvedValue([]);
+    renderPortForward();
+
+    fireEvent.click(await screen.findByLabelText(/Start port forward/i));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+
+    const authorizationQuery = { queryKey: ['authVisible', 'my-pod'], type: 'active' } as const;
+    mockFetchAuthorization.mockResolvedValue({ status: { allowed: false, reason: 'forbidden' } });
+    await act(async () => {
+      await queryClient.refetchQueries(authorizationQuery);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/Start port forward/i)).not.toBeInTheDocument();
+    });
+
+    mockFetchAuthorization.mockResolvedValue({ status: { allowed: true, reason: '' } });
+    await act(async () => {
+      await queryClient.refetchQueries(authorizationQuery);
+    });
+    expect(await screen.findByLabelText(/Start port forward/i)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mockStartPortForward).not.toHaveBeenCalled();
+  });
+
+  it('closes the start dialog when a Service switches to a different authorized Pod', async () => {
+    mockListPortForward.mockResolvedValue([]);
+    queryClient.setQueryDefaults(['authVisible'], { staleTime: Infinity });
     const first = makePod();
     const next = { ...first, metadata: { ...first.metadata, name: 'new-pod', uid: 'pod-2' } };
-    mockUsePodList.mockReturnValue([[first], null]);
+    mockUsePodList.mockReturnValue([[next], null]);
     const service = new KubeObject(
       {
         kind: 'Service',
@@ -767,10 +795,19 @@ describe('PortForward stop handler', () => {
       </TestWrapper>
     );
     const { rerender } = render(view());
+    expect(await screen.findByLabelText(/Start port forward/i)).toBeInTheDocument();
+
+    mockUsePodList.mockReturnValue([[first], null]);
+    rerender(view());
     fireEvent.click(await screen.findByLabelText(/Start port forward/i));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    mockFetchAuthorization.mockResolvedValue({ status: { allowed: false } });
+
     mockUsePodList.mockReturnValue([[next], null]);
+    rerender(view());
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByLabelText(/Start port forward/i)).toBeInTheDocument();
+
+    mockUsePodList.mockReturnValue([[first], null]);
     rerender(view());
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(mockStartPortForward).not.toHaveBeenCalled();
