@@ -18,7 +18,7 @@ import { useQuery } from '@tanstack/react-query';
 import React from 'react';
 import {
   getDiscoveryGeneration,
-  loadClusterSettings,
+  getResolvedNamespaceConfig,
   setDiscoveredNamespaces,
   subscribeDiscoveredNamespaces,
 } from '../../helpers/clusterSettings';
@@ -102,21 +102,22 @@ export async function fetchAccessibleNamespaces(
 
 /**
  * Whether namespace discovery applies to a cluster: the backend enables it and
- * the cluster settings do not configure namespaces (the user's configuration
- * always wins).
+ * the resolved cluster settings do not configure namespaces.
  *
  * @param cluster - The cluster name.
  * @param discoveryEnabled - Whether the backend enables namespace discovery.
+ * @param adminSettings - Optional admin settings state to resolve against.
  */
-export function shouldDiscoverNamespaces(cluster: string, discoveryEnabled: boolean): boolean {
+export function shouldDiscoverNamespaces(
+  cluster: string,
+  discoveryEnabled: boolean,
+  adminSettings?: unknown
+): boolean {
   if (!cluster || !discoveryEnabled) {
     return false;
   }
-  const settings = loadClusterSettings(cluster);
-  return !(
-    (settings.allowedNamespaces?.length ?? 0) > 0 ||
-    Boolean(settings.allowedNamespacesSelector?.trim())
-  );
+  const { allowedNamespaces, selector } = getResolvedNamespaceConfig(cluster, adminSettings);
+  return allowedNamespaces.length === 0 && !selector;
 }
 
 /**
@@ -139,7 +140,8 @@ export function useAccessibleNamespaces(cluster: string): {
   namespaces: string[] | undefined;
 } {
   const discoveryEnabled = useTypedSelector(state => state.config.namespaceDiscoveryEnabled);
-  const enabled = shouldDiscoverNamespaces(cluster, discoveryEnabled);
+  const adminSettings = useTypedSelector(state => state.adminSettings);
+  const enabled = shouldDiscoverNamespaces(cluster, discoveryEnabled, adminSettings);
   const generation = React.useSyncExternalStore(
     subscribeDiscoveredNamespaces,
     getDiscoveryGeneration

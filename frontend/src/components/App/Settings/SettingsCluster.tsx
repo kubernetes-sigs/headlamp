@@ -44,6 +44,7 @@ import {
 import { setConfig } from '../../../redux/configSlice';
 import { HeadlampEventType, useEventCallback } from '../../../redux/headlampEventSlice';
 import { useTypedSelector } from '../../../redux/hooks';
+import { useSetting } from '../../../settings/useAdminSettings';
 import { enqueueConfigOperation } from '../../../stateless/configOperationQueue';
 import ConfirmButton from '../../common/ConfirmButton';
 import Empty from '../../common/EmptyContent';
@@ -87,10 +88,28 @@ export default function SettingsCluster() {
     settingsCluster.current = cluster;
   }, [cluster]);
   // useClusterSettings refreshes in a layout effect; never pair its old state with a new URL target.
-  const allowedNamespacesSelector =
+  const storedNamespacesSelector =
     (settingsCluster.current === cluster
       ? clusterSettings.allowedNamespacesSelector
       : loadClusterSettings(cluster).allowedNamespacesSelector) || '';
+
+  const adminAllowedNamespaces = useSetting<string[]>('clusters.*.allowedNamespaces', cluster);
+  const adminAllowedNamespacesSelector = useSetting<string>(
+    'clusters.*.allowedNamespacesSelector',
+    cluster
+  );
+
+  const allowedNamespaces =
+    adminAllowedNamespaces.disabled || adminAllowedNamespaces.hidden
+      ? adminAllowedNamespaces.value ?? []
+      : clusterSettings.allowedNamespaces && clusterSettings.allowedNamespaces.length > 0
+      ? clusterSettings.allowedNamespaces
+      : adminAllowedNamespaces.value ?? [];
+
+  const allowedNamespacesSelector =
+    adminAllowedNamespacesSelector.disabled || adminAllowedNamespacesSelector.hidden
+      ? adminAllowedNamespacesSelector.value ?? ''
+      : storedNamespacesSelector || adminAllowedNamespacesSelector.value || '';
 
   const [newAllowedNamespace, setNewAllowedNamespace] = React.useState('');
   const [namespacesSelectorInput, setNamespacesSelectorInput] =
@@ -169,7 +188,12 @@ export default function SettingsCluster() {
 
   React.useEffect(() => {
     setNamespacesSelectorInput(allowedNamespacesSelector);
-  }, [allowedNamespacesSelector, cluster]);
+  }, [
+    allowedNamespacesSelector,
+    cluster,
+    adminAllowedNamespacesSelector.disabled,
+    adminAllowedNamespacesSelector.hidden,
+  ]);
 
   React.useEffect(() => {
     setNewAllowedNamespace('');
@@ -267,6 +291,9 @@ export default function SettingsCluster() {
   ) : null;
 
   function applyNamespacesSelector(selector: string) {
+    if (adminAllowedNamespacesSelector.disabled) {
+      return;
+    }
     const trimmedSelector = selector.trim();
     // Persist the selector only; the resolution (and cache update) is handled by
     // useAllowedNamespacesFromSelector, which reacts to this change.
@@ -282,16 +309,18 @@ export default function SettingsCluster() {
   }
 
   function storeNewAllowedNamespace(namespace: string) {
-    if (!namespace || !isValidNamespaceFormat(namespace)) {
+    if (adminAllowedNamespaces.disabled || !namespace || !isValidNamespaceFormat(namespace)) {
       return;
     }
     setNewAllowedNamespace('');
     setClusterSettings(settings => {
       const newSettings = { ...settings };
-      newSettings.allowedNamespaces = newSettings.allowedNamespaces || [];
-      newSettings.allowedNamespaces.push(namespace);
+      const baseNamespaces =
+        settings.allowedNamespaces && settings.allowedNamespaces.length > 0
+          ? settings.allowedNamespaces
+          : adminAllowedNamespaces.value ?? [];
       // Sort and avoid duplicates
-      newSettings.allowedNamespaces = [...new Set(newSettings.allowedNamespaces)].sort();
+      newSettings.allowedNamespaces = [...new Set([...baseNamespaces, namespace])].sort();
       return newSettings;
     });
   }
@@ -572,9 +601,11 @@ export default function SettingsCluster() {
                   {t('translation|Allowed namespaces')}
                 </Typography>
               ),
+              hide: adminAllowedNamespaces.hidden,
               value: (
                 <>
                   <TextField
+                    disabled={adminAllowedNamespaces.disabled}
                     onChange={event => {
                       let value = event.target.value;
                       value = value.replace(/\s/g, '');
@@ -605,7 +636,11 @@ export default function SettingsCluster() {
                           onClick={() => {
                             storeNewAllowedNamespace(newAllowedNamespace);
                           }}
-                          disabled={!newAllowedNamespace || !isValidNewAllowedNamespace}
+                          disabled={
+                            !newAllowedNamespace ||
+                            !isValidNewAllowedNamespace ||
+                            adminAllowedNamespaces.disabled
+                          }
                           size="medium"
                           aria-label={t('translation|Add namespace')}
                         >
@@ -634,21 +669,30 @@ export default function SettingsCluster() {
                       marginTop: theme.spacing(1),
                     }}
                   >
-                    {(clusterSettings.allowedNamespaces || []).map(namespace => (
+                    {allowedNamespaces.map(namespace => (
                       <Chip
                         key={namespace}
                         label={namespace}
                         size="small"
                         clickable={false}
-                        onDelete={() => {
-                          setClusterSettings(settings => {
-                            const newSettings = { ...settings };
-                            newSettings.allowedNamespaces = newSettings.allowedNamespaces?.filter(
-                              ns => ns !== namespace
-                            );
-                            return newSettings;
-                          });
-                        }}
+                        onDelete={
+                          adminAllowedNamespaces.disabled
+                            ? undefined
+                            : () => {
+                                setClusterSettings(settings => {
+                                  const newSettings = { ...settings };
+                                  const baseNamespaces =
+                                    settings.allowedNamespaces &&
+                                    settings.allowedNamespaces.length > 0
+                                      ? settings.allowedNamespaces
+                                      : adminAllowedNamespaces.value ?? [];
+                                  newSettings.allowedNamespaces = baseNamespaces.filter(
+                                    ns => ns !== namespace
+                                  );
+                                  return newSettings;
+                                });
+                              }
+                        }
                       />
                     ))}
                   </Box>
@@ -661,16 +705,22 @@ export default function SettingsCluster() {
                   {t('translation|Allowed namespaces label selector')}
                 </Typography>
               ),
+              hide: adminAllowedNamespacesSelector.hidden,
               value: (
                 <>
                   {preparationStatus}
                   <TextField
+                    disabled={adminAllowedNamespacesSelector.disabled}
                     onChange={event => {
                       setNamespacesSelectorInput(event.target.value);
                     }}
                     placeholder={'team=frontend,env=prod'}
                     error={!!namespacesSelectorError}
-                    value={namespacesSelectorInput}
+                    value={
+                      adminAllowedNamespacesSelector.disabled
+                        ? allowedNamespacesSelector
+                        : namespacesSelectorInput
+                    }
                     helperText={
                       namespacesSelectorError ||
                       t(
@@ -690,6 +740,7 @@ export default function SettingsCluster() {
                             applyNamespacesSelector(namespacesSelectorInput);
                           }}
                           disabled={
+                            adminAllowedNamespacesSelector.disabled ||
                             namespacesSelectorResolution.isFetching ||
                             namespacesSelectorInput.trim() === allowedNamespacesSelector
                           }

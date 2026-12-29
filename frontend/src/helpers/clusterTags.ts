@@ -17,6 +17,8 @@
 import type { Cluster } from '../lib/k8s/cluster';
 import { ClusterSettings, loadClusterSettings, storeClusterSettings } from './clusterSettings';
 
+export { getClusterConfigIdentity, getClusterTagIdentity } from './clusterTagIdentity';
+
 /** Headlamp key/value tags attached to a cluster. */
 export type ClusterTags = Record<string, string>;
 
@@ -28,29 +30,6 @@ export interface ClusterTagFilter {
 
 /** Dispatched on `window` whenever cluster tags are changed in this window. */
 export const CLUSTER_TAGS_CHANGED_EVENT = 'headlamp-cluster-tags-changed';
-
-/** Identifies the source owning a tag draft, excluding refreshable tag metadata. */
-export function getClusterTagIdentity(name: string, cluster?: Cluster | null): string {
-  const clusterID = cluster?.meta_data?.clusterID;
-  return JSON.stringify([
-    name,
-    clusterID || null,
-    cluster?.meta_data?.source ?? null,
-    cluster?.server ?? null,
-    cluster?.auth_type ?? null,
-  ]);
-}
-
-/** Captures ownership without invalidating snapshots for tag or token-choice refreshes. */
-export function getClusterConfigIdentity(clusters: Record<string, Cluster> | null): string {
-  return JSON.stringify(
-    clusters === null
-      ? null
-      : Object.keys(clusters)
-          .sort()
-          .map(name => getClusterTagIdentity(name, clusters[name]))
-  );
-}
 
 const TAG_NAME_MAX_LENGTH = 63;
 const TAG_PREFIX_MAX_LENGTH = 253;

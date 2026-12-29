@@ -159,6 +159,21 @@ describe('NodeShellSettings admin-managed settings', () => {
     expect(linuxImageInput()).toHaveValue('cluster-image:3');
   });
 
+  it('allows clearing linuxImage before typing its replacement', () => {
+    renderSettings(
+      { defaults: adminDefaults },
+      { nodeShellTerminal: { linuxImage: 'custom-image:1' } }
+    );
+    const input = linuxImageInput();
+    fireEvent.change(input, { target: { value: '' } });
+    expect(input).toHaveValue('');
+    fireEvent.change(input, { target: { value: 'replacement:2' } });
+    expect(input).toHaveValue('replacement:2');
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.blur(input);
+    expect(input).toHaveValue('admin-image:1');
+  });
+
   it('preserves an explicitly empty namespace', () => {
     renderSettings({ defaults: adminDefaults }, { nodeShellTerminal: { namespace: '' } });
 
@@ -187,6 +202,7 @@ describe('NodeShellSettings admin-managed settings', () => {
       return (
         <Provider store={store}>
           <ThemeProvider theme={createMuiTheme(lightTheme)}>
+            <div data-testid="stored-namespace">{clusterSettings.nodeShellTerminal?.namespace}</div>
             <NodeShellSettings
               cluster={CLUSTER}
               clusterSettings={clusterSettings}
@@ -201,9 +217,13 @@ describe('NodeShellSettings admin-managed settings', () => {
     const namespaceInput = screen.getByLabelText('Namespace');
     fireEvent.change(namespaceInput, { target: { value: '' } });
     expect(namespaceInput).toHaveValue('');
+    expect(screen.getByTestId('stored-namespace')).toHaveTextContent('user-shells');
 
     fireEvent.change(namespaceInput, { target: { value: 'new-shells' } });
     expect(namespaceInput).toHaveValue('new-shells');
+    fireEvent.change(namespaceInput, { target: { value: '' } });
+    fireEvent.blur(namespaceInput);
+    expect(screen.getByTestId('stored-namespace')).toBeEmptyDOMElement();
   });
 
   it('displays the managed namespace instead of a saved override when disabled', () => {

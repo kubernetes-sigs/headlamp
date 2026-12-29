@@ -17,7 +17,7 @@
 import type { PayloadAction } from '@reduxjs/toolkit';
 import { createSlice } from '@reduxjs/toolkit';
 import type { ClusterSourceView } from '../helpers/clusterPresentation';
-import { getClusterTagIdentity } from '../helpers/clusterTags';
+import { getClusterTagIdentity } from '../helpers/clusterTagIdentity';
 import type { Cluster } from '../lib/k8s/cluster';
 
 export interface ConfigState {
