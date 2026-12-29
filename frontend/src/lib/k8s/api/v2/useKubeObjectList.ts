@@ -31,6 +31,7 @@ import {
 } from '../../../queryClient';
 import type { KubeObject, KubeObjectClass } from '../../KubeObject';
 import { matchesLabelSelector, trimSelectorWhitespace } from '../../labelSelectorMatch';
+import { clearEndpointCache, isCrdResource } from '../v1/endpointCache';
 import type { QueryParameters } from '../v1/queryParameters';
 import { ApiError } from './ApiError';
 import { clusterFetch } from './fetch';
@@ -463,6 +464,8 @@ export function kubeObjectListQuery<K extends KubeObject>(
           }
         );
         const result: any = await fetchResponse.json();
+        // CRDs changed or were reloaded, so cached v1 API endpoints may be stale.
+        if (isCrdResource(endpoint.resource)) clearEndpointCache(cluster);
         let list: KubeList<any> = result;
         if (requestTable && result.kind === 'Table') {
           // Table rows carry metadata and printable Type/Data cells, not secret values.
@@ -671,6 +674,8 @@ function useWatchKubeObjectListsMultiplexed<K extends KubeObject>({
       if (!update || typeof update !== 'object' || !clusterEndpoint) {
         return;
       }
+
+      if (isCrdResource(clusterEndpoint.resource)) clearEndpointCache(cluster);
 
       const key = `${cluster}:${namespace || ''}`;
 
@@ -1073,6 +1078,7 @@ function useWatchKubeObjectListsLegacy<K extends KubeObject>({
           },
           onRecoveryNeeded: refreshSnapshot,
           onMessage(update: KubeListUpdateEvent<K>) {
+            if (isCrdResource(clusterEndpoint.resource)) clearEndpointCache(cluster);
             const current = currentState();
             if (!current || current.expired) return;
             if (

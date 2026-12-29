@@ -244,11 +244,17 @@ async function repeatStreamFunc<
   const cbIndex = (funcName === 'get' ? 1 : 0) + (apiEndpoints[0].isNamespaced ? 1 : 0);
 
   let orderPosition = 0;
+  let retriedSkipped = false;
   let currentEndpoint = -1;
   const runNext = (cancelFn: StreamErrCb) => {
     currentEndpoint = order[orderPosition++];
     const endpointToRun = currentEndpoint;
     const callArgs = [...args];
+    // Pin every attempt to the cluster the cache was keyed on, even if the current cluster
+    // changes while an earlier attempt is still pending.
+    if (callArgs.length > 0) {
+      callArgs[callArgs.length - 1] = cacheCluster || undefined;
+    }
     const resultsCb = callArgs[cbIndex];
     if (typeof resultsCb === 'function') {
       callArgs[cbIndex] = (...cbArgs: any[]) => {
@@ -266,14 +272,21 @@ async function repeatStreamFunc<
       return;
     }
 
-    // A 404 on a list always means the endpoint is missing. For a get it can also mean
-    // the object does not exist, so only trust the server's "no such resource" message.
+    // A 404 can also mean a missing namespace or object, so only trust the server's
+    // "no such resource" message as proof that the API endpoint itself is missing.
     const endpointMissing =
       err.status === 404 &&
-      (funcName === 'list' ||
-        !!err.message?.includes('the server could not find the requested resource'));
+      !!err.message?.includes('the server could not find the requested resource');
     if (endpointMissing) {
       recordEndpointNotFound(cacheCluster, cacheKey, currentEndpoint);
+      // Every cached candidate is gone, so retry the endpoints skipped earlier once, in case
+      // the server started serving one of them since.
+      if (orderPosition >= order.length && !retriedSkipped) {
+        retriedSkipped = true;
+        for (let i = 0; i < apiEndpoints.length; i++) {
+          if (!order.includes(i)) order.push(i);
+        }
+      }
     }
 
     // When the endpoint that worked before now says the object is not found, the object is
@@ -431,13 +444,16 @@ export function singleApiFactory<T extends KubeObjectInterface>(
   const url = `${apiRoot}/${resource}`;
 
   // Changing a CRD can add or remove API versions, so forget what we learned about endpoints.
-  const invalidateOnCrdChange = <R>(request: Promise<R>, cluster?: string): Promise<R> =>
-    isCrdResource(resource)
-      ? request.then(result => {
-          clearEndpointCache(cluster || getCluster() || '');
-          return result;
-        })
-      : request;
+  // The cluster is resolved when the request starts, so a cluster switch while it is pending
+  // does not clear the wrong cache.
+  const invalidateOnCrdChange = <R>(request: Promise<R>, cluster?: string): Promise<R> => {
+    if (!isCrdResource(resource)) return request;
+    const effectiveCluster = cluster || getCluster() || '';
+    return request.then(result => {
+      clearEndpointCache(effectiveCluster);
+      return result;
+    });
+  };
 
   return {
     list: (cb, errCb, queryParams, cluster) => {

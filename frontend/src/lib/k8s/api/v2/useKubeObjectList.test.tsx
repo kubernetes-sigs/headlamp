@@ -22,6 +22,11 @@ import { setDiscoveredNamespaces } from '../../../../helpers/clusterSettings';
 import { resetAccessibleNamespaces } from '../../../queryClient';
 import { KubeObject } from '../../KubeObject';
 import Pod from '../../pod';
+import {
+  getEndpointOrder,
+  getPreferredEndpoint,
+  recordEndpointNotFound,
+} from '../v1/endpointCache';
 import { ApiError } from './ApiError';
 import { clusterFetch } from './fetch';
 import {
@@ -481,6 +486,25 @@ describe('useWatchKubeObjectLists', () => {
       }
     );
     expect(mockSubscribe).not.toHaveBeenCalled();
+  });
+});
+
+describe('kubeObjectListQuery endpoint cache', () => {
+  it('clears the cached endpoints of the cluster after listing CRDs', async () => {
+    recordEndpointNotFound('crd-cluster', 'k', 0);
+    mockClusterFetch.mockImplementation(
+      async () => new Response(JSON.stringify(makeListResponse()))
+    );
+    const query = kubeObjectListQuery(
+      mockClass,
+      { group: 'apiextensions.k8s.io', version: 'v1', resource: 'customresourcedefinitions' },
+      '',
+      'crd-cluster',
+      {}
+    );
+    await (query.queryFn as any)({});
+    expect(getEndpointOrder('crd-cluster', 'k', 2)).toEqual([0, 1]);
+    expect(getPreferredEndpoint('crd-cluster', 'k')).toBeUndefined();
   });
 });
 

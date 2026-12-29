@@ -17,7 +17,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCluster } from '../../../cluster';
 import { clusterRequest, jsonPatch, patch, post, put, remove } from './clusterRequests';
-import { clearEndpointCache } from './endpointCache';
+import { clearEndpointCache, endpointCacheKey, getEndpointOrder } from './endpointCache';
 import {
   apiFactory,
   apiFactoryWithNamespace,
@@ -272,7 +272,8 @@ describe('v1 api factories', () => {
 });
 
 describe('repeatStreamFunc endpoint cache', () => {
-  const notFound = () => Object.assign(new Error('404'), { status: 404 });
+  const notFound = () =>
+    Object.assign(new Error('the server could not find the requested resource'), { status: 404 });
 
   // Makes the next stream call fail with a 404 on its error callback.
   function failNext(cancel = vi.fn()) {
@@ -393,6 +394,104 @@ describe('repeatStreamFunc endpoint cache', () => {
 
     const crdClient = singleApiFactory('apiextensions.k8s.io', 'v1', 'customresourcedefinitions');
     await crdClient.post({ metadata: { name: 'widgets.example.io' } }, undefined, 'c1');
+
+    vi.mocked(streamResultsForCluster).mockClear();
+    succeedNext();
+    await client.list(vi.fn(), vi.fn(), undefined, 'c1');
+    expect(vi.mocked(streamResultsForCluster).mock.calls[0][0]).toBe('/apis/example.io/v1/widgets');
+  });
+
+  it('does not cache a 404 that is not an endpoint-missing error', async () => {
+    const client = makeClient();
+
+    vi.mocked(streamResultsForCluster).mockImplementationOnce(async (_url, { errCb }) => {
+      queueMicrotask(() =>
+        errCb?.(Object.assign(new Error('namespaces "ns1" not found'), { status: 404 }), vi.fn())
+      );
+      return () => {};
+    });
+    succeedNext();
+    await client.list(vi.fn(), vi.fn(), undefined, 'c1');
+    await flush();
+
+    // v1 was not marked missing, so it is still tried (after the preferred v1beta1).
+    expect(
+      getEndpointOrder(
+        'c1',
+        endpointCacheKey([
+          { group: 'example.io', version: 'v1', resource: 'widgets' },
+          { group: 'example.io', version: 'v1beta1', resource: 'widgets' },
+          { group: 'example.io', version: 'v1alpha1', resource: 'widgets' },
+        ]),
+        3
+      )
+    ).toEqual([1, 0, 2]);
+  });
+
+  it('retries skipped endpoints once when the cached candidates all report missing', async () => {
+    const client = makeClient();
+
+    failNext();
+    succeedNext();
+    await client.list(vi.fn(), vi.fn(), undefined, 'c1');
+    await flush();
+
+    // v1 is cached as missing. Now v1beta1 fails but v1 has come back.
+    vi.mocked(streamResultsForCluster).mockClear();
+    failNext();
+    failNext();
+    succeedNext();
+    await client.list(vi.fn(), vi.fn(), undefined, 'c1');
+    await flush();
+    expect(vi.mocked(streamResultsForCluster).mock.calls.map(c => c[0])).toEqual([
+      '/apis/example.io/v1beta1/widgets',
+      '/apis/example.io/v1alpha1/widgets',
+      '/apis/example.io/v1/widgets',
+    ]);
+  });
+
+  it('keeps every fallback on the cluster that was current when the request started', async () => {
+    const client = makeClient();
+
+    vi.mocked(getCluster).mockReturnValue('c1');
+    let failFirst: () => void = () => {};
+    vi.mocked(streamResultsForCluster).mockImplementationOnce(async (_url, { errCb }) => {
+      failFirst = () => errCb?.(notFound(), vi.fn());
+      return () => {};
+    });
+    succeedNext();
+    await client.list(vi.fn(), vi.fn());
+
+    vi.mocked(getCluster).mockReturnValue('c2');
+    failFirst();
+    await flush();
+
+    const calls = vi.mocked(streamResultsForCluster).mock.calls;
+    expect(calls.map(c => c[1].cluster)).toEqual(['c1', 'c1']);
+
+    // The missing endpoint was recorded for c1 only, so c2 still starts with the first one.
+    vi.mocked(streamResultsForCluster).mockClear();
+    succeedNext();
+    await client.list(vi.fn(), vi.fn(), undefined, 'c2');
+    expect(vi.mocked(streamResultsForCluster).mock.calls[0][0]).toBe('/apis/example.io/v1/widgets');
+  });
+
+  it('clears the cluster that was current when a CRD write started', async () => {
+    const client = makeClient();
+
+    failNext();
+    succeedNext();
+    await client.list(vi.fn(), vi.fn(), undefined, 'c1');
+    await flush();
+
+    vi.mocked(getCluster).mockReturnValue('c1');
+    const crdClient = singleApiFactory('apiextensions.k8s.io', 'v1', 'customresourcedefinitions');
+    let resolvePost: (v: any) => void = () => {};
+    vi.mocked(post).mockReturnValueOnce(new Promise(resolve => (resolvePost = resolve)));
+    const pending = crdClient.post({ metadata: { name: 'widgets.example.io' } });
+    vi.mocked(getCluster).mockReturnValue('c2');
+    resolvePost({});
+    await pending;
 
     vi.mocked(streamResultsForCluster).mockClear();
     succeedNext();
