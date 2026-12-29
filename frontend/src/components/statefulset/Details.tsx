@@ -27,7 +27,7 @@ import {
   RevisionHistorySection,
   RollbackButton,
 } from '../common/Resource';
-import { statefulSetExtraInfo } from '../workload/extraInfo';
+import { replicasRow, statefulSetExtraInfo } from '../workload/extraInfo';
 
 export default function StatefulSetDetails(props: {
   name?: string;
@@ -60,6 +60,7 @@ export default function StatefulSetDetails(props: {
       }}
       extraInfo={item =>
         item && [
+          replicasRow(item, t),
           ...statefulSetExtraInfo(item, t),
           {
             name: t('Update Strategy'),

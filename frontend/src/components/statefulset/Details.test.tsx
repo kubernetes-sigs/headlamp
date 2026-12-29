@@ -70,9 +70,12 @@ describe('StatefulSetDetails extraInfo and sections', () => {
 
     const selector = extraInfo.find((item: any) => item.name === 'Selector');
     expect(selector.hide).toBe(true);
+
+    const replicas = extraInfo.find((item: any) => item.name === 'glossary|Replicas');
+    expect(replicas.hide).toBe(true);
   });
 
-  it('displays update strategy and selector when spec is populated', () => {
+  it('displays update strategy, selector and replicas when spec is populated', () => {
     render(
       <TestContext>
         <StatefulSetDetails name="test-ss" namespace="default" />
@@ -85,9 +88,11 @@ describe('StatefulSetDetails extraInfo and sections', () => {
       kind: 'StatefulSet',
       metadata: { name: 'test-ss', namespace: 'default' },
       spec: {
+        replicas: 3,
         updateStrategy: { type: 'RollingUpdate' },
         selector: { matchLabels: { app: 'web' } },
       },
+      status: { replicas: 3, readyReplicas: 2, updatedReplicas: 3, availableReplicas: 2 },
     } as any);
 
     expect(() => props.extraInfo(populatedStatefulSet)).not.toThrow();
@@ -100,5 +105,9 @@ describe('StatefulSetDetails extraInfo and sections', () => {
     const selector = extraInfo.find((item: any) => item.name === 'Selector');
     expect(selector.value).toBeDefined();
     expect(selector.hide).toBeFalsy();
+
+    const replicas = extraInfo.find((item: any) => item.name === 'glossary|Replicas');
+    expect(replicas.hide).toBeFalsy();
+    expect(Object.values(replicas.value.props.dict)).toEqual([3, 2, 3, 2, 3]);
   });
 });

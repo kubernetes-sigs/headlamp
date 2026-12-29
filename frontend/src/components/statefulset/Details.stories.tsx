@@ -79,6 +79,7 @@ const mockStatefulSet = {
   status: {
     replicas: 3,
     readyReplicas: 3,
+    availableReplicas: 3,
     currentReplicas: 3,
     updatedReplicas: 3,
   },

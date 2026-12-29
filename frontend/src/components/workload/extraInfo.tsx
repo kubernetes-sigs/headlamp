@@ -18,9 +18,11 @@ import { TFunction } from 'i18next';
 import Deployment from '../../lib/k8s/deployment';
 import Job from '../../lib/k8s/job';
 import StatefulSet from '../../lib/k8s/statefulSet';
+import type { Workload } from '../../lib/k8s/Workload';
 import { localeDate } from '../../lib/util';
 import Link from '../common/Link';
 import { NameValueTableRow } from '../common/NameValueTable';
+import { MetadataDictGrid } from '../common/Resource/MetadataDisplay';
 
 export function formatDuration(ms: number): string {
   if (ms < 0) return '';
@@ -32,6 +34,44 @@ export function formatDuration(ms: number): string {
   if (hours < 24) return `${hours}h${minutes % 60 ? ` ${minutes % 60}m` : ''}`;
   const days = Math.floor(hours / 24);
   return `${days}d${hours % 24 ? ` ${hours % 24}h` : ''}`;
+}
+
+const KINDS_WITH_REPLICAS = ['Deployment', 'ReplicaSet', 'StatefulSet'];
+
+/** Replica counts of a Deployment, ReplicaSet or StatefulSet. Hidden for other kinds. */
+export function replicasRow(item: Workload, t: TFunction): NameValueTableRow {
+  const name = t('glossary|Replicas');
+  const desired = item.spec?.replicas;
+  if (!KINDS_WITH_REPLICAS.includes(item.kind) || desired === undefined) {
+    return { name, value: null, hide: true };
+  }
+
+  // The API omits status counts that are 0, so read a missing count as 0.
+  const status = item.status ?? {};
+  const counts: { [key: string]: any } = {
+    [t('translation|Desired', { context: 'replicas' })]: desired,
+    [t('translation|Ready', { context: 'replicas' })]: status.readyReplicas ?? 0,
+    // ReplicaSets do not roll out updates, so they have no such count.
+    ...(item.kind !== 'ReplicaSet' && {
+      [t('translation|Up to date', { context: 'replicas' })]: status.updatedReplicas ?? 0,
+    }),
+    [t('translation|Available', { context: 'replicas' })]: status.availableReplicas ?? 0,
+    [t('translation|Total')]: status.replicas ?? 0,
+  };
+
+  return {
+    name,
+    value: (
+      <MetadataDictGrid
+        dict={counts}
+        gridProps={{
+          direction: 'column',
+          justifyContent: 'flex-start',
+          alignItems: 'flex-start',
+        }}
+      />
+    ),
+  };
 }
 
 export function deploymentExtraInfo(item: Deployment, t: TFunction): NameValueTableRow[] {
