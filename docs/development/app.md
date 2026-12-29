@@ -161,6 +161,12 @@ source revision used to assemble the package:
 | ------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `HEADLAMP_BUILD_MANIFEST` | `app/app-build-manifest.json`     | Path to the JSON build manifest. The checked-in default configures both Electron packaging and generated frontend metadata.          |
 | `HEADLAMP_SOURCE_COMMIT`  | Current Git revision or `unknown` | Source revision written to `REACT_APP_HEADLAMP_GIT_VERSION`. Set this when building from packaged source without its Git repository. |
+| `HEADLAMP_WINDOWS_SIGNER` | None                              | Absolute path to a CommonJS module that signs the Windows executables, used instead of the built-in ESRP signing.                    |
+
+The `HEADLAMP_WINDOWS_SIGNER` module must export a `sign(filePath)` function that
+signs the file in place; it can be async. Electron Builder calls it for each `.exe`
+file: those packed into the installer, then the uninstaller and the installer itself.
+Packaging stops if it throws. MSI installers are not signed.
 
 The manifest's `product.productName` and `product.version` fields configure the
 identity displayed by the frontend as well as the packaged desktop app.
@@ -325,7 +331,7 @@ from the directory containing the selected manifest:
     "common": [{ "from": "./shared", "to": "shared" }],
     "linux": [{ "from": "./tools/linux", "to": "tools" }],
     "mac": [{ "from": "./tools/mac", "to": "tools", "filter": ["**/*"] }],
-    "win": [{ "from": "./tools/windows.exe", "to": "tools/tool.exe" }]
+    "win": [{ "from": "./tools/windows", "to": "tools", "filter": ["tool.exe"] }]
   }
 }
 ```
@@ -334,6 +340,10 @@ Only `common`, `linux`, `mac`, and `win` resource groups are supported. Each
 group must be an array of objects with a `from` string and optional `to` string
 or `filter` string array. Invalid resource configuration stops packaging before
 Electron Builder runs.
+
+List a Windows executable through its directory, as above. Electron Builder does not
+sign files listed individually, so packaging stops if signing is configured and an
+executable is listed that way.
 
 For example, from the repository root:
 

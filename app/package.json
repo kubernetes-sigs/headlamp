@@ -145,11 +145,17 @@
         "nsis"
       ],
       "signtoolOptions": {
-        "sign": "windows/sign.js"
+        "sign": "windows/sign.js",
+        "signingHashAlgorithms": [
+          "sha256"
+        ]
       },
       "extraResources": [
         {
-          "from": "../backend/headlamp-server.exe"
+          "from": "../backend",
+          "filter": [
+            "headlamp-server.exe"
+          ]
         }
       ]
     },

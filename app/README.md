@@ -110,7 +110,7 @@ manifest:
     "common": [{ "from": "./shared", "to": "shared" }],
     "linux": [{ "from": "./tools/linux", "to": "tools" }],
     "mac": [{ "from": "./tools/mac", "to": "tools", "filter": ["**/*"] }],
-    "win": [{ "from": "./tools/windows.exe", "to": "tools/tool.exe" }]
+    "win": [{ "from": "./tools/windows", "to": "tools", "filter": ["tool.exe"] }]
   }
 }
 ```
