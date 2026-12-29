@@ -245,54 +245,30 @@ describe('ConditionList', () => {
     });
 
     it.each([
-      ['ReplicaFailure', 'replicafailure'],
-      ['MemoryPressure', 'memorypressure'],
-      ['DiskPressure', 'diskpressure'],
-      ['PIDPressure', 'pidpressure'],
-      ['NetworkUnavailable', 'networkunavailable'],
-    ])(
-      'colors negative %s condition with status="True" as error, "False" as success, and "Unknown" as neutral',
-      (conditionType, lowercaseType) => {
-        const conditions: KubeCondition[] = [
-          createMockCondition({
-            type: conditionType,
-            status: 'True',
-          }),
-          createMockCondition({
-            type: lowercaseType,
-            status: 'False',
-          }),
-          createMockCondition({
-            type: conditionType.toUpperCase(),
-            status: 'Unknown',
-          }),
-        ];
+      'ReplicaFailure',
+      'MemoryPressure',
+      'DiskPressure',
+      'PIDPressure',
+      'NetworkUnavailable',
+    ])('colors negative %s conditions by status, regardless of type casing', conditionType => {
+      const lowercaseType = conditionType.toLowerCase();
+      const uppercaseType = conditionType.toUpperCase();
+      renderConditionList([
+        createMockCondition({ type: conditionType, status: 'True' }),
+        createMockCondition({ type: lowercaseType, status: 'False' }),
+        createMockCondition({ type: uppercaseType, status: 'Unknown' }),
+      ]);
 
-        renderConditionList(conditions);
+      const errorBg = (theme.palette.error as any)[800] ?? theme.palette.error.main;
+      const successBg = (theme.palette.success as any)[800] ?? theme.palette.success.main;
 
-        const labels = screen.getAllByText(new RegExp(`^${conditionType}$`, 'i'));
-        expect(labels).toHaveLength(3);
-
-        const errorBg = (theme.palette.error as any)[800] ?? theme.palette.error.main;
-        const successBg = (theme.palette.success as any)[800] ?? theme.palette.success.main;
-
-        // status="True" is an error for negative conditions
-        expect(labels[0]).toHaveStyle({
-          backgroundColor: errorBg,
-        });
-
-        // status="False" (case-insensitive) is success for negative conditions
-        expect(labels[1]).toHaveStyle({
-          backgroundColor: successBg,
-        });
-
-        // status="Unknown" (case-insensitive) stays neutral
-        expect(labels[2]).toHaveStyle({
-          backgroundColor: theme.palette.background.muted,
-          color: theme.palette.text.primary,
-        });
-      }
-    );
+      expect(screen.getByText(conditionType)).toHaveStyle({ backgroundColor: errorBg });
+      expect(screen.getByText(lowercaseType)).toHaveStyle({ backgroundColor: successBg });
+      expect(screen.getByText(uppercaseType)).toHaveStyle({
+        backgroundColor: theme.palette.background.muted,
+        color: theme.palette.text.primary,
+      });
+    });
 
     it('renders healthy node conditions with Ready=True and negative conditions=False all as success', () => {
       const conditions: KubeCondition[] = [
