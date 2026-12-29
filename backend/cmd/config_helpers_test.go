@@ -60,3 +60,18 @@ func TestLoadOidcCACert(t *testing.T) {
 
 	assert.Equal(t, "test-ca-cert", loadOidcCACert(caFile))
 }
+
+func TestReadOidcCACertFileRejectsInvalidInputs(t *testing.T) {
+	dir := t.TempDir()
+	oversized := filepath.Join(dir, "oversized-ca.crt")
+
+	require.NoError(t, os.WriteFile(oversized, make([]byte, config.MaxOIDCCAFileBytes+1), 0o600))
+
+	_, err := readOidcCACertFile(oversized, "OIDC API proxy CA")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "OIDC API proxy CA exceeds")
+
+	_, err = readOidcCACertFile(dir, "OIDC CA")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "regular")
+}

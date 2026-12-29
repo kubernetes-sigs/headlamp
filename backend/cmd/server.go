@@ -210,19 +210,33 @@ func setupKubeConfigStoreWatcher(kubeConfigStore kubeconfig.ContextStore, authCa
 	})
 }
 
-// loadOidcCACert reads the OIDC CA certificate from file if configured.
-func loadOidcCACert(oidcCAFile string) string {
+// readOidcCACertFile reads an OIDC CA certificate from a bounded regular file.
+func readOidcCACertFile(oidcCAFile, description string) (string, error) {
 	if oidcCAFile == "" {
-		return ""
+		return "", nil
 	}
 
-	caFileContents, err := os.ReadFile(oidcCAFile) //nolint:gosec // CA file path is provided via CLI configuration
+	caFileContents, err := kubeconfig.ReadBoundedRegularFile(oidcCAFile, config.MaxOIDCCAFileBytes, description)
+	if err != nil {
+		return "", err
+	}
+
+	return string(caFileContents), nil
+}
+
+// loadOidcCACert reads the OIDC CA certificate from file if configured.
+func loadOidcCACert(oidcCAFile string) string {
+	return loadOidcCACertWithDescription(oidcCAFile, "OIDC CA")
+}
+
+func loadOidcCACertWithDescription(oidcCAFile, description string) string {
+	caFileContents, err := readOidcCACertFile(oidcCAFile, description)
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "reading oidc ca file")
 		os.Exit(1)
 	}
 
-	return string(caFileContents)
+	return caFileContents
 }
 
 // splitOIDCScopes splits a comma-separated list of scopes and drops the empty entries.
@@ -279,7 +293,7 @@ func createHeadlampConfig(conf *config.Config) *HeadlampConfig {
 		Multiplexer:               multiplexer,
 		TelemetryConfig:           buildTelemetryConfig(conf),
 		OidcCACert:                loadOidcCACert(conf.OidcCAFile),
-		OidcAPIProxyCACert:        loadOidcCACert(conf.OidcAPIProxyCAFile),
+		OidcAPIProxyCACert:        loadOidcCACertWithDescription(conf.OidcAPIProxyCAFile, "OIDC API proxy CA"),
 	}
 
 	cfg.ProxyAuthEnabled = conf.ProxyAuthEnabled

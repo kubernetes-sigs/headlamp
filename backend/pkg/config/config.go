@@ -36,6 +36,7 @@ import (
 	"github.com/knadh/koanf/providers/basicflag"
 	"github.com/knadh/koanf/providers/env"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/clusterdiscovery"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/networkpolicy"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/nsdiscovery"
@@ -50,6 +51,10 @@ const (
 	defaultCacheMaxClientsets = 256
 	maxPort                   = 65535
 	osWindows                 = "windows"
+	// MaxOIDCCAFileBytes bounds operator-configured OIDC CA certificate files.
+	MaxOIDCCAFileBytes int64 = 1 << 20
+	// maxOIDCSecretFileBytes bounds operator-configured OIDC client ID/secret files.
+	maxOIDCSecretFileBytes int64 = 64 << 10
 )
 
 const (
@@ -358,7 +363,7 @@ func validateCAFile(path, flagName string) error {
 		return nil
 	}
 
-	caFileContents, err := os.ReadFile(path) //nolint:gosec // path comes from a CLI flag set by the operator
+	caFileContents, err := kubeconfig.ReadBoundedRegularFile(path, MaxOIDCCAFileBytes, flagName)
 	if err != nil {
 		return fmt.Errorf("error reading %s: %w", flagName, err)
 	}
@@ -371,8 +376,8 @@ func validateCAFile(path, flagName string) error {
 	return nil
 }
 
-func readSecretFromFile(path string) (string, error) {
-	data, err := os.ReadFile(path) //nolint:gosec // credential path is configured by the operator
+func readSecretFromFile(path, description string) (string, error) {
+	data, err := kubeconfig.ReadBoundedRegularFile(path, maxOIDCSecretFileBytes, description)
 	if err != nil {
 		return "", err
 	}
@@ -383,7 +388,7 @@ func readSecretFromFile(path string) (string, error) {
 func (c *Config) loadOIDCSecretFiles(explicitFlags map[string]bool) error {
 	// Explicit direct flags take precedence, so skip reading the file entirely.
 	if c.OidcClientIDFile != "" && !explicitFlags["oidc-client-id"] {
-		clientID, err := readSecretFromFile(c.OidcClientIDFile)
+		clientID, err := readSecretFromFile(c.OidcClientIDFile, "OIDC client ID")
 		if err != nil {
 			return fmt.Errorf("error reading oidc-client-id-file: %w", err)
 		}
@@ -396,7 +401,7 @@ func (c *Config) loadOIDCSecretFiles(explicitFlags map[string]bool) error {
 	}
 
 	if c.OidcClientSecretFile != "" && !explicitFlags["oidc-client-secret"] {
-		clientSecret, err := readSecretFromFile(c.OidcClientSecretFile)
+		clientSecret, err := readSecretFromFile(c.OidcClientSecretFile, "OIDC client secret")
 		if err != nil {
 			return fmt.Errorf("error reading oidc-client-secret-file: %w", err)
 		}
