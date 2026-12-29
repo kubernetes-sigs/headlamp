@@ -1,0 +1,38 @@
+<body>
+  <div>
+    <div
+      class="MuiBox-root css-1t5l0ub"
+    >
+      <div
+        class="MuiBox-root css-z3d2gu"
+      >
+        <span
+          class="MuiTypography-root MuiTypography-body1 css-1aajmzw-MuiTypography-root"
+        >
+          Ready
+          : 
+          True
+        </span>
+        <span
+          class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+        >
+          Roles
+          : 
+          worker
+        </span>
+        <span
+          class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+        >
+          Version
+          : 
+          v1.31.1
+        </span>
+        <span
+          class="MuiTypography-root MuiTypography-body1 css-1dablfr-MuiTypography-root"
+        >
+          Cordoned
+        </span>
+      </div>
+    </div>
+  </div>
+</body>

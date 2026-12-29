@@ -1,0 +1,38 @@
+<body>
+  <div>
+    <div
+      class="MuiBox-root css-1t5l0ub"
+    >
+      <div
+        class="MuiBox-root css-z3d2gu"
+      >
+        <span
+          class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+        >
+          Class Name
+          : 
+          nginx
+        </span>
+        <span
+          class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+        >
+          Hosts
+          : 
+          app.example.com, api.example.com
+        </span>
+        <span
+          class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+        >
+          TLS
+        </span>
+        <span
+          class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+        >
+          Address
+          : 
+          203.0.113.10
+        </span>
+      </div>
+    </div>
+  </div>
+</body>

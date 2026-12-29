@@ -19,21 +19,29 @@ import { Box } from '@mui/system';
 import { memo, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { KubeObject } from '../../../lib/k8s/cluster';
+import ConfigMap from '../../../lib/k8s/configMap';
 import Deployment from '../../../lib/k8s/deployment';
 import Endpoints from '../../../lib/k8s/endpoints';
 import Event, { KubeEvent } from '../../../lib/k8s/event';
 import HPA from '../../../lib/k8s/hpa';
+import Ingress from '../../../lib/k8s/ingress';
+import Node from '../../../lib/k8s/node';
 import Pod from '../../../lib/k8s/pod';
 import ReplicaSet from '../../../lib/k8s/replicaSet';
+import Secret from '../../../lib/k8s/secret';
 import Service from '../../../lib/k8s/service';
 import StatefulSet from '../../../lib/k8s/statefulSet';
 import { DateLabel } from '../../common/Label';
 import { LightTooltip } from '../../common/Tooltip';
+import { ClusterNodeGlance } from './ClusterNodeGlance';
+import { ConfigMapGlance } from './ConfigMapGlance';
 import { DeploymentGlance } from './DeploymentGlance';
 import { EndpointsGlance } from './EndpointsGlance';
 import { HorizontalPodAutoscalerGlance } from './HorizontalPodAutoscalerGlance';
+import { IngressGlance } from './IngressGlance';
 import { PodGlance } from './PodGlance';
 import { ReplicaSetGlance } from './ReplicaSetGlance';
+import { SecretGlance } from './SecretGlance';
 import { ServiceGlance } from './ServiceGlance';
 
 /**
@@ -83,6 +91,22 @@ export const KubeObjectGlance = memo(({ resource }: { resource: KubeObject }) =>
 
   if (HPA.isClassOf(resource)) {
     sections.push(<HorizontalPodAutoscalerGlance hpa={resource} />);
+  }
+
+  if (Ingress.isClassOf(resource)) {
+    sections.push(<IngressGlance ingress={resource} />);
+  }
+
+  if (ConfigMap.isClassOf(resource)) {
+    sections.push(<ConfigMapGlance configMap={resource} />);
+  }
+
+  if (Secret.isClassOf(resource)) {
+    sections.push(<SecretGlance secret={resource} />);
+  }
+
+  if (Node.isClassOf(resource)) {
+    sections.push(<ClusterNodeGlance node={resource} />);
   }
 
   if (events.length > 0) {
