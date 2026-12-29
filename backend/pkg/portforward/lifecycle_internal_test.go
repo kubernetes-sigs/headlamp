@@ -849,3 +849,175 @@ func TestConcurrentPortForwardCreationAndContextRemoval(t *testing.T) {
 	t.Run("removed_before_readiness_completes", testConcurrentRemovalBeforeReady)
 	t.Run("removed_concurrently_with_readiness_sync", testConcurrentRemovalWithSync)
 }
+
+func TestRemovedContextSkipsErrorAndReconnectCacheWrites(t *testing.T) {
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	stopChan := make(chan struct{})
+	sessionStopChan := make(chan struct{})
+	pfDetails := &portForward{
+		mu:                    &sync.Mutex{},
+		ID:                    "pf-error-after-remove",
+		Cluster:               "ephemeral",
+		cacheKey:              "owner-ephemeral",
+		contextKey:            "ephemeral",
+		storedContext:         true,
+		isStoredContextActive: func(string) bool { return false },
+		closeChan:             stopChan,
+		sessionStopChan:       sessionStopChan,
+		Status:                RUNNING,
+	}
+
+	forwardErrChan := make(chan error, 1)
+	forwardErrChan <- errors.New("dial failed")
+
+	err := handlePortForwardReadiness(
+		sessions, pfDetails, make(chan struct{}), &bytes.Buffer{},
+		map[string]string{"id": pfDetails.ID}, forwardErrChan,
+	)
+	require.Error(t, err)
+	awaitSignal(t, stopChan, "expected stopChan to be closed")
+	awaitSignal(t, sessionStopChan, "expected sessionStopChan to be closed")
+	assert.False(t, storeReconnecting(sessions, pfDetails))
+
+	_, getErr := getPortForwardByID(sessions, "owner-ephemeral", "pf-error-after-remove")
+	require.ErrorIs(t, getErr, cache.ErrNotFound)
+}
+
+func TestSyncStoredContextsRechecksLiveMembership(t *testing.T) {
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	stopChan := make(chan struct{})
+	sessionStopChan := make(chan struct{})
+	pfDetails := &portForward{
+		mu:                    &sync.Mutex{},
+		ID:                    "pf-live-recheck",
+		Cluster:               "newly-added",
+		cacheKey:              "owner-newly-added",
+		contextKey:            "newly-added",
+		storedContext:         true,
+		isStoredContextActive: func(key string) bool { return key == "newly-added" },
+		closeChan:             stopChan,
+		sessionStopChan:       sessionStopChan,
+		Status:                RUNNING,
+	}
+	portforwardstore(sessions, *pfDetails)
+
+	// Pass a stale snapshot that omits "newly-added".
+	SyncStoredContexts(sessions, []string{"other-cluster"})
+
+	select {
+	case <-stopChan:
+		t.Fatal("expected valid forward to remain running")
+	case <-sessionStopChan:
+		t.Fatal("expected sessionStopChan to remain open")
+	default:
+	}
+
+	got, getErr := getPortForwardByID(sessions, "owner-newly-added", "pf-live-recheck")
+	require.NoError(t, getErr)
+	assert.Equal(t, RUNNING, got.Status)
+}
+
+func TestSyncStoredContextsCancelsReconnectBackoff(t *testing.T) {
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	var active atomic.Bool
+	active.Store(true)
+
+	oldCloseChan := make(chan struct{})
+	sessionStopChan := make(chan struct{})
+	pfDetails := &portForward{
+		mu:                    &sync.Mutex{},
+		ID:                    "pf-reconnecting",
+		Cluster:               "ephemeral",
+		cacheKey:              "owner-ephemeral",
+		contextKey:            "ephemeral",
+		Service:               "web-svc",
+		ServiceNamespace:      "default",
+		storedContext:         true,
+		isStoredContextActive: func(string) bool { return active.Load() },
+		closeChan:             oldCloseChan,
+		sessionStopChan:       sessionStopChan,
+		Status:                RUNNING,
+	}
+
+	// Simulate handlePodCheck caching RECONNECTING with oldCloseChan, closing it, and allocating a fresh closeChan.
+	require.True(t, storePortForwardIfActive(sessions, pfDetails, RECONNECTING, ""))
+	safeCloseChan(oldCloseChan)
+	pfDetails.mu.Lock()
+	pfDetails.closeChan = make(chan struct{})
+	pfDetails.mu.Unlock()
+
+	reconnectDone := make(chan bool, 1)
+
+	go func() {
+		reconnectDone <- attemptReconnect(nil, sessions, pfDetails)
+	}()
+
+	active.Store(false)
+	SyncStoredContexts(sessions, nil)
+
+	select {
+	case ok := <-reconnectDone:
+		assert.False(t, ok)
+	case <-time.After(2 * time.Second):
+		t.Fatal("attemptReconnect did not cancel promptly on context removal")
+	}
+
+	_, getErr := getPortForwardByID(sessions, "owner-ephemeral", "pf-reconnecting")
+	require.ErrorIs(t, getErr, cache.ErrNotFound)
+}
+
+func TestCloseChanDuringReadinessDoesNotRecreateCacheAfterContextRemoval(t *testing.T) {
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	var active atomic.Bool
+	active.Store(true)
+
+	stopChan := make(chan struct{})
+	sessionStopChan := make(chan struct{})
+	pfDetails := &portForward{
+		mu:                    &sync.Mutex{},
+		ID:                    "pf-pending-closechan",
+		Cluster:               "ephemeral",
+		cacheKey:              "owner-ephemeral",
+		contextKey:            "ephemeral",
+		storedContext:         true,
+		isStoredContextActive: func(string) bool { return active.Load() },
+		closeChan:             stopChan,
+		sessionStopChan:       sessionStopChan,
+		Status:                RUNNING,
+	}
+	portforwardstore(sessions, *pfDetails)
+
+	readinessDone := make(chan error, 1)
+
+	go func() {
+		readinessDone <- handlePortForwardReadiness(
+			sessions, pfDetails, make(chan struct{}), &bytes.Buffer{},
+			map[string]string{"id": pfDetails.ID}, make(chan error, 1),
+		)
+	}()
+
+	active.Store(false)
+	SyncStoredContexts(sessions, nil)
+
+	select {
+	case err := <-readinessDone:
+		require.ErrorContains(t, err, "portforward stopped before becoming ready")
+	case <-time.After(2 * time.Second):
+		t.Fatal("handlePortForwardReadiness did not exit after closeChan closed")
+	}
+
+	_, getErr := getPortForwardByID(sessions, "owner-ephemeral", "pf-pending-closechan")
+	require.ErrorIs(t, getErr, cache.ErrNotFound)
+}

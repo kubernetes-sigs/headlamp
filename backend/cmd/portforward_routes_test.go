@@ -18,6 +18,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net"
@@ -328,22 +329,10 @@ func TestSetupKubeConfigStoreWatcherPortForwardCleanup(t *testing.T) {
 	statelessPort := startMockPortForward(t, handler, "stateless-cluster", "pf-stateless", statelessHeader)
 
 	t.Cleanup(func() {
-		for _, item := range [][3]string{
+		cleanupPortForwards(t, handler, [][3]string{
 			{"kept-cluster", "pf-kept", ""},
 			{"stateless-cluster", "pf-stateless", statelessHeader},
-		} {
-			req := httptest.NewRequestWithContext(
-				t.Context(), http.MethodDelete, "/clusters/"+item[0]+"/portforward",
-				bytes.NewBufferString(`{"id":"`+item[1]+`","stopOrDelete":false}`),
-			)
-			req.Header.Set("Authorization", "Bearer test-token")
-
-			if item[2] != "" {
-				req.Header.Set("KUBECONFIG", item[2])
-			}
-
-			handler.ServeHTTP(httptest.NewRecorder(), req)
-		}
+		})
 	})
 
 	for _, p := range []string{tempPort, keptPort, renamePort, statelessPort} {
@@ -372,4 +361,27 @@ func TestSetupKubeConfigStoreWatcherPortForwardCleanup(t *testing.T) {
 	requirePortAcceptsTCP(t, statelessPort)
 	require.Len(t, listMockPortForwards(t, handler, "kept-cluster", ""), 1)
 	require.Len(t, listMockPortForwards(t, handler, "stateless-cluster", statelessHeader), 1)
+}
+
+func cleanupPortForwards(t *testing.T, handler http.Handler, items [][3]string) {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	for _, item := range items {
+		req := httptest.NewRequestWithContext(
+			ctx, http.MethodDelete, "/clusters/"+item[0]+"/portforward",
+			bytes.NewBufferString(`{"id":"`+item[1]+`","stopOrDelete":false}`),
+		)
+		req.Header.Set("Authorization", "Bearer test-token")
+
+		if item[2] != "" {
+			req.Header.Set("KUBECONFIG", item[2])
+		}
+
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+	}
 }

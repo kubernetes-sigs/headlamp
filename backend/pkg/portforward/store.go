@@ -94,6 +94,7 @@ func stopOrDeletePortForward(cache cache.Cache[interface{}], cluster string, id 
 	// Always signal the portforward to stop, whether it's a stop or delete request.
 	// This prevents orphaned goroutines and leaked ports.
 	safeCloseChan(portforward.closeChan)
+	safeCloseChan(portforward.sessionStopChan)
 
 	if isStopRequest {
 		portforward.Status = STOPPED
@@ -176,11 +177,17 @@ func SyncStoredContexts(sessions cache.Cache[interface{}], activeContextKeys []s
 			continue
 		}
 
-		if _, exists := active[pf.contextKey]; exists {
+		_, exists := active[pf.contextKey]
+		if pf.isStoredContextActive != nil {
+			exists = pf.isStoredContextActive(pf.contextKey)
+		}
+
+		if exists {
 			continue
 		}
 
 		safeCloseChan(pf.closeChan)
+		safeCloseChan(pf.sessionStopChan)
 
 		if err := sessions.Delete(context.Background(), key); err != nil {
 			logger.Log(logger.LevelError, map[string]string{"cluster": pf.contextKey, "id": pf.ID},
