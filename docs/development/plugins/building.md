@@ -86,6 +86,18 @@ To test a folder containing plugin packages:
 npx @kinvolk/headlamp-plugin test ./my-plugins --run
 ```
 
+### Build-Time Assets and Environment
+
+The plugin production and development builds use Rsbuild. SVG modules preserve
+the existing plugin contracts: a plain `.svg` import or `.svg?react` import is
+a React component, while `.svg?url` is a string containing the emitted asset
+URL.
+
+Only public build-time configuration should use `REACT_APP_` or `HEADLAMP_APP_`
+environment variables. The SDK embeds these values, together with `NODE_ENV`,
+in the client bundle. Do not place tokens, passwords, or other secrets in
+these variables.
+
 ## Deploying Plugins (General Information)
 
 Once your plugin is built and tested, you need to deploy it to your Headlamp instances. This section covers all deployment scenarios.

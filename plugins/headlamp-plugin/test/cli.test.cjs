@@ -20,7 +20,8 @@ const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { test } = require('node:test');
-const realYargs = require('yargs/yargs');
+const realYargs = require('yargs');
+const { removeFixture } = require('./helpers/cleanup.cjs');
 const { load, root } = require('./helpers/source.cjs');
 
 function fixture(t) {
@@ -40,7 +41,7 @@ function fixture(t) {
   t.after(() => {
     process.chdir(cwd);
     process.env = env;
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeFixture(dir);
   });
   return dir;
 }
@@ -104,7 +105,7 @@ async function run(args, options = {}) {
         );
       },
     },
-    'yargs/yargs': values => {
+    yargs: values => {
       const parser = realYargs(values).exitProcess(false);
       const proxy = new Proxy(parser, {
         get(target, property) {
@@ -269,6 +270,9 @@ test('build preserves scoped env values and maintains compressed assets without 
     },
   });
   assert.equal(result.status, 0);
+  assert.ok(result.messages.some(message => message === 'Injecting env var: REACT_APP_FIXTURE'));
+  assert.ok(result.messages.every(message => !message.includes('visible')));
+  assert.ok(result.messages.every(message => !message.includes('not exposed')));
   assert.equal(zlib.brotliDecompressSync(fs.readFileSync('dist/main.js.br')).toString(), value);
   assert.equal(
     zlib.brotliDecompressSync(fs.readFileSync('dist/nested/style.css.br')).toString(),

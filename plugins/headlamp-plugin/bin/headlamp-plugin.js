@@ -27,7 +27,7 @@ const path = require('path');
 const resolve = path.resolve;
 const child_process = require('child_process');
 const validate = require('validate-npm-package-name');
-const yargs = require('yargs/yargs');
+const yargs = require('yargs');
 const headlampPluginPkg = require('../package.json');
 const { getNativeTypeScriptCommand, getUpgradeOverrides } = require('./typescript');
 const { readTestConfiguration } = require('./test-config');
@@ -490,6 +490,7 @@ async function createArchive(pluginDir, outputDir) {
  *
  * @param {object} config - Rsbuild config object to mutate
  * @param {string[]} extraKeys - Additional Node-style keys to expose
+ * @returns {object} The mutated Rsbuild configuration.
  */
 function injectEnvVars(config, extraKeys = ['NODE_ENV']) {
   if (!config.source) {
@@ -506,7 +507,7 @@ function injectEnvVars(config, extraKeys = ['NODE_ENV']) {
     )
     .forEach(key => {
       const value = JSON.stringify(process.env[key]);
-      console.log(`Injecting env var: ${key} = ${value}`);
+      console.log(`Injecting env var: ${key}`);
       config.source.define[`import.meta.env.${key}`] = value;
       config.source.define[`process.env.${key}`] = value;
     });
@@ -522,7 +523,8 @@ async function start() {
   /**
    * Copies the built plugin to the app config folder ~/.config/Headlamp/plugins/
    *
-   * Adds a webpack config plugin for copying the folder.
+   * @param {object} rsbuildConfig - Configuration to extend with a copy hook.
+   * @returns {Promise<void>} Resolves after the copy hook is registered.
    */
   async function copyToPluginsFolder(rsbuildConfig) {
     const packageJson = JSON.parse(fs.readFileSync('package.json', 'utf8'));

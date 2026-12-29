@@ -19,6 +19,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const { removeFixture } = require('./helpers/cleanup.cjs');
 const { load } = require('./helpers/source.cjs');
 
 function fixture(t) {
@@ -27,7 +28,7 @@ function fixture(t) {
   process.chdir(dir);
   t.after(() => {
     process.chdir(cwd);
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeFixture(dir);
   });
   return dir;
 }
@@ -80,6 +81,19 @@ test('name injection walks from source files, skips malformed parents, and prese
       'useTranslation()'
     ),
     'useTranslation()'
+  );
+  fs.writeFileSync('package.json', JSON.stringify({ version: '1.0.0' }));
+  assert.equal(
+    loader.call(
+      { resourcePath: file },
+      'useTranslation()'
+    ),
+    'useTranslation()'
+  );
+  fs.writeFileSync('package.json', JSON.stringify({ name: '@example/default' }));
+  assert.equal(
+    load('config/plugin-name-injection-loader.cjs').call({}, 'useTranslation()'),
+    'useTranslation("@example/default")'
   );
 });
 
