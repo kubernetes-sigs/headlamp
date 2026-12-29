@@ -1476,6 +1476,28 @@ func (c *Context) buildProxy() (*httputil.ReverseProxy, error) {
 	return proxy, nil
 }
 
+// ProxyCancelRecorder is optionally implemented by an http.ResponseWriter to
+// learn when the reverse proxy error handler handled a context cancellation.
+type ProxyCancelRecorder interface {
+	RecordProxyCanceled()
+}
+
+func recordProxyCanceled(w http.ResponseWriter) {
+	for cur := w; cur != nil; {
+		if r, ok := cur.(ProxyCancelRecorder); ok {
+			r.RecordProxyCanceled()
+			return
+		}
+
+		u, ok := cur.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return
+		}
+
+		cur = u.Unwrap()
+	}
+}
+
 // proxyErrorHandler returns a reverse-proxy error handler that restores the
 // proxy response security headers on 502 errors, including after a 1xx
 // response clears the ResponseWriter headers.
@@ -1484,7 +1506,9 @@ func proxyErrorHandler(contextName string) func(http.ResponseWriter, *http.Reque
 		w.Header().Set("Content-Security-Policy", "sandbox")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 
-		if !errors.Is(err, context.Canceled) {
+		if errors.Is(err, context.Canceled) {
+			recordProxyCanceled(w)
+		} else {
 			logger.Log(logger.LevelError, map[string]string{logFieldContext: contextName}, err,
 				"proxying cluster request")
 		}
