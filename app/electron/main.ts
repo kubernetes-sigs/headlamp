@@ -76,7 +76,11 @@ import { PluginManagerEventListeners } from './pluginManagerIpc';
 import { readProtocolScheme } from './protocol';
 import { createProtocolHandler } from './protocolHandler';
 import { killAllProxies } from './proxies';
-import { createBeforeQuitHandler } from './quitCleanup';
+import {
+  forceStopBackendProcessSync,
+  registerQuitLifecycle,
+  stopBackendProcess,
+} from './quitCleanup';
 import {
   applyCommandEnvironment,
   environmentOverrides,
@@ -589,28 +593,40 @@ async function isWSL(): Promise<boolean> {
 let serverProcess: ChildProcessWithoutNullStreams | null;
 let intentionalQuit: boolean;
 let serverProcessQuit: boolean;
+let serverProcessCleanupPending = false;
 /** Child processes that emitted the trusted post-bind readiness marker. */
 const readyServerProcesses = new WeakSet<ChildProcessWithoutNullStreams>();
 
+async function stopServerProcess(): Promise<void> {
+  const child = serverProcess;
+  if (!child || serverProcessQuit) {
+    return;
+  }
+
+  intentionalQuit = true;
+  serverProcessCleanupPending = true;
+  console.info('stopping server process...');
+
+  const exited = await stopBackendProcess(child);
+  if (exited && serverProcess === child) {
+    serverProcess = null;
+    serverProcessCleanupPending = false;
+  }
+}
+
 function quitServerProcess() {
-  if ((!serverProcess || serverProcessQuit) && process.platform !== 'win32') {
-    console.error('server process already not running');
+  if (!serverProcess || (serverProcessQuit && !serverProcessCleanupPending)) {
     return;
   }
 
   intentionalQuit = true;
   console.info('stopping server process...');
 
-  if (!serverProcess) {
-    return;
-  }
-
-  serverProcess.stdin.destroy();
-  // @todo: should we try and end the process a bit more gracefully?
-  //       What happens if the kill signal doesn't kill it?
-  serverProcess.kill();
-
+  forceStopBackendProcessSync(serverProcess, {
+    allowExitedLeaderGroupKill: serverProcessCleanupPending,
+  });
   serverProcess = null;
+  serverProcessCleanupPending = false;
 }
 
 function getAcceleratorForPlatform(navigation: 'left' | 'right') {
@@ -1735,8 +1751,8 @@ function startElectron() {
     }
   });
 
-  const beforeQuit = createBeforeQuitHandler(
-    async () => {
+  registerQuitLifecycle(app, {
+    cleanupBeforeQuit: async () => {
       isQuitting = true;
       // Persist any zoom change still waiting on the debounced save.
       flushZoomFactorSave();
@@ -1761,9 +1777,8 @@ function startElectron() {
       };
       await Promise.all([killAllProxies(), cleanupMcp()]);
     },
-    () => app.quit()
-  );
-  app.on('before-quit', beforeQuit);
+    stopBackend: stopServerProcess,
+  });
 }
 
 if (!isRunningScript) {
