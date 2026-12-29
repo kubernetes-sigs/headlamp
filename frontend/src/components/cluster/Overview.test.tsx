@@ -15,23 +15,35 @@
  */
 
 import { render } from '@testing-library/react';
-import type React from 'react';
+import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import Overview from './Overview';
 
-const { chartMocks, eventUseList, nodeUseList, nodeUseMetrics, podUseList } = vi.hoisted(() => ({
-  chartMocks: {
-    CpuCircularChart: () => <div>cpu</div>,
-    MemoryCircularChart: () => <div>memory</div>,
-    NodesStatusCircleChart: () => <div>nodes</div>,
-    PodsStatusCircleChart: () => <div>pods</div>,
-  },
-  eventUseList: vi.fn(() => ({ items: [], errors: null })),
-  nodeUseList: vi.fn(() => [[]]),
-  nodeUseMetrics: vi.fn(() => [[], null]),
-  podUseList: vi.fn(() => [[]]),
-}));
+const { chartMocks, chartMounts, eventUseList, nodeUseList, nodeUseMetrics, podUseList } =
+  vi.hoisted(() => {
+    const chartMounts = { cpu: 0 };
+
+    return {
+      chartMocks: {
+        CpuCircularChart: () => {
+          React.useEffect(() => {
+            chartMounts.cpu += 1;
+          }, []);
+
+          return <div>cpu</div>;
+        },
+        MemoryCircularChart: () => <div>memory</div>,
+        NodesStatusCircleChart: () => <div>nodes</div>,
+        PodsStatusCircleChart: () => <div>pods</div>,
+      },
+      chartMounts,
+      eventUseList: vi.fn(() => ({ items: [], errors: null })),
+      nodeUseList: vi.fn(() => [[]]),
+      nodeUseMetrics: vi.fn(() => [[], null]),
+      podUseList: vi.fn(() => [[]]),
+    };
+  });
 
 vi.mock('react-i18next', async importOriginal => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
@@ -116,5 +128,25 @@ describe('Overview', () => {
       namespace: [],
       refetchInterval: OVERVIEW_REFETCH_INTERVAL_MS,
     });
+  });
+
+  it('keeps default chart components mounted across Overview rerenders', () => {
+    chartMounts.cpu = 0;
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <Overview />
+      </MemoryRouter>
+    );
+
+    expect(chartMounts.cpu).toBe(1);
+
+    rerender(
+      <MemoryRouter>
+        <Overview />
+      </MemoryRouter>
+    );
+
+    expect(chartMounts.cpu).toBe(1);
   });
 });
