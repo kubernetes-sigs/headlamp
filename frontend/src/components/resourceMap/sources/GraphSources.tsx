@@ -23,6 +23,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { KubeObject } from '../../../lib/k8s/cluster';
@@ -226,8 +227,48 @@ export function GraphSourceManager({ sources, children, relations }: GraphSource
     return _selectedSources;
   });
 
+  // Sources the user has turned on or off themselves. A source that arrives after the
+  // manager has mounted, such as one gated on an availability probe, joins the default
+  // selection only while the user has not decided about it.
+  const touchedSources = useRef(new Set<string>());
+
+  useEffect(() => {
+    const arrived: string[] = [];
+
+    const step = (source: GraphSource) => {
+      if (!(source.isEnabledByDefault ?? true)) {
+        return;
+      }
+      if (!touchedSources.current.has(source.id)) {
+        arrived.push(source.id);
+      }
+      if ('sources' in source) {
+        source.sources.forEach(step);
+      }
+    };
+    sources.forEach(step);
+
+    setSelectedSources(selection => {
+      const missing = arrived.filter(id => !selection.has(id));
+      if (missing.length === 0) {
+        return selection;
+      }
+      const next = new Set(selection);
+      missing.forEach(id => next.add(id));
+      return next;
+    });
+  }, [sources]);
+
   const toggleSelection = useCallback(
     (source: GraphSource) => {
+      const markTouched = (source: GraphSource) => {
+        touchedSources.current.add(source.id);
+        if ('sources' in source) {
+          source.sources.forEach(markTouched);
+        }
+      };
+      markTouched(source);
+
       setSelectedSources(selection => {
         const isSelected = (source: GraphSource): boolean =>
           'sources' in source ? source.sources.every(s => isSelected(s)) : selection.has(source.id);
