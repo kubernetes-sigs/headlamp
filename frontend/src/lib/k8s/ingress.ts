@@ -137,12 +137,11 @@ class Ingress extends KubeObject<KubeIngress> {
     return this.jsonData.spec;
   }
 
+  /** Load balancer addresses, unique, sorted and comma separated, like kubectl prints them. */
   getAddresses(): string {
     const ingressEntries = this.jsonData.status?.loadBalancer?.ingress ?? [];
-    return ingressEntries
-      .map(entry => entry.ip || entry.hostname)
-      .filter(Boolean)
-      .join(', ');
+    const addresses = ingressEntries.map(entry => entry.ip || entry.hostname).filter(Boolean);
+    return [...new Set(addresses)].sort().join(',');
   }
 
   getHosts() {

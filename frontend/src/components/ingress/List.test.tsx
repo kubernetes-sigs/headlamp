@@ -76,6 +76,7 @@ describe('IngressList', () => {
       'cluster',
       'class',
       'hosts',
+      'address',
       'paths',
       'labels',
       'age',
@@ -97,6 +98,17 @@ describe('IngressList', () => {
 
     const hostsColumn = getColumn('hosts');
     expect(hostsColumn.getValue(ingress)).toBe('foo.com, bar.com, *');
+  });
+
+  it('shows the load balancer addresses', () => {
+    render(
+      <TestContext>
+        <IngressList />
+      </TestContext>
+    );
+
+    const ingress = { getAddresses: () => '203.0.113.10,lb.example.com' };
+    expect(getColumn('address').getValue(ingress)).toBe('203.0.113.10,lb.example.com');
   });
 
   it('extracts paths with numeric service port', () => {

@@ -115,7 +115,7 @@ describe('Ingress class', () => {
       const addresses = ingress.getAddresses();
       expect(addresses).toContain('example.elb.amazonaws.com');
       expect(addresses).toContain('203.0.113.1');
-      expect(addresses).toBe('example.elb.amazonaws.com, 203.0.113.1');
+      expect(addresses).toBe('203.0.113.1,example.elb.amazonaws.com');
     });
 
     it('prefers ip over hostname for the same ingress entry, like kubectl', () => {
@@ -127,6 +127,23 @@ describe('Ingress class', () => {
       };
       const ingress = new Ingress(data);
       expect(ingress.getAddresses()).toBe('192.0.2.1');
+    });
+
+    it('sorts addresses and removes duplicates, like kubectl', () => {
+      const data = JSON.parse(JSON.stringify(mockIngressData));
+      data.status = {
+        loadBalancer: {
+          ingress: [
+            { hostname: 'lb.example.com' },
+            { ip: '203.0.113.20' },
+            { ip: '203.0.113.10' },
+            { ip: '203.0.113.20' },
+          ],
+        },
+      };
+      const ingress = new Ingress(data);
+
+      expect(ingress.getAddresses()).toBe('203.0.113.10,203.0.113.20,lb.example.com');
     });
 
     it('returns empty string when no load balancer ingress', () => {
