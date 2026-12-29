@@ -118,7 +118,7 @@ describe('Ingress class', () => {
       expect(addresses).toBe('example.elb.amazonaws.com, 203.0.113.1');
     });
 
-    it('prefers hostname over ip for the same ingress entry', () => {
+    it('prefers ip over hostname for the same ingress entry, like kubectl', () => {
       const data = JSON.parse(JSON.stringify(mockIngressData));
       data.status = {
         loadBalancer: {
@@ -126,7 +126,7 @@ describe('Ingress class', () => {
         },
       };
       const ingress = new Ingress(data);
-      expect(ingress.getAddresses()).toBe('example.com');
+      expect(ingress.getAddresses()).toBe('192.0.2.1');
     });
 
     it('returns empty string when no load balancer ingress', () => {
