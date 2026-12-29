@@ -76,6 +76,9 @@ test.each(['/headlamp', '/headlamp/'])(
       const relativeAssetsPlugin = rsbuildConfig.plugins.find(
         plugin => plugin.name === 'use-relative-static-assets'
       );
+      const runtimeBasePlugin = rsbuildConfig.plugins.find(
+        plugin => plugin.name === 'use-runtime-base'
+      );
       const developmentAssetsPlugin = rsbuildConfig.plugins.find(
         plugin => plugin.name === 'use-development-static-assets'
       );
@@ -92,6 +95,13 @@ test.each(['/headlamp', '/headlamp/'])(
       expect(webSocketProxy.pathFilter).not.toContain('/headlamp//wsMultiplexer');
       expect(relativeAssetsPlugin.apply).toBe('build');
       expect(developmentAssetsPlugin.apply).toBe('serve');
+      let buildHtml = '<html><head></head><body></body></html>';
+      runtimeBasePlugin.setup({
+        modifyHTML(callback) {
+          buildHtml = callback(buildHtml);
+        },
+      });
+      expect(buildHtml).toContain(`<base href="${publicUrl.replace(/\/?$/, '/')}">`);
       expect(rewriteStaticAssetUrls(staticAssets, normalizedBase)).toBe(
         `<link href="${normalizedBase}/favicon.ico"><link href="${normalizedBase}/manifest.json">`
       );

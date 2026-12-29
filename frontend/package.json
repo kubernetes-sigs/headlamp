@@ -236,6 +236,7 @@
     "@chanzuckerberg/axe-storybook-testing": "^10.0.0",
     "@storybook/addon-docs": "^10.6.11",
     "@storybook/addon-links": "^10.6.11",
+    "@storybook/react": "^10.6.11",
     "@svgr/core": "^8.1.0",
     "@svgr/plugin-jsx": "^8.1.0",
     "@testing-library/jest-dom": "^6.4.8",

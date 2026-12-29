@@ -174,12 +174,16 @@ jobs:
       if: steps.cache-image-restore2.outputs.cache-hit != 'true'
       run: |
         echo "Extract pod-counter plugin into .plugins folder, which will be copied into image later by 'make image'."
-        cd plugins/examples/pod-counter
-        npm ci
-        npm run build
-        cd ../../../
         cd plugins/headlamp-plugin
         npm ci
+        npm run build
+        npm pack
+        tarball="$(pwd)/$(ls -t kinvolk-headlamp-plugin-*.tgz | head -1)"
+        cd ../examples/pod-counter
+        npm ci
+        npm install --no-save "$tarball"
+        npm run build
+        cd ../../headlamp-plugin
         node bin/headlamp-plugin.js extract ../examples/pod-counter ../../.plugins/
         cd ../../
         ls -laR .plugins

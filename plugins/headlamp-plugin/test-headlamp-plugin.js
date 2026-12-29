@@ -420,7 +420,7 @@ function runAndCaptureOutput(cmd, args) {
  * @returns {{ command: string, args: string[] }} Process invocation.
  */
 function resolveInvocation(command, args) {
-  if (command !== 'npm') return { command, args };
+  if (command !== 'npm' || process.platform !== 'win32') return { command, args };
   const npmCli =
     process.env.npm_execpath ||
     path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');

@@ -67,11 +67,13 @@ const useDevelopmentStaticAssetsPlugin = (): RsbuildPlugin => ({
   },
 });
 
-const useRuntimeBasePlugin = (): RsbuildPlugin => ({
+const useRuntimeBasePlugin = (base: string): RsbuildPlugin => ({
   name: 'use-runtime-base',
   apply: 'build',
   setup(api) {
-    api.modifyHTML(html => html.replace('<head>', '<head>\n    <base href="./">'));
+    api.modifyHTML(html =>
+      html.replace('<head>', `<head>\n    <base href="${base.replace(/\/?$/, '/')}">`)
+    );
   },
 });
 
@@ -215,7 +217,7 @@ export default defineConfig({
   plugins: [
     useRelativeStaticAssetsPlugin(),
     useDevelopmentStaticAssetsPlugin(),
-    useRuntimeBasePlugin(),
+    useRuntimeBasePlugin(frontendBaseUrl),
     pluginReact({
       swcReactOptions: {
         throwIfNamespace: false,

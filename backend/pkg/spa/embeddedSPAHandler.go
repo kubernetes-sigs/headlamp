@@ -18,6 +18,7 @@ package spa
 
 import (
 	"bytes"
+	"fmt"
 	"html"
 	"io"
 	"io/fs"
@@ -169,6 +170,25 @@ func (h embeddedSpaHandler) rewriteIndexContent(content []byte, isServingIndex b
 	for _, oldPattern := range oldPatterns {
 		content = bytes.ReplaceAll(content, []byte(oldPattern), []byte(newPattern))
 	}
+
+	for _, assignment := range []string{
+		"__baseUrl__ = './<%= BASE_URL %>'",
+		"__baseUrl__ = '%BASE_URL%./'",
+	} {
+		content = bytes.ReplaceAll(
+			content,
+			[]byte(assignment),
+			[]byte(fmt.Sprintf("__baseUrl__ = '%s'", h.baseURL)),
+		)
+	}
+
+	// Keep this independent of builder formatting: Rsbuild can emit the
+	// __baseUrl__ expression over multiple lines.
+	content = bytes.ReplaceAll(
+		content,
+		[]byte("headlampBaseUrl = __baseUrl__"),
+		[]byte(fmt.Sprintf("headlampBaseUrl = '%s'", h.baseURL)),
+	)
 
 	// Replace any remaining './' patterns in the content.
 	content = bytes.ReplaceAll(content, []byte("'./'"), []byte(h.baseURL+"/"))

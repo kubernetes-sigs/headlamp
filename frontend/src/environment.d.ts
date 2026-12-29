@@ -40,7 +40,13 @@ declare module '*.svg' {
 
 declare module '*.svg?react' {
   import type { FunctionComponent, SVGAttributes } from 'react';
-  const component: FunctionComponent<SVGAttributes<SVGElement>>;
+  type SvgComponentProps = SVGAttributes<SVGElement> & {
+    /** Optional accessible title inserted by SVGR. */
+    title?: string;
+    /** Optional ID for the generated SVG title. */
+    titleId?: string;
+  };
+  const component: FunctionComponent<SvgComponentProps>;
   export default component;
 }
 

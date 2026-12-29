@@ -39,13 +39,25 @@ interface ImportMeta {
 
 declare module '*.svg' {
   import * as React from 'react';
-  const content: React.FunctionComponent<React.SVGAttributes<SVGElement>>;
+  type SvgComponentProps = React.SVGAttributes<SVGElement> & {
+    /** Optional accessible title inserted by SVGR. */
+    title?: string;
+    /** Optional ID for the generated SVG title. */
+    titleId?: string;
+  };
+  const content: React.FunctionComponent<SvgComponentProps>;
   export default content;
 }
 
 declare module '*.svg?react' {
   import * as React from 'react';
-  const content: React.FunctionComponent<React.SVGAttributes<SVGElement>>;
+  type SvgComponentProps = React.SVGAttributes<SVGElement> & {
+    /** Optional accessible title inserted by SVGR. */
+    title?: string;
+    /** Optional ID for the generated SVG title. */
+    titleId?: string;
+  };
+  const content: React.FunctionComponent<SvgComponentProps>;
   export default content;
 }
 
