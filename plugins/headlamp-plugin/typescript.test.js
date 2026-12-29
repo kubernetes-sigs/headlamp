@@ -73,12 +73,15 @@ test('shared plugin config provides ES2022 and iterable DOM APIs', t => {
   fs.mkdirSync(path.join(directory, 'src'));
   fs.writeFileSync(
     path.join(directory, 'src', 'index.ts'),
-    `const last: number | undefined = [1, 2, 3].at(-1);
+    `import Logo from './logo.svg';
+const component: React.FunctionComponent<React.SVGAttributes<SVGElement>> = Logo;
+const last: number | undefined = [1, 2, 3].at(-1);
 const letter: string | undefined = 'plugin'.at(-1);
 for (const element of document.querySelectorAll('div')) {
   element.dataset.last = String(last);
   element.textContent = letter ?? '';
 }
+void component;
 export {};
 `
   );
