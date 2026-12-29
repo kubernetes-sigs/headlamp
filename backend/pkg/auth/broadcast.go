@@ -128,7 +128,8 @@ func BroadcastOIDCToken(params BroadcastOIDCTokenParams) (bool, error) {
 	}
 
 	// The source reads the shared token too, so it is refreshed in one place.
-	// Targets keep their own cookies; only their logout markers are lifted.
+	// Targets keep their own cookies; only their logout markers are lifted. An
+	// own token older than this login no longer wins (see ReadClusterToken).
 	joinSharedToken(params.Writer, params.Request, source, params.BaseURL)
 
 	for _, target := range targets {

@@ -620,32 +620,64 @@ func getChunkedAuthToken(r *http.Request, prefix, sanitizedCluster string) strin
 }
 
 // ReadClusterToken returns the cluster's own cookie token or, unless the
-// cluster is logged out, its shared token and key. sharedKey is "" for an own
-// token; a nil resolve reads the own cookie only, like GetTokenFromCookie.
+// cluster is logged out, its shared token and key. An own token wins over the
+// shared one, except when the shared one is a newer login of the same user
+// (supersedesOwnToken). sharedKey is "" for an own token; a nil resolve reads
+// the own cookie only, like GetTokenFromCookie.
 func ReadClusterToken(
 	r *http.Request, cluster string, resolve SharedTokenKeyResolver,
 ) (token, sharedKey string, err error) {
-	token, err = GetTokenFromCookie(r, cluster)
-	if err != nil || token != "" || resolve == nil || !hasCookieWithPrefix(r, sharedTokenCookiePrefix) {
-		return token, "", err
+	own, err := GetTokenFromCookie(r, cluster)
+	if err != nil || resolve == nil || !hasCookieWithPrefix(r, sharedTokenCookiePrefix) {
+		return own, "", err
 	}
 
 	// Without the marker name a logout cannot be seen, so nothing is shared.
 	key, logoutMarker, ok := resolve(cluster)
 	if !ok || logoutMarker == "" {
-		return "", "", nil
+		return own, "", nil
 	}
 
 	if _, err := r.Cookie(logoutMarker); err == nil {
-		return "", "", nil
+		return own, "", nil
 	}
 
-	token = getChunkedAuthToken(r, sharedTokenCookiePrefix, key)
-	if token == "" {
-		return "", "", nil
+	shared := getChunkedAuthToken(r, sharedTokenCookiePrefix, key)
+	if shared == "" || (own != "" && !supersedesOwnToken(shared, own)) {
+		return own, "", nil
 	}
 
-	return token, key, nil
+	return shared, key, nil
+}
+
+// supersedesOwnToken reports whether shared was issued after own to the same
+// issuer and subject. Own cookies left from an earlier login would otherwise
+// hide a new broadcast login until they expire. Tokens that cannot be compared
+// (opaque, or without these claims) never supersede. The claims are not
+// verified: both tokens come from the same browser, and the API server
+// verifies the chosen one.
+func supersedesOwnToken(shared, own string) bool {
+	sharedIssuer, sharedSubject, sharedIssuedAt, ok := tokenIdentity(shared)
+	if !ok {
+		return false
+	}
+
+	ownIssuer, ownSubject, ownIssuedAt, ok := tokenIdentity(own)
+
+	return ok && sharedIssuer == ownIssuer && sharedSubject == ownSubject && sharedIssuedAt > ownIssuedAt
+}
+
+func tokenIdentity(token string) (issuer, subject string, issuedAt float64, ok bool) {
+	claims, status, _ := parseClaimsFromToken(token)
+	if status != 0 {
+		return "", "", 0, false
+	}
+
+	issuer, _ = claims["iss"].(string)
+	subject, _ = claims["sub"].(string)
+	issuedAt, _ = claims["iat"].(float64)
+
+	return issuer, subject, issuedAt, issuer != "" && subject != "" && issuedAt > 0
 }
 
 func hasCookieWithPrefix(r *http.Request, prefix string) bool {

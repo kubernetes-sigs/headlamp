@@ -234,6 +234,84 @@ func TestGetTokenFromCookieOwnCookieWinsOverSharedToken(t *testing.T) {
 	assert.Empty(t, key, "an own token is not reported as shared")
 }
 
+// TestReadClusterTokenNewerSharedLoginSupersedesOwnToken: an own cookie left
+// from an earlier login must not hide a newer broadcast login of the same user.
+func TestReadClusterTokenNewerSharedLoginSupersedesOwnToken(t *testing.T) {
+	jwt := func(iss, sub string, iat int64) string {
+		return makeJWTWithPayload(t, map[string]interface{}{"iss": iss, "sub": sub, "iat": iat})
+	}
+
+	own := jwt(testIssuerA, "user", 100)
+
+	tests := []struct {
+		name       string
+		own        string
+		shared     string
+		loggedOut  bool
+		wantShared bool
+	}{
+		{name: "newer login of the same user", own: own, shared: jwt(testIssuerA, "user", 200), wantShared: true},
+		{name: "older shared token", own: own, shared: jwt(testIssuerA, "user", 50)},
+		{name: "same age", own: own, shared: jwt(testIssuerA, "user", 100)},
+		{name: "another user", own: own, shared: jwt(testIssuerA, "other", 200)},
+		{name: "another issuer", own: own, shared: jwt(testIssuerB, "user", 200)},
+		{name: "opaque shared token", own: own, shared: sharedTestToken},
+		{name: "opaque own token", own: "opaque-own", shared: jwt(testIssuerA, "user", 200)},
+		{name: "claims missing", own: jwt("", "", 100), shared: jwt("", "", 200)},
+		{name: "logged-out cluster", own: own, shared: jwt(testIssuerA, "user", 200), loggedOut: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := clusterRequest(sharedTestCluster)
+			addRequestCookie(req, ownCookieName(sharedTestCluster), tt.own)
+			addRequestCookie(req, sharedCookieName(sharedTestKey, 0), tt.shared)
+
+			if tt.loggedOut {
+				addRequestCookie(req, outCookieName(), "1")
+			}
+
+			wantToken, wantKey := tt.own, ""
+			if tt.wantShared {
+				wantToken, wantKey = tt.shared, sharedTestKey
+			}
+
+			token, key, err := auth.ReadClusterToken(req, sharedTestCluster, sharedTestResolver(t))
+			require.NoError(t, err)
+			assert.Equal(t, wantToken, token)
+			assert.Equal(t, wantKey, key)
+		})
+	}
+}
+
+// TestOIDCTokenRefreshMiddlewareHandsOffNewerSharedToken: the handlers get the
+// newer shared token in Authorization even though the own cookie is still sent.
+func TestOIDCTokenRefreshMiddlewareHandsOffNewerSharedToken(t *testing.T) {
+	claims := map[string]interface{}{"iss": testIssuerA, "sub": "user", "iat": 100}
+	own := makeJWTWithPayload(t, claims)
+	claims["iat"] = 200
+	shared := makeJWTWithPayload(t, claims)
+
+	var seen *http.Request
+
+	handler := auth.NewOIDCTokenRefreshMiddleware(auth.OIDCTokenRefreshConfig{
+		KubeConfigStore:       sharedTestStore(t),
+		TelemetryHandler:      &telemetry.RequestHandler{},
+		OidcUseTokenBroadcast: true,
+	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = r
+	}))
+
+	req := clusterRequest(sharedTestCluster)
+	addRequestCookie(req, ownCookieName(sharedTestCluster), own)
+	addRequestCookie(req, sharedCookieName(sharedTestKey, 0), shared)
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	require.NotNil(t, seen)
+	assert.Equal(t, "Bearer "+shared, seen.Header.Get("Authorization"))
+	assert.True(t, auth.IsSharedTokenRequest(seen))
+}
+
 func TestGetTokenFromCookieReadsOwnCookieOnly(t *testing.T) {
 	req := clusterRequest(sharedTestCluster)
 	addRequestCookie(req, sharedCookieName(sharedTestKey, 0), sharedTestToken)
