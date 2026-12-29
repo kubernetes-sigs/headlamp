@@ -188,13 +188,24 @@ func (c *HeadlampConfig) writeCachedClusterTags(
 			return err
 		}
 
-		if !kubeconfigConnectionMatches(
-			config, config.Contexts[contextName], expectedServer, expectedAuthType,
-		) {
+		ctx := config.Contexts[contextName]
+		if ctx == nil {
 			return errClusterTagsConflict
 		}
 
-		return updateHeadlampInfo(config.Contexts[contextName], map[string]interface{}{"tags": tags})
+		if expectedServer != nil || expectedAuthType != nil {
+			cluster, user, err := policy.ResolveContextReferences(path, expected.Source, config, ctx)
+			if err != nil {
+				return err
+			}
+
+			connection := &kubeconfig.Context{Cluster: cluster, AuthInfo: user}
+			if !connectionMatches(connection, expectedServer, expectedAuthType) {
+				return errClusterTagsConflict
+			}
+		}
+
+		return updateHeadlampInfo(ctx, map[string]interface{}{"tags": tags})
 	}, func(config *api.Config, _ int) error {
 		updated := current.Copy()
 
@@ -226,8 +237,11 @@ func cachedContextMatches(
 		current.ClusterID == expected.ClusterID &&
 		current.Source == expected.Source &&
 		current.KubeConfigPath == expected.KubeConfigPath &&
-		!current.Internal &&
-		(expectedServer == nil || (current.Cluster != nil && current.Cluster.Server == *expectedServer)) &&
+		!current.Internal && connectionMatches(current, expectedServer, expectedAuthType)
+}
+
+func connectionMatches(current *kubeconfig.Context, expectedServer, expectedAuthType *string) bool {
+	return (expectedServer == nil || (current.Cluster != nil && current.Cluster.Server == *expectedServer)) &&
 		(expectedAuthType == nil || current.AuthType() == *expectedAuthType)
 }
 
@@ -257,27 +271,6 @@ func findContextByClusterIdentity(config *api.Config, path, clusterID string) (s
 	}
 
 	return contextName, nil
-}
-
-func kubeconfigConnectionMatches(
-	config *api.Config,
-	context *api.Context,
-	expectedServer, expectedAuthType *string,
-) bool {
-	if context == nil {
-		return false
-	}
-
-	cluster := config.Clusters[context.Cluster]
-	authInfo := config.AuthInfos[context.AuthInfo]
-	authType := ""
-
-	if authInfo != nil && authInfo.AuthProvider != nil {
-		authType = "oidc"
-	}
-
-	return (expectedServer == nil || (cluster != nil && cluster.Server == *expectedServer)) &&
-		(expectedAuthType == nil || authType == *expectedAuthType)
 }
 
 func writeClusterTags(

@@ -1104,25 +1104,38 @@ func openPolicyFile(path string) (*os.File, error) {
 // returns data, the effective source, and any open/read/post-read identity
 // error; callers must not publish non-nil data when the error is non-nil.
 func (p *FilePolicy) ReadFile(path string, source int) ([]byte, int, error) {
+	data, _, err := p.readFileWithIdentity(path, source)
+
+	return data, source, err
+}
+
+// readFileWithIdentity returns the identity of the checked descriptor together
+// with its contents, so callers can identify aliases without another path read.
+func (p *FilePolicy) readFileWithIdentity(path string, source int) ([]byte, os.FileInfo, error) {
 	check, err := p.fileCheck(path, source, source == DynamicCluster)
 	if err != nil {
-		return nil, source, err
+		return nil, nil, err
 	}
 
 	file, err := openPolicyFile(path)
 	if err != nil {
-		return nil, source, err
+		return nil, nil, err
 	}
 	defer func() { _ = file.Close() }()
 
 	if err := check(file); err != nil {
-		return nil, source, err
+		return nil, nil, err
+	}
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, nil, err
 	}
 
 	data, err := io.ReadAll(file)
 	if err != nil {
-		return nil, source, err
+		return nil, nil, err
 	}
 
-	return data, source, check(file)
+	return data, info, check(file)
 }

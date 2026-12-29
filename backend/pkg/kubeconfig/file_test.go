@@ -416,6 +416,120 @@ func TestWriteToFileConcurrentMerge(t *testing.T) {
 	}
 }
 
+func TestRemoveContextFromFileSplitReferences(t *testing.T) {
+	for _, localUser := range []bool{false, true} {
+		t.Run(fmt.Sprintf("localUser=%t", localUser), func(t *testing.T) {
+			dir := t.TempDir()
+			path, other := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+			config := api.NewConfig()
+			config.Contexts["a"] = &api.Context{Cluster: "cluster", AuthInfo: "user"}
+			config.Clusters["cluster"] = &api.Cluster{Server: "https://cluster.example"}
+			config.AuthInfos["user"] = &api.AuthInfo{Token: "shared"}
+			require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+			split := api.NewConfig()
+			split.Contexts["b"] = config.Contexts["a"]
+
+			if localUser {
+				split.AuthInfos["user"] = &api.AuthInfo{Token: "local"}
+			}
+
+			require.NoError(t, clientcmd.WriteToFile(*split, other))
+
+			paths := path + string(os.PathListSeparator) + other
+			policy := kubeconfig.NewFilePolicy()
+			require.NoError(t, policy.SetAdministratorPaths(paths))
+			require.NoError(t, policy.RemoveContextFromFileAndPublish("a", path, kubeconfig.KubeConfig, nil))
+
+			saved, err := clientcmd.LoadFromFile(path)
+			require.NoError(t, err)
+			require.Empty(t, saved.Contexts)
+			require.Contains(t, saved.Clusters, "cluster")
+			require.Equal(t, !localUser, saved.AuthInfos["user"] != nil)
+
+			contexts, errs, err := policy.LoadContextsFromMultipleFiles(paths, kubeconfig.KubeConfig)
+			require.NoError(t, err)
+			require.Empty(t, errs)
+			require.Len(t, contexts, 1)
+			require.Equal(t, "b", contexts[0].Name)
+			require.Equal(t, "https://cluster.example", contexts[0].Cluster.Server)
+		})
+	}
+}
+
+func TestRemoveContextFromFileSplitAliasAndUnusedInvalidEntry(t *testing.T) {
+	dir := t.TempDir()
+	path, other := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	alias := dir + string(os.PathSeparator) + "." + string(os.PathSeparator) + "a"
+	config := api.NewConfig()
+	config.Contexts["a"] = &api.Context{Cluster: "cluster", AuthInfo: "user"}
+	config.Clusters["cluster"] = &api.Cluster{Server: "https://cluster.example"}
+	config.AuthInfos["user"] = &api.AuthInfo{Token: "shared"}
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+	const split = `apiVersion: v1
+kind: Config
+clusters: []
+contexts:
+- name: b
+  context:
+    cluster: cluster
+    user: user
+users:
+- name: unused
+  user:
+    client-certificate-data: invalid%base64
+`
+	require.NoError(t, os.WriteFile(other, []byte(split), 0o600))
+	paths := path + string(os.PathListSeparator) + alias + string(os.PathListSeparator) + other
+	policy := kubeconfig.NewFilePolicy()
+	require.NoError(t, policy.SetAdministratorPaths(paths))
+	require.NoError(t, policy.RemoveContextFromFileAndPublish("a", alias, kubeconfig.KubeConfig, nil))
+
+	saved, err := clientcmd.LoadFromFile(path)
+	require.NoError(t, err)
+	require.Empty(t, saved.Contexts)
+	require.Contains(t, saved.Clusters, "cluster")
+	require.Contains(t, saved.AuthInfos, "user")
+
+	contexts, errs, err := policy.LoadContextsFromMultipleFiles(paths, kubeconfig.KubeConfig)
+	require.NoError(t, err)
+	require.Empty(t, errs)
+	require.Len(t, contexts, 1)
+	require.Equal(t, "b", contexts[0].Name)
+	require.Equal(t, "https://cluster.example", contexts[0].Cluster.Server)
+}
+
+func TestResolveContextReferencesRejectsSelectedInvalidEntry(t *testing.T) {
+	dir := t.TempDir()
+	path, other, later := filepath.Join(dir, "context"), filepath.Join(dir, "first"), filepath.Join(dir, "later")
+	config := api.NewConfig()
+	config.Contexts["split"] = &api.Context{Cluster: "cluster", AuthInfo: "user"}
+	config.Clusters["cluster"] = &api.Cluster{Server: "https://cluster.example"}
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+	const malformed = `apiVersion: v1
+kind: Config
+contexts: []
+clusters: []
+users:
+- name: user
+  user:
+    client-certificate-data: invalid%base64
+`
+	require.NoError(t, os.WriteFile(other, []byte(malformed), 0o600))
+
+	valid := api.NewConfig()
+	valid.AuthInfos["user"] = &api.AuthInfo{Token: "other"}
+	require.NoError(t, clientcmd.WriteToFile(*valid, later))
+
+	policy := kubeconfig.NewFilePolicy()
+	require.NoError(t, policy.SetAdministratorPaths(path, other, later))
+	_, user, err := policy.ResolveContextReferences(path, kubeconfig.KubeConfig, config, config.Contexts["split"])
+	require.Error(t, err)
+	require.Nil(t, user)
+}
+
 func TestRemoveContextFromFile(t *testing.T) {
 	data, err := os.ReadFile("./test_data/kubeconfig1")
 	require.NoError(t, err)

@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -357,6 +358,71 @@ func TestUpdateClusterTagsRejectsSameIDConnectionReplacement(t *testing.T) {
 		),
 		errClusterTagsConflict,
 	)
+}
+
+func TestUpdateClusterTagsSplitReferences(t *testing.T) {
+	dir := t.TempDir()
+	path, other := filepath.Join(dir, "context"), filepath.Join(dir, "connection")
+	config := api.NewConfig()
+	config.Contexts["split"] = &api.Context{Cluster: "cluster", AuthInfo: "user"}
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+	connection := api.NewConfig()
+	connection.Clusters["cluster"] = &api.Cluster{Server: "https://original.example"}
+	connection.AuthInfos["user"] = &api.AuthInfo{AuthProvider: &api.AuthProviderConfig{
+		Name:   "oidc",
+		Config: map[string]string{"idp-issuer-url": "https://issuer.example.test", "client-id": "test"},
+	}}
+	require.NoError(t, clientcmd.WriteToFile(*connection, other))
+
+	before, err := os.ReadFile(other) //nolint:gosec // Test-owned kubeconfig.
+	require.NoError(t, err)
+	// An invalid credential that no context uses must not block a valid tag save.
+	const unusedUser = "users:\n- name: unused\n  user:\n    client-certificate-data: invalid%base64\n"
+
+	withUnused := strings.Replace(string(before), "users:\n", unusedUser, 1)
+	require.NotEqual(t, string(before), withUnused)
+	before = []byte(withUnused)
+	require.NoError(t, os.WriteFile(other, before, 0o600)) //nolint:gosec // Test-owned kubeconfig.
+
+	paths := path + string(os.PathListSeparator) + other
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, paths, kubeconfig.KubeConfig, nil))
+	cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store, KubeConfigPath: paths},
+	}}
+	expected, err := store.GetContext("split")
+	require.NoError(t, err)
+
+	server, authType := expected.Cluster.Server, expected.AuthType()
+	require.Equal(t, "oidc", authType)
+
+	save := func() error {
+		return cfg.writeCachedClusterTags(path, expected, map[string]string{"env": "prod"}, &server, &authType)
+	}
+
+	require.NoError(t, save())
+
+	after, err := os.ReadFile(other) //nolint:gosec // Test-owned kubeconfig.
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+
+	saved, err := clientcmd.LoadFromFile(path)
+	require.NoError(t, err)
+	require.Empty(t, saved.Clusters)
+	require.Empty(t, saved.AuthInfos)
+	data, err := json.Marshal(saved.Contexts["split"].Extensions["headlamp_info"])
+	require.NoError(t, err)
+	require.JSONEq(t, `{"tags":{"env":"prod"}}`, string(data))
+
+	connection.Clusters["cluster"].Server = "https://replacement.example"
+	require.NoError(t, clientcmd.WriteToFile(*connection, other))
+	require.ErrorIs(t, save(), errClusterTagsConflict)
+
+	connection.Clusters["cluster"].Server = server
+	connection.AuthInfos["user"].AuthProvider = nil
+	require.NoError(t, clientcmd.WriteToFile(*connection, other))
+	require.ErrorIs(t, save(), errClusterTagsConflict)
 }
 
 func TestUpdateClusterTagsAllowsMetadataOnlyFileReload(t *testing.T) {
