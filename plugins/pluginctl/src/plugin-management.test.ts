@@ -1325,7 +1325,7 @@ describe('installation receipts', () => {
         .createHash('sha256')
         .update(
           JSON.stringify({
-            inventoryPath: fs.realpathSync(destination),
+            inventoryPath: fs.realpathSync.native(destination),
             bundleName: 'plugin',
             operation,
             token: 'interrupted',
@@ -2968,6 +2968,251 @@ describe('installation receipts', () => {
       expect(receipts.some(r => r.bundleName === 'dual-plugin')).toBe(false);
     } finally {
       pluginManagement.setInstallationIntegrityEnabled(false);
+    }
+  });
+
+  test('does not delete an unrelated live plugin when a staged backup matches the requested package name', async () => {
+    const liveDir = path.join(destination, 'my-plugin');
+    fs.mkdirSync(liveDir, { recursive: true });
+    fs.writeFileSync(path.join(liveDir, 'main.js'), '// @other/my-plugin');
+    fs.writeFileSync(
+      path.join(liveDir, 'package.json'),
+      JSON.stringify({ name: '@other/my-plugin', version: '1.0.0', isManagedByHeadlampPlugin: true })
+    );
+
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    const staleBackup = path.join(updateRoot, 'my-plugin.update-backup-tok1');
+    fs.mkdirSync(staleBackup, { recursive: true });
+    fs.writeFileSync(path.join(staleBackup, 'main.js'), '// @example/my-plugin');
+    fs.writeFileSync(
+      path.join(staleBackup, 'package.json'),
+      JSON.stringify({
+        name: '@example/my-plugin',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    pluginManagement.setPluginDataPath(path.dirname(receiptFile));
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(liveDir, {
+        repository: 'other',
+        package: 'my-plugin',
+        packageId,
+        repositoryId,
+      });
+
+      expect(() => PluginManager.uninstall('@example/my-plugin', destination)).toThrow(
+        'Plugin not found'
+      );
+      expect(fs.existsSync(path.join(liveDir, 'main.js'))).toBe(true);
+      expect(JSON.parse(fs.readFileSync(path.join(liveDir, 'package.json'), 'utf8')).name).toBe(
+        '@other/my-plugin'
+      );
+      expect(
+        pluginManagement.readPluginInstallationReceipt(liveDir, {
+          repository: 'other',
+          package: 'my-plugin',
+          packageId,
+          repositoryId,
+        })
+      ).toBeDefined();
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+    }
+  });
+
+  test('recovers and uninstalls when live package.json is malformed and a valid staged backup exists', () => {
+    const targetDir = path.join(destination, 'malformed-plugin');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'main.js'), '// partial');
+    fs.writeFileSync(path.join(targetDir, 'package.json'), '{"name":');
+
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    const backupDir = path.join(updateRoot, 'malformed-plugin.update-backup-tok1');
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.writeFileSync(path.join(backupDir, 'main.js'), '// restored');
+    fs.writeFileSync(
+      path.join(backupDir, 'package.json'),
+      JSON.stringify({
+        name: 'malformed-plugin',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    const beforeRemoveCalls: string[] = [];
+    PluginManager.uninstall('malformed-plugin', destination, null, folderName => {
+      beforeRemoveCalls.push(folderName);
+      expect(fs.readFileSync(path.join(targetDir, 'main.js'), 'utf8')).toBe('// restored');
+    });
+
+    expect(beforeRemoveCalls).toEqual(['malformed-plugin']);
+    expect(fs.existsSync(targetDir)).toBe(false);
+    expect(fs.existsSync(updateRoot)).toBe(false);
+  });
+
+  test('propagates unrelated filesystem errors when listing or uninstalling', () => {
+    const brokenDir = path.join(destination, 'eisdir-plugin');
+    fs.mkdirSync(brokenDir, { recursive: true });
+    fs.writeFileSync(path.join(brokenDir, 'main.js'), '// broken');
+    fs.mkdirSync(path.join(brokenDir, 'package.json'));
+
+    expect(() => PluginManager.list(destination)).toThrow(/EISDIR/);
+  });
+
+  test('removes restored receipts from both Desktop and CLI stores after staged recovery uninstall', async () => {
+    const desktopUserData = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-desktop-store-'))
+    );
+    const cliUserData = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-cli-store-'))
+    );
+    const desktopReceiptFile = path.join(desktopUserData, 'plugin-installation-receipts.json');
+    const cliReceiptFile = path.join(cliUserData, 'plugin-installation-receipts.json');
+    const targetDir = path.join(destination, 'cross-store-plugin');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'main.js'), '// v1');
+    fs.writeFileSync(
+      path.join(targetDir, 'package.json'),
+      JSON.stringify({
+        name: 'cross-store-plugin',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(
+        targetDir,
+        { repository: 'example', package: 'cross-store-plugin', packageId, repositoryId },
+        desktopReceiptFile
+      );
+      const savedReceipt = JSON.parse(fs.readFileSync(desktopReceiptFile, 'utf8')).receipts[0];
+      await pluginManagement.recordPluginInstallationIntegrity(
+        targetDir,
+        { repository: 'example', package: 'cross-store-plugin', packageId, repositoryId },
+        cliReceiptFile
+      );
+      // Corrupt Desktop receipt as if an interrupted update overwrote it, keeping snapshot in Desktop store.
+      fs.writeFileSync(desktopReceiptFile, JSON.stringify({ version: 1, receipts: [] }));
+
+      const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+      fs.mkdirSync(updateRoot, { recursive: true });
+      fs.renameSync(targetDir, path.join(updateRoot, 'cross-store-plugin.update-backup-tok1'));
+
+      const token = nodeCrypto
+        .createHash('sha256')
+        .update(
+          JSON.stringify({
+            inventoryPath: fs.realpathSync.native(destination),
+            bundleName: 'cross-store-plugin',
+            operation: 'update',
+            token: 'tok1',
+          })
+        )
+        .digest('hex');
+      fs.writeFileSync(
+        `${desktopReceiptFile}.${token}.snapshot`,
+        `${JSON.stringify(savedReceipt)}\n`
+      );
+      fs.writeFileSync(
+        path.join(updateRoot, 'cross-store-plugin.update-receipt-tok1'),
+        `${JSON.stringify({ version: 1, receiptFile: desktopReceiptFile })}\n`
+      );
+
+      pluginManagement.setPluginDataPath(cliUserData);
+      PluginManager.uninstall('cross-store-plugin', destination);
+
+      expect(fs.existsSync(targetDir)).toBe(false);
+      expect(fs.existsSync(updateRoot)).toBe(false);
+      expect(JSON.parse(fs.readFileSync(desktopReceiptFile, 'utf8')).receipts).toEqual([]);
+      expect(JSON.parse(fs.readFileSync(cliReceiptFile, 'utf8')).receipts).toEqual([]);
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+      fs.rmSync(desktopUserData, { recursive: true, force: true });
+      fs.rmSync(cliUserData, { recursive: true, force: true });
+    }
+  });
+
+  test('preserves Desktop receipt-store information across failed beforeRemove so retry cleans both stores', async () => {
+    const desktopUserData = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-desktop-retry-'))
+    );
+    const cliUserData = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-cli-retry-'))
+    );
+    const desktopReceiptFile = path.join(desktopUserData, 'plugin-installation-receipts.json');
+    const cliReceiptFile = path.join(cliUserData, 'plugin-installation-receipts.json');
+    const targetDir = path.join(destination, 'retry-cross-store');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'main.js'), '// v1');
+    fs.writeFileSync(
+      path.join(targetDir, 'package.json'),
+      JSON.stringify({
+        name: 'retry-cross-store',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(
+        targetDir,
+        { repository: 'example', package: 'retry-cross-store', packageId, repositoryId },
+        desktopReceiptFile
+      );
+      const savedReceipt = JSON.parse(fs.readFileSync(desktopReceiptFile, 'utf8')).receipts[0];
+      fs.writeFileSync(desktopReceiptFile, JSON.stringify({ version: 1, receipts: [] }));
+
+      const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+      fs.mkdirSync(updateRoot, { recursive: true });
+      fs.renameSync(targetDir, path.join(updateRoot, 'retry-cross-store.update-backup-tok1'));
+
+      const token = nodeCrypto
+        .createHash('sha256')
+        .update(
+          JSON.stringify({
+            inventoryPath: fs.realpathSync.native(destination),
+            bundleName: 'retry-cross-store',
+            operation: 'update',
+            token: 'tok1',
+          })
+        )
+        .digest('hex');
+      fs.writeFileSync(
+        `${desktopReceiptFile}.${token}.snapshot`,
+        `${JSON.stringify(savedReceipt)}\n`
+      );
+      fs.writeFileSync(
+        path.join(updateRoot, 'retry-cross-store.update-receipt-tok1'),
+        `${JSON.stringify({ version: 1, receiptFile: desktopReceiptFile })}\n`
+      );
+
+      pluginManagement.setPluginDataPath(cliUserData);
+      expect(() =>
+        PluginManager.uninstall('retry-cross-store', destination, null, () => {
+          throw new Error('plugin busy');
+        })
+      ).toThrow('plugin busy');
+
+      // Restored bundle and Desktop receipt must remain intact after failed callback.
+      expect(fs.existsSync(path.join(targetDir, 'main.js'))).toBe(true);
+      expect(JSON.parse(fs.readFileSync(desktopReceiptFile, 'utf8')).receipts).toHaveLength(1);
+
+      // Retry succeeds and cleans receipts from both stores.
+      PluginManager.uninstall('retry-cross-store', destination, null, () => {});
+
+      expect(fs.existsSync(targetDir)).toBe(false);
+      expect(fs.existsSync(updateRoot)).toBe(false);
+      expect(JSON.parse(fs.readFileSync(desktopReceiptFile, 'utf8')).receipts).toEqual([]);
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+      fs.rmSync(desktopUserData, { recursive: true, force: true });
+      fs.rmSync(cliUserData, { recursive: true, force: true });
     }
   });
 

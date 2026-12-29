@@ -1186,7 +1186,8 @@ function recoverPluginStaging(
   bundlePath: string,
   stagingRoot: string,
   operation: 'install' | 'update',
-  signal: AbortSignal | null = null
+  signal: AbortSignal | null = null,
+  removeReceiptMarkers = true
 ): void {
   if (signal?.aborted) throw pluginLifecycleAbortError();
   const rawEntries = readStagingEntries(stagingRoot);
@@ -1248,8 +1249,10 @@ function recoverPluginStaging(
       force: true,
     });
   }
-  for (const entry of receipts) {
-    removePluginInstallationReceiptSnapshot(bundlePath, path.join(stagingRoot, entry.name));
+  if (removeReceiptMarkers) {
+    for (const entry of receipts) {
+      removePluginInstallationReceiptSnapshot(bundlePath, path.join(stagingRoot, entry.name));
+    }
   }
   removeStagingRootIfEmpty(stagingRoot);
 }
@@ -2214,7 +2217,16 @@ export class PluginManager {
     try {
       // list reports its result through a callback that ends the operation, so keep it
       // silent here and forward only uninstall progress to the caller.
-      const installedPlugins = PluginManager.list(folder);
+      let installedPlugins: PluginData[] | void;
+      try {
+        installedPlugins = PluginManager.list(folder);
+      } catch (error) {
+        if (error instanceof SyntaxError) {
+          installedPlugins = listValidPlugins(folder, true);
+        } else {
+          throw error;
+        }
+      }
       if (!installedPlugins) {
         throw new Error('InstalledPlugins not found');
       }
@@ -2228,22 +2240,32 @@ export class PluginManager {
       }
       const releaseLifecycleLock = acquireDiskPluginLifecycleLockSync(pluginDir);
       try {
-        if (!checkValidPluginFolder(pluginDir)) {
+        if (!checkValidPluginFolder(pluginDir, true)) {
           if (!hasStagedPluginEntries(folder, folderName)) {
             throw new Error('Invalid plugin folder');
           }
-          recoverPluginStaging(pluginDir, path.join(folder, '.headlamp-plugin-updates'), 'update');
-          recoverPluginStaging(pluginDir, path.join(folder, '.headlamp-plugin-installs'), 'install');
-          if (fs.existsSync(pluginDir)) {
-            if (!checkValidPluginFolder(pluginDir)) {
-              throw new Error('Invalid plugin folder');
-            }
-            if (resolvedFromStaging) {
-              const recoveredName = readPluginPackageName(pluginDir) ?? folderName;
-              if (recoveredName !== name) {
-                throw new Error('Plugin not found');
-              }
-            }
+          recoverPluginStaging(
+            pluginDir,
+            path.join(folder, '.headlamp-plugin-updates'),
+            'update',
+            null,
+            false
+          );
+          recoverPluginStaging(
+            pluginDir,
+            path.join(folder, '.headlamp-plugin-installs'),
+            'install',
+            null,
+            false
+          );
+          if (fs.existsSync(pluginDir) && !checkValidPluginFolder(pluginDir)) {
+            throw new Error('Invalid plugin folder');
+          }
+        }
+        if (resolvedFromStaging && fs.existsSync(pluginDir)) {
+          const liveName = readPluginPackageName(pluginDir) ?? folderName;
+          if (liveName !== name) {
+            throw new Error('Plugin not found');
           }
         }
         reconcileAndRemovePluginBundle(pluginDir, beforeRemove);
@@ -2276,7 +2298,6 @@ export class PluginManager {
     progressCallback: null | ProgressCallback = null
   ): PluginData[] | void {
     try {
-      const pluginsData: PluginData[] = [];
       if (!fs.existsSync(folder)) {
         if (progressCallback) {
           progressCallback({
@@ -2286,45 +2307,10 @@ export class PluginManager {
           });
           return;
         }
-        return pluginsData;
+        return [];
       }
 
-      // Read all entries in the specified folder
-      const entries = fs.readdirSync(folder, { withFileTypes: true });
-
-      // Filter out directories (plugins)
-      const pluginFolders = entries.filter(entry => entry.isDirectory());
-
-      // Iterate through each plugin folder
-      for (const pluginFolder of pluginFolders) {
-        const pluginDir = path.join(folder, pluginFolder.name);
-
-        if (checkValidPluginFolder(pluginDir)) {
-          // Read package.json to get the plugin name and version
-          const packageJsonPath = path.join(pluginDir, 'package.json');
-          const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-          const pluginName = packageJson.name || pluginFolder.name;
-          const pluginTitle = packageJson.artifacthub?.title || pluginName;
-          const pluginVersion = packageJson.version || '';
-          const artifacthubURL = packageJson.artifacthub?.url || '';
-          const repoName = packageJson.artifacthub?.repoName || '';
-          const author = packageJson.artifacthub?.author || '';
-          const artifacthubVersion = packageJson.artifacthub
-            ? packageJson.artifacthub.version || ''
-            : '';
-          // Store plugin data (folder name and plugin name)
-          pluginsData.push({
-            pluginName,
-            pluginTitle,
-            pluginVersion,
-            folderName: pluginFolder.name,
-            artifacthubURL: artifacthubURL,
-            repoName: repoName,
-            author: author,
-            artifacthubVersion: artifacthubVersion,
-          });
-        }
-      }
+      const pluginsData = listValidPlugins(folder, false);
 
       if (progressCallback) {
         progressCallback({
@@ -3130,15 +3116,58 @@ async function fetchPluginInfo(
   }
 }
 
+function listValidPlugins(folder: string, ignoreMalformedMetadata: boolean): PluginData[] {
+  const pluginsData: PluginData[] = [];
+  if (!fs.existsSync(folder)) {
+    return pluginsData;
+  }
+
+  const entries = fs.readdirSync(folder, { withFileTypes: true });
+  const pluginFolders = entries.filter(entry => entry.isDirectory());
+
+  for (const pluginFolder of pluginFolders) {
+    const pluginDir = path.join(folder, pluginFolder.name);
+    if (!checkValidPluginFolder(pluginDir, ignoreMalformedMetadata)) {
+      continue;
+    }
+
+    const packageJsonPath = path.join(pluginDir, 'package.json');
+    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+    const pluginName = packageJson.name || pluginFolder.name;
+    const pluginTitle = packageJson.artifacthub?.title || pluginName;
+    const pluginVersion = packageJson.version || '';
+    const artifacthubURL = packageJson.artifacthub?.url || '';
+    const repoName = packageJson.artifacthub?.repoName || '';
+    const author = packageJson.artifacthub?.author || '';
+    const artifacthubVersion = packageJson.artifacthub
+      ? packageJson.artifacthub.version || ''
+      : '';
+
+    pluginsData.push({
+      pluginName,
+      pluginTitle,
+      pluginVersion,
+      folderName: pluginFolder.name,
+      artifacthubURL,
+      repoName,
+      author,
+      artifacthubVersion,
+    });
+  }
+
+  return pluginsData;
+}
+
 /**
- * Checks if a given folder is a valid Headlamp plugin folder.
- * A valid plugin folder must exist, contain 'main.js' and 'package.json' files,
+ * Checks if the specified folder is a valid Headlamp plugin folder.
+ * A valid plugin folder must contain a 'main.js' and a 'package.json' file,
  * and the 'package.json' file must have 'isManagedByHeadlampPlugin' set to true.
  *
  * @param folder - The path to the folder to check.
+ * @param ignoreMalformedMetadata - When true, malformed JSON is treated as invalid rather than throwing.
  * @returns True if the folder is a valid Headlamp plugin folder, false otherwise.
  */
-function checkValidPluginFolder(folder: string): boolean {
+function checkValidPluginFolder(folder: string, ignoreMalformedMetadata = false): boolean {
   if (!fs.existsSync(folder)) {
     return false;
   }
@@ -3147,11 +3176,22 @@ function checkValidPluginFolder(folder: string): boolean {
   if (!fs.existsSync(mainJsPath) || !fs.existsSync(packageJsonPath)) {
     return false;
   }
-  const packageJSON = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-  if (packageJSON.isManagedByHeadlampPlugin) {
-    return true;
+  const rawPackageJSON = fs.readFileSync(packageJsonPath, 'utf8');
+  let packageJSON: unknown;
+  try {
+    packageJSON = JSON.parse(rawPackageJSON);
+  } catch (error) {
+    if (ignoreMalformedMetadata && error instanceof SyntaxError) {
+      return false;
+    }
+    throw error;
   }
-  return false;
+  return Boolean(
+    packageJSON &&
+      typeof packageJSON === 'object' &&
+      !Array.isArray(packageJSON) &&
+      (packageJSON as { isManagedByHeadlampPlugin?: unknown }).isManagedByHeadlampPlugin
+  );
 }
 
 /**
