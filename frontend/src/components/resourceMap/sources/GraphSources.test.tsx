@@ -324,7 +324,10 @@ describe('GraphSourceManager', () => {
     const late = source('late', null, { hook: lateHook });
 
     const { rerender } = render(
-      <GraphSourceManager sources={[{ id: 'group', label: 'Group', sources: [first] }]} relations={[]}>
+      <GraphSourceManager
+        sources={[{ id: 'group', label: 'Group', sources: [first] }]}
+        relations={[]}
+      >
         <Probe />
       </GraphSourceManager>
     );
