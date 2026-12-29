@@ -2045,8 +2045,28 @@ func TestRefreshAndCacheNewToken_BindingSecurity(t *testing.T) {
 
 		_, err := auth.RefreshAndCacheNewToken(
 			context.Background(), trustedCfg, tokenCache, "id_token", oldToken, attackerSrv.URL, "", time.Hour)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "mismatch")
+		require.ErrorContains(t, err, "OIDC refresh token owner mismatch")
+		assert.Zero(t, attackerHits, "attacker issuer must receive zero HTTP requests")
+	})
+
+	t.Run("rejects issuer binding mismatch when owner matches", func(t *testing.T) {
+		attackerHits = 0
+		tokenCache := cache.New[interface{}]()
+
+		t.Cleanup(func() { require.NoError(t, tokenCache.Close()) })
+
+		trustedCfg := &kubeconfig.OidcConfig{ClientID: clientID, ClientSecret: clientSecret}
+		require.NoError(t, auth.CacheRefreshTokenWithBinding(
+			context.Background(), tokenCache, oldToken, refreshToken,
+			auth.NewRefreshTokenBinding(trustedSrv.URL, "", trustedCfg),
+		))
+		require.NoError(t, auth.CacheOIDCRefreshOwner(
+			context.Background(), tokenCache, oldToken, clientID, attackerSrv.URL,
+		))
+
+		_, err := auth.RefreshAndCacheNewToken(
+			context.Background(), trustedCfg, tokenCache, "id_token", oldToken, attackerSrv.URL, "", time.Hour)
+		require.ErrorContains(t, err, "refresh token binding mismatch")
 		assert.Zero(t, attackerHits, "attacker issuer must receive zero HTTP requests")
 	})
 
