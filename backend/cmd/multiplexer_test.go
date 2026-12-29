@@ -3075,6 +3075,41 @@ func TestReconnectHandshakeExpiryEndsWatch(t *testing.T) {
 	assert.False(t, exists)
 }
 
+func TestReconnectFailureLifecycle(t *testing.T) {
+	for _, state := range []string{"active", "canceled", "retired"} {
+		t.Run(state, func(t *testing.T) {
+			m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+			client := &WSConnLock{}
+			conn := m.createConnection("test-cluster", "test-user", "/api/v1/pods", "watch=1", client, nil)
+			key := m.createConnectionKey(conn.ClusterID, conn.Path, conn.UserID, client, conn.Query)
+			m.connections[key] = conn
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			switch state {
+			case "canceled":
+				cancel()
+			case "retired":
+				delete(m.connections, key)
+			}
+
+			failure := errors.New("watch continuation failed")
+
+			err := m.reconnectFailure(ctx, key, conn, failure)
+			if state == "active" {
+				require.ErrorIs(t, err, failure)
+				require.False(t, conn.IsClosed())
+
+				return
+			}
+
+			require.ErrorIs(t, err, errSubscriptionInactive)
+			require.True(t, conn.IsClosed())
+		})
+	}
+}
+
 func TestResumeWatchQuery(t *testing.T) {
 	assertResumed := func(query, want string, initialEventsComplete bool) {
 		t.Helper()

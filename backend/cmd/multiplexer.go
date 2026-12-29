@@ -1223,7 +1223,8 @@ func (m *Multiplexer) reconnectContext(
 	if watch {
 		dialQuery, err = resumeWatchQuery(query, resourceVersion, initialEventsComplete)
 		if err != nil {
-			if heartbeatErr == nil {
+			err = m.reconnectFailure(ctx, key, conn, err)
+			if heartbeatErr == nil && !errors.Is(err, errSubscriptionInactive) {
 				m.removeRegisteredConnection(conn)
 			}
 
@@ -1265,6 +1266,11 @@ func (m *Multiplexer) dialReconnect(
 		return newConn, nil
 	}
 
+	return nil, m.reconnectFailure(ctx, key, conn, err)
+}
+
+// reconnectFailure classifies failures only for the subscription still owned by conn.
+func (m *Multiplexer) reconnectFailure(ctx context.Context, key connectionKey, conn *Connection, err error) error {
 	m.mutex.RLock()
 	active := m.connections[key] == conn
 	m.mutex.RUnlock()
@@ -1272,10 +1278,10 @@ func (m *Multiplexer) dialReconnect(
 	if ctx.Err() != nil || !active {
 		conn.detachAndClose()
 
-		return nil, fmt.Errorf("subscription changed while connecting: %w", errSubscriptionInactive)
+		return fmt.Errorf("subscription changed while connecting: %w", errSubscriptionInactive)
 	}
 
-	return nil, err
+	return err
 }
 
 // reserveReconnect atomically excludes payload writes and claims an owned
