@@ -2823,12 +2823,17 @@ describe('installation receipts', () => {
       JSON.stringify({ pid: process.pid })
     );
 
-    const beforeRemove = jest.fn();
-    const progress = jest.fn();
-    PluginManager.uninstall('first-install', destination, progress, beforeRemove);
+    const beforeRemoveCalls: string[] = [];
+    const progressEvents: unknown[] = [];
+    PluginManager.uninstall(
+      'first-install',
+      destination,
+      event => progressEvents.push(event),
+      folderName => beforeRemoveCalls.push(folderName)
+    );
 
-    expect(beforeRemove).not.toHaveBeenCalled();
-    expect(progress).toHaveBeenCalledWith({
+    expect(beforeRemoveCalls).toEqual([]);
+    expect(progressEvents).toContainEqual({
       type: 'success',
       message: 'Plugin Uninstalled',
     });
