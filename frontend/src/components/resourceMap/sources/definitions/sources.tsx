@@ -197,8 +197,6 @@ export function useGetAllSources(): GraphSource[] {
   const cluster = useCluster();
   const selectedClusters = useSelectedClusters();
   const [vpaEnabled, setVpaEnabled] = React.useState(false);
-  const [jobSetEnabled, setJobSetEnabled] = React.useState(false);
-  const [leaderWorkerSetEnabled, setLeaderWorkerSetEnabled] = React.useState(false);
 
   // Show the Gateway (beta) group only when the Gateway API group is served.
   const { data: discoveredResources } = useQuery({
@@ -219,6 +217,10 @@ export function useGetAllSources(): GraphSource[] {
   const udpRouteEnabled = gatewayKinds.has('UDPRoute');
   const devicesClusters = useClustersServing(DeviceClass);
   const trustBundleClusters = useClustersServing(ClusterTrustBundle);
+  // JobSet and LeaderWorkerSet are optional CRDs, so each source is listed for,
+  // and asked only for, the selected clusters that serve it.
+  const jobSetClusters = useClustersServing(JobSet);
+  const leaderWorkerSetClusters = useClustersServing(LeaderWorkerSet);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -226,26 +228,6 @@ export function useGetAllSources(): GraphSource[] {
     VPA.isEnabled().then(enabled => {
       if (!cancelled) {
         setVpaEnabled(enabled);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [cluster]);
-
-  // JobSet and LeaderWorkerSet are optional CRDs, only list them when the cluster serves them.
-  React.useEffect(() => {
-    let cancelled = false;
-    setJobSetEnabled(false);
-    setLeaderWorkerSetEnabled(false);
-    JobSet.isEnabled().then(enabled => {
-      if (!cancelled) {
-        setJobSetEnabled(enabled);
-      }
-    });
-    LeaderWorkerSet.isEnabled().then(enabled => {
-      if (!cancelled) {
-        setLeaderWorkerSetEnabled(enabled);
       }
     });
     return () => {
@@ -274,8 +256,10 @@ export function useGetAllSources(): GraphSource[] {
           makeKubeSource(ReplicaSet),
           makeKubeSource(Job),
           makeKubeSource(CronJob),
-          ...(jobSetEnabled ? [makeKubeSource(JobSet)] : []),
-          ...(leaderWorkerSetEnabled ? [makeKubeSource(LeaderWorkerSet)] : []),
+          ...(jobSetClusters?.length ? [makeKubeSource(JobSet, jobSetClusters)] : []),
+          ...(leaderWorkerSetClusters?.length
+            ? [makeKubeSource(LeaderWorkerSet, leaderWorkerSetClusters)]
+            : []),
         ],
       },
       {
@@ -479,8 +463,8 @@ export function useGetAllSources(): GraphSource[] {
   }, [
     CustomResourceDefinition,
     vpaEnabled,
-    jobSetEnabled,
-    leaderWorkerSetEnabled,
+    jobSetClusters,
+    leaderWorkerSetClusters,
     gatewayEnabled,
     tcpRouteEnabled,
     udpRouteEnabled,
