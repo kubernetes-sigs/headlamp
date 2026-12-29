@@ -803,12 +803,11 @@ func tryReconnectOnce(
 		clientset, pfDetails.ServiceNamespace, pfDetails.Service)
 	if err != nil {
 		logger.Log(logger.LevelError, logParams, err, "resolving service endpoint for reconnect")
+		return false, !storeReconnecting(cache, pfDetails)
+	}
 
-		if !storeReconnecting(cache, pfDetails) {
-			return false, true
-		}
-
-		return false, false
+	if isSessionStopped(pfDetails) {
+		return false, true
 	}
 
 	if pfDetails.rConf == nil {
@@ -831,7 +830,9 @@ func tryReconnectOnce(
 		return false, false
 	}
 
-	swapReconnectTarget(pfDetails, stopChan, newPod, podNamespace)
+	if !swapReconnectTarget(pfDetails, stopChan, newPod, podNamespace) {
+		return false, true
+	}
 
 	err = runAndMonitorPortForward(clientset, cache, pfDetails, forwarder, readyChan, errOut)
 	if err != nil {
@@ -851,7 +852,27 @@ func tryReconnectOnce(
 	return true, false
 }
 
-func swapReconnectTarget(pfDetails *portForward, stopChan chan struct{}, newPod, podNamespace string) {
+func isSessionStopped(pfDetails *portForward) bool {
+	if pfDetails.sessionStopChan == nil {
+		return false
+	}
+
+	select {
+	case <-pfDetails.sessionStopChan:
+		return true
+	default:
+		return false
+	}
+}
+
+func swapReconnectTarget(pfDetails *portForward, stopChan chan struct{}, newPod, podNamespace string) bool {
+	if isSessionStopped(pfDetails) {
+		safeCloseChan(stopChan)
+		safeCloseChan(pfDetails.closeChan)
+
+		return false
+	}
+
 	pfDetails.mu.Lock()
 	oldCloseChan := pfDetails.closeChan
 	pfDetails.closeChan = stopChan
@@ -860,6 +881,8 @@ func swapReconnectTarget(pfDetails *portForward, stopChan chan struct{}, newPod,
 	pfDetails.mu.Unlock()
 
 	safeCloseChan(oldCloseChan)
+
+	return true
 }
 
 func resetReconnectCloseChan(pfDetails *portForward) {
@@ -889,6 +912,12 @@ func storePortForwardIfActive(
 	errMsg string,
 ) bool {
 	if !pfDetails.storedContext {
+		if isSessionStopped(pfDetails) {
+			safeCloseChan(pfDetails.closeChan)
+
+			return false
+		}
+
 		pfSnapshot := pfDetails.setStatusAndSnapshot(status, errMsg)
 		portforwardstore(cache, pfSnapshot)
 
@@ -898,7 +927,8 @@ func storePortForwardIfActive(
 	storedContextSyncMu.Lock()
 	defer storedContextSyncMu.Unlock()
 
-	if pfDetails.isStoredContextActive != nil && !pfDetails.isStoredContextActive(pfDetails.contextKey) {
+	if isSessionStopped(pfDetails) ||
+		(pfDetails.isStoredContextActive != nil && !pfDetails.isStoredContextActive(pfDetails.contextKey)) {
 		msg := "portforward stopped: cluster context removed"
 
 		safeCloseChan(pfDetails.closeChan)

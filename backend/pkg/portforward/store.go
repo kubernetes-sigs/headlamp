@@ -82,6 +82,9 @@ func portforwardstore(cache cache.Cache[interface{}], p portForward) {
 // isStopRequest is a boolean value indicating whether to stop or delete the port forward.
 // It returns an error value indicating whether the operation is successful or not.
 func stopOrDeletePortForward(cache cache.Cache[interface{}], cluster string, id string, isStopRequest bool) error {
+	storedContextSyncMu.Lock()
+	defer storedContextSyncMu.Unlock()
+
 	portforward, err := getPortForwardByID(cache, cluster, id)
 	if err != nil {
 		//nolint:goconst // Repeated log message keys are clearer inline than as package constants
@@ -95,6 +98,19 @@ func stopOrDeletePortForward(cache cache.Cache[interface{}], cluster string, id 
 	// This prevents orphaned goroutines and leaked ports.
 	safeCloseChan(portforward.closeChan)
 	safeCloseChan(portforward.sessionStopChan)
+
+	if portforward.storedContext &&
+		portforward.isStoredContextActive != nil &&
+		!portforward.isStoredContextActive(portforward.contextKey) {
+		if delErr := cache.Delete(context.Background(), portforwardKeyGenerator(portforward)); delErr != nil {
+			logger.Log(logger.LevelError, map[string]string{"cluster": cluster, "id": id},
+				delErr, "deleting portforward for removed context")
+
+			return delErr
+		}
+
+		return nil
+	}
 
 	if isStopRequest {
 		portforward.Status = STOPPED
