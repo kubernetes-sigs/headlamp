@@ -1,0 +1,40 @@
+<body>
+  <div>
+    <div
+      class="MuiBox-root css-o9ohj3"
+    >
+      <div
+        class="MuiBox-root css-1vzd5hb"
+      >
+        <h6
+          class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
+        >
+          nightly-backup
+        </h6>
+        <div
+          class="MuiBox-root css-z3d2gu"
+        >
+          <span
+            class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+          >
+            Schedule
+            : 
+            0 2 * * *
+          </span>
+          <span
+            class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+          >
+            Suspend
+          </span>
+          <span
+            class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+          >
+            Active
+            : 
+            0
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>

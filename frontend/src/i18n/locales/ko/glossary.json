@@ -178,6 +178,7 @@
   "Memory Requests": "메모리 요청",
   "Min": "최소",
   "Min Ready Seconds": "최소 준비 시간(초)",
+  "Misscheduled": "",
   "Mount Options": "마운트 옵션",
   "Mutating Admission Policies": "변형 어드미션 정책",
   "Mutating Admission Policy Bindings": "변형 어드미션 정책 바인딩",

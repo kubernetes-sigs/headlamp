@@ -1,0 +1,37 @@
+<body>
+  <div>
+    <div
+      class="MuiBox-root css-o9ohj3"
+    >
+      <div
+        class="MuiBox-root css-1vzd5hb"
+      >
+        <h6
+          class="MuiTypography-root MuiTypography-subtitle1 css-1t3dwd5-MuiTypography-root"
+        >
+          fluent-bit
+        </h6>
+        <div
+          class="MuiBox-root css-z3d2gu"
+        >
+          <span
+            class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+          >
+            Ready
+            : 
+            2
+            /
+            3
+          </span>
+          <span
+            class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+          >
+            Misscheduled
+            : 
+            1
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>

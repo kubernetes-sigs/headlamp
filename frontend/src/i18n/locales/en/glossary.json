@@ -178,6 +178,7 @@
   "Memory Requests": "Memory Requests",
   "Min": "Min",
   "Min Ready Seconds": "Min Ready Seconds",
+  "Misscheduled": "Misscheduled",
   "Mount Options": "Mount Options",
   "Mutating Admission Policies": "Mutating Admission Policies",
   "Mutating Admission Policy Bindings": "Mutating Admission Policy Bindings",
