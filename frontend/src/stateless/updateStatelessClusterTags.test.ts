@@ -16,7 +16,6 @@
 
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import * as yaml from 'js-yaml';
-
 import { decodeBase64, encodeBase64 } from '../helpers/base64';
 import type { KubeconfigObject } from '../lib/k8s/kubeconfig';
 import {

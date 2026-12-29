@@ -20,7 +20,6 @@ import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import * as apiFetch from '../../../lib/k8s/api/v2/fetch';
 import { WebSocketManager } from '../../../lib/k8s/api/v2/multiplexer';

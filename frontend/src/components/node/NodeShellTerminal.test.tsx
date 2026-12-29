@@ -14,11 +14,10 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../lib/k8s/useTerminalStream' with { rstest: 'importActual' };
-import * as __rstestActual1 from '../../lib/cluster' with { rstest: 'importActual' };
-import * as __rstestActual2 from 'notistack' with { rstest: 'importActual' };
 import { render } from '@testing-library/react';
-
+import * as __rstestActual2 from 'notistack' with { rstest: 'importActual' };
+import * as __rstestActual1 from '../../lib/cluster' with { rstest: 'importActual' };
+import * as __rstestActual0 from '../../lib/k8s/useTerminalStream' with { rstest: 'importActual' };
 import { Channel } from '../../lib/k8s/useTerminalStream';
 import store from '../../redux/stores/store';
 import { setAdminSettings } from '../../settings/adminSettingsSlice';

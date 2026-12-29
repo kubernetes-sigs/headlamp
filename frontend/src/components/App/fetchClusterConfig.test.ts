@@ -15,7 +15,6 @@
  */
 
 import { waitFor } from '@testing-library/react';
-
 import { request } from '../../lib/k8s/api/v1/clusterRequests';
 import type { Cluster } from '../../lib/k8s/cluster';
 import { setConfig, setStatelessConfig } from '../../redux/configSlice';

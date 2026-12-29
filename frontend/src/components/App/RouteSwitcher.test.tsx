@@ -14,14 +14,13 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../lib/cluster' with { rstest: 'importActual' };
 import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { MemoryRouter, Route, Switch, useLocation } from 'react-router-dom';
-
 import { encodeBase64 } from '../../helpers/base64';
+import * as __rstestActual0 from '../../lib/cluster' with { rstest: 'importActual' };
 import { getCluster } from '../../lib/cluster';
 import { useCluster, useClustersConf, useSelectedClusters } from '../../lib/k8s';
 import {

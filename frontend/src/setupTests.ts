@@ -16,9 +16,9 @@
 
 /// <reference types="@testing-library/jest-dom" />
 import * as jestDomMatchers from '@testing-library/jest-dom/matchers';
-import { expect } from './test/testRunner';
 import indexeddb from 'fake-indexeddb';
 import { initTestI18n } from './test/i18n';
+import { expect } from './test/testRunner';
 
 expect.extend(jestDomMatchers);
 (globalThis as any).jest = testRunner;

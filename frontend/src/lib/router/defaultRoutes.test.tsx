@@ -15,7 +15,6 @@
  */
 
 import './index';
-
 import { getDefaultRoutes } from './getDefaultRoutes';
 
 describe('default routes', () => {

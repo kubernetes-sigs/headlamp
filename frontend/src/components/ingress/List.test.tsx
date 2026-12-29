@@ -19,11 +19,11 @@ import Ingress from '../../lib/k8s/ingress';
 import { TestContext } from '../../test';
 import IngressList, { getIngressPaths } from './List';
 
-const { mockListView } = rstest.hoisted(() => ({
+const { mockListView } = rs.hoisted(() => ({
   mockListView: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/ingress', () => ({
+rs.mock('../../lib/k8s/ingress', () => ({
   default: {
     kind: 'Ingress',
     className: 'Ingress',
@@ -32,11 +32,11 @@ rstest.mock('../../lib/k8s/ingress', () => ({
   },
 }));
 
-rstest.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: ({ children }: any) => children,
 }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

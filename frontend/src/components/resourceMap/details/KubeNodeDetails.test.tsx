@@ -186,7 +186,8 @@ const dispatchCases = [
 ] as const;
 
 describe('canRenderDetails', () => {
-  it.each(dispatchCases)('supports %s', (kind, _dispatchTarget) => {
+  it.each(dispatchCases)('supports %s', (kind, dispatchTarget) => {
+    void dispatchTarget;
     expect(canRenderDetails(kind)).toBe(true);
   });
 

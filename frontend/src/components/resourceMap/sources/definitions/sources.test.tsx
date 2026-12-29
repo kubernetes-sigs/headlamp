@@ -14,15 +14,13 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../../../lib/k8s/schedulingApis' with { rstest: 'importActual' };
-import * as __rstestActual1 from '../../../../redux/filterSlice' with { rstest: 'importActual' };
-import * as __rstestActual2 from '../../../../lib/k8s/api/v1/hooks' with { rstest: 'importActual' };
 import * as __rstestActual3 from '@tanstack/react-query' with { rstest: 'importActual' };
 import { useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import App from '../../../../App';
 import { useCluster, useSelectedClusters } from '../../../../lib/k8s';
+import * as __rstestActual2 from '../../../../lib/k8s/api/v1/hooks' with { rstest: 'importActual' };
 import ClusterTrustBundle from '../../../../lib/k8s/clusterTrustBundle';
 import CompositePodGroup from '../../../../lib/k8s/compositePodGroup';
 import ConfigMap from '../../../../lib/k8s/configMap';
@@ -31,12 +29,14 @@ import { useGatewayL4RouteAvailability } from '../../../../lib/k8s/gatewayL4Rout
 import Pod from '../../../../lib/k8s/pod';
 import PodGroup from '../../../../lib/k8s/podGroup';
 import ResourceClaim from '../../../../lib/k8s/resourceClaim';
+import * as __rstestActual0 from '../../../../lib/k8s/schedulingApis' with { rstest: 'importActual' };
 import {
   useCompositePodGroupClustersByVersion,
   usePodGroupClustersByVersion,
   useSchedulingWorkloadClustersByVersion,
 } from '../../../../lib/k8s/schedulingApis';
 import VPA from '../../../../lib/k8s/vpa';
+import * as __rstestActual1 from '../../../../redux/filterSlice' with { rstest: 'importActual' };
 import { useNamespaces } from '../../../../redux/filterSlice';
 import { GraphSource } from '../../graph/graphModel';
 import { useGetAllSources } from './sources';

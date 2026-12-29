@@ -17,7 +17,6 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-
 import { setDiscoveredNamespaces } from '../../../../helpers/clusterSettings';
 import { resetAccessibleNamespaces } from '../../../queryClient';
 import { KubeObject } from '../../KubeObject';

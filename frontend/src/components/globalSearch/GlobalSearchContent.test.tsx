@@ -18,7 +18,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { FixedSizeList } from 'react-window';
-
 import App from '../../App';
 import { getDefaultRoutes } from '../../lib/router/getDefaultRoutes';
 import { setConfig } from '../../redux/configSlice';

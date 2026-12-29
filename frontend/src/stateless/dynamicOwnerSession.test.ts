@@ -15,7 +15,6 @@
  */
 
 import nock from 'nock';
-
 import { getAppUrl } from '../helpers/getAppUrl';
 import { establishDynamicOwnerSession, requiresDynamicOwnerSession } from './dynamicOwnerSession';
 

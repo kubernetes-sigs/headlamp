@@ -15,7 +15,6 @@
  */
 
 import React from 'react';
-
 import {
   AUTOMATIC_THEME_PREFERENCE_KEY,
   getThemeName,

@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../redux/clusterActionSlice' with { rstest: 'importActual' };
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
+import * as __rstestActual0 from '../../redux/clusterActionSlice' with { rstest: 'importActual' };
 
 
 // Hoist the MockKubeObject before any imports so rstest.mock can use it

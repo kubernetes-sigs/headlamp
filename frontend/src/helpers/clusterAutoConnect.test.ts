@@ -15,7 +15,6 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-
 import { getAutoConnectClusterNames, useAutoConnectClusters } from './clusterAutoConnect';
 import { getRecentClusters, setRecentCluster } from './recentClusters';
 

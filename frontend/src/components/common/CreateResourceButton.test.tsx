@@ -14,9 +14,8 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { fireEvent, render, screen } from '@testing-library/react';
-
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { Activity } from '../activity/Activity';
 import { CreateResourceButton } from './CreateResourceButton';
 

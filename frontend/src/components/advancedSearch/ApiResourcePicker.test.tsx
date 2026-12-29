@@ -17,7 +17,6 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-
 import { ApiResource, apiResourceId } from '../../lib/k8s/api/v2/ApiResource';
 import { TestContext } from '../../test';
 import { ApiResourcesView } from './ApiResourcePicker';

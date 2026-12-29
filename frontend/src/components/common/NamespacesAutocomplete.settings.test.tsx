@@ -14,11 +14,11 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../lib/k8s/api/v2/fetch' with { rstest: 'importActual' };
-import * as __rstestActual1 from '../../lib/k8s/api/v1/hooks' with { rstest: 'importActual' };
-import * as __rstestActual2 from '../../lib/k8s' with { rstest: 'importActual' };
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, waitFor } from '@testing-library/react';
+import * as __rstestActual2 from '../../lib/k8s' with { rstest: 'importActual' };
+import * as __rstestActual1 from '../../lib/k8s/api/v1/hooks' with { rstest: 'importActual' };
+import * as __rstestActual0 from '../../lib/k8s/api/v2/fetch' with { rstest: 'importActual' };
 import { clusterFetch } from '../../lib/k8s/api/v2/fetch';
 import { TestContext } from '../../test';
 import { NamespacesAutocomplete } from './NamespacesAutocomplete';

@@ -17,7 +17,6 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MRT_VisibilityState } from 'material-react-table';
-
 import { createMuiTheme } from '../../../lib/themes';
 import Table, { TableProps } from './Table';
 

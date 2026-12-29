@@ -14,9 +14,8 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { render } from '@testing-library/react';
-
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import Deployment from '../../lib/k8s/deployment';
 import DeploymentsList from './List';
 

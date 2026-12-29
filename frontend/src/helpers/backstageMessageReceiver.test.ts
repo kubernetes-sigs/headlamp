@@ -16,7 +16,6 @@
 
 import { IDBFactory } from 'fake-indexeddb';
 import jsyaml from 'js-yaml';
-
 import type { KubeconfigObject } from '../lib/k8s/kubeconfig';
 import * as statelessFunctions from '../stateless';
 import { deleteClusterKubeconfig } from '../stateless/deleteClusterKubeconfig';

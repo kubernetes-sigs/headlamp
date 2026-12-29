@@ -18,7 +18,6 @@ import { configureStore } from '@reduxjs/toolkit';
 import { act, renderHook } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { Provider } from 'react-redux';
-
 import { setPluginConfig } from '../plugin/pluginConfigSlice';
 import { setPluginSettings } from '../plugin/pluginsSlice';
 import store from '../redux/stores/store';

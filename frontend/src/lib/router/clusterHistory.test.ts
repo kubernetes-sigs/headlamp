@@ -19,7 +19,6 @@ import {
   createBrowserHistory, createHashHistory, createLocation, createMemoryHistory, parsePath, } from 'history';
 import React from 'react';
 import { Link, matchPath, NavLink, Router } from 'react-router-dom';
-
 import { resetClusterPreOpenHooksForTests } from '../../plugin/clusterPreOpen';
 import { getSelectedClusters } from '../cluster';
 import { addQuery } from './addQuery';

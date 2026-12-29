@@ -14,11 +14,10 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../lib/k8s/crd' with { rstest: 'importActual' };
-import * as __rstestActual1 from 'react-i18next' with { rstest: 'importActual' };
 import { render } from '@testing-library/react';
-
+import * as __rstestActual1 from 'react-i18next' with { rstest: 'importActual' };
 import App from '../../App';
+import * as __rstestActual0 from '../../lib/k8s/crd' with { rstest: 'importActual' };
 import CRD from '../../lib/k8s/crd';
 import { TestContext } from '../../test';
 import CustomResourceDefinitionList from './List';

@@ -14,15 +14,14 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../../lib/k8s/api/v2/useKubeObjectList' with { rstest: 'importActual' };
-import * as __rstestActual1 from '../../../redux/clusterActionSlice' with { rstest: 'importActual' };
-import * as __rstestActual2 from '../../../redux/headlampEventSlice' with { rstest: 'importActual' };
-import * as __rstestActual3 from 'notistack' with { rstest: 'importActual' };
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import * as __rstestActual3 from 'notistack' with { rstest: 'importActual' };
 import React from 'react';
-
+import * as __rstestActual0 from '../../../lib/k8s/api/v2/useKubeObjectList' with { rstest: 'importActual' };
 import { KubeObject } from '../../../lib/k8s/KubeObject';
 import { IDENTITY_RESET_EVENT, resetAccessibleNamespaces } from '../../../lib/queryClient';
+import * as __rstestActual1 from '../../../redux/clusterActionSlice' with { rstest: 'importActual' };
+import * as __rstestActual2 from '../../../redux/headlampEventSlice' with { rstest: 'importActual' };
 import store from '../../../redux/stores/store';
 import { TestContext } from '../../../test';
 import EditButton from './EditButton';

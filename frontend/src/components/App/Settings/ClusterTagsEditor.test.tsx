@@ -19,7 +19,6 @@ import { ThemeProvider } from '@mui/material/styles';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-
 import { storeClusterSettings } from '../../../helpers/clusterSettings';
 import type { Cluster } from '../../../lib/k8s/cluster';
 import { createMuiTheme } from '../../../lib/themes';

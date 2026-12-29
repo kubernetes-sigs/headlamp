@@ -16,7 +16,6 @@
 
 import { configureStore } from '@reduxjs/toolkit';
 import { getEventListeners } from 'node:events';
-
 import { applyBackendThemeConfig } from '../components/App/themeSlice';
 import type { ClusterPreOpenHook } from '../redux/clusterProviderSlice';
 import reducers from '../redux/reducers/reducers';

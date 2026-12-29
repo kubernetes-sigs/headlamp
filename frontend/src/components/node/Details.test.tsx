@@ -14,14 +14,13 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../redux/clusterActionSlice' with { rstest: 'importActual' };
-import * as __rstestActual1 from 'notistack' with { rstest: 'importActual' };
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import * as __rstestActual1 from 'notistack' with { rstest: 'importActual' };
 import type { ReactNode } from 'react';
-
 import type { KubeContainer } from '../../lib/k8s/cluster';
 import { createMuiTheme } from '../../lib/themes';
+import * as __rstestActual0 from '../../redux/clusterActionSlice' with { rstest: 'importActual' };
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
 import NodeDetails, { NodeReadyLabel } from './Details';

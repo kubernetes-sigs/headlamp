@@ -18,7 +18,6 @@ import * as __rstestActual0 from '@kinvolk/headlamp-plugin/lib' with { rstest: '
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
-
 import Settings, { AutoSaveInput } from './settings';
 
 const { setConfig, storedConfig } = rstest.hoisted(() => ({

@@ -14,14 +14,13 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from 'fs/promises' with { rstest: 'importActual' };
-import * as __rstestActual1 from 'child_process' with { rstest: 'importActual' };
 import type { ChildProcessWithoutNullStreams } from 'child_process';
+import * as __rstestActual1 from 'child_process' with { rstest: 'importActual' };
 import { EventEmitter } from 'events';
+import * as __rstestActual0 from 'fs/promises' with { rstest: 'importActual' };
 import { mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import path from 'path';
-
 import { runInNewContext } from 'vm';
 
 const { createConnectionMock, createServerMock, execFileMock, probedPorts, spawnMock, statMock } =

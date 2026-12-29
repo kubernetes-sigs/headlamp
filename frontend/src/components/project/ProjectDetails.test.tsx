@@ -14,14 +14,14 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from './ProjectResourcesTab' with { rstest: 'importActual' };
-import * as kubeObjectStatusActual from '../resourceMap/nodes/KubeObjectStatus' with {
-  rstest: 'importActual',
-};
 import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ReactElement, ReactNode } from 'react';
+import * as kubeObjectStatusActual from '../resourceMap/nodes/KubeObjectStatus' with {
+  rstest: 'importActual',
+};
+import * as __rstestActual0 from './ProjectResourcesTab' with { rstest: 'importActual' };
 
 
 const { MockKubeObject } = rstest.hoisted(() => {

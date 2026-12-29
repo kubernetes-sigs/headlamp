@@ -15,7 +15,6 @@
  */
 
 import { setupServer } from 'msw/node';
-
 import * as storybookMocks from '../../.storybook/baseMocks';
 import {
   APPS_WORKLOAD_COLLECTIONS,

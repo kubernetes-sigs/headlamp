@@ -15,7 +15,6 @@
  */
 
 import { render } from '@testing-library/react';
-
 import { TestContext } from '../../test';
 import MutatingAdmissionPolicyDetails from './Details';
 

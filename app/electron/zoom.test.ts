@@ -17,7 +17,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'path';
-
 import {
   clampZoom,
   DEFAULT_ZOOM_FACTOR,

@@ -18,7 +18,6 @@ import { ThemeProvider } from '@mui/material/styles';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-
 import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';
 import Table, { TableColumn } from './Table';

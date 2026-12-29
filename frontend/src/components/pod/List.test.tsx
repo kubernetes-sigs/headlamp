@@ -14,10 +14,9 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../common/Tooltip' with { rstest: 'importActual' };
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-
 import type Pod from '../../lib/k8s/pod';
+import * as __rstestActual0 from '../common/Tooltip' with { rstest: 'importActual' };
 import {
   filterPod,
   getMaxContainerCpuLimitPercent,

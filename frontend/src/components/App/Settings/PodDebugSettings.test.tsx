@@ -16,7 +16,6 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen } from '@testing-library/react';
-
 import { DEFAULT_POD_DEBUG_IMAGE } from '../../../helpers/clusterSettings';
 import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';

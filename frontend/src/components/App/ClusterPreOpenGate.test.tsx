@@ -18,7 +18,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render as testingRender, screen } from '@testing-library/react';
 import { ReactNode, useEffect, useState } from 'react';
 import { MemoryRouter, Route, useLocation } from 'react-router-dom';
-
 import { useCluster, useSelectedClusters } from '../../lib/k8s';
 import { useAllowedNamespacesFromSelector } from '../../lib/k8s/allowedNamespaces';
 import {

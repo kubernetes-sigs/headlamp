@@ -14,11 +14,11 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../../redux/headlampEventSlice' with { rstest: 'importActual' };
-import * as __rstestActual1 from '../../../redux/clusterActionSlice' with { rstest: 'importActual' };
 import Button from '@mui/material/Button';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
+import * as __rstestActual1 from '../../../redux/clusterActionSlice' with { rstest: 'importActual' };
+import * as __rstestActual0 from '../../../redux/headlampEventSlice' with { rstest: 'importActual' };
 import store from '../../../redux/stores/store';
 import { TestContext } from '../../../test';
 import { ActivitiesRenderer, Activity } from '../../activity/Activity';
@@ -100,7 +100,6 @@ rstest.mock('../../../lib/k8s/api/v1/apply', () => ({
 }));
 
 rstest.mock('../../../redux/clusterActionSlice', () => {
-  type ClusterActionModule = typeof import('../../../redux/clusterActionSlice');
   return {
     ...(__rstestActual1),
     clusterAction: mockClusterAction,
@@ -108,7 +107,6 @@ rstest.mock('../../../redux/clusterActionSlice', () => {
 });
 
 rstest.mock('../../../redux/headlampEventSlice', () => {
-  type HeadlampEventModule = typeof import('../../../redux/headlampEventSlice');
   return {
     ...(__rstestActual0),
     useEventCallback: () => mockDispatchCreateEvent,

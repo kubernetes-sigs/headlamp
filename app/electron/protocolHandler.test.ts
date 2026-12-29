@@ -15,7 +15,6 @@
  */
 
 import { dialog } from 'electron';
-
 import { registerOAuthProvider } from './oauthProvider';
 import { createProtocolHandler } from './protocolHandler';
 

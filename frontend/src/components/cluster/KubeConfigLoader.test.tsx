@@ -14,14 +14,14 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../lib/preparedClusterConnection' with { rstest: 'importActual' };
-import * as __rstestActual1 from '../../lib/k8s/api/v1/clusterApi' with { rstest: 'importActual' };
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as yaml from 'js-yaml';
 import { decodeBase64, encodeBase64 } from '../../helpers/base64';
 import { clusterConfigReadiness } from '../../lib/clusterPreOpen';
+import * as __rstestActual1 from '../../lib/k8s/api/v1/clusterApi' with { rstest: 'importActual' };
 import { setCluster } from '../../lib/k8s/api/v1/clusterApi';
+import * as __rstestActual0 from '../../lib/preparedClusterConnection' with { rstest: 'importActual' };
 import { createMuiTheme } from '../../lib/themes';
 import { setStatelessConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';

@@ -21,7 +21,6 @@ import { SnackbarProvider } from 'notistack';
 import React from 'react';
 import { Provider } from 'react-redux';
 import { Router } from 'react-router-dom';
-
 import defaultStore from '../../redux/stores/store';
 import { TestContext } from '../../test';
 import { theme } from '../TestHelpers/theme';

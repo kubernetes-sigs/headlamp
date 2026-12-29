@@ -17,7 +17,6 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-
 import { theme } from '../../TestHelpers/theme';
 import type { PercentageCircleProps } from '../Chart';
 import TileChart, { TileChartProps } from './TileChart';

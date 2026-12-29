@@ -18,7 +18,6 @@
 import '../../lib/router';
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen } from '@testing-library/react';
-
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import EndpointDetails from './Details';

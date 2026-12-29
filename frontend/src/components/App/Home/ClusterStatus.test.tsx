@@ -15,12 +15,11 @@
  */
 
 import * as __rstestActual0 from '@mui/material/styles' with { rstest: 'importActual' };
-import * as __rstestActual1 from 'react-i18next' with { rstest: 'importActual' };
 import { configureStore } from '@reduxjs/toolkit';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { act, useReducer, useState } from 'react';
+import * as __rstestActual1 from 'react-i18next' with { rstest: 'importActual' };
 import { Provider } from 'react-redux';
-
 import clusterProviderReducer, {
   addClusterStatus,
   type ClusterStatusComponent,

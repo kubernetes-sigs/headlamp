@@ -17,7 +17,6 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-
 import { KubeObject } from '../../../lib/k8s/KubeObject';
 import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';

@@ -19,7 +19,6 @@ import { configureStore } from '@reduxjs/toolkit';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ReactNode } from 'react';
-
 import { AppTheme } from '../../../lib/AppTheme';
 import { AUTOMATIC_THEME_PREFERENCE_KEY, createMuiTheme, getThemeName } from '../../../lib/themes';
 import {

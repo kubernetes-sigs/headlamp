@@ -15,7 +15,6 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-
 import { loadClusterSettings, storeClusterSettings } from '../../../helpers/clusterSettings';
 import { notifyClusterTagsChanged } from '../../../helpers/clusterTags';
 import { useClusterSettings } from './useClusterSettings';

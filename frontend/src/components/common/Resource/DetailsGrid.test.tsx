@@ -18,7 +18,6 @@ import '../../../lib/router';
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
-
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import { clusterFetch } from '../../../lib/k8s/api/v2/fetch';
 import { kubeObjectQueryKey } from '../../../lib/k8s/api/v2/hooks';

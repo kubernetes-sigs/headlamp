@@ -35,7 +35,6 @@ import { createMemoryHistory } from 'history';
 import React from 'react';
 import { Provider } from 'react-redux';
 import { Route, Router } from 'react-router-dom';
-
 import { createMuiTheme } from '../../lib/themes';
 import store from '../../redux/stores/store';
 import ListItemLink from '../Sidebar/ListItemLink';

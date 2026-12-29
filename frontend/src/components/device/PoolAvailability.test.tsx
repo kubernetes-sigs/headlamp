@@ -14,13 +14,12 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../lib/k8s/api/v1/clusterRequests' with { rstest: 'importActual' };
 import '../../i18n/config';
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-
+import * as __rstestActual0 from '../../lib/k8s/api/v1/clusterRequests' with { rstest: 'importActual' };
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import type {
   KubeResourcePoolStatusRequest,

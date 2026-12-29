@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../lib/cluster' with { rstest: 'importActual' };
 import '../../lib/router';
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -22,7 +21,7 @@ import { SnackbarProvider } from 'notistack';
 import React from 'react';
 import { Provider } from 'react-redux';
 import { MemoryRouter, Route, useLocation } from 'react-router-dom';
-
+import * as __rstestActual0 from '../../lib/cluster' with { rstest: 'importActual' };
 import { createMuiTheme } from '../../lib/themes';
 import store from '../../redux/stores/store';
 import Home from '../App/Home';

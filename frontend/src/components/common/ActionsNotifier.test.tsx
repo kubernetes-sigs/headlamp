@@ -14,13 +14,12 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from 'notistack' with { rstest: 'importActual' };
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createMemoryHistory, History } from 'history';
+import * as __rstestActual0 from 'notistack' with { rstest: 'importActual' };
 import React from 'react';
 import { Provider } from 'react-redux';
 import { Router } from 'react-router-dom';
-
 import {
   CLUSTER_ACTION_GRACE_PERIOD,
   ClusterAction,

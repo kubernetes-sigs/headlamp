@@ -14,10 +14,9 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../lib/cluster' with { rstest: 'importActual' };
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, useHistory } from 'react-router-dom';
-
+import * as __rstestActual0 from '../../lib/cluster' with { rstest: 'importActual' };
 import { TestContext } from '../../test';
 import { PureAlertNotification } from './AlertNotification';
 

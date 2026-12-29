@@ -16,7 +16,6 @@
 
 import { IDBCursor, IDBFactory } from 'fake-indexeddb';
 import * as jsyaml from 'js-yaml';
-
 import { decodeBase64, encodeBase64 } from '../helpers/base64';
 import type { KubeconfigObject } from '../lib/k8s/kubeconfig';
 import { getStatelessClusterKubeConfigs, storeStatelessClusterKubeconfig } from './index';

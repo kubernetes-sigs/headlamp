@@ -14,11 +14,11 @@
  * limitations under the License.
  */
 
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import React from 'react';
 import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import * as __rstestActual1 from 'react-router' with { rstest: 'importActual' };
 import * as __rstestActual2 from '../../lib/k8s/api/v2/useKubeObjectList' with { rstest: 'importActual' };
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import React from 'react';
 
 
 const {

@@ -15,7 +15,6 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-
 import IconPicker, { PRESET_ICONS } from './IconPicker';
 
 // Mock i18n

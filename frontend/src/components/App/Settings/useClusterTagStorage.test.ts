@@ -15,7 +15,6 @@
  */
 
 import { act, renderHook, waitFor } from '@testing-library/react';
-
 import { loadClusterSettings, storeClusterSettings } from '../../../helpers/clusterSettings';
 import type { Cluster } from '../../../lib/k8s/cluster';
 import * as prepared from '../../../lib/preparedClusterConnection';

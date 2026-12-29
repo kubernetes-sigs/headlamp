@@ -15,7 +15,6 @@
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-
 import { TestContext } from '../../test';
 import { SAVED_ADVANCED_SEARCHES_KEY } from './savedAdvancedSearches';
 import { SavedSearches, updateNamespaceQuery } from './SavedSearches';

@@ -14,11 +14,10 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../../lib/k8s' with { rstest: 'importActual' };
 import { createTheme, ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
-
+import * as __rstestActual0 from '../../../lib/k8s' with { rstest: 'importActual' };
 import { TestContext } from '../../../test';
 
 const testTheme = createTheme({

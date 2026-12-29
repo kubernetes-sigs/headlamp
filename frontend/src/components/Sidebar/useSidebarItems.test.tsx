@@ -14,15 +14,15 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../lib/k8s/api/v1/clusterRequests' with { rstest: 'importActual' };
-import * as __rstestActual1 from '../../lib/k8s/api/v1/hooks' with { rstest: 'importActual' };
 import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, renderHook, waitFor } from '@testing-library/react';
 import React from 'react';
 import { Provider } from 'react-redux';
 import App from '../../App';
+import * as __rstestActual0 from '../../lib/k8s/api/v1/clusterRequests' with { rstest: 'importActual' };
 import { request } from '../../lib/k8s/api/v1/clusterRequests';
+import * as __rstestActual1 from '../../lib/k8s/api/v1/hooks' with { rstest: 'importActual' };
 import { useSelectedClusters } from '../../lib/k8s/api/v1/hooks';
 import ClusterTrustBundle from '../../lib/k8s/clusterTrustBundle';
 import CRD from '../../lib/k8s/crd';
@@ -41,7 +41,6 @@ import { useSidebarItems } from './useSidebarItems';
 const DontDeleteMe = App;
 
 rstest.mock('../../lib/k8s/api/v1/hooks', () => {
-  type HooksModule = typeof import('../../lib/k8s/api/v1/hooks');
   const actual = __rstestActual1;
   return { ...actual, useSelectedClusters: testRunner.fn(actual.useSelectedClusters) };
 });
@@ -51,7 +50,6 @@ const { servedSchedulingVersions } = rstest.hoisted(() => ({
 }));
 
 rstest.mock('../../lib/k8s/api/v1/clusterRequests', () => {
-  type ClusterRequestsModule = typeof import('../../lib/k8s/api/v1/clusterRequests');
   const actual = __rstestActual0;
   return {
     ...actual,

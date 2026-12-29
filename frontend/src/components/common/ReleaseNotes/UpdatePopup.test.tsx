@@ -16,7 +16,6 @@
 
 import { act, fireEvent, render, screen, waitForElementToBeRemoved } from '@testing-library/react';
 import React from 'react';
-
 import { TestContext } from '../../../test';
 import UpdatePopup from './UpdatePopup';
 

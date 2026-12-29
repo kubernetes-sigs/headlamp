@@ -16,7 +16,6 @@
 
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-
 import type { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import type { KubeMetrics } from '../../../lib/k8s/cluster';
 import type Node from '../../../lib/k8s/node';

@@ -15,7 +15,6 @@
  */
 
 import { setupServer } from 'msw/node';
-
 import { baseMocks, fallbackMocks } from './config/.storybook/baseMocks';
 
 const server = setupServer();

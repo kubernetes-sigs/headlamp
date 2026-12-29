@@ -22,7 +22,6 @@ import { createTheme, ThemeProvider } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-
 import { logout } from '../../lib/auth';
 import { useSelectedClusters } from '../../lib/k8s';
 import { canLogoutFromProvider } from '../../lib/k8s/clusterAuthType';

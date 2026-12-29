@@ -31,7 +31,6 @@
  */
 
 import { BrowserWindow } from 'electron';
-
 import { isOIDCLogoutNavigation, openOIDCLogout } from './oidcLogout';
 
 rstest.mock('electron', () => ({ BrowserWindow: testRunner.fn() }));

@@ -21,8 +21,6 @@
 
 import { IDBFactory } from 'fake-indexeddb';
 import nock from 'nock';
-
-import WS from '../../../../test/webSocketMock';
 import { encodeBase64 } from '../../../../helpers/base64';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import * as headers from '../../../../helpers/getHeadlampAPIHeaders';
@@ -30,6 +28,7 @@ import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
 import { setConfig, setStatelessConfig } from '../../../../redux/configSlice';
 import store from '../../../../redux/stores/store';
 import * as stateless from '../../../../stateless';
+import WS from '../../../../test/webSocketMock';
 import * as cluster from '../../../cluster';
 import { encodeClusterPath } from '../../../oidcLogout';
 import { queryClient } from '../../../queryClient';

@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
-import * as __rstestActual1 from 'react-router' with { rstest: 'importActual' };
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
+import * as __rstestActual1 from 'react-router' with { rstest: 'importActual' };
 
 
 const { mockUseTypedSelector } = rstest.hoisted(() => ({

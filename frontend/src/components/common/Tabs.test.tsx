@@ -15,7 +15,6 @@
  */
 
 import { render, screen } from '@testing-library/react';
-
 import { TestContext } from '../../test';
 import Tabs, { TabPanel } from './Tabs';
 

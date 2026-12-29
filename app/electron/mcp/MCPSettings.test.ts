@@ -15,7 +15,6 @@
  */
 
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-
 import { loadSettings, saveSettings } from '../settings';
 import { expandEnvAndResolvePaths, loadMCPSettings, saveMCPSettings } from './MCPSettings';
 import * as MCP from './MCPSettings';

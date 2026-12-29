@@ -18,7 +18,6 @@ import '../../lib/router';
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen } from '@testing-library/react';
-
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import ClusterRole from '../../lib/k8s/clusterRole';
 import ClusterRoleBinding from '../../lib/k8s/clusterRoleBinding';

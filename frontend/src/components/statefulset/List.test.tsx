@@ -14,9 +14,8 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { render } from '@testing-library/react';
-
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import StatefulSet from '../../lib/k8s/statefulSet';
 import StatefulSetList from './List';
 

@@ -14,9 +14,8 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../lib/util' with { rstest: 'importActual' };
 import { render, screen } from '@testing-library/react';
-
+import * as __rstestActual0 from '../../lib/util' with { rstest: 'importActual' };
 import { timeAgo } from '../../lib/util';
 import { TestContext } from '../../test';
 import { DateLabel } from './Label';

@@ -14,16 +14,15 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../lib/util' with { rstest: 'importActual' };
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { useLocation } from 'react-router-dom';
-
 import { getClusterAppearanceFromMeta } from '../../helpers/clusterAppearance';
 import { isElectron } from '../../helpers/isElectron';
 import { getRecentClusters, setRecentCluster } from '../../helpers/recentClusters';
 import { useClustersConf } from '../../lib/k8s';
 import { useShortcut } from '../../lib/useShortcut';
+import * as __rstestActual0 from '../../lib/util' with { rstest: 'importActual' };
 import { TestContext } from '../../test';
 import Chooser, { ClusterDialog, ClusterTitle, useClusterTitleVisible } from './Chooser';
 

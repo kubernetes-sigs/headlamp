@@ -18,7 +18,6 @@ import List from '@mui/material/List';
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-
 import { createMuiTheme } from '../../lib/themes';
 import SidebarItem, { SidebarItemProps } from './SidebarItem';
 

@@ -15,7 +15,6 @@
  */
 
 import path from 'path';
-
 import { runListPluginsCommand } from './list-plugins';
 
 const execFileSync = rstest.hoisted(() => testRunner.fn());

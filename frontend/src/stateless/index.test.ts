@@ -14,13 +14,12 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../lib/k8s/api/v1/clusterRequests' with { rstest: 'importActual' };
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { waitFor } from '@testing-library/react';
 import { IDBDatabase } from 'fake-indexeddb';
 import * as jsyaml from 'js-yaml';
-
 import { clusterPreOpenOptions } from '../lib/clusterPreOpen';
+import * as __rstestActual0 from '../lib/k8s/api/v1/clusterRequests' with { rstest: 'importActual' };
 import type { Cluster } from '../lib/k8s/cluster';
 import { getRequestKubeconfig, observeDiscoveryRouteChanges } from '../lib/k8s/discoveryOrigin';
 import {

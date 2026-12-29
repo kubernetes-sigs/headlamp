@@ -15,7 +15,6 @@
  */
 
 import { render } from '@testing-library/react';
-
 import App from '../../App';
 import { useClustersServing } from '../../lib/k8s/resourceAvailability';
 import { TestContext } from '../../test';

@@ -14,17 +14,16 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from 'react-router' with { rstest: 'importActual' };
-import * as __rstestActual1 from '../App/AllowedNamespacesSelectorGate' with { rstest: 'importActual' };
-import * as __rstestActual2 from '../../lib/k8s/namespace' with { rstest: 'importActual' };
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-
+import * as __rstestActual0 from 'react-router' with { rstest: 'importActual' };
 import { KubeObjectInterface } from '../../lib/k8s/KubeObject';
+import * as __rstestActual2 from '../../lib/k8s/namespace' with { rstest: 'importActual' };
 import { setConfig, setStatelessClustersUnavailable } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
+import * as __rstestActual1 from '../App/AllowedNamespacesSelectorGate' with { rstest: 'importActual' };
 import { CreateNew, splitKubernetesResources } from './ProjectCreateFromYaml';
 import { PROJECT_ID_LABEL } from './projectUtils';
 

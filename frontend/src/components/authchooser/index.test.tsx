@@ -14,15 +14,14 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import nock from 'nock';
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { Provider } from 'react-redux';
 import { MemoryRouter, Route, useLocation } from 'react-router-dom';
-
 import { getAppUrl } from '../../helpers/getAppUrl';
 import { useClustersConf } from '../../lib/k8s';
 import { createMuiTheme } from '../../lib/themes';

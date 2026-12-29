@@ -15,7 +15,6 @@
  */
 
 import { PassThrough } from 'node:stream';
-
 import {
   INTERNAL_BACKEND_READY_MESSAGE,
   observeInternalBackendReady,

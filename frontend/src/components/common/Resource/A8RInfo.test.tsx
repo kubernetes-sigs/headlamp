@@ -16,7 +16,6 @@
 
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-
 import { TestContext } from '../../../test';
 import A8RInfo, { getA8RMetadata } from './A8RInfo';
 

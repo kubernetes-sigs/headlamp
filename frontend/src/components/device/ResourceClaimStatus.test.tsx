@@ -15,7 +15,6 @@
  */
 
 import type { TFunction } from 'i18next';
-
 import en from '../../i18n/locales/en/translation.json';
 import type ResourceClaim from '../../lib/k8s/resourceClaim';
 import { getResourceClaimStatusText } from './ResourceClaimStatus';

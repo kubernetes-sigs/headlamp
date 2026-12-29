@@ -16,7 +16,6 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { render } from '@testing-library/react';
-
 import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';
 import { ContainerInfo } from './Resource';

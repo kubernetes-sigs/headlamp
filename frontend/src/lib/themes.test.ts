@@ -15,7 +15,6 @@
  */
 
 import { renderHook } from '@testing-library/react';
-
 import {
   darkTheme as builtInDarkTheme,
   lightTheme as builtInLightTheme,

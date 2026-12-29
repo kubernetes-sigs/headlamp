@@ -22,7 +22,6 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useEffect, useState } from 'react';
-
 import { createMuiTheme } from '../../../lib/themes';
 import Table, { TableColumn, TableProps } from './Table';
 

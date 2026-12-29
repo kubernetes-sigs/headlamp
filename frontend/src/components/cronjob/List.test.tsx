@@ -16,7 +16,6 @@
 
 import { render } from '@testing-library/react';
 import cronstrue from 'cronstrue/i18n';
-
 import { supportedLanguages } from '../../i18n/config';
 import { TestContext } from '../../test';
 import CronJobList, { getCronstrueLocale } from './List';

@@ -15,7 +15,6 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-
 import { KubeObject } from '../../lib/k8s/KubeObject';
 import { ResourceCategory } from '../../lib/k8s/ResourceCategory';
 import { TestContext } from '../../test';

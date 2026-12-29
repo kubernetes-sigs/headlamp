@@ -17,7 +17,6 @@
 import { act, render } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter, useHistory } from 'react-router-dom';
-
 import * as isElectronModule from '../../helpers/isElectron';
 import { isValidRedirectPath, RouteZoomSync } from './AppContainer';
 

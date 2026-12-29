@@ -20,7 +20,6 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-
 import { instrumentCode, mergeCoverage } from '../scripts/coverage';
 
 const scripts = path.resolve(__dirname, '../scripts');

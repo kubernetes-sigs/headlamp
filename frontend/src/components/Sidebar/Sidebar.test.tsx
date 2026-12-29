@@ -19,7 +19,6 @@ import '../../lib/router';
 import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
 import { render, screen } from '@testing-library/react';
-
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import defaultAppThemes, { lightTheme } from '../App/defaultAppThemes';

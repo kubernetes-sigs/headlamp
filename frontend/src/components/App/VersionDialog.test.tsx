@@ -17,7 +17,6 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
 import { fireEvent, render, screen } from '@testing-library/react';
-
 import { createMuiTheme } from '../../lib/themes';
 import uiReducer, { uiSlice } from '../../redux/uiSlice';
 import { TestContext } from '../../test';

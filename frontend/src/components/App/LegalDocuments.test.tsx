@@ -15,7 +15,6 @@
  */
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-
 import LegalDocuments from './LegalDocuments';
 
 rstest.mock('react-i18next', () => ({

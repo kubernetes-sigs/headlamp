@@ -14,11 +14,10 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from 'react-router' with { rstest: 'importActual' };
-import * as __rstestActual1 from 'react-redux' with { rstest: 'importActual' };
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, waitFor } from '@testing-library/react';
-
+import * as __rstestActual1 from 'react-redux' with { rstest: 'importActual' };
+import * as __rstestActual0 from 'react-router' with { rstest: 'importActual' };
 import Deployment from '../../../lib/k8s/deployment';
 import { RestartButton } from './RestartButton';
 

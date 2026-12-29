@@ -15,7 +15,6 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-
 import Pod from '../../../lib/k8s/pod';
 import {
   captureObjectIdentityGeneration,

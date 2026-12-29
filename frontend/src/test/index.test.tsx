@@ -16,7 +16,6 @@
 
 import { render, screen } from '@testing-library/react';
 import { useTranslation } from 'react-i18next';
-
 import { TestContext } from './index';
 
 function TranslationProbe() {

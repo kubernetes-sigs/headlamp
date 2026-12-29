@@ -14,11 +14,10 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../../lib/cluster' with { rstest: 'importActual' };
-import * as __rstestActual1 from 'react-router-dom' with { rstest: 'importActual' };
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-
+import * as __rstestActual1 from 'react-router-dom' with { rstest: 'importActual' };
+import * as __rstestActual0 from '../../../lib/cluster' with { rstest: 'importActual' };
 import { TestContext } from '../../../test';
 import SettingsButton from './SettingsButton';
 

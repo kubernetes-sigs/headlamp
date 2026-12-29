@@ -16,7 +16,6 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext, TestContextProps } from '../../test';
 import SimpleTable, { SimpleTableProps } from './SimpleTable';

@@ -15,7 +15,6 @@
  */
 
 import nock from 'nock';
-
 import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
 import { setConfig, setStatelessConfig } from '../../../../redux/configSlice';
 import store from '../../../../redux/stores/store';

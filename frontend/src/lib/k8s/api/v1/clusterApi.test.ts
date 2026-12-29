@@ -15,7 +15,6 @@
  */
 
 import { QueryClient } from '@tanstack/react-query';
-
 import { addBackstageAuthHeaders } from '../../../../helpers/addBackstageAuthHeaders';
 import { encodeBase64 } from '../../../../helpers/base64';
 import { getHeadlampAPIHeaders } from '../../../../helpers/getHeadlampAPIHeaders';

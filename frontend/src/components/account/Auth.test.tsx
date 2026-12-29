@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../lib/cluster' with { rstest: 'importActual' };
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import * as __rstestActual0 from '../../lib/cluster' with { rstest: 'importActual' };
 import { TestContext } from '../../test';
 import AuthToken, { PureAuthToken, PureAuthTokenProps } from './Auth';
 

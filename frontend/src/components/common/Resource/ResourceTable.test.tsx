@@ -18,7 +18,6 @@ import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
 import { act, render, screen } from '@testing-library/react';
 import React from 'react';
-
 import { loadTableSettings, storeTableSettings } from '../../../helpers/tableSettings';
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import { createMuiTheme } from '../../../lib/themes';

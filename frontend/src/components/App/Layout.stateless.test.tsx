@@ -20,7 +20,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import nock from 'nock';
-
 import { getAppUrl } from '../../helpers/getAppUrl';
 import { setConfig, setStatelessConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';

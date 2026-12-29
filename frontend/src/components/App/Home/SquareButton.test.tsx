@@ -18,7 +18,6 @@ import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
 import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import { createRef, type Ref } from 'react';
-
 import { createMuiTheme } from '../../../lib/themes';
 import SquareButton, { SquareButtonProps } from './SquareButton';
 

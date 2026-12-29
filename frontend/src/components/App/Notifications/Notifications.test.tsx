@@ -14,11 +14,10 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../../lib/k8s/event' with { rstest: 'importActual' };
-import * as __rstestActual1 from 'react-router' with { rstest: 'importActual' };
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-
+import * as __rstestActual1 from 'react-router' with { rstest: 'importActual' };
+import * as __rstestActual0 from '../../../lib/k8s/event' with { rstest: 'importActual' };
 import { getDefaultRoutes, setDefaultRoutes } from '../../../lib/router/getDefaultRoutes';
 import { createMuiTheme } from '../../../lib/themes';
 import { setConfig } from '../../../redux/configSlice';

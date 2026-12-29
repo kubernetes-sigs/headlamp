@@ -18,7 +18,6 @@ import { fireEvent, render } from '@testing-library/react';
 import { createMemoryHistory } from 'history';
 import React from 'react';
 import { Link, NavLink, Router } from 'react-router-dom';
-
 import { formatClusterPathParam, getSelectedClusters } from '../cluster';
 import { createClusterHistory } from './clusterHistory';
 import { createRouteURL, generateClusterPath } from './createRouteURL';

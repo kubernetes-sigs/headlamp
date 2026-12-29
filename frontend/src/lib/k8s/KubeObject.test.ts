@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from './api/v1/hooks' with { rstest: 'importActual' };
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import {
   createElement, type ReactNode, Suspense, useEffect, useLayoutEffect, useState, } from 'react';
 import { MemoryRouter } from 'react-router-dom';
+import * as __rstestActual0 from './api/v1/hooks' with { rstest: 'importActual' };
 
 
 rstest.mock('../cluster', () => ({

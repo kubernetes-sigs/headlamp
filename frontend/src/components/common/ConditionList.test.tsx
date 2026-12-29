@@ -17,7 +17,6 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen, within } from '@testing-library/react';
 import React from 'react';
-
 import { KubeCondition, PodCondition, WorkloadCondition } from '../../lib/k8s/cluster';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';

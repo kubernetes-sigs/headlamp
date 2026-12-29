@@ -27,7 +27,6 @@
 import DialogContent from '@mui/material/DialogContent';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-
 import { Dialog } from './Dialog';
 
 // ---------------------------------------------------------------------------

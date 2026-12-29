@@ -14,9 +14,8 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from './api/v1/clusterRequests' with { rstest: 'importActual' };
-
 import App from '../../App';
+import * as __rstestActual0 from './api/v1/clusterRequests' with { rstest: 'importActual' };
 import { jsonPatch } from './api/v1/clusterRequests';
 import Deployment from './deployment';
 import ReplicaSet from './replicaSet';

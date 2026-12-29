@@ -14,14 +14,13 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../lib/k8s/useTerminalStream' with { rstest: 'importActual' };
+import { render } from '@testing-library/react';
+import * as __rstestActual3 from 'notistack' with { rstest: 'importActual' };
 import * as __rstestActual1 from '../../helpers/clusterSettings' with { rstest: 'importActual' };
 import * as __rstestActual2 from '../../lib/cluster' with { rstest: 'importActual' };
-import * as __rstestActual3 from 'notistack' with { rstest: 'importActual' };
 import * as __rstestActual4 from '../../lib/k8s/api/v1/clusterRequests' with { rstest: 'importActual' };
-import { render } from '@testing-library/react';
-
 import Pod from '../../lib/k8s/pod';
+import * as __rstestActual0 from '../../lib/k8s/useTerminalStream' with { rstest: 'importActual' };
 import { Channel } from '../../lib/k8s/useTerminalStream';
 import { TestContext } from '../../test';
 import { PodDebugTerminal } from './PodDebugTerminal';

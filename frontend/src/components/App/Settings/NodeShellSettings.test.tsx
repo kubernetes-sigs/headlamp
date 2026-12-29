@@ -19,7 +19,6 @@ import { configureStore } from '@reduxjs/toolkit';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { Provider } from 'react-redux';
-
 import { ClusterSettings } from '../../../helpers/clusterSettings';
 import { createMuiTheme } from '../../../lib/themes';
 import type { AdminSettingsState, DisplayMode } from '../../../settings/adminSettingsSlice';

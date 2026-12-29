@@ -14,17 +14,15 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../k8s' with { rstest: 'importActual' };
-import * as __rstestActual1 from 'react-router' with { rstest: 'importActual' };
 import { render } from '@testing-library/react';
-
+import * as __rstestActual1 from 'react-router' with { rstest: 'importActual' };
 import { TestContext } from '../../test';
+import * as __rstestActual0 from '../k8s' with { rstest: 'importActual' };
 
 const mockHistoryReplace = testRunner.fn();
 const { mockUseCluster } = rstest.hoisted(() => ({ mockUseCluster: testRunner.fn<() => string | null>() }));
 
 rstest.mock('react-router', () => {
-  type ReactRouterModule = typeof import('react-router');
   return {
     ...(__rstestActual1),
     useHistory: () => ({ replace: mockHistoryReplace }),
@@ -32,7 +30,6 @@ rstest.mock('react-router', () => {
 });
 
 rstest.mock('../k8s', () => {
-  type K8sModule = typeof import('../k8s');
   return {
     ...(__rstestActual0),
     useCluster: () => mockUseCluster(),

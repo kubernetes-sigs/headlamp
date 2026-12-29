@@ -17,7 +17,6 @@
 import { render, renderHook, screen, waitFor } from '@testing-library/react';
 import i18next from 'i18next';
 import React from 'react';
-
 import {
   changePluginLanguage,
   getPluginTranslation,

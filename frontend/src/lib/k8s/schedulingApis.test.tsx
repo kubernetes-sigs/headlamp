@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from './api/v1/hooks' with { rstest: 'importActual' };
-import * as __rstestActual1 from './api/v1/clusterRequests' with { rstest: 'importActual' };
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import App from '../../App';
+import * as __rstestActual1 from './api/v1/clusterRequests' with { rstest: 'importActual' };
+import * as __rstestActual0 from './api/v1/hooks' with { rstest: 'importActual' };
 import { useSelectedClusters } from './api/v1/hooks';
 import PodGroup from './podGroup';
 import {

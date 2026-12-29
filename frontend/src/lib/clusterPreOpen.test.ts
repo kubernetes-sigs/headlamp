@@ -15,7 +15,6 @@
  */
 
 import { QueryClient } from '@tanstack/react-query';
-
 import { encodeBase64 } from '../helpers/base64';
 import { runClusterPreOpenHooks } from '../plugin/clusterPreOpen';
 import { findKubeconfigByClusterName } from '../stateless/findKubeconfigByClusterName';

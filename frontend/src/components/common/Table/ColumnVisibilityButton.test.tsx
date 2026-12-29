@@ -16,7 +16,6 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MRT_Column, MRT_TableInstance } from 'material-react-table';
-
 import { ColumnVisibilityButton } from './ColumnVisibilityButton';
 
 type Row = Record<string, unknown>;

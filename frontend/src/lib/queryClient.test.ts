@@ -17,7 +17,6 @@
 import { QueryObserver } from '@tanstack/react-query';
 import { IDBFactory } from 'fake-indexeddb';
 import nock from 'nock';
-
 import { getAppUrl } from '../helpers/getAppUrl';
 import store from '../redux/stores/store';
 import { logout, setToken } from './auth';

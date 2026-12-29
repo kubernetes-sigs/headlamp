@@ -16,7 +16,6 @@
 
 import '../../i18n/config';
 import { fireEvent, render, screen } from '@testing-library/react';
-
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { TestContext } from '../../test';
 import ChildGroupsSection from './ChildGroups';

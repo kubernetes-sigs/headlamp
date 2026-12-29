@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { render, screen, waitFor } from '@testing-library/react';
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { Provider } from 'react-redux';
 import { MemoryRouter, Route } from 'react-router-dom';
 import { setConfig } from '../../redux/configSlice';

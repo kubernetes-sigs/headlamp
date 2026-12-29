@@ -15,7 +15,6 @@
  */
 
 import { render, screen, within } from '@testing-library/react';
-
 import { setRecentCluster } from '../../helpers/recentClusters';
 import { TestContext } from '../../test';
 import ClusterChooserPopup from './ClusterChooserPopup';

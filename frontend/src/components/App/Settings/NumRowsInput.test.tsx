@@ -17,7 +17,6 @@
 import { configureStore } from '@reduxjs/toolkit';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-
 import {
   getTablesRowsPerPage,
   maxTablesRowsPerPage,

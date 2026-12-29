@@ -15,7 +15,6 @@
  */
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
-
 import { setDiscoveredNamespaces, storeClusterSettings } from '../../helpers/clusterSettings';
 import { AllowedNamespacesResolutionContext } from '../../lib/k8s/allowedNamespacesContext';
 import Namespace from '../../lib/k8s/namespace';

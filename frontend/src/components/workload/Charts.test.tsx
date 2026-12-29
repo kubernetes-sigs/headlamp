@@ -16,7 +16,6 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
-
 import Deployment from '../../lib/k8s/deployment';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';

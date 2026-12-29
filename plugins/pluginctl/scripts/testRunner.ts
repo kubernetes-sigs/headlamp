@@ -14,14 +14,15 @@
  * limitations under the License.
  */
 
-// @ts-expect-error Rstest is bundled by Rstest; pluginctl's production output remains CommonJS.
+// @ts-ignore Rstest is bundled by Rstest; pluginctl's production output remains CommonJS.
 import { rs } from '@rstest/core';
+// @ts-ignore Rstest's types are consumed only by the test environment.
+import type { Mock, Mocked } from '@rstest/core';
 
 declare global {
   const testRunner: typeof rs;
-  type TestMock<T extends (...args: any[]) => any = (...args: any[]) => any> =
-    import('@rstest/core').Mock<T>;
-  type TestMocked<T> = import('@rstest/core').Mocked<T>;
+  type TestMock<T extends (...args: any[]) => any = (...args: any[]) => any> = Mock<T>;
+  type TestMocked<T> = Mocked<T>;
 }
 
 Object.assign(globalThis, { testRunner: rs });

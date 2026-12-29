@@ -15,7 +15,6 @@
  */
 
 import { render } from '@testing-library/react';
-
 import { TestContext } from '../../test';
 import { RuntimeClassDetails } from './Details';
 import { RUNTIME_CLASS_DUMMY_DATA } from './storyHelper';

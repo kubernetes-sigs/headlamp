@@ -15,7 +15,6 @@
  */
 
 import type { BrowserWindow } from 'electron';
-
 import { AppMenu, menusToTemplate } from './menu';
 
 /** The URL the app window is started with in these tests. */

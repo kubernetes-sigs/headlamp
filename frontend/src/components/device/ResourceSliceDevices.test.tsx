@@ -16,7 +16,6 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen, within } from '@testing-library/react';
-
 import App from '../../App';
 import type { KubeResourceSlice } from '../../lib/k8s/resourceSlice';
 import ResourceSlice from '../../lib/k8s/resourceSlice';

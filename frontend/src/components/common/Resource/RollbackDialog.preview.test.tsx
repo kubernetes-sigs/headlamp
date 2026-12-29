@@ -15,7 +15,6 @@
  */
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
-
 import type { RevisionInfo, RollbackResult } from '../../../lib/k8s/rollback';
 import { TestContext } from '../../../test';
 import type { RollbackableResource } from './RollbackButton';

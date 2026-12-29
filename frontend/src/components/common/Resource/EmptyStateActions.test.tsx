@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 
 
 rstest.mock('react-i18next', () => {

@@ -16,15 +16,11 @@
 
 // Registers the app's routes (via setDefaultRoutes) so createRouteURL below has routes to resolve.
 import '../router';
-import * as clusterRequestsActual from './api/v1/clusterRequests' with {
-  rstest: 'importActual',
-};
 import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { Provider } from 'react-redux';
-
 import { useClusterTags } from '../../components/App/Home/useClusterTags';
 import { loadClusterTags, storeClusterTags } from '../../helpers/clusterTags';
 import configReducer, { setConfig, setStatelessConfig } from '../../redux/configSlice';
@@ -38,6 +34,9 @@ import {
   useClustersVersion,
 } from '.';
 import * as clusterApi from './api/v1/clusterApi';
+import * as clusterRequestsActual from './api/v1/clusterRequests' with {
+  rstest: 'importActual',
+};
 import { clusterRequest } from './api/v1/clusterRequests';
 import { Cluster, LabelSelector } from './cluster';
 import { KubeObjectClass } from './KubeObject';

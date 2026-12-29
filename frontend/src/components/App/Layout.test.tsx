@@ -14,24 +14,23 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from 'react' with { rstest: 'importActual' };
-import * as __rstestActual1 from '../../stateless/' with { rstest: 'importActual' };
-import * as __rstestActual2 from '../../lib/themes' with { rstest: 'importActual' };
-import * as __rstestActual3 from '../../lib/storage' with { rstest: 'importActual' };
 import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, waitFor } from '@testing-library/react';
+import * as __rstestActual0 from 'react' with { rstest: 'importActual' };
 import React from 'react';
-
 import {
   getBackstageToken,
   setRuntimeBackstageOrigins,
 } from '../../helpers/backstageMessageReceiver';
+import * as __rstestActual3 from '../../lib/storage' with { rstest: 'importActual' };
+import * as __rstestActual2 from '../../lib/themes' with { rstest: 'importActual' };
 import { pluginsLoaded } from '../../plugin/pluginsSlice';
 import { setConfig, setStatelessConfig, setStatelessConfigError } from '../../redux/configSlice';
 import reducers from '../../redux/reducers/reducers';
 import store from '../../redux/stores/store';
 import { uiSlice } from '../../redux/uiSlice';
+import * as __rstestActual1 from '../../stateless/' with { rstest: 'importActual' };
 import { TestContext } from '../../test';
 import { applyAdminTheme, applyBackendThemeConfig } from './themeSlice';
 

@@ -15,7 +15,6 @@
  */
 
 import { Base64 } from 'js-base64';
-
 import { KubeContainer } from '../../../lib/k8s/cluster';
 import { KubePod } from '../../../lib/k8s/pod';
 

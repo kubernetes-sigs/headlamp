@@ -15,7 +15,6 @@
  */
 
 import { getContrastRatio } from '@mui/material/styles';
-
 import type { AppTheme } from '../../lib/AppTheme';
 import { createMuiTheme } from '../../lib/themes';
 import { getXtermTheme } from './xtermTheme';

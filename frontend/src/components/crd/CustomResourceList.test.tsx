@@ -15,7 +15,6 @@
  */
 
 import { render, screen } from '@testing-library/react';
-
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import type { QueryResponse } from '../../lib/k8s/api/v2/hooks';
 import CustomResourceDefinition from '../../lib/k8s/crd';

@@ -14,12 +14,11 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../redux/filterSlice' with { rstest: 'importActual' };
-import * as __rstestActual1 from 'react-i18next' with { rstest: 'importActual' };
 import { render } from '@testing-library/react';
 import type React from 'react';
+import * as __rstestActual1 from 'react-i18next' with { rstest: 'importActual' };
 import { MemoryRouter } from 'react-router-dom';
-
+import * as __rstestActual0 from '../../redux/filterSlice' with { rstest: 'importActual' };
 import Overview from './Overview';
 
 const { chartMocks, eventUseList, nodeUseList, nodeUseMetrics, podUseList } = rstest.hoisted(() => ({

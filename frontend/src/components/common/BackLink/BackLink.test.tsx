@@ -19,7 +19,6 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { createMemoryHistory, History } from 'history';
 import React from 'react';
 import { Router } from 'react-router-dom';
-
 import { theme } from '../../TestHelpers/theme';
 import BackLink, { BackLinkProps } from './BackLink';
 

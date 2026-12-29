@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../../stateless' with { rstest: 'importActual' };
-import * as __rstestActual1 from '../../../lib/preparedClusterConnection' with { rstest: 'importActual' };
 import '../../../i18n/config';
 import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
@@ -23,9 +21,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-
 import { storeClusterSettings } from '../../../helpers/clusterSettings';
 import i18n from '../../../i18n/config';
+import * as __rstestActual1 from '../../../lib/preparedClusterConnection' with { rstest: 'importActual' };
 import { createMuiTheme } from '../../../lib/themes';
 import {
   registerClusterPreOpenHook,
@@ -41,6 +39,7 @@ import {
 } from '../../../redux/configSlice';
 import reducers from '../../../redux/reducers/reducers';
 import store from '../../../redux/stores/store';
+import * as __rstestActual0 from '../../../stateless' with { rstest: 'importActual' };
 import { enqueueConfigOperation } from '../../../stateless/configOperationQueue';
 import { TestContext } from '../../../test';
 import SettingsCluster from './SettingsCluster';
@@ -108,7 +107,6 @@ rstest.mock('../../../lib/preparedClusterConnection', () => {
   };
 });
 rstest.mock('../../../stateless', () => {
-  type StatelessModule = typeof import('../../../stateless');
   return {
     ...(__rstestActual0),
     fetchStatelessClusterKubeConfigs: mockReloadStored,

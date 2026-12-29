@@ -19,7 +19,6 @@ import Chip from '@mui/material/Chip';
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-
 import { TestContext } from '../../test';
 import { theme } from '../TestHelpers/theme';
 import SectionHeader, { SectionHeaderProps } from './SectionHeader';

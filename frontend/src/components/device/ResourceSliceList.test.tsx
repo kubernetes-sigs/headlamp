@@ -17,7 +17,6 @@
 import '../../i18n/config';
 import '../../lib/router';
 import { render, screen } from '@testing-library/react';
-
 import ResourceSlice from '../../lib/k8s/resourceSlice';
 import { TestContext } from '../../test';
 import ResourceSliceList from './ResourceSliceList';

@@ -18,8 +18,8 @@
  * Tests for certificate handling module.
  */
 
-import * as __rstestActual0 from 'node:tls' with { rstest: 'importActual' };
 import * as __rstestActual1 from 'node:fs' with { rstest: 'importActual' };
+import * as __rstestActual0 from 'node:tls' with { rstest: 'importActual' };
 
 
 // Mock fs module using testRunner.hoisted for proper hoisting

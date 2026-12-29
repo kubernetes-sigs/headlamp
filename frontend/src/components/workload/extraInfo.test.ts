@@ -15,7 +15,6 @@
  */
 
 import type { TFunction } from 'i18next';
-
 import type Job from '../../lib/k8s/job';
 import { jobExtraInfo } from './extraInfo';
 

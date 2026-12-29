@@ -14,9 +14,8 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from './api/v1/clusterRequests' with { rstest: 'importActual' };
-
 import App from '../../App';
+import * as __rstestActual0 from './api/v1/clusterRequests' with { rstest: 'importActual' };
 import type { KubeCompositePodGroup } from './compositePodGroup';
 import CompositePodGroup, { getCompositeDisruptionMode } from './compositePodGroup';
 

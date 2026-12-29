@@ -16,7 +16,6 @@
 
 import '../../../../i18n/config';
 import { fireEvent, render, screen } from '@testing-library/react';
-
 import type { FormSection } from './CreateResourceForm';
 
 // Avoid pulling the lib/k8s barrel (and its circular ResourceClasses chain) into

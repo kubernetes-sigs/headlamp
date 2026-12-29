@@ -17,7 +17,6 @@
 // Registers the app's routes, so the service account links can resolve their URLs.
 import '../../lib/router';
 import { render, screen } from '@testing-library/react';
-
 import type RoleBinding from '../../lib/k8s/roleBinding';
 import type { KubeRoleBinding } from '../../lib/k8s/roleBinding';
 import { TestContext } from '../../test';

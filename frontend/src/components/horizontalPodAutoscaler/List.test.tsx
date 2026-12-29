@@ -15,7 +15,6 @@
  */
 
 import { render, screen } from '@testing-library/react';
-
 import { TestContext } from '../../test';
 import HpaList from './List';
 

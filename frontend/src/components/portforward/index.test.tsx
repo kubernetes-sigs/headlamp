@@ -14,11 +14,11 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from 'notistack' with { rstest: 'importActual' };
-import * as __rstestActual1 from '../../lib/util' with { rstest: 'importActual' };
-import * as __rstestActual2 from 'react-i18next' with { rstest: 'importActual' };
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import * as __rstestActual0 from 'notistack' with { rstest: 'importActual' };
 import React from 'react';
+import * as __rstestActual2 from 'react-i18next' with { rstest: 'importActual' };
+import * as __rstestActual1 from '../../lib/util' with { rstest: 'importActual' };
 import { TestContext } from '../../test';
 import PortForwardingList from './index';
 rstest.mock('react-i18next', () => {

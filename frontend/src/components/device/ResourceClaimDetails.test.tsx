@@ -17,7 +17,6 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
-
 import App from '../../App';
 import Pod from '../../lib/k8s/pod';
 import ResourceClaim, { type KubeResourceClaim } from '../../lib/k8s/resourceClaim';

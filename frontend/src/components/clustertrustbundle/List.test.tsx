@@ -16,7 +16,6 @@
 
 import { render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
-
 import { useClustersServing } from '../../lib/k8s/resourceAvailability';
 import { TestContext } from '../../test';
 import ClusterTrustBundleList from './List';

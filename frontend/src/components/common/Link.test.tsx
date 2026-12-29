@@ -14,14 +14,13 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../lib/k8s/api/v2/hooks' with { rstest: 'importActual' };
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createBrowserHistory, createHashHistory } from 'history';
 import React from 'react';
 import { MemoryRouter, Router } from 'react-router-dom';
-
 import { getSelectedClusters } from '../../lib/cluster';
+import * as __rstestActual0 from '../../lib/k8s/api/v2/hooks' with { rstest: 'importActual' };
 import { kubeObjectQueryKey } from '../../lib/k8s/api/v2/hooks';
 import ConfigMap from '../../lib/k8s/configMap';
 import Secret from '../../lib/k8s/secret';

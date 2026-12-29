@@ -15,14 +15,13 @@
  */
 
 import { Base64 } from 'js-base64';
-
-import * as streamingApiActual from './api/v1/streamingApi' with { rstest: 'importActual' };
 import App from '../../App';
 import {
   ALL_SEVERITIES,
   filterLogsBySeverity,
   LogSeverity,
 } from '../../components/common/Resource/logSeverityFilter';
+import * as streamingApiActual from './api/v1/streamingApi' with { rstest: 'importActual' };
 import { stream } from './api/v1/streamingApi';
 import Pod from './pod';
 

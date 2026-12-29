@@ -15,7 +15,6 @@
  */
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-
 import { TestContext } from '../../../test';
 import CopyableCell from './CopyableCell';
 

@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../App/AllowedNamespacesSelectorGate' with { rstest: 'importActual' };
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, renderHook, screen, waitFor } from '@testing-library/react';
+import * as __rstestActual0 from '../App/AllowedNamespacesSelectorGate' with { rstest: 'importActual' };
 
 
 const { mockPendingClusters } = rstest.hoisted(() => ({

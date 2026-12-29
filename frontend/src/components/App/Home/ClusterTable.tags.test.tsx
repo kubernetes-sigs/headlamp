@@ -19,12 +19,11 @@
  * grouped rows come out of material-react-table's row models.
  */
 
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { ThemeProvider } from '@mui/material/styles';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect, useState } from 'react';
+import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
 import { useLocation } from 'react-router-dom';
-
 import { storeClusterSettings } from '../../../helpers/clusterSettings';
 import { ClusterTags } from '../../../helpers/clusterTags';
 import { Cluster } from '../../../lib/k8s/cluster';

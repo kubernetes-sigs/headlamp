@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../../../../redux/filterSlice' with { rstest: 'importActual' };
 import { renderHook } from '@testing-library/react';
 import App from '../../../../App';
 import ClusterRole from '../../../../lib/k8s/clusterRole';
@@ -41,6 +40,7 @@ import ServiceAccount from '../../../../lib/k8s/serviceAccount';
 import StatefulSet from '../../../../lib/k8s/statefulSet';
 import TCPRoute from '../../../../lib/k8s/tcpRoute';
 import UDPRoute from '../../../../lib/k8s/udpRoute';
+import * as __rstestActual0 from '../../../../redux/filterSlice' with { rstest: 'importActual' };
 import { useNamespaces } from '../../../../redux/filterSlice';
 import { TestContext } from '../../../../test';
 import { GraphNode, Relation } from '../../graph/graphModel';

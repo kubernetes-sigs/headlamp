@@ -14,10 +14,9 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../common/Label' with { rstest: 'importActual' };
 import { render, screen } from '@testing-library/react';
-
 import { TestContext } from '../../test';
+import * as __rstestActual0 from '../common/Label' with { rstest: 'importActual' };
 import PodGroupList from './List';
 
 const { mockListView } = rstest.hoisted(() => ({

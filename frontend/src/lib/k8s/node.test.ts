@@ -14,14 +14,13 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from './api/v1/clusterRequests' with { rstest: 'importActual' };
-import * as __rstestActual1 from './api/v2/fetch' with { rstest: 'importActual' };
 import { act, renderHook, waitFor } from '@testing-library/react';
 import React, { type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
-
 import App from '../../App';
+import * as __rstestActual0 from './api/v1/clusterRequests' with { rstest: 'importActual' };
 import { clusterRequest } from './api/v1/clusterRequests';
+import * as __rstestActual1 from './api/v2/fetch' with { rstest: 'importActual' };
 import { clusterFetch } from './api/v2/fetch';
 import Node from './node';
 import { NODE_POOL_LABEL_KEYS } from './nodeConstants';

@@ -15,7 +15,6 @@
  */
 
 import { render, screen } from '@testing-library/react';
-
 import App from '../../App';
 import Ingress, { KubeIngress } from '../../lib/k8s/ingress';
 import { LinkStringFormat } from './Details';

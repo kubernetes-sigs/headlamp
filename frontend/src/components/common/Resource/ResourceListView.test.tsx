@@ -15,7 +15,6 @@
  */
 
 import { render, screen } from '@testing-library/react';
-
 import { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import CRD from '../../../lib/k8s/crd';
 import CronJob from '../../../lib/k8s/cronJob';

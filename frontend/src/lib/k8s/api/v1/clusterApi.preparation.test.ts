@@ -14,9 +14,7 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from './clusterRequests' with { rstest: 'importActual' };
 import { QueryClient } from '@tanstack/react-query';
-
 import { decodeBase64, encodeBase64 } from '../../../../helpers/base64';
 import { hasClusterPreOpenHooks, runClusterPreOpenHooks } from '../../../../plugin/clusterPreOpen';
 import { Headlamp } from '../../../../plugin/lib';
@@ -41,6 +39,7 @@ import {
   resolveClusterRequestKubeconfig,
   retainPreparedClusterConnection,
 } from '../../../preparedClusterConnection';
+import * as __rstestActual0 from './clusterRequests' with { rstest: 'importActual' };
 import { put, request } from './clusterRequests';
 
 rstest.mock('../../../../plugin/clusterPreOpen', () => ({

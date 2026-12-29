@@ -16,7 +16,6 @@
 
 import { configureStore } from '@reduxjs/toolkit';
 import { render, screen } from '@testing-library/react';
-
 import reducers from '../../redux/reducers/reducers';
 import { TestContext } from '../../test';
 import NavigationTabs from './NavigationTabs';

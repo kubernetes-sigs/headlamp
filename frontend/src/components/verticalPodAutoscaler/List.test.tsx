@@ -15,7 +15,6 @@
  */
 
 import { render, waitFor } from '@testing-library/react';
-
 import { TestContext } from '../../test';
 import VpaList from './List';
 

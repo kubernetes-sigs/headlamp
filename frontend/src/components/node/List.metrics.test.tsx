@@ -14,15 +14,14 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from '../common/Chart' with { rstest: 'importActual' };
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
-
 import type { KubeMetrics } from '../../lib/k8s/cluster';
 import Node from '../../lib/k8s/node';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
+import * as __rstestActual0 from '../common/Chart' with { rstest: 'importActual' };
 import NodeList from './List';
 
 const theme = createMuiTheme({ base: 'light', name: 'light' });

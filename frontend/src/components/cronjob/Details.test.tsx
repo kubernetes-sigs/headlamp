@@ -23,27 +23,27 @@ import CronJobDetails from './Details';
 const OWNER_CLUSTER = 'owner-cluster';
 const OTHER_CLUSTER = 'other-cluster';
 
-const { mockApply, capturedAction, mockUseGet, authVisibleProps } = rstest.hoisted(() => ({
+const { mockApply, capturedAction, mockUseGet, authVisibleProps } = rs.hoisted(() => ({
   mockApply: testRunner.fn().mockResolvedValue({}),
   authVisibleProps: [] as Array<{ authVerb: string; item: any; cluster?: string }>,
   capturedAction: { current: null as null | (() => Promise<void>) },
   mockUseGet: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/api/v1/apply', () => ({ apply: mockApply }));
+rs.mock('../../lib/k8s/api/v1/apply', () => ({ apply: mockApply }));
 
-rstest.mock('../../lib/k8s/cronJob', () => ({
+rs.mock('../../lib/k8s/cronJob', () => ({
   default: { kind: 'CronJob', useGet: mockUseGet },
 }));
 
-rstest.mock('../../lib/k8s/job', () => ({
+rs.mock('../../lib/k8s/job', () => ({
   default: {
     kind: 'Job',
     useList: () => ({ items: [], errors: null, isLoading: false }),
   },
 }));
 
-rstest.mock('../../redux/clusterActionSlice', () => ({
+rs.mock('../../redux/clusterActionSlice', () => ({
   ...__rstestActual1,
   clusterAction: testRunner.fn((action: () => Promise<void>) => {
     capturedAction.current = action;
@@ -51,17 +51,17 @@ rstest.mock('../../redux/clusterActionSlice', () => ({
   }),
 }));
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   ...__rstestActual0,
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 
 // Render only the action buttons; the rest of the details view is irrelevant here.
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: ({ actions }: { actions: React.ReactNode[] }) => <div>{actions}</div>,
 }));
 
-rstest.mock('../common/Resource/AuthVisible', () => ({
+rs.mock('../common/Resource/AuthVisible', () => ({
   __esModule: true,
   default: ({ children, ...props }: { children: React.ReactNode } & Record<string, any>) => {
     authVisibleProps.push(props as any);
@@ -69,11 +69,11 @@ rstest.mock('../common/Resource/AuthVisible', () => ({
   },
 }));
 
-rstest.mock('../job/List', () => ({ JobsListRenderer: () => null }));
+rs.mock('../job/List', () => ({ JobsListRenderer: () => null }));
 
 // Only the two schedule formatters are used, and the details grid is stubbed out
 // above; importing the real list module drags in an unrelated module cycle.
-rstest.mock('./List', () => ({
+rs.mock('./List', () => ({
   getSchedule: () => '',
   getLastScheduleTime: () => '',
 }));

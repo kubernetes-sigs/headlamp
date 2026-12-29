@@ -14,12 +14,11 @@
  * limitations under the License.
  */
 
-import * as __rstestActual0 from './api/v1/streamingApi' with { rstest: 'importActual' };
-import * as __rstestActual1 from './api/v1/clusterRequests' with { rstest: 'importActual' };
 import { Base64 } from 'js-base64';
-
 import App from '../../App';
+import * as __rstestActual1 from './api/v1/clusterRequests' with { rstest: 'importActual' };
 import { post } from './api/v1/clusterRequests';
+import * as __rstestActual0 from './api/v1/streamingApi' with { rstest: 'importActual' };
 import { stream } from './api/v1/streamingApi';
 import Pod, { LogOptions } from './pod';
 
