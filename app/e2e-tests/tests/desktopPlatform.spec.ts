@@ -33,8 +33,6 @@ const appPath = path.resolve(__dirname, '../../');
 
 test.describe('desktop platform API', () => {
   test('exposes the host platform to the renderer', async () => {
-    test.skip(process.env.PLAYWRIGHT_TEST_MODE !== 'app', 'The preload bridge is desktop-only');
-
     const electronApp = await _electron.launch({
       cwd: appPath,
       executablePath: electronPath,
