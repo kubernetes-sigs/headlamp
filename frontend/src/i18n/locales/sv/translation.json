@@ -1366,6 +1366,8 @@
   "{{ eventCount }} times since {{ age }}": "",
   "{{ eventDate }} ({{ count }} times since {{ firstEventDate }})_one": "{{ eventDate }} ({{ count }} gånger sedan {{ firstEventDate }})",
   "{{ eventDate }} ({{ count }} times since {{ firstEventDate }})_other": "{{ eventDate }} ({{ count }} gånger sedan {{ firstEventDate }})",
+  "{{ itemName }} uses the OnDelete update strategy, so its pods are not replaced. Each pod restarts only when you delete it.": "",
+  "{{ itemNames }} use the OnDelete update strategy, so their pods are not replaced. Each pod restarts only when you delete it.": "",
   "{{ kind }} condition {{ type }} is {{ status }}": "",
   "{{ kind }} has unavailable replicas": "",
   "{{ numCordoned }} Cordoned": "",
