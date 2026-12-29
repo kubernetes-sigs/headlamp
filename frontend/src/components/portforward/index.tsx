@@ -42,6 +42,7 @@ import {
 } from '../common/Resource/PortForward';
 import SectionBox from '../common/SectionBox';
 import Table from '../common/Table';
+import { selectDockerDesktopPort } from './dockerDesktopPort';
 import PortForwardStartDialog from './PortForwardStartDialog';
 
 const enum PortForwardAction {
@@ -403,7 +404,13 @@ export default function PortForwardingList() {
 
           const { cluster, namespace, pod, targetPort, service, serviceNamespace, id } =
             selectedForStart;
-          const chosenPort = portInput;
+          let chosenPort = portInput;
+          if (!chosenPort && isDockerDesktop()) {
+            const activePorts = portforwards
+              .filter(pf => pf.status === PORT_FORWARD_RUNNING_STATUS)
+              .map(pf => pf.port);
+            chosenPort = selectDockerDesktopPort(activePorts);
+          }
           const address = selectedForStart.address || 'localhost';
 
           setStartDialogOpen(false);

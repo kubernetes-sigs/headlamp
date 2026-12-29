@@ -40,6 +40,7 @@ import Pod from '../../../lib/k8s/pod';
 import Service from '../../../lib/k8s/service';
 import ActionButton from '../ActionButton';
 export { type PortForward as PortForwardState } from '../../../lib/k8s/api/v1/portForward';
+import { selectDockerDesktopPort } from '../../portforward/dockerDesktopPort';
 import PortForwardStartDialog from '../../portforward/PortForwardStartDialog';
 
 interface PortForwardKubeObjectProps {
@@ -59,8 +60,10 @@ export const PORT_FORWARDS_STORAGE_KEY = 'portforwards';
 export const PORT_FORWARD_STOP_STATUS = 'Stopped';
 export const PORT_FORWARD_RUNNING_STATUS = 'Running';
 export const PORT_FORWARD_RECONNECTING_STATUS = 'Reconnecting';
-export const DOCKER_DESKTOP_MIN_PORT = 30000;
-export const DOCKER_DESKTOP_MAX_PORT = 32000;
+export {
+  DOCKER_DESKTOP_MIN_PORT,
+  DOCKER_DESKTOP_MAX_PORT,
+} from '../../portforward/dockerDesktopPort';
 
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error) {
@@ -287,32 +290,10 @@ function PortForwardContent(props: PortForwardProps) {
       address = '0.0.0.0';
 
       if (!port) {
-        const activePorts: string[] = [];
-        const parsedPortForwards = getPortForwardsFromStorage();
-        parsedPortForwards.forEach((pf: PortForwardState) => {
-          if (pf.status === PORT_FORWARD_RUNNING_STATUS) {
-            activePorts.push(pf.port);
-          }
-        });
-
-        const portRange = DOCKER_DESKTOP_MAX_PORT - DOCKER_DESKTOP_MIN_PORT + 1;
-        const maxAttempts = portRange;
-        let attempts = 0;
-
-        while (attempts < maxAttempts) {
-          const randomPort = (
-            Math.floor(Math.random() * portRange) + DOCKER_DESKTOP_MIN_PORT
-          ).toString();
-          if (!activePorts.includes(randomPort)) {
-            port = randomPort;
-            break;
-          }
-          attempts++;
-        }
-
-        if (!port) {
-          port = Math.floor(Math.random() * portRange + DOCKER_DESKTOP_MIN_PORT).toString();
-        }
+        const activePorts = getPortForwardsFromStorage()
+          .filter(pf => pf.status === PORT_FORWARD_RUNNING_STATUS)
+          .map(pf => pf.port);
+        port = selectDockerDesktopPort(activePorts);
       }
     }
 

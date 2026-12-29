@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { TestContext } from '../../test';
 import PortForwardingList from './index';
@@ -39,6 +39,7 @@ const {
   mockStartPortForward,
   mockStopOrDeletePortForward,
   mockGetCluster,
+  mockIsDockerDesktop,
   mockTable,
   mockEnqueueSnackbar,
 } = vi.hoisted(() => ({
@@ -46,6 +47,7 @@ const {
   mockStartPortForward: vi.fn(),
   mockStopOrDeletePortForward: vi.fn(),
   mockGetCluster: vi.fn((): string | null => 'test-cluster'),
+  mockIsDockerDesktop: vi.fn(),
   mockTable: vi.fn(),
   mockEnqueueSnackbar: vi.fn(),
 }));
@@ -65,7 +67,7 @@ vi.mock('../../lib/util', async importOriginal => {
 });
 
 vi.mock('../../helpers/isDockerDesktop', () => ({
-  isDockerDesktop: () => false,
+  isDockerDesktop: () => mockIsDockerDesktop(),
 }));
 
 vi.mock('notistack', async importOriginal => {
@@ -145,6 +147,7 @@ describe('PortForwardingList', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetCluster.mockReturnValue('test-cluster');
+    mockIsDockerDesktop.mockReturnValue(false);
     localStorage.clear();
   });
 
@@ -491,6 +494,44 @@ describe('PortForwardingList', () => {
         'pf-1'
       )
     );
+  });
+
+  it('auto-assigns an unused published port for a Docker Desktop restart', async () => {
+    mockIsDockerDesktop.mockReturnValue(true);
+    mockListPortForward.mockResolvedValue([
+      makePortForward({ port: '30005', status: PORT_FORWARD_STOP_STATUS }),
+      makePortForward({ id: 'pf-running', port: '31000' }),
+    ]);
+    mockStartPortForward.mockResolvedValue(undefined);
+    renderList();
+
+    const stoppedForward = await screen.findByTestId('pf-row-pf-1');
+    fireEvent.click(within(stoppedForward).getByRole('button', { name: 'Actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'translation|Start' }));
+    fireEvent.change(screen.getByLabelText('translation|Local Port'), {
+      target: { value: '' },
+    });
+
+    const random = vi.spyOn(Math, 'random').mockReturnValueOnce(0.5).mockReturnValue(0.75);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'translation|Start' }));
+      await waitFor(() =>
+        expect(mockStartPortForward).toHaveBeenCalledWith(
+          'test-cluster',
+          'default',
+          'my-pod',
+          '80',
+          '',
+          '',
+          '31500',
+          '0.0.0.0',
+          'pf-1'
+        )
+      );
+      expect(random).toHaveBeenCalledTimes(2);
+    } finally {
+      random.mockRestore();
+    }
   });
 
   it('can cancel restarting a forward without making a start request', async () => {
