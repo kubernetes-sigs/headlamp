@@ -95,4 +95,23 @@ describe('portForward discovery server-context pinning', () => {
       store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
     }
   });
+
+  it('sends the stopOrDelete body flag for stop and delete', async () => {
+    (clusterFetch as Mock)
+      .mockResolvedValueOnce(new Response('stopped'))
+      .mockResolvedValueOnce(new Response('deleted'));
+
+    await stopOrDeletePortForward('management', 'pf-1', true);
+    await stopOrDeletePortForward('management', 'pf-1', false);
+
+    expect(clusterFetch).toHaveBeenCalledTimes(2);
+    expect(JSON.parse((clusterFetch as Mock).mock.calls[0][1].body)).toEqual({
+      id: 'pf-1',
+      stopOrDelete: true,
+    });
+    expect(JSON.parse((clusterFetch as Mock).mock.calls[1][1].body)).toEqual({
+      id: 'pf-1',
+      stopOrDelete: false,
+    });
+  });
 });
