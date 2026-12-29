@@ -231,11 +231,14 @@ export function runPlugin(
   values: unknown[]
 ): void {
   const constructorArgs = privateCreate(null) as Record<number, string> & { length: number };
-  constructorArgs.length = args.length + 1;
+  constructorArgs.length = args.length + 2;
   for (let index = 0; index < args.length; index += 1) {
     constructorArgs[index] = args[index];
   }
-  constructorArgs[args.length] = adjustSourceMapOffsetForFunction(source);
+  // Monaco's AMD loader installs a global `define`. Plugins are UMD bundles, so they would
+  // register with that loader instead of running. This unset parameter hides it from them.
+  constructorArgs[args.length] = 'define';
+  constructorArgs[args.length + 1] = adjustSourceMapOffsetForFunction(source);
 
   try {
     const executePlugin = privateConstruct(PrivateFunction, constructorArgs) as Function;

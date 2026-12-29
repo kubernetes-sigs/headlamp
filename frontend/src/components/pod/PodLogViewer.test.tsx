@@ -18,14 +18,20 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Terminal } from '@xterm/xterm';
 import React from 'react';
 import { TestContext } from '../../test';
+import * as xtermLoader from '../common/loadXterm';
 import { PodLogViewer } from './Details';
+import { ANSI_BLUE, ANSI_RESET } from './jsonHandling';
 
 vi.mock('../../lib/k8s', () => ({}));
 vi.mock('../../lib/k8s/pod', () => ({ default: vi.fn(), __esModule: true }));
 vi.mock('../../lib/k8s/cluster', () => ({}));
 
+const logPreferences = new Map<string, unknown>();
 vi.mock('../globalSearch/useLocalStorageState', () => ({
-  useLocalStorageState: (_key: string, defaultValue: any) => [defaultValue, vi.fn()],
+  useLocalStorageState: (key: string, defaultValue: unknown) => [
+    logPreferences.get(key) ?? defaultValue,
+    vi.fn(),
+  ],
 }));
 
 vi.mock('@xterm/xterm', () => ({
@@ -70,6 +76,138 @@ function makeMockPod(getLogs: (...args: any[]) => any) {
 }
 
 describe('PodLogViewer', () => {
+  it('filters and colorizes the first batch when it arrives before xterm loads', async () => {
+    const modules = await xtermLoader.loadXtermWithSearch();
+    const loading = Promise.withResolvers<xtermLoader.XtermWithSearchModules>();
+    vi.spyOn(xtermLoader, 'getLoadedXtermWithSearch').mockReturnValue(null);
+    const loadTerminal = vi
+      .spyOn(xtermLoader, 'loadXtermWithSearch')
+      .mockReturnValue(loading.promise);
+    logPreferences.set('headlamp.logs.severityFilter', ['error']);
+    logPreferences.set('headlamp.logs.prettifyLogs', true);
+    vi.mocked(Terminal).mockClear();
+
+    try {
+      const getLogs = vi.fn<
+        (
+          container: string,
+          onLogs: (batch: { logs: string[]; hasJsonLogs: boolean }) => void
+        ) => () => void
+      >(() => () => {});
+      render(
+        <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }}>
+          <PodLogViewer open item={makeMockPod(getLogs)} onClose={() => {}} />
+        </TestContext>
+      );
+
+      expect(loadTerminal).toHaveBeenCalled();
+      act(() => {
+        getLogs.mock.calls[0][1]({
+          logs: [
+            '{\n  "level": "info",\n  "message": "hide me"\n}\n',
+            '{\n  "level": "error",\n  "message": "keep me"\n}\n',
+          ],
+          hasJsonLogs: true,
+        });
+      });
+      expect(Terminal).not.toHaveBeenCalled();
+
+      await act(async () => loading.resolve(modules));
+
+      const { write } = vi.mocked(Terminal).mock.results[0].value;
+      const written = write.mock.calls.flat().join('');
+      expect(written).toContain(`${ANSI_BLUE}"message"${ANSI_RESET}:`);
+      expect(written.match(/keep me/g)).toHaveLength(1);
+      expect(written).not.toContain('hide me');
+    } finally {
+      logPreferences.clear();
+      vi.restoreAllMocks();
+    }
+  });
+
+  describe('terminal content', () => {
+    const getLogs = vi.fn<
+      (
+        container: string,
+        onLogs: (batch: { logs: string[]; hasJsonLogs: boolean }) => void,
+        options: { onReconnectStop: () => void }
+      ) => () => void
+    >(() => () => {});
+    const pod = makeMockPod(getLogs);
+
+    beforeEach(async () => {
+      await xtermLoader.loadXtermWithSearch();
+      vi.mocked(Terminal).mockClear();
+      getLogs.mockClear();
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      logPreferences.clear();
+    });
+
+    function viewer() {
+      return (
+        <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }}>
+          <PodLogViewer open item={pod} onClose={() => {}} />
+        </TestContext>
+      );
+    }
+
+    function deliver(logs: string[]) {
+      act(() => {
+        getLogs.mock.lastCall![1]({ logs, hasJsonLogs: false });
+        vi.advanceTimersByTime(1000);
+      });
+    }
+
+    /** Everything written since the terminal was last reset. */
+    function shown() {
+      const { write } = vi.mocked(Terminal).mock.results[0].value;
+      return write.mock.calls.flat().join('').split('\x1bc').pop();
+    }
+
+    it('replaces the old lines once Reconnect brings new ones', () => {
+      render(viewer());
+      const oldLogs = ['old 1\n'];
+      deliver(oldLogs);
+      oldLogs.push('old 2\n');
+      deliver(oldLogs);
+
+      act(() => getLogs.mock.lastCall![2].onReconnectStop());
+      fireEvent.click(screen.getByText('Reconnect'));
+      expect(shown()).toBe('old 1\r\nold 2\r\n');
+
+      deliver(['new 1\n', 'new 2\n', 'new 3\n']);
+      expect(shown()).toBe('new 1\r\nnew 2\r\nnew 3\r\n');
+    });
+
+    it('keeps one paused notice below the last line', () => {
+      const { rerender } = render(viewer());
+      deliver(['one\n']);
+
+      logPreferences.set('headlamp.logs.follow', false);
+      rerender(viewer());
+      const logs = ['one\n'];
+      deliver(logs);
+      logs.push('two\n');
+      deliver(logs);
+
+      expect(shown()).toMatch(/^one\r\ntwo\r\n\n\nLogs are paused\.[^\n]*\n$/);
+    });
+
+    it('filters the lines already shown when the severities change', () => {
+      const { rerender } = render(viewer());
+      deliver(['INFO one\n', 'ERROR two\n']);
+
+      logPreferences.set('headlamp.logs.severityFilter', ['error']);
+      rerender(viewer());
+
+      expect(shown()).toBe('ERROR two\r\n');
+    });
+  });
+
   describe('initialContainer', () => {
     it('uses initialContainer when it matches a known container', () => {
       const getLogs = vi.fn(() => () => {});

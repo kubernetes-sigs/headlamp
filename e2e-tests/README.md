@@ -61,6 +61,19 @@ Set `HEADLAMP_E2E_BACKEND` to reuse an existing Headlamp executable instead of
 building the backend for this suite. Relative paths are resolved from the
 directory where Playwright is invoked; bare command names use `PATH`.
 
+## Offline Monaco smoke test
+
+Point `HEADLAMP_TEST_URL` at a served production frontend build, then run from
+`e2e-tests/`:
+
+```bash
+npx playwright test tests/monacoOffline.spec.ts --project=chromium
+```
+
+The test uses mock cluster and plugin responses, so it does not need a Kubernetes
+cluster. It blocks external HTTP requests and checks that both the built-in
+editor and a plugin load Monaco from the bundled `assets/vs` directory.
+
 ## Setup
 
 Run these commands from the repository root on Linux with Docker running and

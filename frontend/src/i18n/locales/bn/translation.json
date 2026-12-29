@@ -449,6 +449,7 @@
   "Failed to load plugins. Please try reloading the app.": "",
   "Failed to load resources": "resources লোড করতে Failed",
   "Failed to load revision history: {{ error }}": "রিভিশন ইতিহাস লোড করতে ব্যর্থ: {{ error }}",
+  "Failed to load this view. Please try reloading the app.": "",
   "Failed to open node shell: {{message}}": "",
   "Failed to perform operation: code {{ status }}.": "অপারেশন সম্পাদন করতে ব্যর্থ: কোড {{ status }}।",
   "Failed to perform operation: {{ message }}.": "অপারেশন সম্পাদন করতে ব্যর্থ: {{ message }}।",

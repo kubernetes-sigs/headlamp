@@ -449,6 +449,7 @@
   "Failed to load plugins. Please try reloading the app.": "",
   "Failed to load resources": "Det gick inte att läsa in resurserna",
   "Failed to load revision history: {{ error }}": "Det gick inte att läsa in revisionshistorik: {{ error }}",
+  "Failed to load this view. Please try reloading the app.": "",
   "Failed to open node shell: {{message}}": "",
   "Failed to perform operation: code {{ status }}.": "",
   "Failed to perform operation: {{ message }}.": "",

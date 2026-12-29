@@ -18,8 +18,18 @@ import Autocomplete from '@mui/material/Autocomplete';
 import TextField from '@mui/material/TextField';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import spacetime from 'spacetime';
-import { formatOffset } from './formatOffset';
+import { formatOffset, getTimezoneOffsetHours } from './formatOffset';
+
+// Modern IANA names that ICU/Intl.supportedValuesOf omits or exposes under legacy links.
+const EXTRA_TIMEZONE_NAMES = [
+  'UTC',
+  'Etc/UTC',
+  'Asia/Kolkata',
+  'Asia/Ho_Chi_Minh',
+  'Asia/Kathmandu',
+  'Asia/Yangon',
+  'Europe/Kyiv',
+];
 
 export interface TimezoneSelectorProps {
   initialTimezone?: string;
@@ -29,20 +39,40 @@ export interface TimezoneSelectorProps {
   disabled?: boolean;
 }
 
+/** Returns undefined for zones that the browser's timezone data doesn't include. */
+function getTimezoneOption(name: string, date = new Date()) {
+  try {
+    return { name, offset: getTimezoneOffsetHours(name, date) };
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return undefined;
+  }
+}
+
 export default function TimezoneSelect(props: TimezoneSelectorProps) {
   const { onChange, initialTimezone, nameLabelID, disabled } = props;
   const { i18n, t } = useTranslation();
-  const timezoneOptions = React.useMemo(() => {
-    const timezoneNames = spacetime.timezones();
-    return Object.keys(timezoneNames).map(name => {
-      const timezone = spacetime.now(name).timezone();
-      return {
-        name: timezone.name,
-        offset: timezone.current.offset,
-      };
-    });
+  const baseOptions = React.useMemo(() => {
+    const supported =
+      typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
+    const timezoneNames = Array.from(new Set([...EXTRA_TIMEZONE_NAMES, ...supported]));
+    const now = new Date();
+    return timezoneNames.flatMap(name => getTimezoneOption(name, now) ?? []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [i18n.language]);
+  const timezoneOptions = React.useMemo(() => {
+    if (!initialTimezone || baseOptions.some(option => option.name === initialTimezone)) {
+      return baseOptions;
+    }
+
+    // Intl can format fixed-offset zones and aliases that it does not enumerate.
+    const savedOption = getTimezoneOption(initialTimezone);
+    if (!savedOption) {
+      console.warn('Unsupported saved timezone:', initialTimezone);
+      return baseOptions;
+    }
+    return [...baseOptions, savedOption];
+  }, [baseOptions, initialTimezone]);
 
   return (
     <Autocomplete

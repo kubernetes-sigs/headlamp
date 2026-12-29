@@ -14,11 +14,15 @@
  * limitations under the License.
  */
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { FitAddon } from '@xterm/addon-fit';
 import type { SearchAddon } from '@xterm/addon-search';
-import { describe, expect, it, vi } from 'vitest';
+import type { Terminal } from '@xterm/xterm';
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
-import { SearchPopover } from './LogViewer';
+import * as xtermLoader from './loadXterm';
+import { LogViewer, LogViewerProps, SearchPopover } from './LogViewer';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -77,5 +81,131 @@ describe('SearchPopover', () => {
     }
     unmount();
     expect(listeners.size).toBe(0);
+  });
+});
+
+describe('LogViewer', () => {
+  const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue();
+
+  beforeEach(async () => {
+    vi.stubGlobal('navigator', Object.assign(navigator, { clipboard: { writeText } }));
+    await xtermLoader.loadXtermWithSearch();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function viewer(props: Partial<LogViewerProps>) {
+    return (
+      <TestContext>
+        <LogViewer noDialog open logs={[]} onClose={() => {}} {...props} />
+      </TestContext>
+    );
+  }
+
+  /** Copying reads back what the terminal shows. */
+  async function expectShown(text: string) {
+    await waitFor(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy to clipboard' }));
+      expect(writeText).toHaveBeenLastCalledWith(text);
+    });
+  }
+
+  it('renders closed while a caller has no logs yet', () => {
+    expect(() => render(viewer({ noDialog: false, open: false, logs: undefined }))).not.toThrow();
+  });
+
+  it('shows new lines that a re-render brings in the same array', async () => {
+    const logs = ['one\n'];
+    const { rerender } = render(viewer({ logs }));
+    await expectShown('one\n');
+
+    logs.push('two\n');
+    rerender(viewer({ logs }));
+
+    await expectShown('one\ntwo\n');
+  });
+
+  it('replaces logs that end without a newline', async () => {
+    const { rerender } = render(viewer({ logs: ['old\n', 'unfinished'] }));
+    await expectShown('old\nunfinished');
+
+    rerender(viewer({ logs: ['new\n'] }));
+
+    await expectShown('new\n');
+  });
+
+  it('lets callers clear a line that ends without a newline', async () => {
+    const xtermRef = React.createRef() as React.MutableRefObject<Terminal | null>;
+    render(viewer({ xtermRef }));
+    xtermRef.current!.write('old\r\nunfinished');
+    await expectShown('old\nunfinished');
+
+    xtermRef.current!.clear();
+    xtermRef.current!.write('new\r\n');
+
+    await expectShown('new\n');
+  });
+
+  it('fits the terminal once the viewer has settled on a size, unless it is hidden', () => {
+    vi.useFakeTimers();
+    let resize = () => {};
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private callback: () => void) {}
+        observe(element: Element) {
+          if (element.id === 'xterm-container') resize = this.callback;
+        }
+        unobserve() {}
+        disconnect() {}
+      }
+    );
+    const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(800);
+    const fit = vi.spyOn(FitAddon.prototype, 'fit');
+    render(viewer({}));
+    fit.mockClear();
+
+    // An animated panel reports many sizes on the way to its final one.
+    for (let step = 0; step < 5; step++) {
+      resize();
+      vi.advanceTimersByTime(50);
+    }
+    expect(fit).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(100);
+    expect(fit).toHaveBeenCalledTimes(1);
+
+    width.mockReturnValue(0);
+    resize();
+    vi.advanceTimersByTime(200);
+    expect(fit).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens search once xterm has loaded', async () => {
+    const modules = await xtermLoader.loadXtermWithSearch();
+    const loading = Promise.withResolvers<xtermLoader.XtermWithSearchModules>();
+    vi.spyOn(xtermLoader, 'getLoadedXtermWithSearch').mockReturnValue(null);
+    vi.spyOn(xtermLoader, 'loadXtermWithSearch').mockReturnValue(loading.promise);
+    render(viewer({ logs: ['Connection\n'] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }));
+    expect(screen.queryByPlaceholderText('Find')).not.toBeInTheDocument();
+
+    await act(async () => loading.resolve(modules));
+    fireEvent.change(screen.getByPlaceholderText('Find'), { target: { value: 'Connection' } });
+
+    expect(await screen.findByText('1 of 1')).toBeVisible();
+  });
+
+  it('tells the user when xterm fails to load', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(xtermLoader, 'getLoadedXtermWithSearch').mockReturnValue(null);
+    vi.spyOn(xtermLoader, 'loadXtermWithSearch').mockRejectedValue(new Error('chunk failed'));
+
+    render(viewer({}));
+
+    expect(await screen.findByText(/^Failed to load this view/)).toBeVisible();
   });
 });

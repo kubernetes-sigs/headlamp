@@ -16,8 +16,7 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import spacetime from 'spacetime';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TimezoneSelect from './TimezoneSelect';
 
 let currentLanguage = 'en';
@@ -33,6 +32,10 @@ describe('TimezoneSelect', () => {
   beforeEach(() => {
     currentLanguage = 'en';
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('renders autocomplete input with helper text and empty initial value when initialTimezone is omitted', () => {
@@ -59,11 +62,36 @@ describe('TimezoneSelect', () => {
     expect(input).toHaveValue('(UTC+9) Asia/Tokyo');
   });
 
+  it('keeps a valid saved fixed-offset zone that Intl does not enumerate', () => {
+    const { rerender } = render(<TimezoneSelect initialTimezone="UTC" onChange={vi.fn()} />);
+
+    rerender(<TimezoneSelect initialTimezone="Etc/GMT+5" onChange={vi.fn()} />);
+
+    const input = screen.getByRole('combobox');
+    expect(input).toHaveValue('(UTC-5) Etc/GMT+5');
+    fireEvent.mouseDown(input);
+    expect(screen.getByRole('option', { name: '(UTC-5) Etc/GMT+5' })).toBeVisible();
+  });
+
   it('renders with empty value if initialTimezone does not match any option', () => {
     render(<TimezoneSelect initialTimezone="Invalid/Non_Existent" onChange={vi.fn()} />);
 
     const input = screen.getByRole('combobox');
     expect(input).toHaveValue('');
+  });
+
+  it("leaves out zones that the browser's timezone data does not include", () => {
+    const { DateTimeFormat } = Intl;
+    vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locales, options) {
+      if (options?.timeZone === 'Europe/Kyiv') throw new RangeError('Invalid time zone');
+      return new DateTimeFormat(locales, options);
+    } as typeof Intl.DateTimeFormat);
+
+    render(<TimezoneSelect initialTimezone="Europe/Kyiv" onChange={vi.fn()} />);
+    fireEvent.mouseDown(screen.getByRole('combobox'));
+
+    expect(screen.getByRole('option', { name: '(UTC+5:30) Asia/Kolkata' })).toBeVisible();
+    expect(screen.queryByRole('option', { name: /Kyiv/ })).not.toBeInTheDocument();
   });
 
   it('sets aria-label fallback when nameLabelID is not provided', () => {
@@ -108,8 +136,15 @@ describe('TimezoneSelect', () => {
     expect(handleChange).toHaveBeenCalledWith('UTC');
   });
 
+  it('renders with pre-selected half-hour offset alias timezone', () => {
+    render(<TimezoneSelect initialTimezone="Asia/Kolkata" onChange={vi.fn()} />);
+
+    const input = screen.getByRole('combobox');
+    expect(input).toHaveValue('(UTC+5:30) Asia/Kolkata');
+  });
+
   it('memoizes timezone options on same-language rerenders and recalculates when language changes', () => {
-    const timezonesSpy = vi.spyOn(spacetime, 'timezones');
+    const timezonesSpy = vi.spyOn(Intl, 'supportedValuesOf');
     timezonesSpy.mockClear();
 
     const { rerender } = render(<TimezoneSelect initialTimezone="UTC" onChange={vi.fn()} />);

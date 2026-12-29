@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, screen, waitFor } from '@testing-library/react';
+import { SnackbarProvider } from 'notistack';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as xtermLoader from '../../components/common/loadXterm';
 import { Channel, useTerminalStream } from './useTerminalStream';
 
 const mockXtermInstances: any[] = [];
@@ -99,6 +101,36 @@ describe('useTerminalStream', () => {
         enabled: false,
       })
     );
+    expect(connectStream).not.toHaveBeenCalled();
+  });
+
+  it('tells the user when xterm fails to load, without connecting', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(xtermLoader, 'getLoadedXtermCore').mockReturnValue(null);
+    vi.spyOn(xtermLoader, 'loadXtermCore').mockRejectedValue(new Error('chunk failed'));
+    const connectStream = vi.fn();
+    const containerRef = document.createElement('div');
+
+    renderHook(() => useTerminalStream({ connectStream, containerRef }), {
+      wrapper: SnackbarProvider,
+    });
+
+    expect(await screen.findByText(/Failed to load this view/)).toBeInTheDocument();
+    expect(connectStream).not.toHaveBeenCalled();
+  });
+
+  it('does not connect when it is closed before xterm loads', async () => {
+    const modules = await xtermLoader.loadXtermCore();
+    const loading = Promise.withResolvers<xtermLoader.XtermCoreModules>();
+    vi.spyOn(xtermLoader, 'getLoadedXtermCore').mockReturnValue(null);
+    vi.spyOn(xtermLoader, 'loadXtermCore').mockReturnValue(loading.promise);
+    const connectStream = vi.fn();
+    const containerRef = document.createElement('div');
+
+    const { unmount } = renderHook(() => useTerminalStream({ connectStream, containerRef }));
+    unmount();
+    await act(async () => loading.resolve(modules));
+
     expect(connectStream).not.toHaveBeenCalled();
   });
 

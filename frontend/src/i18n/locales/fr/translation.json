@@ -449,6 +449,7 @@
   "Failed to load plugins. Please try reloading the app.": "Échec du chargement des plugins. Veuillez essayer de recharger l'application.",
   "Failed to load resources": "Échec du chargement des ressources",
   "Failed to load revision history: {{ error }}": "Échec du chargement de l'historique des révisions : {{ error }}",
+  "Failed to load this view. Please try reloading the app.": "",
   "Failed to open node shell: {{message}}": "Échec de l'ouverture du shell du nœud : {{message}}",
   "Failed to perform operation: code {{ status }}.": "Échec de l'opération : code {{ status }}.",
   "Failed to perform operation: {{ message }}.": "Échec de l'opération : {{ message }}.",
