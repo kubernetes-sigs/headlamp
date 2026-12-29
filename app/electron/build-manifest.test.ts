@@ -207,6 +207,29 @@ describe('build resource validation', () => {
       'Invalid build manifest resources.mac[0]'
     );
   });
+
+  describe('when Windows signing is configured', () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    it.each([
+      ['HEADLAMP_WINDOWS_SIGNER', 'win', { from: './tools/windows.exe', to: 'tools/tool.exe' }],
+      ['HEADLAMP_WINDOWS_SIGNER', 'win', { from: './tools/windows-amd64', to: 'tools/tool.exe' }],
+      ['ESRP_PATH', 'common', { from: './tools/WINDOWS.EXE' }],
+    ])('with %s, rejects a %s executable that would skip it: %j', (signer, group, resource) => {
+      vi.stubEnv(signer, '/signing/tool');
+
+      expect(() => applyBuildResources({}, { resources: { [group]: [resource] } })).toThrow(
+        `Build manifest resources.${group}[0] would ship an unsigned executable`
+      );
+    });
+
+    it('accepts an executable listed through its directory', () => {
+      vi.stubEnv('HEADLAMP_WINDOWS_SIGNER', '/signing/tool');
+      const win = [{ from: './tools', to: 'tools', filter: ['tool.exe'] }];
+
+      expect(() => applyBuildResources({}, { resources: { win } })).not.toThrow();
+    });
+  });
 });
 
 describe('build target validation', () => {

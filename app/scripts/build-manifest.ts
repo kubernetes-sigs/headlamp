@@ -956,7 +956,7 @@ export function applyProductMetadata<T extends object>(config: T, manifest: unkn
  * @param manifest Parsed application build manifest.
  * @param manifestFile Path used to resolve resource source paths.
  * @returns The original configuration when resources are absent, or a copy with resources applied.
- * @throws When resource groups or entries are malformed.
+ * @throws When resource groups or entries are malformed, or a Windows executable would skip signing.
  */
 export function applyBuildResources<T extends object>(
   config: T,
@@ -982,6 +982,7 @@ export function applyBuildResources<T extends object>(
     }
   }
 
+  const signsWindows = Boolean(process.env.HEADLAMP_WINDOWS_SIGNER || process.env.ESRP_PATH);
   const resolveResources = (entries: unknown, group: string): BuildResource[] => {
     if (!Array.isArray(entries)) {
       throw new Error(`Build manifest resources.${group} must be an array`);
@@ -1000,6 +1001,17 @@ export function applyBuildResources<T extends object>(
             resource.filter.some(value => typeof value !== 'string')))
       ) {
         throw new Error(`Invalid build manifest resources.${group}[${index}]`);
+      }
+      // Electron Builder signs executables copied from a directory, but not files listed individually.
+      if (
+        signsWindows &&
+        ['common', 'win'].includes(group) &&
+        [resource.from, resource.to].some(file => /\.exe$/i.test(String(file)))
+      ) {
+        throw new Error(
+          `Build manifest resources.${group}[${index}] would ship an unsigned executable. ` +
+            'Set "from" to its directory and list the file in "filter".'
+        );
       }
       return {
         ...(resource as BuildResource),
