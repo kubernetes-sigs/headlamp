@@ -1936,12 +1936,14 @@ func externalUpdateEntries[T any](raw map[string]interface{}, section string,
 	for _, item := range items {
 		entry, ok := item.(map[interface{}]interface{})
 		if !ok {
-			return nil, fmt.Errorf("invalid kubeconfig %s entry", section)
+			continue
 		}
 
+		// Match the context loader: an entry without a usable name cannot
+		// be selected by a context. Keep the sentinel for named entries.
 		name, ok := entry["name"].(string)
-		if !ok {
-			return nil, fmt.Errorf("invalid kubeconfig %s entry name", section)
+		if !ok || name == "" {
+			continue
 		}
 
 		if _, exists := result[name]; exists {

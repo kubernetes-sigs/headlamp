@@ -476,9 +476,19 @@ contexts:
     cluster: cluster
     user: user
 users:
+- null
+- user: {}
+- name: null
+  user: {}
+- name: 42
+  user: {}
+- name: ""
+  user: {}
 - name: unused
   user:
     client-certificate-data: invalid%base64
+- name: valid-unrelated
+  user: {}
 `
 	require.NoError(t, os.WriteFile(other, []byte(split), 0o600))
 	paths := path + string(os.PathListSeparator) + alias + string(os.PathListSeparator) + other
