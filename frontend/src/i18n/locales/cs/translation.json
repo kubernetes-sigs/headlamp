@@ -1372,6 +1372,7 @@
   "used": "použito",
   "user-installed": "",
   "{{ available }} units": "Počet jednotek: {{ available }}",
+  "{{ completions }} of {{ parallelism }}": "",
   "{{ count }} file could not be loaded_few": "",
   "{{ count }} file could not be loaded_many": "",
   "{{ count }} file could not be loaded_one": "",

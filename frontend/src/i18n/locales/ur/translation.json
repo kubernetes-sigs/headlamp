@@ -1358,6 +1358,7 @@
   "used": "استعمال شدہ",
   "user-installed": "",
   "{{ available }} units": "{{ available }} یونٹس",
+  "{{ completions }} of {{ parallelism }}": "",
   "{{ count }} file could not be loaded_one": "",
   "{{ count }} file could not be loaded_other": "",
   "{{ currentIndex }} of {{ totalResults }}": "{{ totalResults }} میں سے {{ currentIndex }}",

@@ -57,6 +57,17 @@ export default function JobDetails(props: { name?: string; namespace?: string; c
     }
   }, [workloadItem, autoLaunchView, dispatchHeadlampEvent]);
 
+  function renderCompletions(job: Job) {
+    const completions = `${job.status?.succeeded ?? 0} / ${job.spec?.completions ?? 1}`;
+    const parallelism = job.spec?.parallelism ?? 1;
+    // A work queue Job has no completions count: one success completes it, however many
+    // pods run in parallel. kubectl prints this as "0/1 of 3".
+    if (job.spec?.completions === undefined && parallelism > 1) {
+      return t('translation|{{ completions }} of {{ parallelism }}', { completions, parallelism });
+    }
+    return completions;
+  }
+
   return (
     <DetailsGrid
       resourceType={Job}
@@ -112,7 +123,7 @@ export default function JobDetails(props: { name?: string; namespace?: string; c
           },
           {
             name: t('glossary|Completions'),
-            value: `${item.status?.succeeded ?? 0} / ${item.spec?.completions ?? 1}`,
+            value: renderCompletions(item),
           },
           {
             name: t('translation|Parallelism'),

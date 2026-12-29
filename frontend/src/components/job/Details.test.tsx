@@ -110,6 +110,23 @@ describe('JobDetails', () => {
     expect(fieldNames.some((n: string) => n.includes('Selector'))).toBe(true);
   });
 
+  it.each([
+    ['a fixed completion count', { completions: 3, parallelism: 2 }, { succeeded: 1 }, '1 / 3'],
+    ['a work queue', { parallelism: 3 }, {}, '0 / 1 of 3'],
+    ['a finished work queue', { parallelism: 3 }, { succeeded: 3 }, '3 / 1 of 3'],
+    ['a single pod', { parallelism: 1 }, { succeeded: 1 }, '1 / 1'],
+  ])('shows the Completions of a Job with %s', (_, spec, status, expected) => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-job' }}>
+        <JobDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const extraInfo = props.extraInfo({ ...fakeJob, spec, status });
+    expect(extraInfo.find((f: any) => f.name === 'Completions').value).toBe(expected);
+  });
+
   it('hides Status row when no conditions exist', () => {
     const jobWithoutConditions: any = {
       ...fakeJob,

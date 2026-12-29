@@ -148,6 +148,24 @@ export const JOB_INDEXED_WITH_FAILED_INDEXES: KubeObjectInterface = {
   },
 };
 
+/** A work queue Job: pods run in parallel without a completions count. */
+export const JOB_WORK_QUEUE: KubeObjectInterface = {
+  ...JOB_RUNNING,
+  metadata: {
+    ...JOB_RUNNING.metadata,
+    uid: 'job-work-queue-uid',
+  },
+  spec: {
+    ...JOB_RUNNING.spec,
+    completions: undefined,
+    parallelism: 3,
+  },
+  status: {
+    active: 3,
+    startTime: '2023-07-28T08:00:00Z',
+  },
+};
+
 /** A Job that has been suspended. */
 export const JOB_SUSPENDED: KubeObjectInterface = {
   ...JOB_RUNNING,

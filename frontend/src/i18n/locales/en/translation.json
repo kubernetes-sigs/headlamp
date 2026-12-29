@@ -1358,6 +1358,7 @@
   "used": "used",
   "user-installed": "user-installed",
   "{{ available }} units": "{{ available }} units",
+  "{{ completions }} of {{ parallelism }}": "{{ completions }} of {{ parallelism }}",
   "{{ count }} file could not be loaded_one": "{{ count }} file could not be loaded",
   "{{ count }} file could not be loaded_other": "{{ count }} files could not be loaded",
   "{{ currentIndex }} of {{ totalResults }}": "{{ currentIndex }} of {{ totalResults }}",

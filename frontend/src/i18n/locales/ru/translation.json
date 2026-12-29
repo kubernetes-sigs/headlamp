@@ -1372,6 +1372,7 @@
   "used": "использовано",
   "user-installed": "",
   "{{ available }} units": "{{ available }} единиц",
+  "{{ completions }} of {{ parallelism }}": "",
   "{{ count }} file could not be loaded_few": "",
   "{{ count }} file could not be loaded_many": "",
   "{{ count }} file could not be loaded_one": "",

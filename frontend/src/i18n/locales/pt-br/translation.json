@@ -1365,6 +1365,7 @@
   "used": "usado",
   "user-installed": "",
   "{{ available }} units": "{{ available }} unidades",
+  "{{ completions }} of {{ parallelism }}": "",
   "{{ count }} file could not be loaded_many": "",
   "{{ count }} file could not be loaded_one": "",
   "{{ count }} file could not be loaded_other": "",
