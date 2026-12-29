@@ -73,6 +73,7 @@ import (
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/clientcmd"
@@ -3293,6 +3294,53 @@ func TestDrainOwnershipWatchResumesAfterCleanClosure(t *testing.T) {
 
 		return version == "2"
 	}, time.Second, time.Millisecond)
+	assert.Empty(t, ownershipLost)
+}
+
+type drainTestWatchClient struct {
+	typedcorev1.NodeInterface
+	watchFunc func(context.Context, metav1.ListOptions) (watch.Interface, error)
+}
+
+func (c drainTestWatchClient) Watch(ctx context.Context, opts metav1.ListOptions) (watch.Interface, error) {
+	return c.watchFunc(ctx, opts)
+}
+
+func TestDrainOwnershipWatchStopsDuringReconnect(t *testing.T) {
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "test-node", ResourceVersion: "1"}}
+	first := watch.NewFake()
+	reconnecting := make(chan struct{})
+
+	var started atomic.Bool
+
+	client := drainTestWatchClient{watchFunc: func(ctx context.Context, _ metav1.ListOptions) (watch.Interface, error) {
+		if started.CompareAndSwap(false, true) {
+			return first, nil
+		}
+
+		close(reconnecting)
+		<-ctx.Done()
+
+		return nil, ctx.Err()
+	}}
+	ownershipLost := make(chan error, 1)
+	nodeWatch, err := watchDrainNodeScheduling(
+		context.Background(), client, node, "owner",
+		func(err error) { ownershipLost <- err },
+	)
+	require.NoError(t, err)
+	t.Cleanup(nodeWatch.stop)
+
+	first.Stop()
+
+	select {
+	case <-reconnecting:
+	case <-time.After(time.Second):
+		t.Fatal("node watch did not reconnect")
+	}
+
+	nodeWatch.stopAfter(node.ResourceVersion)
+	assert.False(t, nodeWatch.ownerLost.Load())
 	assert.Empty(t, ownershipLost)
 }
 

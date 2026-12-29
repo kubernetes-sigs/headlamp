@@ -6005,6 +6005,10 @@ func watchDrainNodeScheduling(
 						ResourceVersion: resourceVersion,
 					})
 					if restartErr != nil {
+						if watchCtx.Err() != nil {
+							return
+						}
+
 						result.ownerLost.Store(true)
 						onOwnershipLost(fmt.Errorf("restarting node drain ownership watch: %w", restartErr))
 
