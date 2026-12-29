@@ -412,6 +412,9 @@ function ResourceTableContent<RowItem extends KubeObject>(props: ResourceTablePr
   const [columnVisibility, setColumnVisibility] = useState(() =>
     initColumnVisibilityState(columns, id)
   );
+  // Row menus unmount when dismissed or paginated away, so in-flight plugin actions are tracked
+  // here, keyed by cluster, resource identity and action id.
+  const [pendingPluginActions, setPendingPluginActions] = useState<ReadonlySet<string>>(new Set());
 
   // Generate a stable table ID for sorting state persistence
   // This ensures each table has unique sorting state even without explicit id
@@ -746,15 +749,32 @@ function ResourceTableContent<RowItem extends KubeObject>(props: ResourceTablePr
     }
     return ({ closeMenu, row }: { closeMenu: () => void; row: MRT_Row<RowItem> }) => {
       const pluginActions = getResourceActions(row.original, resourceActionProviders).map(
-        action => (
-          <PluginResourceAction
-            key={action.id}
-            resource={row.original}
-            definition={action}
-            buttonStyle="menu"
-            closeMenu={closeMenu}
-          />
-        )
+        action => {
+          const pendingKey = JSON.stringify([
+            row.original.cluster ?? '',
+            getResourceRowId(row.original, row.index),
+            action.id,
+          ]);
+          return (
+            <PluginResourceAction
+              key={action.id}
+              resource={row.original}
+              definition={action}
+              buttonStyle="menu"
+              closeMenu={closeMenu}
+              pendingState={{
+                pending: pendingPluginActions.has(pendingKey),
+                setPending: pending =>
+                  setPendingPluginActions(previous => {
+                    const next = new Set(previous);
+                    if (pending) next.add(pendingKey);
+                    else next.delete(pendingKey);
+                    return next;
+                  }),
+              }}
+            />
+          );
+        }
       );
       return [
         ...pluginActions,
@@ -766,7 +786,7 @@ function ResourceTableContent<RowItem extends KubeObject>(props: ResourceTablePr
         }),
       ];
     };
-  }, [actionsProcessed, resourceActionProviders]);
+  }, [actionsProcessed, resourceActionProviders, pendingPluginActions]);
 
   const wrappedEnableRowSelection = useMemo(() => {
     if (import.meta.env.REACT_APP_HEADLAMP_ENABLE_ROW_SELECTION === 'false') {

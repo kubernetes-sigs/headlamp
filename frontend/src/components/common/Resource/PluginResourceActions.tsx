@@ -19,7 +19,7 @@ import Button from '@mui/material/Button';
 import ListItemIcon from '@mui/material/ListItemIcon';
 import ListItemText from '@mui/material/ListItemText';
 import Menu from '@mui/material/Menu';
-import MenuItem from '@mui/material/MenuItem';
+import MenuItem, { MenuItemProps } from '@mui/material/MenuItem';
 import { useSnackbar } from 'notistack';
 import React, { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -52,14 +52,20 @@ export function PluginResourceAction({
   definition,
   buttonStyle,
   closeMenu,
+  pendingState,
+  ...menuItemProps
 }: {
   resource: KubeObject;
   definition: ResourceAction;
   buttonStyle: 'primary' | 'menu';
   closeMenu?: () => void;
-}) {
+  /** In-flight state owned by a parent that outlives the menu; falls back to local state. */
+  pendingState?: { pending: boolean; setPending: (pending: boolean) => void };
+} & Omit<MenuItemProps, 'onClick' | 'disabled' | 'children' | 'resource'>) {
   const { enqueueSnackbar } = useSnackbar();
-  const [pending, setPending] = useState(false);
+  const [localPending, setLocalPending] = useState(false);
+  const pending = pendingState ? pendingState.pending : localPending;
+  const setPending = pendingState ? pendingState.setPending : setLocalPending;
 
   async function runAction() {
     if (pending) return;
@@ -77,7 +83,7 @@ export function PluginResourceAction({
 
   if (buttonStyle === 'menu') {
     return (
-      <MenuItem disabled={pending} onClick={runAction}>
+      <MenuItem {...menuItemProps} disabled={pending} onClick={runAction}>
         {definition.icon && (
           <ListItemIcon>
             <Icon icon={definition.icon} width="20" />
@@ -108,6 +114,18 @@ export function PluginResourceActions({
 }) {
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const menuId = useId();
+  // Keyed by action id so an in-flight action stays blocked when the menu is dismissed and reopened.
+  const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
+  const pendingStateFor = (id: string) => ({
+    pending: pendingIds.has(id),
+    setPending: (pending: boolean) =>
+      setPendingIds(previous => {
+        const next = new Set(previous);
+        if (pending) next.add(id);
+        else next.delete(id);
+        return next;
+      }),
+  });
   const { t } = useTranslation();
   const primary = actions.filter(action => action.type === 'primary');
   const secondary = actions.filter(action => action.type !== 'primary');
@@ -120,6 +138,7 @@ export function PluginResourceActions({
           resource={resource}
           definition={action}
           buttonStyle="primary"
+          pendingState={pendingStateFor(action.id)}
         />
       ))}
       {secondary.length > 0 && (
@@ -144,6 +163,7 @@ export function PluginResourceActions({
                 resource={resource}
                 definition={action}
                 buttonStyle="menu"
+                pendingState={pendingStateFor(action.id)}
                 closeMenu={() => setAnchorEl(null)}
               />
             ))}

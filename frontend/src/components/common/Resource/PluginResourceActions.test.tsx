@@ -74,4 +74,38 @@ describe('plugin resource actions', () => {
     expect(screen.getByRole('button', { name: 'Reconcile' })).toBeEnabled();
     expect(run).toHaveBeenCalledTimes(1);
   });
+  it('keeps a menu action blocked when the menu is dismissed and reopened mid-flight', async () => {
+    let finish: () => void = () => {};
+    const run = vi.fn(() => new Promise<void>(resolve => (finish = resolve)));
+    render(
+      <PluginResourceActions
+        resource={resource}
+        actions={[{ id: 'sync', label: 'Sync', action: run }]}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Sync' }));
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    const item = screen.getByRole('menuitem', { name: 'Sync' });
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(item);
+    expect(run).toHaveBeenCalledTimes(1);
+    finish();
+  });
+
+  it('moves keyboard focus into the menu when it opens', async () => {
+    render(
+      <PluginResourceActions
+        resource={resource}
+        actions={[{ id: 'sync', label: 'Sync', action: () => {} }]}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Sync' })).toHaveFocus());
+  });
 });

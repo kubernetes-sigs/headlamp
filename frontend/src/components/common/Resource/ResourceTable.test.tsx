@@ -16,7 +16,7 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadTableSettings, storeTableSettings } from '../../../helpers/tableSettings';
@@ -136,6 +136,51 @@ describe('ResourceTable Column Visibility', () => {
     });
     expect(items[0].props.definition.label).toBe('Sync');
     expect(items[0].props.resource).toBe(resource);
+  });
+
+  it('keeps a row action blocked while pending after its menu items remount', async () => {
+    const store = createStoreWithNamespaces([]);
+    const resource = mockData[0] as any;
+    let finish: () => void = () => {};
+    const run = vi.fn(() => new Promise<void>(resolve => (finish = resolve)));
+    store.dispatch(addResourceActionProvider(() => [{ id: 'sync', label: 'Sync', action: run }]));
+    render(
+      <TestContext store={store}>
+        <ThemeProvider theme={theme}>
+          <ResourceTable id="pod-table" columns={[]} data={[resource]} enableRowActions />
+        </ThemeProvider>
+      </TestContext>
+    );
+    const renderMenu = () =>
+      render(
+        <TestContext store={store}>
+          {
+            // Only the plugin item; the default row actions need unrelated providers.
+            lastTablePropsHolder.current.renderRowActionMenuItems({
+              row: { original: resource, index: 0 },
+              closeMenu: vi.fn(),
+            })[0]
+          }
+        </TestContext>
+      );
+
+    const first = renderMenu();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Sync' }));
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    const second = renderMenu();
+    const item = screen.getByRole('menuitem', { name: 'Sync' });
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(item);
+    expect(run).toHaveBeenCalledTimes(1);
+
+    second.unmount();
+    await act(async () => finish());
+    renderMenu();
+    expect(screen.getByRole('menuitem', { name: 'Sync' })).not.toHaveAttribute('aria-disabled');
   });
 
   it('initializes column visibility with default settings if none stored', async () => {
