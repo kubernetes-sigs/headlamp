@@ -112,6 +112,7 @@ func buildHeadlampCFG(conf *config.Config, kubeConfigStore kubeconfig.ContextSto
 		DynamicClusterAllowedPorts:    conf.DynamicClusterAllowedPorts,
 		DiscoverySources:              conf.DiscoverySources,
 		AllowKubeconfigChanges:        conf.AllowKubeconfigChanges,
+		HideKubeconfigPath:            conf.HideKubeconfigPath,
 		WatchPluginsChanges:           conf.WatchPluginsChanges,
 		KubeConfigStore:               kubeConfigStore,
 		BaseURL:                       conf.BaseURL,

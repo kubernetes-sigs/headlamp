@@ -90,6 +90,7 @@ type Config struct {
 	Port                          uint   `koanf:"port"`
 	KubeConfigPath                string `koanf:"kubeconfig"`
 	KubeConfigDir                 string `koanf:"kubeconfig-dir"`
+	HideKubeconfigPath            bool   `koanf:"hide-kubeconfig-path"`
 	SkippedKubeContexts           string `koanf:"skipped-kube-contexts"`
 	StaticDir                     string `koanf:"html-static-dir"`
 	PluginsDir                    string `koanf:"plugins-dir"`
@@ -911,6 +912,7 @@ func addGeneralFlags(f *flag.FlagSet, appName string) {
 
 	f.String("kubeconfig", "", "Absolute path to the kubeconfig file")
 	f.String("kubeconfig-dir", "", "Directory for Headlamp-managed kubeconfig files")
+	f.Bool("hide-kubeconfig-path", false, "Do not show the path of kubeconfig files in the UI")
 	f.String("skipped-kube-contexts", "", "Context name which should be ignored in kubeconfig file")
 	f.String("html-static-dir", "", "Static HTML directory to serve")
 	f.String("plugins-dir", defaultPluginDir(), "Specify the plugins directory to build the backend with")

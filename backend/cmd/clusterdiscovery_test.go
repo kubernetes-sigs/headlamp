@@ -19,9 +19,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -147,6 +150,93 @@ func TestConfigPublishesRegisteredSourceMetadata(t *testing.T) {
 			}, metadata["discoveryOrigin"])
 		})
 	}
+}
+
+// TestConfigHidesKubeconfigPath: with HideKubeconfigPath no field the frontend
+// displays carries the path. clusterID still embeds it, as clients send it back
+// to identify the connection.
+func TestConfigHidesKubeconfigPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	mounted := clusterdiscovery.ConfigForCluster("spoke", &api.Cluster{Server: "https://spoke.example.com"}, "default")
+	require.NoError(t, clientcmd.WriteToFile(*mounted, path))
+
+	for _, hide := range []bool{false, true} {
+		cfg := newCmdTestConfig(t)
+		cfg.HideKubeconfigPath = hide
+		loadKubeConfigClusters(cfg, path, nil)
+
+		recorder := httptest.NewRecorder()
+		cfg.getConfig(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/config", nil))
+
+		var config clientConfig
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &config))
+		require.Len(t, config.Clusters, 1)
+
+		metadata := config.Clusters[0].Metadata
+		require.Equal(t, "kubeconfig", metadata["source"])
+
+		fields := metadata["presentation"].(map[string]interface{})["fields"].(map[string]interface{})
+		require.NotEmpty(t, fields["context"])
+
+		hasFileColumn := false
+
+		for _, view := range config.ClusterSources {
+			if view.ID == "kubeconfig" {
+				hasFileColumn = slices.Contains(view.SummaryFields, "file")
+			}
+		}
+
+		require.Equal(t, !hide, hasFileColumn)
+
+		if hide {
+			require.Equal(t, map[string]interface{}{"kubeconfig": ""}, metadata["origin"])
+			require.NotContains(t, fields, "file")
+		} else {
+			require.Equal(t, map[string]interface{}{"kubeconfig": path}, metadata["origin"])
+			require.Equal(t, path, fields["file"])
+		}
+	}
+}
+
+func TestPublicContextErrorHidesKubeconfigPath(t *testing.T) {
+	for _, path := range []string{"/etc/headlamp/kubeconfig", `C:\Users\headlamp\.kube\config`} {
+		dirErr := &fs.PathError{Op: "lstat", Path: filepath.Dir(path), Err: fs.ErrPermission}
+		loadErr := fmt.Errorf("could not resolve directory of kubeconfig %q: %w", path, dirErr).Error()
+		context := &kubeconfig.Context{Name: "spoke", Source: kubeconfig.KubeConfig, KubeConfigPath: path, Error: loadErr}
+		cfg := newCmdTestConfig(t)
+
+		require.Equal(t, loadErr, cfg.publicContextError(context))
+
+		cfg.HideKubeconfigPath = true
+		require.NotContains(t, cfg.publicContextError(context), "headlamp")
+
+		require.NoError(t, cfg.KubeConfigStore.AddContext(context))
+
+		recorder := httptest.NewRecorder()
+		cfg.getConfig(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/config", nil))
+		require.NotContains(t, recorder.Body.String(), "headlamp", "/config must not carry the path")
+
+		context.Source = kubeconfig.DynamicCluster
+		require.Equal(t, loadErr, cfg.publicContextError(context))
+	}
+}
+
+// TestHideKubeconfigPathKeepsOtherSources: the frontend reads the origin of
+// other connections, e.g. to tell in-memory dynamic clusters apart.
+func TestHideKubeconfigPathKeepsOtherSources(t *testing.T) {
+	cfg := newCmdTestConfig(t)
+	cfg.HideKubeconfigPath = true
+	context := &kubeconfig.Context{
+		Name:           "dynamic",
+		Source:         kubeconfig.DynamicCluster,
+		KubeConfigPath: "/home/headlamp/.config/Headlamp/kubeconfigs/config",
+		KubeContext:    &api.Context{},
+	}
+	metadata := clusterMetadata(context, nil)
+
+	cfg.hideKubeconfigPath(context, metadata)
+
+	require.Equal(t, map[string]interface{}{"kubeconfig": context.KubeConfigPath}, metadata["origin"])
 }
 
 func TestConfigOmitsDiscoveryOriginForOtherConnections(t *testing.T) {
