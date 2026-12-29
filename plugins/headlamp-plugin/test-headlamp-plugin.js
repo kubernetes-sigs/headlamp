@@ -184,7 +184,7 @@ import logoUrl from './logo.svg?url';
   // a type) from `@kinvolk/headlamp-plugin/lib/[Kk]8s/*` must resolve at test
   // time. The published tree has an extra `lib/` prefix (source at
   // `src/lib/**` emits to `lib/lib/**`), so without a resolve alias in the
-  // plugin's vite config, vitest can't load the module and fails at
+  // plugin's test config, vitest can't load the module and fails at
   // transform time. The test imports from `lib/[Kk]8s/patchUtils`, a leaf
   // module whose only runtime dependencies are external (`lodash`,
   // `fast-json-patch`). Importing from a file that transitively loads the

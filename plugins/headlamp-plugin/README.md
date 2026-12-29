@@ -145,7 +145,7 @@ individual timeouts.
 It requires **at least 80% statement coverage independently** for:
 
 - CLI code in `bin/headlamp-plugin.js` and `bin/typescript.js`.
-- The shipped Vite, i18next and Storybook configuration, including the TSX preview.
+- The shipped Rsbuild, Vitest, i18next and Storybook configuration, including the TSX preview.
 - The JavaScript build-maintenance scripts and dependency synchronization.
 
 The exact file inventory is maintained in `test/helpers/coverage-scopes.cjs`.
@@ -169,7 +169,7 @@ creation, extraction, packaging and archive checksums. CJS/ESM/TSX configuration
 instrumented before the test-only module transformation so counters refer to the
 original source, and CLI child processes inherit collection.
 
-Collection-build regressions also run the real CLI and Vite against two distinct
+Collection-build regressions also run the real CLI and Rsbuild against two distinct
 packages and verify each package's own bundle and Brotli output. Collection builds
 run sequentially because compilation temporarily changes the working directory.
 
@@ -230,10 +230,10 @@ Istanbul coverage's Babel dependencies require Node 22.18 or newer on the
 Node 22 line, or Node 24.11 or newer on the Node 24 line.
 
 Use `headlamp-plugin upgrade` to refresh template-managed scripts, TypeScript
-files, lint configuration, and overrides, including Vitest/coverage and the
-`webpack-dev-middleware` override (`^7.4.6`). npm does not apply the toolkit's
-overrides when it is installed as a dependency. Review any separately declared
-tooling dependencies and custom Storybook configuration for compatibility.
+files, lint configuration, and overrides, including Vitest/coverage. npm does
+not apply the toolkit's overrides when it is installed as a dependency. Review
+any separately declared tooling dependencies and custom Storybook configuration
+for compatibility.
 
 ### Keep the dependencies in sync with the frontend/
 
@@ -376,6 +376,7 @@ After merging the version bump to `main`:
    and dispatches **Prepare signed package release**
    (`.github/workflows/prepare-package-release.yml`) pinned with
    `expected_source`.
+
 2. Review the staged draft GitHub Release (containing the `.tgz`,
    `.tgz.sigstore.json`, and `.tgz.intoto.jsonl` attachments) and publish it.
 

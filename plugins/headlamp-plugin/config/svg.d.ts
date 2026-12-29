@@ -15,12 +15,21 @@
  */
 
 /*
- * Override vite/client's *.svg module declaration.
- * vite/client types SVG imports as strings, but headlamp uses vite-plugin-svgr
- * which transforms SVG imports into React components at build time.
+ * Declare SVG imports as React components, matching the plugin build configuration.
  */
 declare module '*.svg' {
   import * as React from 'react';
   const content: React.FunctionComponent<React.SVGAttributes<SVGElement>>;
   export default content;
+}
+
+declare module '*.svg?react' {
+  import * as React from 'react';
+  const content: React.FunctionComponent<React.SVGAttributes<SVGElement>>;
+  export default content;
+}
+
+declare module '*?url' {
+  const url: string;
+  export default url;
 }

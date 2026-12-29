@@ -15,12 +15,12 @@
  */
 
 import { createRequire } from 'node:module';
-import base from './vite.config.mjs';
+import base from './vitest.config.mjs';
 
 const require = createRequire(import.meta.url);
-const { createViteTestConfiguration } = require('../bin/test-config.js');
+const { createTestConfiguration } = require('../bin/test-config.js');
 const input = process.env.HEADLAMP_TEST_CONFIGURATION;
 if (input === undefined) {
   throw new Error('Run tests through headlamp-plugin test.');
 }
-export default createViteTestConfiguration(base, JSON.parse(input));
+export default createTestConfiguration(base, JSON.parse(input));

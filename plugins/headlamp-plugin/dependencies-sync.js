@@ -39,15 +39,9 @@ const dependenciesFrontDoesNotHave = new Set([
   'yargs',
   'table',
   'tar',
-  'vite-plugin-css-injected-by-js',
-  'vite-plugin-static-copy',
-  '@storybook/addon-webpack5-compiler-swc',
-  '@storybook/react-webpack5',
-  'ts-loader',
+  '@rsbuild/plugin-umd',
   '@typescript-eslint/parser',
   '@headlamp-k8s/pluginctl',
-  'path-browserify',
-  'process',
   '@iconify/icons-mdi',
   'yaml',
   'spacetime',
@@ -63,16 +57,11 @@ const dependenciesToNotCopy = [
   'typedoc-plugin-markdown',
   'typedoc-plugin-rename-defaults',
   'eslint-plugin-license-header',
-  '@rsbuild/core',
-  '@rsbuild/plugin-node-polyfill',
-  '@rsbuild/plugin-react',
-  '@rsbuild/plugin-svgr',
   'nock',
   'vitest-websocket-mock',
   'cross-env',
   'fake-indexeddb',
   'lint-staged',
-  'openapi-types',
   'remark-gfm',
   'resize-observer-polyfill',
   'vitest-canvas-mock',
@@ -97,10 +86,9 @@ const differentlyVersionedDependencies = [
   'storybook',
   '@storybook/addon-docs',
   '@storybook/addon-links',
-  '@storybook/react-vite',
 ];
 
-const yargs = require('yargs/yargs');
+const yargs = require('yargs');
 const fs = require('fs-extra');
 const headlampPluginPkg = require('./package.json');
 const frontendPkg = require('../../frontend/package.json');

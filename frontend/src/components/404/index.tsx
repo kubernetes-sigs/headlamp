@@ -15,7 +15,7 @@
  */
 
 import { useTranslation } from 'react-i18next';
-import headlampBrokenImage from '../../assets/headlamp-404.svg';
+import headlampBrokenImage from '../../assets/headlamp-404.svg?url';
 import { getErrorPageGraphic, getErrorPageTitle } from '../../helpers/getProductInfo';
 import ErrorComponent from '../common/ErrorPage';
 

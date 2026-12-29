@@ -32,6 +32,16 @@ function fixture(t) {
   fs.symlinkSync(path.join(__dirname, 'config'), path.join(sdk, 'config'), 'junction');
   fs.copyFileSync(path.join(__dirname, 'package.json'), path.join(sdk, 'package.json'));
   fs.symlinkSync(path.join(__dirname, 'node_modules'), path.join(sdk, 'node_modules'), 'junction');
+  fs.symlinkSync(
+    path.join(__dirname, 'node_modules', 'react'),
+    path.join(project, 'node_modules', 'react'),
+    'junction'
+  );
+  fs.symlinkSync(
+    path.join(__dirname, 'node_modules', 'react-dom'),
+    path.join(project, 'node_modules', 'react-dom'),
+    'junction'
+  );
   fs.writeFileSync(
     path.join(project, 'package.json'),
     JSON.stringify({ name: 'vitest-consumer', version: '0.1.0' })
@@ -80,6 +90,32 @@ test('runs the SDK-owned Vitest without a consumer installation or binary', t =>
   write(consumer.project, 'src/default.test.ts', defaultTest);
   assert.equal(fs.existsSync(path.join(consumer.project, 'node_modules', 'vitest')), false);
   assert.equal(fs.existsSync(path.join(consumer.project, 'node_modules', '.bin')), false);
+  run(consumer, ['--run']);
+});
+
+test('preserves component and URL SVG imports in consumer tests', t => {
+  const consumer = fixture(t);
+  write(consumer.project, 'src/logo.svg', '<svg viewBox="0 0 16 16"><title>Logo</title></svg>');
+  write(
+    consumer.project,
+    'src/logo.test.tsx',
+    `import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import Logo from './logo.svg';
+import ReactLogo from './logo.svg?react';
+import logoUrl from './logo.svg?url';
+
+it('matches the production SVG module contracts', () => {
+  expect(typeof logoUrl).toBe('string');
+  expect(renderToStaticMarkup(<Logo title="Headlamp" className="test-logo" />)).toContain(
+    '<title>Headlamp</title>'
+  );
+  expect(renderToStaticMarkup(<ReactLogo className="test-logo" />)).toContain(
+    'class="test-logo"'
+  );
+});
+`
+  );
   run(consumer, ['--run']);
 });
 

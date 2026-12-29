@@ -1,6 +1,6 @@
 ---
-title: "Tutorial 11: Releasing & Publishing Your Plugin"
-sidebar_label: "11. Releasing & Publishing"
+title: 'Tutorial 11: Releasing & Publishing Your Plugin'
+sidebar_label: '11. Releasing & Publishing'
 sidebar_position: 12
 ---
 
@@ -39,15 +39,15 @@ This tutorial covers the final step of the plugin lifecycle: **getting your plug
 
 Before packaging and publishing, make sure your plugin passes each of the following checks. Going through these in order catches the most common issues first.
 
-| # | Check | Command | Why it matters |
-|---|-------|---------|----------------|
-| 1 | Code is formatted consistently | `npm run format` | Consistent style; required by ESLint |
-| 2 | No linting errors | `npm run lint` | Catches bugs and code-quality issues |
-| 3 | TypeScript compiles without errors | `npm run tsc` | Catches type errors before they reach users |
-| 4 | All tests pass, if the plugin has tests | `npm run test` | Confirms no regressions |
-| 5 | Version number is correct | edit `package.json` | Determines the filename of the tarball |
-| 6 | Build succeeds | `npm run build` | Creates the production `dist/main.js` |
-| 7 | Package succeeds | `npm run package` | Creates the `.tar.gz` ready for upload |
+| #   | Check                              | Command             | Why it matters                              |
+| --- | ---------------------------------- | ------------------- | ------------------------------------------- |
+| 1   | Code is formatted consistently     | `npm run format`    | Consistent style; required by ESLint        |
+| 2   | No linting errors                  | `npm run lint`      | Catches bugs and code-quality issues        |
+| 3   | TypeScript compiles without errors | `npm run tsc`       | Catches type errors before they reach users |
+| 4   | All tests pass                     | `npm run test`      | Confirms no regressions                     |
+| 5   | Version number is correct          | edit `package.json` | Determines the filename of the tarball      |
+| 6   | Build succeeds                     | `npm run build`     | Creates the production `dist/main.js`       |
+| 7   | Package succeeds                   | `npm run package`   | Creates the `.tar.gz` ready for upload      |
 
 We will walk through each check in the sections below.
 
@@ -60,38 +60,38 @@ When you created `hello-headlamp` with `npx @kinvolk/headlamp-plugin create hell
 ```json
 {
   "scripts": {
-    "start":          "headlamp-plugin start",
-    "build":          "headlamp-plugin build",
-    "format":         "headlamp-plugin format",
-    "lint":           "headlamp-plugin lint",
-    "lint-fix":       "headlamp-plugin lint --fix",
-    "package":        "headlamp-plugin package",
-    "tsc":            "headlamp-plugin tsc",
-    "storybook":      "headlamp-plugin storybook",
-    "storybook-build":"headlamp-plugin storybook-build",
-    "test":           "headlamp-plugin test",
-    "i18n":           "headlamp-plugin i18n"
+    "start": "headlamp-plugin start",
+    "build": "headlamp-plugin build",
+    "format": "headlamp-plugin format",
+    "lint": "headlamp-plugin lint",
+    "lint-fix": "headlamp-plugin lint --fix",
+    "package": "headlamp-plugin package",
+    "tsc": "headlamp-plugin tsc",
+    "storybook": "headlamp-plugin storybook",
+    "storybook-build": "headlamp-plugin storybook-build",
+    "test": "headlamp-plugin test",
+    "i18n": "headlamp-plugin i18n"
   }
 }
 ```
 
 Here is what each script does:
 
-| Script | What it does |
-|--------|-------------|
-| `start` | Watches `src/` for changes and rebuilds automatically — used during development |
-| `build` | Compiles TypeScript and bundles everything into `dist/main.js` — used for production |
-| `format` | Runs [Prettier](https://prettier.io/) to auto-format all source files |
-| `lint` | Runs [ESLint](https://eslint.org/) and reports any code-quality issues |
-| `lint-fix` | Runs ESLint and automatically fixes everything it can |
-| `package` | Bundles `dist/` into a `.tar.gz` tarball in the Headlamp-accepted format |
-| `tsc` | Runs the TypeScript compiler in check-only mode to find type errors |
-| `storybook` | Starts a Storybook development server for building component stories |
-| `storybook-build` | Builds a static Storybook site |
-| `test` | Runs unit tests with Vitest |
-| `i18n` | Extracts translatable strings for internationalisation |
+| Script            | What it does                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------ |
+| `start`           | Watches `src/` for changes and rebuilds automatically — used during development      |
+| `build`           | Compiles TypeScript and bundles everything into `dist/main.js` — used for production |
+| `format`          | Runs [Prettier](https://prettier.io/) to auto-format all source files                |
+| `lint`            | Runs [ESLint](https://eslint.org/) and reports any code-quality issues               |
+| `lint-fix`        | Runs ESLint and automatically fixes everything it can                                |
+| `package`         | Bundles `dist/` into a `.tar.gz` tarball in the Headlamp-accepted format             |
+| `tsc`             | Runs the TypeScript compiler in check-only mode to find type errors                  |
+| `storybook`       | Starts a Storybook development server for building component stories                 |
+| `storybook-build` | Builds a static Storybook site                                                       |
+| `test`            | Runs unit tests with Jest                                                            |
+| `i18n`            | Extracts translatable strings for internationalisation                               |
 
-Before each release, run **`format`**, **`lint`**, and **`tsc`**. If your plugin has tests, run **`test`** as well. Then run **`build`** and **`package`**.
+The four scripts you will run every time before a release are: **`format`**, **`lint`**, **`tsc`**, and **`test`** — followed by **`build`** and **`package`**.
 
 ---
 
@@ -180,22 +180,25 @@ Fix all TypeScript errors before continuing. Type errors are the most common cau
 
 ## Running Tests
 
-If your plugin has unit tests, run them from the plugin directory:
+If you have written unit tests (or plan to), run them now:
 
 ```bash
 npm run test
 ```
 
-The template's `test` script calls `headlamp-plugin test`, which runs Vitest. Vitest reports how many test files and tests passed:
+This runs Jest, discovers all `*.test.ts(x)` and `*.spec.ts(x)` files in `src/`, and reports the results:
 
 ```
- ✓ src/components/MyPage.test.tsx (2 tests)
+PASS  src/components/MyPage.test.tsx
+  MyPage
+    ✓ renders without crashing (23 ms)
+    ✓ displays cluster name (18 ms)
 
- Test Files  1 passed (1)
-      Tests  2 passed (2)
+Test Suites: 1 passed, 1 total
+Tests:       2 passed, 2 total
 ```
 
-All tests must pass before you proceed. If Vitest stays open in watch mode, press `q` after checking the results.
+All tests must pass before you proceed.
 
 ---
 
@@ -203,11 +206,11 @@ All tests must pass before you proceed. If Vitest stays open in watch mode, pres
 
 Plugin versions follow **Semantic Versioning** (`MAJOR.MINOR.PATCH`):
 
-| Segment | When to increment | Example |
-|---------|-------------------|---------|
+| Segment | When to increment                                       | Example         |
+| ------- | ------------------------------------------------------- | --------------- |
 | `MAJOR` | Breaking change — removes or changes existing behaviour | `1.0.0 → 2.0.0` |
-| `MINOR` | New feature added in a backward-compatible way | `1.0.0 → 1.1.0` |
-| `PATCH` | Bug fix, with no new features or breaking changes | `1.0.0 → 1.0.1` |
+| `MINOR` | New feature added in a backward-compatible way          | `1.0.0 → 1.1.0` |
+| `PATCH` | Bug fix, with no new features or breaking changes       | `1.0.0 → 1.0.1` |
 
 For a first public release, `1.0.0` is the conventional starting point. The template starts at `0.1.0` — that version signals "not yet stable" and is fine for early development.
 
@@ -234,7 +237,7 @@ The `build` command compiles your TypeScript source and bundles it into `dist/ma
 npm run build
 ```
 
-You will see Vite output similar to this:
+You will see Rsbuild output similar to this:
 
 ```
 > hello-headlamp@1.0.0 build
@@ -242,11 +245,11 @@ You will see Vite output similar to this:
 
 Building "." for production with plugin name: hello-headlamp...
 Injecting env var: NODE_ENV = "production"
-vite v6.4.1 building for production...
-🎯 Plugin name detected: 'hello-headlamp'
-✓ 4 modules transformed.
-dist/main.js  11.90 kB │ gzip: 4.23 kB
-✓ built in 135ms
+Rsbuild v2
+File (web)       Size
+dist/main.js  11.9 kB
+Total size: 11.9 kB
+Build succeeded in 135 ms
 Successfully copied extra dist files
 Finished building "." for production.
 ```
@@ -391,10 +394,10 @@ User's Headlamp installation
 
 There are **two YAML files** you need to add to your repository:
 
-| File | Location | Purpose |
-|------|----------|---------|
-| `artifacthub-repo.yml` | Repository root | Declares ownership of the repository |
-| `artifacthub-pkg.yml` | Plugin folder root | Describes a single plugin package |
+| File                   | Location           | Purpose                              |
+| ---------------------- | ------------------ | ------------------------------------ |
+| `artifacthub-repo.yml` | Repository root    | Declares ownership of the repository |
+| `artifacthub-pkg.yml`  | Plugin folder root | Describes a single plugin package    |
 
 ---
 
@@ -422,54 +425,54 @@ Create `artifacthub-pkg.yml` in the **root of your plugin folder** (next to `pac
 version: 1.0.0
 name: hello-headlamp
 displayName: Hello Headlamp
-createdAt: "2025-01-20T00:00:00Z"
+createdAt: '2025-01-20T00:00:00Z'
 description: >
   A complete Headlamp plugin tutorial: sidebar navigation, Kubernetes data,
   list and detail views, plugin settings, custom themes, and map visualization.
 annotations:
-  headlamp/plugin/archive-url: "https://github.com/YOUR_USERNAME/hello-headlamp/releases/download/v1.0.0/hello-headlamp-1.0.0.tar.gz"
-  headlamp/plugin/archive-checksum: "SHA256:a3b4c5d6e7f8..."
-  headlamp/plugin/version-compat: ">=0.22"
-  headlamp/plugin/distro-compat: "in-cluster,web,docker-desktop,desktop"
+  headlamp/plugin/archive-url: 'https://github.com/YOUR_USERNAME/hello-headlamp/releases/download/v1.0.0/hello-headlamp-1.0.0.tar.gz'
+  headlamp/plugin/archive-checksum: 'SHA256:a3b4c5d6e7f8...'
+  headlamp/plugin/version-compat: '>=0.22'
+  headlamp/plugin/distro-compat: 'in-cluster,web,docker-desktop,desktop'
 ```
 
 :::tip Real-world example
-The [KEDA plugin's `artifacthub-pkg.yml`](https://github.com/headlamp-k8s/plugins/blob/main/keda/0.1.2/artifacthub-pkg.yml) is a good reference for a production-ready file.
+The [KEDA plugin's `artifacthub-pkg.yml`](https://github.com/headlamp-k8s/plugins/blob/main/keda/artifacthub-pkg.yml) is a good reference for a production-ready file.
 :::
 
 ### Field reference
 
-| Field | Required | Description |
-|-------|----------|-------------|
-| `version` | Yes | Must match the version in `package.json` and the tag on GitHub |
-| `name` | Yes | Unique identifier, lowercase with hyphens or underscores; used in the Artifact Hub URL |
-| `displayName` | Yes | Human-readable name shown in the Plugin Catalog |
-| `createdAt` | Yes | ISO 8601 timestamp of this release |
-| `description` | Yes | Short summary shown in the Plugin Catalog search results |
-| `logoURL` | No | URL to a square PNG/SVG logo (recommended for visibility) |
+| Field         | Required | Description                                                                            |
+| ------------- | -------- | -------------------------------------------------------------------------------------- |
+| `version`     | Yes      | Must match the version in `package.json` and the tag on GitHub                         |
+| `name`        | Yes      | Unique identifier, lowercase with hyphens or underscores; used in the Artifact Hub URL |
+| `displayName` | Yes      | Human-readable name shown in the Plugin Catalog                                        |
+| `createdAt`   | Yes      | ISO 8601 timestamp of this release                                                     |
+| `description` | Yes      | Short summary shown in the Plugin Catalog search results                               |
+| `logoURL`     | No       | URL to a square PNG/SVG logo (recommended for visibility)                              |
 
 ### Annotations reference
 
 The Headlamp-specific metadata goes in the `annotations` block:
 
-| Annotation | Required | Description |
-|------------|----------|-------------|
-| `headlamp/plugin/archive-url` | Yes | Direct download URL of the `.tar.gz` tarball on GitHub (or GitLab/Bitbucket) |
-| `headlamp/plugin/archive-checksum` | Yes | SHA256 checksum of the tarball, prefixed with `SHA256:` (uppercase) — output by `npm run package` |
-| `headlamp/plugin/version-compat` | No | Minimum Headlamp version required, as a semver range (e.g. `>=0.22`) |
-| `headlamp/plugin/distro-compat` | No | Comma-separated list of Headlamp distributions the plugin works with |
+| Annotation                         | Required | Description                                                                                       |
+| ---------------------------------- | -------- | ------------------------------------------------------------------------------------------------- |
+| `headlamp/plugin/archive-url`      | Yes      | Direct download URL of the `.tar.gz` tarball on GitHub (or GitLab/Bitbucket)                      |
+| `headlamp/plugin/archive-checksum` | Yes      | SHA256 checksum of the tarball, prefixed with `SHA256:` (uppercase) — output by `npm run package` |
+| `headlamp/plugin/version-compat`   | No       | Minimum Headlamp version required, as a semver range (e.g. `>=0.22`)                              |
+| `headlamp/plugin/distro-compat`    | No       | Comma-separated list of Headlamp distributions the plugin works with                              |
 
 ### `distro-compat` values
 
-| Value | Description |
-|-------|-------------|
-| `in-cluster` | Headlamp running inside a Kubernetes cluster (e.g. via Helm) |
-| `web` | Headlamp accessed via browser without a desktop wrapper |
-| `docker-desktop` | Headlamp Docker Desktop extension |
-| `desktop` | Headlamp desktop application (Windows, macOS, Linux) |
-| `linux` | Desktop app on Linux only |
-| `windows` | Desktop app on Windows only |
-| `mac` | Desktop app on macOS only |
+| Value            | Description                                                  |
+| ---------------- | ------------------------------------------------------------ |
+| `in-cluster`     | Headlamp running inside a Kubernetes cluster (e.g. via Helm) |
+| `web`            | Headlamp accessed via browser without a desktop wrapper      |
+| `docker-desktop` | Headlamp Docker Desktop extension                            |
+| `desktop`        | Headlamp desktop application (Windows, macOS, Linux)         |
+| `linux`          | Desktop app on Linux only                                    |
+| `windows`        | Desktop app on Windows only                                  |
+| `mac`            | Desktop app on macOS only                                    |
 
 If your plugin works everywhere, use `in-cluster,web,docker-desktop,desktop`. If it relies on a feature only available in the desktop app, list just `desktop`.
 
@@ -536,9 +539,8 @@ When you make changes and want to publish a new version:
 npm run format
 npm run lint
 npm run tsc
+npm run test
 ```
-
-If your plugin has tests, also run `npm run test`.
 
 ### Bump the version
 
@@ -578,11 +580,11 @@ Then create a new GitHub release for the new tag and attach the new `.tar.gz`.
 Update three fields:
 
 ```yaml
-version: 1.0.1                 # ← new version
-createdAt: "2025-03-01T00:00:00Z"  # ← today's date
+version: 1.0.1 # ← new version
+createdAt: '2025-03-01T00:00:00Z' # ← today's date
 annotations:
-  headlamp/plugin/archive-url: "https://github.com/YOUR_USERNAME/hello-headlamp/releases/download/v1.0.1/hello-headlamp-1.0.1.tar.gz"
-  headlamp/plugin/archive-checksum: "SHA256:<new-checksum>"  # ← from npm run package output
+  headlamp/plugin/archive-url: 'https://github.com/YOUR_USERNAME/hello-headlamp/releases/download/v1.0.1/hello-headlamp-1.0.1.tar.gz'
+  headlamp/plugin/archive-checksum: 'SHA256:<new-checksum>' # ← from npm run package output
 ```
 
 ### Commit and push
@@ -622,7 +624,7 @@ npm run format      # auto-format with Prettier
 npm run lint        # check for code issues with ESLint
 npm run lint-fix    # auto-fix what ESLint can
 npm run tsc         # type-check with TypeScript (no output on success)
-npm run test        # run Vitest unit tests if present
+npm run test        # run Jest unit tests
 ```
 
 ### Release commands
@@ -646,21 +648,21 @@ owners:
 version: 1.0.0
 name: hello-headlamp
 displayName: Hello Headlamp
-createdAt: "2025-01-20T00:00:00Z"
+createdAt: '2025-01-20T00:00:00Z'
 description: My Headlamp plugin description.
 logoURL: https://raw.githubusercontent.com/YOUR_USERNAME/hello-headlamp/main/logo.png
 annotations:
-  headlamp/plugin/archive-url: "https://github.com/YOUR_USERNAME/hello-headlamp/releases/download/v1.0.0/hello-headlamp-1.0.0.tar.gz"
-  headlamp/plugin/archive-checksum: "SHA256:<checksum from npm run package>"
-  headlamp/plugin/version-compat: ">=0.22"
-  headlamp/plugin/distro-compat: "in-cluster,web,docker-desktop,desktop"
+  headlamp/plugin/archive-url: 'https://github.com/YOUR_USERNAME/hello-headlamp/releases/download/v1.0.0/hello-headlamp-1.0.0.tar.gz'
+  headlamp/plugin/archive-checksum: 'SHA256:<checksum from npm run package>'
+  headlamp/plugin/version-compat: '>=0.22'
+  headlamp/plugin/distro-compat: 'in-cluster,web,docker-desktop,desktop'
 ```
 
 ### Useful links
 
 - [Artifact Hub — Headlamp annotations reference](https://artifacthub.io/docs/topics/annotations/headlamp/)
 - [Artifact Hub — Headlamp plugin repository format](https://artifacthub.io/docs/topics/repositories/headlamp-plugins)
-- [KEDA plugin `artifacthub-pkg.yml`](https://github.com/headlamp-k8s/plugins/blob/main/keda/0.1.2/artifacthub-pkg.yml) — real-world example
+- [KEDA plugin `artifacthub-pkg.yml`](https://github.com/headlamp-k8s/plugins/blob/main/keda/artifacthub-pkg.yml) — real-world example
 - [Headlamp Plugin Catalog README](https://github.com/headlamp-k8s/plugins/tree/main/plugin-catalog#readme)
 - [Existing Headlamp plugins on Artifact Hub](https://artifacthub.io/packages/search?kind=21)
 - [Plugin publishing guide](https://headlamp.dev/docs/latest/development/plugins/publishing/)

@@ -55,13 +55,10 @@ test('packaged-source scripts use package-owned tsx', () => {
   expect(frontendPackage.scripts.start).toBe(
     'cross-env REACT_APP_HEADLAMP_BACKEND_TOKEN=headlamp rsbuild dev'
   );
-  expect(frontendPackage.scripts['prestart:vite']).toBe('npm run make-version');
-  expect(frontendPackage.scripts['start:vite']).toContain('vite');
   expect(frontendPackage.scripts.star).toBe('npm start');
   expect(frontendPackage.scripts.build).toBe(
     'cross-env NODE_OPTIONS=--max-old-space-size=768 rsbuild build'
   );
-  expect(frontendPackage.scripts['build:vite']).toContain('vite build');
   expect(frontendPackage.scripts.postbuild).toBe('tsx ./scripts/precompress-build.ts build');
   expect(dependencySync).toMatch(/dependenciesToNotCopy = \[[\s\S]*?'tsx'/);
 });
@@ -85,9 +82,7 @@ test.each(['/headlamp', '/headlamp/'])(
       const staticAssets = '<link href="/favicon.ico"><link href="/manifest.json">';
       const normalizedBase = publicUrl.replace(/\/+$/, '');
 
-      expect(rsbuildConfig.source.define['import.meta.env.BASE_URL']).toBe(
-        JSON.stringify(publicUrl)
-      );
+      expect(rsbuildConfig.source.define).not.toHaveProperty('import.meta.env.BASE_URL');
       expect(rsbuildConfig.html.templateParameters.BASE_URL).toBe(publicUrl);
       expect(rsbuildConfig.server.base).toBe(publicUrl);
       expect(rsbuildConfig.source.define).not.toHaveProperty('import.meta.env');

@@ -98,17 +98,22 @@ test('custom product metadata reaches the frontend environment', () => {
         HEADLAMP_SOURCE_COMMIT: '0123456789abcdef=source',
       },
     });
-    const env = JSON.parse(
-      execFileSync(
-        process.execPath,
-        [
-          '--input-type=module',
-          '-e',
-          "import { loadEnv } from 'vite'; process.stdout.write(JSON.stringify(loadEnv('test', process.argv[1], 'REACT_APP_')));",
-          manifestDirectory,
-        ],
-        { cwd: frontendPath, encoding: 'utf8' }
-      )
+    const env = Object.fromEntries(
+      fs
+        .readFileSync(envFile, 'utf8')
+        .trim()
+        .split('\n')
+        .map(line => {
+          const separator = line.indexOf('=');
+          const serialized = line.slice(separator + 1);
+          const quote = serialized[0];
+          return [
+            line.slice(0, separator),
+            serialized.at(-1) === quote
+              ? serialized.slice(1, -1).replaceAll('\\$', '$')
+              : serialized,
+          ];
+        })
     );
 
     expect(env).toMatchObject({

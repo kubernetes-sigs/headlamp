@@ -38,19 +38,19 @@ Store persistent settings in `package.json` under `headlamp.test`:
 }
 ```
 
-| Setting | Meaning | Default |
-| --- | --- | --- |
-| `include` | Glob patterns selecting test files. | JavaScript/TypeScript `.test` and `.spec` files, including JSX and module variants. |
-| `exclude` | Additional file globs to exclude. | Vitest, build, Cypress, and tool-output exclusions. |
-| `environment` | `"dom"` for a headlamp-plugin SDK-provided DOM environment, or `"node"` without a DOM. | `"dom"` |
-| `watch` | `true` to rerun tests when files change, or `false` for one run. | Automatic interactive/CI behavior. |
+| Setting       | Meaning                                                                                | Default                                                                             |
+| ------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `include`     | Glob patterns selecting test files.                                                    | JavaScript/TypeScript `.test` and `.spec` files, including JSX and module variants. |
+| `exclude`     | Additional file globs to exclude.                                                      | Vitest, build, Cypress, and tool-output exclusions.                                 |
+| `environment` | `"dom"` for a headlamp-plugin SDK-provided DOM environment, or `"node"` without a DOM. | `"dom"`                                                                             |
+| `watch`       | `true` to rerun tests when files change, or `false` for one run.                       | Automatic interactive/CI behavior.                                                  |
 
 The headlamp-plugin SDK **preserves Vitest's default exclusions** and also
 excludes build, Cypress, cache, output, and temporary tool directories, even
 with custom `include` patterns or an empty `exclude` list. Any package or
 command-line exclusions are appended to these defaults.
 
-Vite's filesystem restriction stays enabled. Only the current plugin, the
+The test runner's filesystem restriction stays enabled. Only the current plugin, the
 external headlamp-plugin installation, and its dependency directory are added
 to the allowed paths so the shared SDK test configuration and setup files can
 run without exposing arbitrary folders.
@@ -183,11 +183,11 @@ tar xvf my-first-plugin-0.1.0.tar.gz -C ~/.config/Headlamp/plugins/
 
 These are the default plugin directory locations for the Headlamp desktop app:
 
-| Operating System | Default Plugin Directory |
-|------------------|--------------------------|
-| **MacOS** | `$HOME/.config/Headlamp/plugins` |
-| **Linux** | `$HOME/.config/Headlamp/plugins` |
-| **Windows** | `%APPDATA%/Headlamp/Config/plugins` |
+| Operating System | Default Plugin Directory            |
+| ---------------- | ----------------------------------- |
+| **MacOS**        | `$HOME/.config/Headlamp/plugins`    |
+| **Linux**        | `$HOME/.config/Headlamp/plugins`    |
+| **Windows**      | `%APPDATA%/Headlamp/Config/plugins` |
 
 ## Plugins in Headlamp Deployments
 
@@ -216,26 +216,26 @@ spec:
         app: headlamp-with-flux
     spec:
       initContainers:
-      - name: fetch-plugins
-        image: ghcr.io/headlamp-k8s/headlamp-plugin-flux:latest
-        # Copy the plugins
-        command: ["/bin/sh", "-c"]
-        args: ["cp -r /plugins/* /headlamp/plugins/ && ls -l /headlamp/plugins"]
-        volumeMounts:
-        - name: plugins
-          mountPath: /headlamp/plugins
+        - name: fetch-plugins
+          image: ghcr.io/headlamp-k8s/headlamp-plugin-flux:latest
+          # Copy the plugins
+          command: ['/bin/sh', '-c']
+          args: ['cp -r /plugins/* /headlamp/plugins/ && ls -l /headlamp/plugins']
+          volumeMounts:
+            - name: plugins
+              mountPath: /headlamp/plugins
       containers:
-      - name: headlamp
-        image: ghcr.io/headlamp-k8s/headlamp:latest
-        args: ["-plugins-dir=/headlamp/plugins"]
-        ports:
-        - containerPort: 4466
-        volumeMounts:
-        - name: plugins
-          mountPath: /headlamp/plugins
+        - name: headlamp
+          image: ghcr.io/headlamp-k8s/headlamp:latest
+          args: ['-plugins-dir=/headlamp/plugins']
+          ports:
+            - containerPort: 4466
+          volumeMounts:
+            - name: plugins
+              mountPath: /headlamp/plugins
       volumes:
-      - name: plugins
-        emptyDir: {}
+        - name: plugins
+          emptyDir: {}
 ```
 
 ## Creating a Plugin Image

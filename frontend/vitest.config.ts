@@ -17,10 +17,16 @@
 /// <reference types="vitest" />
 import { defineConfig, mergeConfig } from 'vitest/config';
 import { coverageConfigDefaults } from 'vitest/config';
-import viteConfig from './vite.config';
+import { svgTestTransform } from '../plugins/headlamp-plugin/config/vitest-svg-transform.mjs';
 
 export default mergeConfig(
-  viteConfig,
+  defineConfig({
+    define: {
+      global: 'globalThis',
+      'import.meta.env.UNDER_TEST': JSON.stringify(true),
+    },
+    plugins: [svgTestTransform()],
+  }),
   defineConfig({
     test: {
       globals: true,

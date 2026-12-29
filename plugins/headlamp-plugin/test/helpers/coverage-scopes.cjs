@@ -23,8 +23,8 @@ module.exports = {
     'config/.storybook/preview.tsx',
     'config/extraction-defaults.cjs',
     'config/i18next.config.cjs',
-    'config/vite-plugin-name-injection.mjs',
-    'config/vite.config.mjs',
+    'config/plugin-name-injection-loader.cjs',
+    'config/rsbuild.config.mjs',
   ],
   maintenance: [
     'dependencies-sync.js',

@@ -14,13 +14,14 @@
  * limitations under the License.
  */
 
-import type { StorybookConfig } from '@storybook/react-vite';
+import type { StorybookConfig } from 'storybook-react-rsbuild';
 
 // Please also update: plugins/headlamp-plugin/config/.storybook/main.js
 
 export default {
-  framework: '@storybook/react-vite',
+  framework: 'storybook-react-rsbuild',
   stories: ['../src/**/*.stories.@(js|jsx|ts|tsx)'],
+  staticDirs: ['../public'],
 
   addons: ['@storybook/addon-links', '@storybook/addon-docs'],
 
@@ -29,15 +30,6 @@ export default {
   },
 
   docs: {},
-
-  viteFinal: async config => {
-    config.esbuild = {
-      ...config.esbuild,
-      jsx: 'automatic',
-    };
-
-    return config;
-  },
 
   typescript: {
     reactDocgen: 'react-docgen-typescript',

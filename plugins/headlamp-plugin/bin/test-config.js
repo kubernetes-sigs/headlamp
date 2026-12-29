@@ -139,7 +139,7 @@ function readTestConfiguration(directory) {
   return normalizeTestConfiguration(configuration === undefined ? {} : configuration);
 }
 
-function createViteTestConfiguration(base, value) {
+function createTestConfiguration(base, value) {
   const options = normalizeTestConfiguration(value);
   const sdkRoot = path.resolve(__dirname, '..');
   let dependencyRoot = path.dirname(require.resolve('vitest/package.json'));
@@ -174,7 +174,7 @@ function createViteTestConfiguration(base, value) {
 }
 
 module.exports = {
-  createViteTestConfiguration,
+  createTestConfiguration,
   normalizeTestConfiguration,
   readTestConfiguration,
 };

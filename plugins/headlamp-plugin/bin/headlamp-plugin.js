@@ -36,9 +36,8 @@ const { table } = require('table');
 const tar = require('tar');
 
 // ES imports
-const viteCopyPluginPromise = import('vite-plugin-static-copy');
-const viteConfigPromise = import('../config/vite.config.mjs');
-const vitePromise = import('vite');
+const rsbuildConfigPromise = import('../config/rsbuild.config.mjs');
+const rsbuildCorePromise = import('@rsbuild/core');
 
 // On Windows, npm-installed CLIs are `.cmd` shims that Node can't spawn directly.
 // We append this suffix when looking them up on disk.
@@ -486,15 +485,18 @@ async function createArchive(pluginDir, outputDir) {
 }
 
 /**
- * Inject selected environment variables into Vite config's define field.
+ * Inject selected environment variables into Rsbuild config's define field.
  * Supports both import.meta.env and process.env styles.
  *
- * @param {object} config - Vite config object to mutate
+ * @param {object} config - Rsbuild config object to mutate
  * @param {string[]} extraKeys - Additional Node-style keys to expose
  */
 function injectEnvVars(config, extraKeys = ['NODE_ENV']) {
-  if (!config.define) {
-    config.define = {};
+  if (!config.source) {
+    config.source = {};
+  }
+  if (!config.source.define) {
+    config.source.define = {};
   }
 
   Object.keys(process.env)
@@ -505,8 +507,8 @@ function injectEnvVars(config, extraKeys = ['NODE_ENV']) {
     .forEach(key => {
       const value = JSON.stringify(process.env[key]);
       console.log(`Injecting env var: ${key} = ${value}`);
-      config.define[`import.meta.env.${key}`] = value;
-      config.define[`process.env.${key}`] = value;
+      config.source.define[`import.meta.env.${key}`] = value;
+      config.source.define[`process.env.${key}`] = value;
     });
 
   return config;
@@ -522,7 +524,7 @@ async function start() {
    *
    * Adds a webpack config plugin for copying the folder.
    */
-  async function copyToPluginsFolder(viteConfig) {
+  async function copyToPluginsFolder(rsbuildConfig) {
     const packageJson = JSON.parse(fs.readFileSync('package.json', 'utf8'));
 
     // @todo: should the whole package name be used here,
@@ -531,46 +533,25 @@ async function start() {
     const paths = envPaths('Headlamp', { suffix: '' });
     const configDir = fs.existsSync(paths.data) ? paths.data : paths.config;
 
-    const { viteStaticCopy } = await viteCopyPluginPromise;
+    rsbuildConfig.plugins.push({
+      name: 'headlamp-copy-to-plugin-folder',
+      setup(api) {
+        api.onAfterBuild(async () => {
+          await copyExtraDistFiles();
+          const destDir = path.join(configDir, 'plugins', packageName);
+          fs.copySync('dist', destDir, { overwrite: true });
+          fs.copyFileSync('package.json', path.join(destDir, 'package.json'));
 
-    viteConfig.plugins.push(
-      viteStaticCopy({
-        targets: [
-          {
-            src: './dist/*',
-            dest: path.join(configDir, 'plugins', packageName),
-          },
-          {
-            src: './package.json',
-            dest: path.join(configDir, 'plugins', packageName),
-          },
-        ],
-      })
-    );
-
-    viteConfig.plugins.push({
-      name: 'headlamp-log-files-copied-to-plugin-folder',
-      buildEnd: async () => {
-        const destDir = path.join(configDir, 'plugins', packageName);
-        if (!fs.existsSync(destDir)) {
-          console.log(`No files copied to "${destDir}" (directory does not exist).`);
-          return;
-        }
-        try {
-          const files = fs.readdirSync(destDir);
-          if (files.length === 0) {
-            console.log(`No files found in "${destDir}".`);
+          if (!fs.existsSync(destDir)) {
+            console.log(`No files copied to "${destDir}" (directory does not exist).`);
             return;
           }
-          files.forEach(file => {
-            const destPath = path.join(destDir, file);
+          fs.readdirSync(destDir).forEach(file => {
             const srcPath =
-              file === 'package.json' ? path.resolve('package.json') : path.resolve('dist', file);
-            console.log(`Copied "${srcPath}" -> "${destPath}"`);
+              file === 'package.json' ? path.resolve(file) : path.resolve('dist', file);
+            console.log(`Copied "${srcPath}" -> "${path.join(destDir, file)}"`);
           });
-        } catch (err) {
-          console.error('Error logging copied files:', err);
-        }
+        });
       },
     });
   }
@@ -604,51 +585,37 @@ async function start() {
     });
   }, 500);
 
-  // Read package.json to get plugin name for dev mode
-  const packageJson = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-  const pluginName = packageJson.name || path.basename(process.cwd());
-
   console.warn(
     'Headlamp Desktop: enable Plugin Development Mode in Settings > Plugins ' +
       'to load this plugin in a packaged app.'
   );
 
-  const config = (await viteConfigPromise).default;
-  const vite = await vitePromise;
-
-  if (config.build) {
-    config.build.watch = {};
-    config.build.sourcemap = 'inline';
-  }
+  const configModule = await rsbuildConfigPromise;
+  const config = {
+    ...configModule.default,
+    source: {
+      ...configModule.default.source,
+      define: { ...configModule.default.source.define },
+    },
+    output: {
+      ...configModule.default.output,
+      sourceMap: { js: 'inline-source-map' },
+      minify: false,
+    },
+    plugins: [...configModule.default.plugins],
+  };
 
   if (typeof process.env.NODE_ENV === 'undefined') {
     process.env.NODE_ENV = 'development';
   }
   injectEnvVars(config);
 
-  // Add plugin name injection plugin for dev mode
-  if (!config.plugins) {
-    config.plugins = [];
-  }
-
-  const { pluginNameInjection } = await import('../config/vite-plugin-name-injection.mjs');
-  config.plugins.push(pluginNameInjection({ pluginName }));
-
-  // Add file copy hook to be executed after each build
-  if (config.plugins) {
-    config.plugins.push({
-      name: 'headlamp-copy-extra-dist',
-      buildEnd: async () => {
-        await copyExtraDistFiles();
-      },
-    });
-  }
-
-  // Then add the plugins from copyToPluginsFolder which includes ViteStaticCopy
   await copyToPluginsFolder(config);
 
   try {
-    await vite.build(config);
+    const { createRsbuild } = await rsbuildCorePromise;
+    const rsbuild = await createRsbuild({ cwd: process.cwd(), config });
+    await rsbuild.build({ watch: true });
   } catch (e) {
     console.error(e);
     console.error('Failed to start watching for changes.');
@@ -951,18 +918,16 @@ async function build(packageFolder) {
 
       console.log(`Building "${folder}" for production with plugin name: ${pluginName}...`);
 
-      const config = await viteConfigPromise;
-      const vite = await vitePromise;
-
-      // Clone the config and add plugin name injection
+      const configModule = await rsbuildConfigPromise;
+      const { createRsbuild } = await rsbuildCorePromise;
       const buildConfig = {
-        ...config.default,
-        root: process.cwd(),
-        define: { ...config.default.define },
-        plugins: [...(config.default.plugins || [])],
-        build: {
-          ...config.default.build,
-          lib: { ...config.default.build.lib, entry: path.resolve('src/index.tsx') },
+        ...configModule.default,
+        source: {
+          ...configModule.default.source,
+          define: { ...configModule.default.source.define },
+          entry: {
+            index: path.resolve('src/index.tsx'),
+          },
         },
       };
 
@@ -971,11 +936,8 @@ async function build(packageFolder) {
       }
       injectEnvVars(buildConfig);
 
-      // Import the plugin name injection plugin
-      const { pluginNameInjection } = await import('../config/vite-plugin-name-injection.mjs');
-      buildConfig.plugins.push(pluginNameInjection({ pluginName }));
-
-      await vite.build(buildConfig);
+      const rsbuild = await createRsbuild({ cwd: process.cwd(), config: buildConfig });
+      await rsbuild.build();
 
       // Copy extra dist files after successful build
       await copyExtraDistFiles('.');

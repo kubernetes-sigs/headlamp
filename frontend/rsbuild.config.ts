@@ -43,19 +43,6 @@ const serverRouteBase = serverBase?.replace(/\/+$/, '');
 const withServerBase = (paths: string[]) =>
   serverRouteBase ? [...paths, ...paths.map(path => `${serverRouteBase}${path}`)] : paths;
 
-const removeViteEntryPlugin = (): RsbuildPlugin => ({
-  name: 'remove-vite-entry',
-  setup(api) {
-    api.modifyHTML(html => {
-      const viteEntry = '<script type="module" src="/src/index.tsx"></script>';
-      if (!html.includes(viteEntry)) {
-        throw new Error('Expected the Vite source entry in the HTML template');
-      }
-      return html.replace(viteEntry, '');
-    });
-  },
-});
-
 export const rewriteStaticAssetUrls = (html: string, prefix: string): string =>
   html.replace(
     /((?:src|href)=")\/(favicon\.ico|apple-touch-icon\.png|favicon-32x32\.png|favicon-16x16\.png|safari-pinned-tab\.svg|manifest\.json)(")/g,
@@ -95,7 +82,6 @@ export default defineConfig({
     },
     define: {
       global: 'globalThis',
-      'import.meta.env.BASE_URL': JSON.stringify(frontendBaseUrl),
       'import.meta.env.UNDER_TEST': JSON.stringify(process.env.UNDER_TEST === 'true'), // Define UNDER_TEST as a boolean literal
       ...reactAppEnvVars, // Inject REACT_APP_ environment variables
     },
@@ -177,7 +163,7 @@ export default defineConfig({
       module: {
         rules: [
           {
-            // Handle ?url imports (e.g. elkjs worker) as asset URLs, matching Vite's ?url behavior
+            // Handle ?url imports (e.g. elkjs worker) as asset URLs.
             resourceQuery: /url/,
             type: 'asset/resource',
           },
@@ -227,7 +213,6 @@ export default defineConfig({
   },
 
   plugins: [
-    removeViteEntryPlugin(),
     useRelativeStaticAssetsPlugin(),
     useDevelopmentStaticAssetsPlugin(),
     useRuntimeBasePlugin(),

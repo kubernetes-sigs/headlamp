@@ -253,7 +253,7 @@ test('dependency synchronization checks before writing and preserves SDK-only an
   assert.equal(result.vitest, '5');
   assert.equal(result['env-paths'], '2');
   assert.equal(result.obsolete, undefined);
-  assert.equal(result['@rsbuild/core'], undefined);
+  assert.equal(result['@rsbuild/core'], '2');
 });
 
 test('template lock generation removes local tarball integrity and restores publishable placeholders', t => {

@@ -60,7 +60,7 @@ test.each(appsWorkloads)('returns $kind lists for every apps request form', asyn
   }
 });
 
-// Keep this executable contract in the plugin package, where its MSW and Vite
+// Keep this executable contract in the plugin package, where its MSW and test
 // dependencies are installed. It catches fallback handlers accidentally moving
 // into baseMocks and verifies that each URL returns its matching Kubernetes kind.
 test('returns batch workload lists from plugin-template fallbacks', async () => {
