@@ -208,6 +208,149 @@ test('packages the current directory when no paths are supplied', () => {
   assert.ok(fs.existsSync(path.join(root, 'example-example-1.2.3.tar.gz')));
 });
 
+test('rejects extraDist paths escaping dist or package root without creating an archive', () => {
+  const outsideFile = path.join(directory, 'outside-secret.txt');
+  fs.writeFileSync(outsideFile, 'secret');
+  const output = path.join(directory, 'rejected-archives');
+
+  const escapeTarget = plugin('escape-target', {
+    headlamp: { extraDist: { '../escaped.txt': './ok.txt' } },
+  });
+  fs.writeFileSync(path.join(escapeTarget, 'ok.txt'), 'ok');
+  const targetResult = run(['package', escapeTarget, output], 1);
+  assert.match(targetResult.stderr, /extraDist target.*escapes/);
+  assert.equal(fs.existsSync(path.join(escapeTarget, 'escaped.txt')), false);
+  assert.equal(fs.existsSync(path.join(output, 'example-escape-target-1.2.3.tar.gz')), false);
+
+  const absTarget = plugin('abs-target', {
+    headlamp: { extraDist: { [path.join(directory, 'abs-escaped.txt')]: './ok.txt' } },
+  });
+  fs.writeFileSync(path.join(absTarget, 'ok.txt'), 'ok');
+  const absResult = run(['package', absTarget, output], 1);
+  assert.match(absResult.stderr, /extraDist target.*relative path/);
+  assert.equal(fs.existsSync(path.join(directory, 'abs-escaped.txt')), false);
+
+  const escapeSource = plugin('escape-source', {
+    headlamp: {
+      extraDist: {
+        'copied.txt': path.relative(path.join(directory, 'packages', 'escape-source'), outsideFile),
+      },
+    },
+  });
+  const sourceResult = run(['package', escapeSource, output], 1);
+  assert.match(sourceResult.stderr, /extraDist source.*escapes/);
+  assert.equal(fs.existsSync(path.join(escapeSource, 'dist', 'copied.txt')), false);
+  assert.equal(fs.existsSync(path.join(output, 'example-escape-source-1.2.3.tar.gz')), false);
+
+  const badExtraDist = plugin('bad-extra-dist', {
+    headlamp: { extraDist: ['not-an-object'] },
+  });
+  const badResult = run(['package', badExtraDist, output], 1);
+  assert.match(badResult.stderr, /headlamp\.extraDist must be an object/);
+  assert.equal(fs.existsSync(output), false);
+
+  const nonStringSource = plugin('non-string-source', {
+    headlamp: { extraDist: { 'copied.txt': 123 } },
+  });
+  const nonStringResult = run(['package', nonStringSource, output], 1);
+  assert.match(nonStringResult.stderr, /extraDist source must be a non-empty string/);
+  assert.equal(fs.existsSync(output), false);
+
+  const dotDotPrefix = plugin('dotdot-prefix', {
+    headlamp: { extraDist: { '..allowed.txt': './ok.txt' } },
+  });
+  fs.writeFileSync(path.join(dotDotPrefix, 'ok.txt'), 'ok');
+  run(['package', dotDotPrefix, output], 0);
+  assert.equal(fs.readFileSync(path.join(dotDotPrefix, 'dist', '..allowed.txt'), 'utf8'), 'ok');
+
+  assert.deepEqual(fs.readdirSync(path.join(directory, 'tmp')), []);
+});
+
+test('rejects invalid package name or version when creating an archive', () => {
+  const output = path.join(directory, 'invalid-meta-archives');
+
+  const traversalVersion = plugin('bad-version', { version: '../../escaped' });
+  const versionResult = run(['package', traversalVersion, output], 1);
+  assert.match(versionResult.stderr, /Invalid package version/);
+  assert.equal(fs.existsSync(path.join(directory, 'escaped.tar.gz')), false);
+  assert.equal(fs.existsSync(output), false);
+
+  const missingName = plugin('missing-name');
+  fs.writeFileSync(path.join(missingName, 'package.json'), JSON.stringify({ version: '1.2.3' }));
+  const nameResult = run(['package', missingName, output], 1);
+  assert.match(nameResult.stderr, /Invalid package name/);
+  assert.equal(fs.existsSync(output), false);
+
+  const badName = plugin('bad-name', { name: '@example/..' });
+  const badNameResult = run(['package', badName, output], 1);
+  assert.match(badNameResult.stderr, /Invalid package name/);
+  assert.equal(fs.existsSync(output), false);
+
+  const emptyVersion = plugin('empty-version', { version: '' });
+  const emptyVersionResult = run(['package', emptyVersion, output], 1);
+  assert.match(emptyVersionResult.stderr, /Invalid package version/);
+  assert.equal(fs.existsSync(output), false);
+});
+
+test('rejects symlinked extraDist paths escaping dist or package root', (t: {
+  skip: (message: string) => void;
+}) => {
+  const outsideDir = path.join(directory, 'outside-dir');
+  fs.mkdirSync(outsideDir);
+  const outsideFile = path.join(outsideDir, 'secret.txt');
+  fs.writeFileSync(outsideFile, 'secret');
+  const output = path.join(directory, 'symlink-archives');
+
+  const symlinkDist = plugin('symlink-dist', {
+    headlamp: { extraDist: { 'copied.txt': './ok.txt' } },
+  });
+  fs.writeFileSync(path.join(symlinkDist, 'ok.txt'), 'ok');
+  fs.rmSync(path.join(symlinkDist, 'dist'), { recursive: true, force: true });
+  try {
+    fs.symlinkSync(outsideDir, path.join(symlinkDist, 'dist'), 'dir');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EPERM' && process.platform === 'win32') {
+      t.skip('Creating symlinks requires elevated permissions on Windows');
+      return;
+    }
+    throw error;
+  }
+  const distResult = run(['package', symlinkDist, output], 1);
+  assert.match(distResult.stderr, /extraDist destination.*escapes/);
+  assert.equal(fs.existsSync(path.join(outsideDir, 'copied.txt')), false);
+  assert.equal(fs.existsSync(output), false);
+
+  const symlinkTarget = plugin('symlink-target', {
+    headlamp: { extraDist: { 'linked/copied.txt': './ok.txt' } },
+  });
+  fs.writeFileSync(path.join(symlinkTarget, 'ok.txt'), 'ok');
+  fs.symlinkSync(outsideDir, path.join(symlinkTarget, 'dist', 'linked'), 'dir');
+  const targetResult = run(['package', symlinkTarget, output], 1);
+  assert.match(targetResult.stderr, /extraDist target.*escapes.*symlink/);
+  assert.equal(fs.existsSync(path.join(outsideDir, 'copied.txt')), false);
+  assert.equal(fs.existsSync(output), false);
+
+  const missingOutsideFile = path.join(outsideDir, 'new-outside.txt');
+  const danglingTarget = plugin('dangling-target', {
+    headlamp: { extraDist: { 'dangling.txt': './ok.txt' } },
+  });
+  fs.writeFileSync(path.join(danglingTarget, 'ok.txt'), 'ok');
+  fs.symlinkSync(missingOutsideFile, path.join(danglingTarget, 'dist', 'dangling.txt'), 'file');
+  const danglingResult = run(['package', danglingTarget, output], 1);
+  assert.match(danglingResult.stderr, /extraDist target.*dangling symlink/);
+  assert.equal(fs.existsSync(missingOutsideFile), false);
+  assert.equal(fs.existsSync(output), false);
+
+  const symlinkSource = plugin('symlink-source', {
+    headlamp: { extraDist: { 'copied.txt': './linked-secret.txt' } },
+  });
+  fs.symlinkSync(outsideFile, path.join(symlinkSource, 'linked-secret.txt'), 'file');
+  const sourceResult = run(['package', symlinkSource, output], 1);
+  assert.match(sourceResult.stderr, /extraDist source.*escapes/);
+  assert.equal(fs.existsSync(path.join(symlinkSource, 'dist', 'copied.txt')), false);
+  assert.equal(fs.existsSync(output), false);
+});
+
 test('installs the packed package with a compatible pluginctl executable', () => {
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const packageRoot = path.resolve(__dirname, '../..');

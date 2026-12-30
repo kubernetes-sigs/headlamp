@@ -144,6 +144,73 @@ async function calculateChecksum(filePath: string): Promise<string> {
   }
 }
 
+function isPathInside(baseDir: string, candidatePath: string): boolean {
+  const relative = path.relative(baseDir, candidatePath);
+  return (
+    relative !== '' &&
+    relative !== '..' &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  );
+}
+
+function assertExistingAncestorInside(realBase: string, targetPath: string, label: string): void {
+  let current = path.resolve(targetPath);
+  while (true) {
+    let stats: ReturnType<typeof fs.lstatSync> | null = null;
+    try {
+      stats = fs.lstatSync(current);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error;
+      }
+    }
+    if (stats) {
+      if (stats.isSymbolicLink() && !fs.existsSync(current)) {
+        throw new Error(`${label} "${targetPath}" contains a dangling symlink.`);
+      }
+      const realCurrent = fs.realpathSync(current);
+      if (realCurrent !== realBase && !isPathInside(realBase, realCurrent)) {
+        throw new Error(`${label} "${targetPath}" escapes "${realBase}" through a symlink.`);
+      }
+      return;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return;
+    }
+    current = parent;
+  }
+}
+
+function resolveContainedPath(baseDir: string, relativePath: unknown, label: string): string {
+  if (typeof relativePath !== 'string' || relativePath.trim() === '') {
+    throw new Error(`${label} must be a non-empty string.`);
+  }
+  if (relativePath.includes('\0') || path.isAbsolute(relativePath)) {
+    throw new Error(`${label} "${relativePath}" must be a relative path.`);
+  }
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedPath = path.resolve(resolvedBase, relativePath);
+  if (!isPathInside(resolvedBase, resolvedPath)) {
+    throw new Error(`${label} "${relativePath}" escapes "${resolvedBase}".`);
+  }
+  return resolvedPath;
+}
+
+function isValidArchiveNamePart(value: unknown): value is string {
+  if (typeof value !== 'string' || value === '' || value !== value.trim()) {
+    return false;
+  }
+  return (
+    value !== '.' &&
+    !value.includes('\0') &&
+    !value.includes('/') &&
+    !value.includes('\\') &&
+    !value.includes('..')
+  );
+}
+
 /**
  * Copy extra files specified in package.json to the dist folder
  *
@@ -151,56 +218,76 @@ async function calculateChecksum(filePath: string): Promise<string> {
  * @returns {Promise<void>}
  */
 async function copyExtraDistFiles(packagePath: string): Promise<void> {
-  try {
-    const packageJsonPath = path.join(packagePath, 'package.json');
-    if (!fs.existsSync(packageJsonPath)) {
-      return; // No package.json, nothing to do
-    }
-
-    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as {
-      headlamp?: { extraDist?: Record<string, string> };
-    };
-    if (!packageJson.headlamp || !packageJson.headlamp.extraDist) {
-      return; // No extra files to copy
-    }
-
-    const extraDist = packageJson.headlamp.extraDist;
-    const distFolder = path.resolve(packagePath, 'dist');
-
-    // Create dist folder if it doesn't exist (although it should by this point)
-    if (!fs.existsSync(distFolder)) {
-      fs.mkdirSync(distFolder, { recursive: true });
-    }
-
-    // Process all entries in extraDist
-    for (const [target, source] of Object.entries(extraDist)) {
-      const targetPath = path.join(distFolder, target);
-      const sourcePath = path.resolve(packagePath, source);
-
-      // Skip if source doesn't exist
-      if (!fs.existsSync(sourcePath)) {
-        console.warn(`Warning: extraDist source "${sourcePath}" does not exist, skipping.`);
-        continue;
-      }
-
-      // Create target directory if needed
-      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-
-      // Copy based on whether it's a directory or file
-      const sourceStats = fs.statSync(sourcePath);
-      if (sourceStats.isDirectory()) {
-        console.log(`Copying extra directory "${sourcePath}" to "${targetPath}"`);
-        fs.copySync(sourcePath, targetPath);
-      } else {
-        console.log(`Copying extra file "${sourcePath}" to "${targetPath}"`);
-        fs.copyFileSync(sourcePath, targetPath);
-      }
-    }
-
-    console.log('Successfully copied extra dist files');
-  } catch (error) {
-    console.error('Error copying extra dist files:', error);
+  const packageJsonPath = path.join(packagePath, 'package.json');
+  if (!fs.existsSync(packageJsonPath)) {
+    return; // No package.json, nothing to do
   }
+
+  const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as {
+    headlamp?: { extraDist?: unknown };
+  };
+  if (!packageJson.headlamp || packageJson.headlamp.extraDist === undefined) {
+    return; // No extra files to copy
+  }
+
+  const extraDist = packageJson.headlamp.extraDist;
+  if (extraDist === null || typeof extraDist !== 'object' || Array.isArray(extraDist)) {
+    throw new Error('headlamp.extraDist must be an object mapping target paths to source paths.');
+  }
+
+  const resolvedPackagePath = path.resolve(packagePath);
+  const distFolder = path.resolve(resolvedPackagePath, 'dist');
+  const realPackagePath = fs.realpathSync(resolvedPackagePath);
+  assertExistingAncestorInside(realPackagePath, distFolder, 'extraDist destination');
+  const realDistFolder = fs.existsSync(distFolder) ? fs.realpathSync(distFolder) : null;
+  if (realDistFolder && !isPathInside(realPackagePath, realDistFolder)) {
+    throw new Error(`extraDist destination "${distFolder}" escapes "${resolvedPackagePath}".`);
+  }
+
+  // Validate all entries before creating directories or copying files.
+  const entries = Object.entries(extraDist as Record<string, unknown>).map(([target, source]) => {
+    const targetPath = resolveContainedPath(distFolder, target, 'extraDist target');
+    const sourcePath = resolveContainedPath(resolvedPackagePath, source, 'extraDist source');
+    if (realDistFolder) {
+      assertExistingAncestorInside(realDistFolder, targetPath, 'extraDist target');
+    }
+    if (fs.existsSync(sourcePath)) {
+      const realSourcePath = fs.realpathSync(sourcePath);
+      if (!isPathInside(realPackagePath, realSourcePath)) {
+        throw new Error(`extraDist source "${String(source)}" escapes "${resolvedPackagePath}".`);
+      }
+    }
+    return { targetPath, sourcePath };
+  });
+
+  // Create dist folder if it doesn't exist (although it should by this point)
+  if (!fs.existsSync(distFolder)) {
+    fs.mkdirSync(distFolder, { recursive: true });
+  }
+
+  // Process all entries in extraDist
+  for (const { targetPath, sourcePath } of entries) {
+    // Skip if source doesn't exist
+    if (!fs.existsSync(sourcePath)) {
+      console.warn(`Warning: extraDist source "${sourcePath}" does not exist, skipping.`);
+      continue;
+    }
+
+    // Create target directory if needed
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+
+    // Copy based on whether it's a directory or file
+    const sourceStats = fs.statSync(sourcePath);
+    if (sourceStats.isDirectory()) {
+      console.log(`Copying extra directory "${sourcePath}" to "${targetPath}"`);
+      fs.copySync(sourcePath, targetPath);
+    } else {
+      console.log(`Copying extra file "${sourcePath}" to "${targetPath}"`);
+      fs.copyFileSync(sourcePath, targetPath);
+    }
+  }
+
+  console.log('Successfully copied extra dist files');
 }
 
 /**
@@ -224,7 +311,7 @@ async function createArchive(pluginDir: string, outputDir: string): Promise<0 | 
 
   // Extract name + version from plugin's package.json
   const packageJsonPath = path.join(pluginPath, 'package.json');
-  let packageJson: { name: string; version: string };
+  let packageJson: { name?: unknown; version?: unknown };
   try {
     packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
   } catch (e) {
@@ -232,16 +319,41 @@ async function createArchive(pluginDir: string, outputDir: string): Promise<0 | 
     return 1;
   }
 
+  if (
+    packageJson === null ||
+    typeof packageJson !== 'object' ||
+    Array.isArray(packageJson) ||
+    typeof packageJson.name !== 'string' ||
+    packageJson.name.trim() === ''
+  ) {
+    console.error(`Error: Invalid package name in "${packageJsonPath}". Not creating archive.`);
+    return 1;
+  }
+
   const sanitizedName = packageJson.name.replace(/@/g, '').replace(/\//g, '-');
+  if (!isValidArchiveNamePart(sanitizedName)) {
+    console.error(`Error: Invalid package name in "${packageJsonPath}". Not creating archive.`);
+    return 1;
+  }
+
+  if (!isValidArchiveNamePart(packageJson.version)) {
+    console.error(`Error: Invalid package version in "${packageJsonPath}". Not creating archive.`);
+    return 1;
+  }
+
   const tarballName = `${sanitizedName}-${packageJson.version}.tar.gz`;
 
   const outputFolderPath = path.resolve(outputDir);
   const tarballPath = path.join(outputFolderPath, tarballName);
+  if (
+    path.dirname(tarballPath) !== outputFolderPath ||
+    !isPathInside(outputFolderPath, tarballPath)
+  ) {
+    console.error(`Error: Invalid archive path "${tarballPath}". Not creating archive.`);
+    return 1;
+  }
 
-  if (!fs.existsSync(outputFolderPath)) {
-    console.log(`"${outputFolderPath}" did not exist, making folder.`);
-    fs.mkdirSync(outputFolderPath, { recursive: true });
-  } else if (fs.existsSync(tarballPath)) {
+  if (fs.existsSync(outputFolderPath) && fs.existsSync(tarballPath)) {
     console.error(`Error: Tarball "${tarballPath}" already exists. Not creating archive.`);
     return 1;
   }
@@ -251,13 +363,27 @@ async function createArchive(pluginDir: string, outputDir: string): Promise<0 | 
 
   try {
     // Make sure any extraDist files are in the dist folder before extraction
-    await copyExtraDistFiles(pluginPath);
+    try {
+      await copyExtraDistFiles(pluginPath);
+    } catch (error) {
+      console.error(
+        `Error: Failed to copy extra dist files: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
+      return 1;
+    }
 
     if (extract(pluginPath, tempFolder, false) !== 0) {
       console.error(
         `Error: Failed to extract plugin package to "${tempFolder}". Not creating archive.`
       );
       return 1;
+    }
+
+    if (!fs.existsSync(outputFolderPath)) {
+      console.log(`"${outputFolderPath}" did not exist, making folder.`);
+      fs.mkdirSync(outputFolderPath, { recursive: true });
     }
 
     const folderName = path.basename(pluginPath);
