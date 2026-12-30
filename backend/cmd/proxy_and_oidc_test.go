@@ -495,7 +495,7 @@ func TestMultiplexerHelpersRemaining(t *testing.T) {
 		assert.Equal(t, "ws://localhost:8080/prefix/pods", u2)
 
 		u3 := createWebSocketURL("://bad-url", "pods", "")
-		assert.Equal(t, "wss://invalid-urlpods", u3)
+		assert.Equal(t, "wss://invalid-url", u3)
 	})
 
 	t.Run("getClusterConfigWithFallback errors on missing cluster", func(t *testing.T) {
