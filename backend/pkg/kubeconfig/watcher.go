@@ -1380,6 +1380,10 @@ func credentialReferencePath(parent, reference string) (string, error) {
 	}
 }
 
+// maxCredentialFileSize bounds credential files read by the kubeconfig watcher
+// so malformed or special files cannot block or consume unbounded memory.
+const maxCredentialFileSize int64 = 1 << 20
+
 // credentialFileUnavailable reports whether a credential file the context
 // needs can't be used: it is missing, can't be read, or is empty, as while it
 // is being rewritten, or it holds a client certificate or key that doesn't
@@ -1399,7 +1403,7 @@ func credentialFileUnavailable(ctx *Context) bool {
 	}
 
 	for _, path := range credentialPaths(needed) {
-		data, err := os.ReadFile(filepath.Clean(path))
+		data, err := ReadBoundedRegularFile(filepath.Clean(path), maxCredentialFileSize, "credential file")
 		if err != nil {
 			return true
 		}
@@ -1448,7 +1452,7 @@ func clientKeyPairMismatched(ctx *Context) bool {
 			return nil
 		}
 
-		data, _ = os.ReadFile(filepath.Clean(path))
+		data, _ = ReadBoundedRegularFile(filepath.Clean(path), maxCredentialFileSize, "credential file")
 
 		return data
 	}
