@@ -166,7 +166,12 @@ export function SavedSearches({
                 disabled={!queryCanBeSaved}
                 onChange={e => setSaveName(e.target.value)}
                 onKeyDown={e => {
-                  if (e.key === 'Enter' && saveName.trim() && queryCanBeSaved) {
+                  if (
+                    e.key === 'Enter' &&
+                    !e.nativeEvent.isComposing &&
+                    saveName.trim() &&
+                    queryCanBeSaved
+                  ) {
                     updateSearches(current =>
                       addSavedAdvancedSearch(current, {
                         name: saveName,
@@ -238,7 +243,7 @@ export function SavedSearches({
                       value={editName}
                       onChange={e => setEditName(e.target.value)}
                       onKeyDown={e => {
-                        if (e.key === 'Enter' && editName.trim()) {
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing && editName.trim()) {
                           updateSearches(current =>
                             renameSavedAdvancedSearch(current, search.id, editName)
                           );

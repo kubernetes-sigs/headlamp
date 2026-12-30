@@ -50,6 +50,43 @@ describe('SavedSearches', () => {
     expect(screen.getByText('No saved searches yet.')).toBeInTheDocument();
   });
 
+  it.each(['save', 'rename'])('waits for composition to finish before %s on Enter', action => {
+    const existing = {
+      id: 'saved-1',
+      name: 'Existing',
+      query: 'true',
+      resources: 'all',
+      namespaces: [],
+      createdAt: 1,
+    };
+    const stored = JSON.stringify([existing]);
+    localStorage.setItem(SAVED_ADVANCED_SEARCHES_KEY, stored);
+    render(
+      <TestContext>
+        <SavedSearches rawQuery="true" resourcesValue="all" onSearchSelected={() => {}} />
+      </TestContext>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Saved Searches' }));
+    if (action === 'rename') {
+      fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    }
+    const input =
+      action === 'rename' ? screen.getByDisplayValue('Existing') : screen.getByLabelText('Name');
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: 'とうきょう' } });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(localStorage.getItem(SAVED_ADVANCED_SEARCHES_KEY)).toBe(stored);
+    expect(input).toHaveValue('とうきょう');
+
+    fireEvent.compositionEnd(input, { data: '東京' });
+    fireEvent.change(input, { target: { value: '東京' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.getByText('東京')).toBeInTheDocument();
+    const saved = JSON.parse(localStorage.getItem(SAVED_ADVANCED_SEARCHES_KEY)!);
+    expect(saved).toHaveLength(action === 'rename' ? 1 : 2);
+    expect(saved[0].name).toBe('東京');
+  });
+
   it('clears transient popover state when dismissed', async () => {
     localStorage.setItem(
       SAVED_ADVANCED_SEARCHES_KEY,
