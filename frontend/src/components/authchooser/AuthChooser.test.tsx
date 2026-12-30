@@ -26,38 +26,38 @@ import store from '../../redux/stores/store';
 import Home from '../App/Home';
 import AuthChooser from '.';
 
-const { clusters, testAuthMock } = rstest.hoisted(() => ({
+const { clusters, testAuthMock } = rs.hoisted(() => ({
   clusters: {} as { [name: string]: any },
   testAuthMock: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s', () => ({
+rs.mock('../../lib/k8s', () => ({
   useClustersConf: () => clusters,
   useClustersVersion: () => [{}, {}],
 }));
 
-rstest.mock('../../lib/k8s/event', () => ({
+rs.mock('../../lib/k8s/event', () => ({
   default: class Event {},
   useEventWarningList: () => ({}),
 }));
 
-rstest.mock('../App/Home/ClusterTable', () => ({
+rs.mock('../App/Home/ClusterTable', () => ({
   default: () => <div data-testid="home" />,
 }));
-rstest.mock('../App/Home/RecentClusters', () => ({ default: () => null }));
-rstest.mock('../project/ProjectList', () => ({ default: () => null }));
-rstest.mock('../common/SectionBox', () => ({
+rs.mock('../App/Home/RecentClusters', () => ({ default: () => null }));
+rs.mock('../project/ProjectList', () => ({ default: () => null }));
+rs.mock('../common/SectionBox', () => ({
   default: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
 }));
 
 // getCluster() reads the browser URL rather than the router, which MemoryRouter
 // does not touch.
-rstest.mock('../../lib/cluster', () => ({
-  ...rstest.requireActual<typeof import('../../lib/cluster')>('../../lib/cluster'),
+rs.mock('../../lib/cluster', () => ({
+  ...rs.requireActual<typeof import('../../lib/cluster')>('../../lib/cluster'),
   getCluster: () => 'main',
 }));
 
-rstest.mock('../../lib/k8s/api/v1/clusterApi', () => ({
+rs.mock('../../lib/k8s/api/v1/clusterApi', () => ({
   testAuth: testAuthMock,
 }));
 

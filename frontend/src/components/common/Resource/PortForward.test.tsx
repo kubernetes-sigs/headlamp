@@ -27,7 +27,7 @@ const {
   mockUsePodList,
   mockIsElectron,
   mockIsDockerDesktop,
-} = rstest.hoisted(() => ({
+} = rs.hoisted(() => ({
   mockListPortForward: testRunner.fn(),
   mockStartPortForward: testRunner.fn(),
   mockStopOrDeletePortForward: testRunner.fn(),
@@ -39,19 +39,19 @@ const {
   mockIsDockerDesktop: testRunner.fn(() => false),
 }));
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
   initReactI18next: { type: '3rdParty', init: () => {} },
 }));
-rstest.mock('../../../helpers/isElectron', () => ({ isElectron: mockIsElectron }));
-rstest.mock('../../../helpers/isDockerDesktop', () => ({ isDockerDesktop: mockIsDockerDesktop }));
-rstest.mock('../../../lib/cluster', () => ({ getCluster: () => 'test-cluster' }));
-rstest.mock('../../../lib/k8s/api/v1/portForward', () => ({
+rs.mock('../../../helpers/isElectron', () => ({ isElectron: mockIsElectron }));
+rs.mock('../../../helpers/isDockerDesktop', () => ({ isDockerDesktop: mockIsDockerDesktop }));
+rs.mock('../../../lib/cluster', () => ({ getCluster: () => 'test-cluster' }));
+rs.mock('../../../lib/k8s/api/v1/portForward', () => ({
   listPortForward: mockListPortForward,
   startPortForward: mockStartPortForward,
   stopOrDeletePortForward: mockStopOrDeletePortForward,
 }));
-rstest.mock('../../../lib/k8s/pod', () => ({
+rs.mock('../../../lib/k8s/pod', () => ({
   default: { useList: mockUsePodList },
 }));
 

@@ -24,7 +24,7 @@ import { TestContext } from '../../../test';
 import { setSidebarItem } from '../../Sidebar/sidebarSlice';
 import AddCluster from './AddCluster';
 
-rstest.mock('../../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => false) }));
+rs.mock('../../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => false) }));
 
 const theme = createMuiTheme({ name: 'Light', base: 'light' });
 

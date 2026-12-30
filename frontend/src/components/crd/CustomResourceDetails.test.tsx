@@ -22,15 +22,15 @@ import { TestContext } from '../../test';
 import { CustomResourceDetails } from './CustomResourceDetails';
 
 // Mock the CRD hooks
-rstest.mock('../../lib/k8s/crd', () => ({
+rs.mock('../../lib/k8s/crd', () => ({
   default: {
     useGet: testRunner.fn(),
   },
 }));
 
 // Mock the translation hook correctly
-rstest.mock('react-i18next', () => {
-  const actual: any = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
+rs.mock('react-i18next', () => {
+  const actual: any = rs.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({
@@ -40,9 +40,8 @@ rstest.mock('react-i18next', () => {
 });
 
 // Mock complex child components to isolate the test
-rstest.mock('../common/Resource', () => {
-  const actual: any =
-    rstest.requireActual<typeof import('../common/Resource')>('../common/Resource');
+rs.mock('../common/Resource', () => {
+  const actual: any = rs.requireActual<typeof import('../common/Resource')>('../common/Resource');
   return {
     ...actual,
     MainInfoSection: ({ resource, extraInfo }: any) => (
@@ -65,15 +64,15 @@ rstest.mock('../common/Resource', () => {
   };
 });
 
-rstest.mock('../DetailsViewSection', () => ({
+rs.mock('../DetailsViewSection', () => ({
   default: () => <div data-testid="mock-details-view" />,
 }));
 
-rstest.mock('../common/ObjectEventList', () => ({
+rs.mock('../common/ObjectEventList', () => ({
   default: () => <div data-testid="mock-event-list" />,
 }));
 
-rstest.mock('../common/Loader', () => ({
+rs.mock('../common/Loader', () => ({
   default: ({ title }: { title: string }) => <div data-testid="mock-loader">{title}</div>,
 }));
 

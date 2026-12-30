@@ -18,14 +18,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const { backend, encryptionAvailable, handlers, userDataPath } = rstest.hoisted(() => ({
+const { backend, encryptionAvailable, handlers, userDataPath } = rs.hoisted(() => ({
   backend: { value: 'secret_service' },
   encryptionAvailable: { value: true },
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   userDataPath: { value: '' },
 }));
 
-rstest.mock('electron', () => ({
+rs.mock('electron', () => ({
   app: { getPath: () => userDataPath.value },
   ipcMain: {
     handle: (channel: string, handler: (...args: unknown[]) => unknown) => {

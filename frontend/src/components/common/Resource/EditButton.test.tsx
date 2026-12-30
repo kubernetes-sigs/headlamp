@@ -32,19 +32,16 @@ const mockActivityUpdate = testRunner.fn();
 let authProps: any = {};
 let mockWatchedItem: any = null;
 
-rstest.mock('notistack', () => {
-  const actual = rstest.requireActual<typeof import('notistack')>('notistack') as Record<
-    string,
-    any
-  >;
+rs.mock('notistack', () => {
+  const actual = rs.requireActual<typeof import('notistack')>('notistack') as Record<string, any>;
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
   };
 });
 
-rstest.mock('../../../redux/headlampEventSlice', () => {
-  const actual = rstest.requireActual<typeof import('../../../redux/headlampEventSlice')>(
+rs.mock('../../../redux/headlampEventSlice', () => {
+  const actual = rs.requireActual<typeof import('../../../redux/headlampEventSlice')>(
     '../../../redux/headlampEventSlice'
   ) as Record<string, any>;
   return {
@@ -53,8 +50,8 @@ rstest.mock('../../../redux/headlampEventSlice', () => {
   };
 });
 
-rstest.mock('../../../redux/clusterActionSlice', () => {
-  const actual = rstest.requireActual<typeof import('../../../redux/clusterActionSlice')>(
+rs.mock('../../../redux/clusterActionSlice', () => {
+  const actual = rs.requireActual<typeof import('../../../redux/clusterActionSlice')>(
     '../../../redux/clusterActionSlice'
   ) as Record<string, any>;
   return {
@@ -63,7 +60,7 @@ rstest.mock('../../../redux/clusterActionSlice', () => {
   };
 });
 
-rstest.mock('../../activity/Activity', () => ({
+rs.mock('../../activity/Activity', () => ({
   Activity: {
     close: (...args: any[]) => mockActivityClose(...args),
     launch: (...args: any[]) => mockActivityLaunch(...args),
@@ -71,18 +68,18 @@ rstest.mock('../../activity/Activity', () => ({
   },
 }));
 
-rstest.mock('./AuthVisible', () => ({
+rs.mock('./AuthVisible', () => ({
   default: (props: any) => {
     authProps = props;
     return <div data-testid="auth-visible">{props.children}</div>;
   },
 }));
 
-rstest.mock('./ViewButton', () => ({
+rs.mock('./ViewButton', () => ({
   default: ({ item }: any) => <button data-testid="view-button">View {item.metadata.name}</button>,
 }));
 
-rstest.mock('./EditorDialog', () => ({
+rs.mock('./EditorDialog', () => ({
   default: (props: any) => {
     return (
       <div data-testid="editor-dialog">
@@ -122,16 +119,16 @@ rstest.mock('./EditorDialog', () => ({
   },
 }));
 
-rstest.mock('./fetchLatestKubeObject', () => ({
+rs.mock('./fetchLatestKubeObject', () => ({
   fetchLatestKubeObject: (...args: any[]) => mockFetchLatestKubeObject(...args),
 }));
 
-const { mockUnverifiedNamespaces } = rstest.hoisted(() => ({
+const { mockUnverifiedNamespaces } = rs.hoisted(() => ({
   mockUnverifiedNamespaces: new WeakSet<object>(),
 }));
 
-rstest.mock('../../../lib/k8s/api/v2/useKubeObjectList', () => ({
-  ...(rstest.requireActual<typeof import('../../../lib/k8s/api/v2/useKubeObjectList')>(
+rs.mock('../../../lib/k8s/api/v2/useKubeObjectList', () => ({
+  ...(rs.requireActual<typeof import('../../../lib/k8s/api/v2/useKubeObjectList')>(
     '../../../lib/k8s/api/v2/useKubeObjectList'
   ) as Record<string, any>),
   isUnverifiedNamespace: (item: object) => mockUnverifiedNamespaces.has(item),

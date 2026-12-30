@@ -25,8 +25,8 @@ import clusterProviderReducer, {
 } from '../../../redux/clusterProviderSlice';
 import { ClusterStatus } from './ClusterTable';
 
-rstest.mock('react-i18next', () => {
-  const actual: any = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
+rs.mock('react-i18next', () => {
+  const actual: any = rs.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({
@@ -36,9 +36,9 @@ rstest.mock('react-i18next', () => {
   };
 });
 
-rstest.mock('@mui/material/styles', () => {
+rs.mock('@mui/material/styles', () => {
   const actual: any =
-    rstest.requireActual<typeof import('@mui/material/styles')>('@mui/material/styles');
+    rs.requireActual<typeof import('@mui/material/styles')>('@mui/material/styles');
   return {
     ...actual,
     useTheme: () => ({

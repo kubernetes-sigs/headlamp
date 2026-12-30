@@ -17,38 +17,38 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 
-const { mockUseTypedSelector } = rstest.hoisted(() => ({
+const { mockUseTypedSelector } = rs.hoisted(() => ({
   mockUseTypedSelector: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/KubeObject', () => ({
+rs.mock('../../lib/k8s/KubeObject', () => ({
   KubeObject: class MockKubeObject {},
 }));
-rstest.mock('../../lib/k8s/namespace', () => ({
+rs.mock('../../lib/k8s/namespace', () => ({
   __esModule: true,
   default: { useList: testRunner.fn().mockReturnValue({ items: [] }) },
 }));
-rstest.mock('../../lib/k8s/api/v1/apply', () => ({ apply: testRunner.fn() }));
-rstest.mock('../../lib/k8s', () => ({ useClustersConf: testRunner.fn().mockReturnValue({}) }));
-rstest.mock('react-router', () => {
-  const actual = rstest.requireActual<typeof import('react-router')>('react-router');
+rs.mock('../../lib/k8s/api/v1/apply', () => ({ apply: testRunner.fn() }));
+rs.mock('../../lib/k8s', () => ({ useClustersConf: testRunner.fn().mockReturnValue({}) }));
+rs.mock('react-router', () => {
+  const actual = rs.requireActual<typeof import('react-router')>('react-router');
   return {
     ...(actual as object),
     useHistory: () => ({ push: testRunner.fn() }),
   };
 });
-rstest.mock('react-i18next', () => {
-  const actual = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
+rs.mock('react-i18next', () => {
+  const actual = rs.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...(actual as object),
     useTranslation: () => ({ t: (key: string) => key }),
     Trans: ({ children }: { children: React.ReactNode }) => children,
   };
 });
-rstest.mock('../../redux/hooks', () => ({
+rs.mock('../../redux/hooks', () => ({
   useTypedSelector: mockUseTypedSelector,
 }));
-rstest.mock('@iconify/react', () => ({
+rs.mock('@iconify/react', () => ({
   Icon: () => <span />,
 }));
 

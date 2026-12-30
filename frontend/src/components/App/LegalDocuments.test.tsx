@@ -17,7 +17,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import LegalDocuments from './LegalDocuments';
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.split('|').pop() ?? key,
   }),

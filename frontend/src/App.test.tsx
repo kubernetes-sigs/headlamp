@@ -22,7 +22,7 @@ import App from './App';
 import * as discoveryOrigin from './lib/k8s/discoveryOrigin';
 import { resetAccessibleNamespacesLocally } from './lib/queryClient';
 
-rstest.mock('./components/common/ReleaseNotes/ReleaseNotes', () => ({
+rs.mock('./components/common/ReleaseNotes/ReleaseNotes', () => ({
   default: () => <div data-testid="release-notes" />,
 }));
 

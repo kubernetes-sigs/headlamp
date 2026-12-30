@@ -22,17 +22,17 @@ import { TestContext } from '../../test';
 import ResourceSliceList from './ResourceSliceList';
 import { RESOURCE_SLICE_DUMMY_DATA } from './storyHelper';
 
-const { mockListView, mockPoolStatusClusters } = rstest.hoisted(() => ({
+const { mockListView, mockPoolStatusClusters } = rs.hoisted(() => ({
   mockListView: testRunner.fn(),
   mockPoolStatusClusters: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/resourceAvailability', () => ({
+rs.mock('../../lib/k8s/resourceAvailability', () => ({
   useClustersServing: (resourceClass: { kind: string }) =>
     resourceClass.kind === 'ResourcePoolStatusRequest' ? mockPoolStatusClusters() : undefined,
 }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

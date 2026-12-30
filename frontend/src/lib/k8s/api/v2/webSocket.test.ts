@@ -34,19 +34,19 @@ import { ensureClusterConnectionCapability } from './connectionCapability';
 import { openWebSocket, resetWebSocketsForTesting, useWebSockets } from './webSocket';
 import { BASE_WS_URL } from './webSocket';
 
-rstest.mock('../../../cluster', () => ({
+rs.mock('../../../cluster', () => ({
   getCluster: testRunner.fn(() => ''),
 }));
-rstest.mock('./connectionCapability', () => ({
+rs.mock('./connectionCapability', () => ({
   BACKEND_CONNECTION_PROTOCOL: 'headlamp.backend.connection.k8s.io',
   ensureClusterConnectionCapability: testRunner.fn(),
 }));
 
-rstest.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
+rs.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
   findKubeconfigByClusterName: testRunner.fn().mockResolvedValue(null),
 }));
 
-rstest.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
+rs.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
   getUserIdFromLocalStorage: testRunner.fn(() => ''),
 }));
 

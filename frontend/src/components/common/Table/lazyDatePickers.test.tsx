@@ -18,7 +18,7 @@ import { render, screen } from '@testing-library/react';
 import React from 'react';
 import { DatePicker, DateTimePicker, TimePicker } from './lazyDatePickers';
 
-rstest.mock('@mui/x-date-pickers/DatePicker/DatePicker', () => ({
+rs.mock('@mui/x-date-pickers/DatePicker/DatePicker', () => ({
   DatePicker: React.forwardRef((props: { label?: string }, ref: React.Ref<HTMLDivElement>) => (
     <div ref={ref} data-testid="date-picker">
       {props.label}
@@ -26,7 +26,7 @@ rstest.mock('@mui/x-date-pickers/DatePicker/DatePicker', () => ({
   )),
 }));
 
-rstest.mock('@mui/x-date-pickers/DateTimePicker/DateTimePicker', () => ({
+rs.mock('@mui/x-date-pickers/DateTimePicker/DateTimePicker', () => ({
   DateTimePicker: React.forwardRef((props: { label?: string }, ref: React.Ref<HTMLDivElement>) => (
     <div ref={ref} data-testid="datetime-picker">
       {props.label}
@@ -34,7 +34,7 @@ rstest.mock('@mui/x-date-pickers/DateTimePicker/DateTimePicker', () => ({
   )),
 }));
 
-rstest.mock('@mui/x-date-pickers/TimePicker/TimePicker', () => ({
+rs.mock('@mui/x-date-pickers/TimePicker/TimePicker', () => ({
   TimePicker: React.forwardRef((props: { label?: string }, ref: React.Ref<HTMLDivElement>) => (
     <div ref={ref} data-testid="time-picker">
       {props.label}

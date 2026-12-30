@@ -41,8 +41,8 @@ import ListItemLink from '../Sidebar/ListItemLink';
 import { ActivitiesRenderer } from './Activity';
 import { activitySlice } from './activitySlice';
 
-rstest.mock('./ActivityTaskbar', () => ({ default: () => null }));
-rstest.mock('./ActivityPanel', () => ({ default: () => null }));
+rs.mock('./ActivityTaskbar', () => ({ default: () => null }));
+rs.mock('./ActivityPanel', () => ({ default: () => null }));
 
 const theme = createMuiTheme({ name: 'light', base: 'light' });
 

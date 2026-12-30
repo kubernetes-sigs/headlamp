@@ -17,11 +17,11 @@
 import { render } from '@testing-library/react';
 import ReleaseNotes from './ReleaseNotes';
 
-const { modalRendered } = rstest.hoisted(() => ({
+const { modalRendered } = rs.hoisted(() => ({
   modalRendered: testRunner.fn(),
 }));
 
-rstest.mock('./ReleaseNotesModal', () => {
+rs.mock('./ReleaseNotesModal', () => {
   return {
     default: () => {
       modalRendered();

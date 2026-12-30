@@ -19,8 +19,8 @@ import { timeAgo } from '../../lib/util';
 import { TestContext } from '../../test';
 import { DateLabel } from './Label';
 
-rstest.mock('../../lib/util', () => {
-  const actual = rstest.requireActual<typeof import('../../lib/util')>('../../lib/util');
+rs.mock('../../lib/util', () => {
+  const actual = rs.requireActual<typeof import('../../lib/util')>('../../lib/util');
 
   return {
     ...actual,

@@ -21,28 +21,28 @@ import { TestContext } from '../../test';
 import GRPCRouteDetails from './GRPCRouteDetails';
 import HTTPRouteDetails from './HTTPRouteDetails';
 
-const { mockDetailsGrid } = rstest.hoisted(() => ({
+const { mockDetailsGrid } = rs.hoisted(() => ({
   mockDetailsGrid: testRunner.fn(),
 }));
 
 const theme = createMuiTheme({ base: 'light', name: 'light' });
 
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;
   },
 }));
 
-rstest.mock('../../lib/k8s/httpRoute', () => ({
+rs.mock('../../lib/k8s/httpRoute', () => ({
   default: { kind: 'HTTPRoute' },
 }));
 
-rstest.mock('../../lib/k8s/grpcRoute', () => ({
+rs.mock('../../lib/k8s/grpcRoute', () => ({
   default: { kind: 'GRPCRoute' },
 }));
 
-rstest.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: (props: any) => (
     <a
       href={`/gateways/${props.params.namespace}/${props.params.name}`}
@@ -53,7 +53,7 @@ rstest.mock('../common/Link', () => ({
   ),
 }));
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key.split('|').pop() ?? key }),
 }));
 

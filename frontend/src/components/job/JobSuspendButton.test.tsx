@@ -18,7 +18,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React from 'react';
 import { JobSuspendButton } from './JobSuspendButton';
 import { resetJobSuspendState } from './jobSuspendState';
-const { mockDispatch, mockClusterAction, mockAuthVisible } = rstest.hoisted(() => {
+const { mockDispatch, mockClusterAction, mockAuthVisible } = rs.hoisted(() => {
   const mockDispatch = testRunner.fn();
   const mockClusterAction = testRunner.fn(
     (callback: () => Promise<unknown>, options: { cancelCallback: () => void }) => ({
@@ -32,15 +32,15 @@ const { mockDispatch, mockClusterAction, mockAuthVisible } = rstest.hoisted(() =
   return { mockDispatch, mockClusterAction, mockAuthVisible };
 });
 
-rstest.mock('react-redux', () => ({
+rs.mock('react-redux', () => ({
   useDispatch: () => mockDispatch,
 }));
 
-rstest.mock('../../redux/clusterActionSlice', () => ({
+rs.mock('../../redux/clusterActionSlice', () => ({
   clusterAction: mockClusterAction,
 }));
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options?: Record<string, string>) => {
       const base = key
@@ -51,7 +51,7 @@ rstest.mock('react-i18next', () => ({
   }),
 }));
 
-rstest.mock('../common/Resource/AuthVisible', () => ({
+rs.mock('../common/Resource/AuthVisible', () => ({
   __esModule: true,
   default: (props: { children: React.ReactNode }) => {
     mockAuthVisible(props);

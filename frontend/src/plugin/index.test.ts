@@ -1231,12 +1231,12 @@ describe('@mui/lab for plugins', () => {
 
   beforeEach(() => {
     window.pluginLib.MuiLab = undefined;
-    rstest.doMock('@mui/lab', () => muiLab);
+    rs.doMock('@mui/lab', () => muiLab);
   });
 
   afterEach(() => {
     window.pluginLib.MuiLab = originalMuiLab;
-    rstest.doUnmock('@mui/lab');
+    rs.doUnmock('@mui/lab');
     testRunner.useRealTimers();
     testRunner.restoreAllMocks();
   });
@@ -1263,7 +1263,7 @@ describe('@mui/lab for plugins', () => {
 
   it('logs and resolves when loading @mui/lab stalls past half the deadline', async () => {
     testRunner.useFakeTimers();
-    rstest.doMock('@mui/lab', () => new Promise(() => {}));
+    rs.doMock('@mui/lab', () => new Promise(() => {}));
     const logError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     const loading = loadMuiLabForPlugins(['pluginLib.MuiLab'], Date.now() + 10000);

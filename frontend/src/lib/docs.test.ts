@@ -18,11 +18,11 @@ import Swagger from '@apidevtools/swagger-parser';
 import getDocDefinitions, { resetDocsPromise } from './docs';
 import { request } from './k8s/api/v1/clusterRequests';
 
-rstest.mock('./k8s/api/v1/clusterRequests', () => ({
+rs.mock('./k8s/api/v1/clusterRequests', () => ({
   request: testRunner.fn(),
 }));
 
-rstest.mock('@apidevtools/swagger-parser', () => ({
+rs.mock('@apidevtools/swagger-parser', () => ({
   default: {
     dereference: testRunner.fn(),
   },

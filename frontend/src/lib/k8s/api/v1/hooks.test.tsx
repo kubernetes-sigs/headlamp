@@ -19,7 +19,7 @@ import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { type CancellablePromise, useConnectApi } from './hooks';
 
-rstest.mock('../../../cluster', () => ({
+rs.mock('../../../cluster', () => ({
   getCluster: testRunner.fn(() => 'my-cluster'),
   getSelectedClusters: testRunner.fn(() => []),
 }));

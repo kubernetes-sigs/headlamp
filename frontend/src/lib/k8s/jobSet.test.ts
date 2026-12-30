@@ -22,7 +22,7 @@ import JobSet from './jobSet';
 // eslint-disable-next-line no-unused-vars
 const _dont_delete_me = App;
 
-rstest.mock('./api/v1/clusterRequests', () => ({
+rs.mock('./api/v1/clusterRequests', () => ({
   request: testRunner.fn(),
 }));
 

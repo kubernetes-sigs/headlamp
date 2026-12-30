@@ -18,20 +18,20 @@ import { render } from '@testing-library/react';
 import { TestContext } from '../../test';
 
 const mockHistoryReplace = testRunner.fn();
-const { mockUseCluster } = rstest.hoisted(() => ({
+const { mockUseCluster } = rs.hoisted(() => ({
   mockUseCluster: testRunner.fn<() => string | null>(),
 }));
 
-rstest.mock('react-router', () => {
+rs.mock('react-router', () => {
   return {
-    ...rstest.requireActual<typeof import('react-router')>('react-router'),
+    ...rs.requireActual<typeof import('react-router')>('react-router'),
     useHistory: () => ({ replace: mockHistoryReplace }),
   };
 });
 
-rstest.mock('../k8s', () => {
+rs.mock('../k8s', () => {
   return {
-    ...rstest.requireActual<typeof import('../k8s')>('../k8s'),
+    ...rs.requireActual<typeof import('../k8s')>('../k8s'),
     useCluster: () => mockUseCluster(),
   };
 });

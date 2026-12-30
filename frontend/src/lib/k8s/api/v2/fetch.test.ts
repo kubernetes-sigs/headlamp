@@ -31,24 +31,24 @@ import { resetAccessibleNamespaces } from '../../../queryClient';
 import { getClusterAuthType } from '../../clusterAuthType';
 import { backendFetch, BASE_HTTP_URL, clusterFetch } from './fetch';
 
-rstest.mock('../../../auth', () => ({
+rs.mock('../../../auth', () => ({
   getToken: testRunner.fn(),
   setToken: testRunner.fn(),
 }));
 
-rstest.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
+rs.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
   findKubeconfigByClusterName: testRunner.fn(),
 }));
 
-rstest.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
+rs.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
   getUserIdFromLocalStorage: testRunner.fn(),
 }));
 
-rstest.mock('../../clusterAuthType', () => ({
+rs.mock('../../clusterAuthType', () => ({
   getClusterAuthType: testRunner.fn(),
 }));
 
-rstest.mock('../v1/tokenApi', () => ({
+rs.mock('../v1/tokenApi', () => ({
   refreshToken: testRunner.fn(),
 }));
 

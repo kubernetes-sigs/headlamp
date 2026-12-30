@@ -33,7 +33,7 @@ const {
   spawnMock,
   showMessageBoxSyncMock,
   verifyPluginInstallationIntegrityMock,
-} = rstest.hoisted(() => ({
+} = rs.hoisted(() => ({
   defaultPluginsDirMock: testRunner.fn(() => '/plugins/default'),
   defaultUserPluginsDirMock: testRunner.fn(() => '/plugins/user'),
   getShellEnvironmentMock: testRunner.fn(),
@@ -47,16 +47,16 @@ const {
   verifyPluginInstallationIntegrityMock: testRunner.fn(),
 }));
 
-rstest.mock('electron', () => ({
+rs.mock('electron', () => ({
   BrowserWindow: class {},
   dialog: { showMessageBoxSync: showMessageBoxSyncMock },
 }));
 
-rstest.mock('cross-spawn', () => ({
+rs.mock('cross-spawn', () => ({
   default: spawnMock,
 }));
 
-rstest.mock('@headlamp-k8s/pluginctl/plugin-management', () => ({
+rs.mock('@headlamp-k8s/pluginctl/plugin-management', () => ({
   defaultPluginsDir: defaultPluginsDirMock,
   defaultUserPluginsDir: defaultUserPluginsDirMock,
   preparedPluginScriptsPath() {
@@ -69,7 +69,7 @@ rstest.mock('@headlamp-k8s/pluginctl/plugin-management', () => ({
   verifyPluginInstallationIntegrity: verifyPluginInstallationIntegrityMock,
 }));
 
-rstest.mock('./settings', () => ({
+rs.mock('./settings', () => ({
   loadSettings: testRunner.fn(() => ({
     confirmedCommands: { 'minikube start': true, 'gh auth': true, 'az account': true },
   })),
@@ -78,13 +78,13 @@ rstest.mock('./settings', () => ({
 }));
 import { loadSettings, saveSettings } from './settings';
 
-rstest.mock('./i18next.config', () => ({
+rs.mock('./i18next.config', () => ({
   default: { t: (s: string) => s },
 }));
 
 const shellEnvironment = { PATH: '/opt/homebrew/bin:/usr/bin', SHELL: '/bin/zsh' };
 
-rstest.mock('./main', () => ({
+rs.mock('./main', () => ({
   getShellEnvironment: getShellEnvironmentMock,
 }));
 

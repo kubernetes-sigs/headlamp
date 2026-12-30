@@ -18,16 +18,16 @@ import { render } from '@testing-library/react';
 import { TestContext } from '../../test';
 import ClassList from './ClassList';
 
-const { mockListView, mockUseList } = rstest.hoisted(() => ({
+const { mockListView, mockUseList } = rs.hoisted(() => ({
   mockListView: testRunner.fn(),
   mockUseList: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/storageClass', () => ({
+rs.mock('../../lib/k8s/storageClass', () => ({
   default: { kind: 'StorageClass', useList: mockUseList },
 }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

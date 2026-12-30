@@ -28,15 +28,15 @@ import { encodeClusterPath } from './oidcLogout';
 import { queryClient, resetAccessibleNamespaces } from './queryClient';
 
 // Mock the dependencies
-rstest.mock('./k8s/api/v2/fetch');
-rstest.mock('../helpers/getHeadlampAPIHeaders');
-rstest.mock('../redux/stores/store', () => ({
+rs.mock('./k8s/api/v2/fetch');
+rs.mock('../helpers/getHeadlampAPIHeaders');
+rs.mock('../redux/stores/store', () => ({
   default: {
     getState: testRunner.fn(),
   },
 }));
-rstest.mock('./k8s/clusterAuthType');
-rstest.mock('./queryClient', () => ({
+rs.mock('./k8s/clusterAuthType');
+rs.mock('./queryClient', () => ({
   queryClient: {
     removeQueries: testRunner.fn(),
     invalidateQueries: testRunner.fn(),
@@ -232,11 +232,11 @@ describe('auth', () => {
     it.each([false, true])(
       'keeps stateless OIDC logout local-only (same-named global context=%s)',
       async sameName => {
-        const actual = await rstest.importActual<typeof import('./k8s/clusterAuthType')>(
+        const actual = await rs.importActual<typeof import('./k8s/clusterAuthType')>(
           './k8s/clusterAuthType'
         );
         mockProviderLogout.mockImplementation(actual.canLogoutFromProvider);
-        const realStore = await rstest.importActual<typeof import('../redux/stores/store')>(
+        const realStore = await rs.importActual<typeof import('../redux/stores/store')>(
           '../redux/stores/store'
         );
         const state = realStore.default.getState();

@@ -21,15 +21,15 @@ import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLo
 import { clusterFetch } from '../v2/fetch';
 import { listPortForward, startPortForward, stopOrDeletePortForward } from './portForward';
 
-rstest.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
+rs.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
   findKubeconfigByClusterName: testRunner.fn(),
 }));
 
-rstest.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
+rs.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
   getUserIdFromLocalStorage: testRunner.fn(),
 }));
 
-rstest.mock('../v2/fetch', () => ({
+rs.mock('../v2/fetch', () => ({
   clusterFetch: testRunner.fn(),
 }));
 

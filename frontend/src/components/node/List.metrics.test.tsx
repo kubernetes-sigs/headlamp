@@ -26,14 +26,14 @@ import NodeList from './List';
 const theme = createMuiTheme({ base: 'light', name: 'light' });
 
 // Recharts has no size in jsdom, so show the numbers the bar is given instead.
-rstest.mock('../common/Chart', () => ({
-  ...rstest.requireActual<typeof import('../common/Chart')>('../common/Chart'),
+rs.mock('../common/Chart', () => ({
+  ...rs.requireActual<typeof import('../common/Chart')>('../common/Chart'),
   PercentageBar: ({ data, total }: { data: { value: number }[]; total: number }) => (
     <span data-testid="usage">{`${data[0].value}/${total}`}</span>
   ),
 }));
 
-rstest.mock('./UpgradeVisualizationPanel', () => ({ default: () => null }));
+rs.mock('./UpgradeVisualizationPanel', () => ({ default: () => null }));
 
 function makeNode(name: string) {
   return new Node(

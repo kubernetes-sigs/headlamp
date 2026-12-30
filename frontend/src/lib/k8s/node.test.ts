@@ -27,13 +27,13 @@ import { NODE_POOL_LABEL_KEYS } from './nodeConstants';
 // eslint-disable-next-line no-unused-vars
 const _dont_delete_me = App;
 
-rstest.mock('./api/v2/fetch', () => ({
-  ...rstest.requireActual<typeof import('./api/v2/fetch')>('./api/v2/fetch'),
+rs.mock('./api/v2/fetch', () => ({
+  ...rs.requireActual<typeof import('./api/v2/fetch')>('./api/v2/fetch'),
   clusterFetch: testRunner.fn(),
 }));
 
-rstest.mock('./api/v1/clusterRequests', () => ({
-  ...rstest.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
+rs.mock('./api/v1/clusterRequests', () => ({
+  ...rs.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
   clusterRequest: testRunner.fn(),
 }));
 

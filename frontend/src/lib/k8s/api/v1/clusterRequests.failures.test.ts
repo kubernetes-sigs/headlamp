@@ -17,15 +17,15 @@
 import type { ApiError } from '../v2/ApiError';
 import { clusterRequest } from './clusterRequests';
 
-rstest.mock('../../../../helpers/addBackstageAuthHeaders', () => ({
+rs.mock('../../../../helpers/addBackstageAuthHeaders', () => ({
   addBackstageAuthHeaders: testRunner.fn((headers: Record<string, string>) => headers),
 }));
 
-rstest.mock('../../../../helpers/getHeadlampAPIHeaders', () => ({
+rs.mock('../../../../helpers/getHeadlampAPIHeaders', () => ({
   getHeadlampAPIHeaders: testRunner.fn(() => ({})),
 }));
 
-rstest.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
+rs.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
   findKubeconfigByClusterName: testRunner.fn(async () => null),
 }));
 

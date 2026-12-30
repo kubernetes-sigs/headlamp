@@ -21,8 +21,8 @@ import path from 'path';
 import * as previewAnnotations from '../.storybook/preview';
 import { loadXtermWithSearch } from './components/common/loadXterm';
 
-rstest.mock('./lib/k8s/api/v1/clusterRequests', () => {
-  const actual = rstest.requireActual<typeof import('./lib/k8s/api/v1/clusterRequests')>(
+rs.mock('./lib/k8s/api/v1/clusterRequests', () => {
+  const actual = rs.requireActual<typeof import('./lib/k8s/api/v1/clusterRequests')>(
     './lib/k8s/api/v1/clusterRequests'
   );
   return {
@@ -77,13 +77,13 @@ const options = {
   snapshotExtension: '.stories.storyshot',
 };
 
-rstest.mock('@iconify/react', () => ({
+rs.mock('@iconify/react', () => ({
   Icon: () => null,
   InlineIcon: () => null,
   addCollection: () => {},
 }));
 
-rstest.mock('@monaco-editor/react', () => ({
+rs.mock('@monaco-editor/react', () => ({
   Editor: () => <div className="mock-monaco-editor" />,
   DiffEditor: () => <div className="mock-monaco-diff-editor" />,
   useMonaco: () => null,

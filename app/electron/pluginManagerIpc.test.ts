@@ -25,7 +25,7 @@ const {
   defaultRemoveRunCmdConsent,
   defaultShowErrorBox,
   defaultShowMessageBox,
-} = rstest.hoisted(() => ({
+} = rs.hoisted(() => ({
   defaultAddRunCmdConsent: testRunner.fn(),
   defaultIpcMain: {
     on: testRunner.fn(),
@@ -36,7 +36,7 @@ const {
   defaultShowMessageBox: testRunner.fn(),
 }));
 
-rstest.mock('electron', () => ({
+rs.mock('electron', () => ({
   ipcMain: defaultIpcMain,
   dialog: {
     showMessageBox: defaultShowMessageBox,
@@ -44,7 +44,7 @@ rstest.mock('electron', () => ({
   },
 }));
 
-rstest.mock('./i18next.config', () => ({
+rs.mock('./i18next.config', () => ({
   default: {
     t: (message: string, options?: Record<string, unknown>) =>
       options
@@ -53,7 +53,7 @@ rstest.mock('./i18next.config', () => ({
   },
 }));
 
-rstest.mock('./runCmd', () => ({
+rs.mock('./runCmd', () => ({
   addRunCmdConsent: defaultAddRunCmdConsent,
   removeRunCmdConsent: defaultRemoveRunCmdConsent,
 }));

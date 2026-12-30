@@ -23,7 +23,7 @@ import { TestContext } from '../../test';
 import * as xtermLoader from './loadXterm';
 import { LogViewer, LogViewerProps, SearchPopover } from './LogViewer';
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, values: Record<string, unknown> = {}) =>
       (key.split('|')[1] || key).replace(/{{\s*(\w+)\s*}}/g, (_, name) => String(values[name])),

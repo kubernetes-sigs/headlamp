@@ -26,14 +26,14 @@ import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';
 import { DetailsGrid } from './Resource';
 
-const { mockUseWebSocket } = rstest.hoisted(() => ({ mockUseWebSocket: testRunner.fn() }));
+const { mockUseWebSocket } = rs.hoisted(() => ({ mockUseWebSocket: testRunner.fn() }));
 
-rstest.mock('../../../lib/k8s/api/v2/fetch', () => ({ clusterFetch: testRunner.fn() }));
-rstest.mock('../../../lib/k8s/api/v2/multiplexer', () => ({
+rs.mock('../../../lib/k8s/api/v2/fetch', () => ({ clusterFetch: testRunner.fn() }));
+rs.mock('../../../lib/k8s/api/v2/multiplexer', () => ({
   useWebSocket: mockUseWebSocket,
   WebSocketManager: { subscribe: testRunner.fn().mockResolvedValue(() => {}) },
 }));
-rstest.mock('../../../lib/k8s/api/v2/webSocket', () => ({
+rs.mock('../../../lib/k8s/api/v2/webSocket', () => ({
   useWebSockets: testRunner.fn(),
   BASE_WS_URL: 'http://localhost:3000',
 }));

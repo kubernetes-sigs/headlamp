@@ -24,7 +24,7 @@ import Table, { TableColumn } from './Table';
 
 const theme = createMuiTheme({ base: 'light', name: 'light' });
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
   initReactI18next: { type: '3rdParty', init: () => {} },
 }));

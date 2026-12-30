@@ -22,11 +22,11 @@ import { Router } from 'react-router-dom';
 import { theme } from '../../TestHelpers/theme';
 import BackLink, { BackLinkProps } from './BackLink';
 
-rstest.mock('@iconify/react', () => ({
+rs.mock('@iconify/react', () => ({
   Icon: ({ icon }: { icon: string }) => <span data-testid="icon" data-icon={icon} />,
 }));
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.split('|')[1] || key,
   }),

@@ -25,13 +25,13 @@ import { mockCRD } from './storyHelper';
 // eslint-disable-next-line no-unused-vars
 const _dont_delete_me = App;
 
-const { mockResourceListView, mockUseList } = rstest.hoisted(() => ({
+const { mockResourceListView, mockUseList } = rs.hoisted(() => ({
   mockResourceListView: testRunner.fn(),
   mockUseList: testRunner.fn(),
 }));
 
-rstest.mock('react-i18next', () => {
-  const actual: any = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
+rs.mock('react-i18next', () => {
+  const actual: any = rs.requireActual<typeof import('react-i18next')>('react-i18next');
 
   return {
     ...actual,
@@ -41,13 +41,13 @@ rstest.mock('react-i18next', () => {
   };
 });
 
-rstest.mock('../../lib/k8s/crd', () => {
-  const actual = rstest.requireActual<typeof import('../../lib/k8s/crd')>('../../lib/k8s/crd');
+rs.mock('../../lib/k8s/crd', () => {
+  const actual = rs.requireActual<typeof import('../../lib/k8s/crd')>('../../lib/k8s/crd');
   actual.default.useList = mockUseList;
   return actual;
 });
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockResourceListView(props);
     return null;

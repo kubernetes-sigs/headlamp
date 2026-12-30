@@ -29,14 +29,14 @@ import ResourcePoolStatusRequest, {
   usePoolStatusRequest,
 } from './resourcePoolStatusRequest';
 
-const { mockPost, mockRemove, mockRequest } = rstest.hoisted(() => ({
+const { mockPost, mockRemove, mockRequest } = rs.hoisted(() => ({
   mockPost: testRunner.fn(),
   mockRemove: testRunner.fn(),
   mockRequest: testRunner.fn(),
 }));
 
-rstest.mock('./api/v1/clusterRequests', () => ({
-  ...rstest.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
+rs.mock('./api/v1/clusterRequests', () => ({
+  ...rs.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
   post: mockPost,
   remove: mockRemove,
   request: mockRequest,

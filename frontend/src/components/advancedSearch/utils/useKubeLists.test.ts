@@ -18,7 +18,7 @@ import { renderHook } from '@testing-library/react';
 import { ApiResource } from '../../../lib/k8s/api/v2/ApiResource';
 import { useKubeLists } from './useKubeLists';
 
-const { mockBuiltinUseList, mockFallbackUseList, mockResourceClasses } = rstest.hoisted(() => {
+const { mockBuiltinUseList, mockFallbackUseList, mockResourceClasses } = rs.hoisted(() => {
   const builtinItems = [{ marker: 'builtin' }];
   const fallbackItems = [{ marker: 'fallback' }];
   const mockBuiltinUseList = testRunner.fn(() => ({ items: builtinItems, isError: false }));
@@ -37,11 +37,11 @@ const { mockBuiltinUseList, mockFallbackUseList, mockResourceClasses } = rstest.
   };
 });
 
-rstest.mock('../../../redux/filterSlice', () => ({
+rs.mock('../../../redux/filterSlice', () => ({
   useNamespaces: () => undefined,
 }));
 
-rstest.mock('../../../lib/k8s', () => ({
+rs.mock('../../../lib/k8s', () => ({
   ResourceClasses: mockResourceClasses,
   getResourceClass: (kind: string, apiVersion?: string) => {
     const cls = (mockResourceClasses as Record<string, any>)[kind];
@@ -57,7 +57,7 @@ rstest.mock('../../../lib/k8s', () => ({
   },
 }));
 
-rstest.mock('../../../lib/k8s/cluster', () => ({
+rs.mock('../../../lib/k8s/cluster', () => ({
   KubeObject: class {
     static useList = mockFallbackUseList;
   },

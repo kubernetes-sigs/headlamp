@@ -21,7 +21,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { createMuiTheme } from '../../lib/themes';
 import SidebarItem, { SidebarItemProps } from './SidebarItem';
 
-rstest.mock('../../lib/k8s', () => ({
+rs.mock('../../lib/k8s', () => ({
   useSelectedClusters: () => [],
 }));
 

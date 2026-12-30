@@ -18,19 +18,19 @@ import { render } from '@testing-library/react';
 import DaemonSet from '../../lib/k8s/daemonSet';
 import DaemonSetList from './List';
 
-const { mockResourceListView } = rstest.hoisted(() => ({
+const { mockResourceListView } = rs.hoisted(() => ({
   mockResourceListView: testRunner.fn(),
 }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockResourceListView(props);
     return null;
   },
 }));
 
-rstest.mock('react-i18next', () => ({
-  ...rstest.requireActual<typeof import('react-i18next')>('react-i18next'),
+rs.mock('react-i18next', () => ({
+  ...rs.requireActual<typeof import('react-i18next')>('react-i18next'),
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 

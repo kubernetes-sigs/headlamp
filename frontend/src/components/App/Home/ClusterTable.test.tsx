@@ -34,7 +34,7 @@ let ClusterDialogs: ComponentType<any>[] = [];
 let ClusterDeleteHandlers: { owns: (cluster: any) => boolean; dialog: string }[] = [];
 let isElectron = true;
 let allowKubeconfigChanges = true;
-const { dispatchMock } = rstest.hoisted(() => ({ dispatchMock: testRunner.fn() }));
+const { dispatchMock } = rs.hoisted(() => ({ dispatchMock: testRunner.fn() }));
 
 function renderWithTheme(ui: ReactNode) {
   return render(<ThemeProvider theme={theme}>{ui}</ThemeProvider>);
@@ -44,8 +44,8 @@ function LocationDisplay() {
   return <div data-testid="location">{useLocation().pathname}</div>;
 }
 
-rstest.mock('react-i18next', () => {
-  const actual = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
+rs.mock('react-i18next', () => {
+  const actual = rs.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({
@@ -54,21 +54,21 @@ rstest.mock('react-i18next', () => {
   };
 });
 
-rstest.mock('react-redux', () => ({
+rs.mock('react-redux', () => ({
   useDispatch: () => dispatchMock,
 }));
 
-rstest.mock('../../../lib/k8s/api/v1/clusterApi', () => ({
+rs.mock('../../../lib/k8s/api/v1/clusterApi', () => ({
   deleteCluster: testRunner.fn(),
 }));
 
-rstest.mock('../../../helpers', () => ({
+rs.mock('../../../helpers', () => ({
   default: {
     isElectron: () => isElectron,
   },
 }));
 
-rstest.mock('../../../redux/hooks', () => ({
+rs.mock('../../../redux/hooks', () => ({
   useTypedSelector: (selector: (state: any) => any) =>
     selector({
       clusterProvider: {
@@ -85,11 +85,11 @@ rstest.mock('../../../redux/hooks', () => ({
     }),
 }));
 
-rstest.mock('../../common', () => ({
+rs.mock('../../common', () => ({
   Loader: ({ title }: { title: string }) => <div>{title}</div>,
 }));
 
-rstest.mock('../../common/Table', () => ({
+rs.mock('../../common/Table', () => ({
   default: ({ columns, data }: { columns: any[]; data: Cluster[] }) => {
     const originColumn = columns.find(column => column.id === 'origin');
     const statusColumn = columns.find(column => column.id === 'status');

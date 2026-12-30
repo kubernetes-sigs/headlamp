@@ -19,15 +19,15 @@ import { TestContext } from '../../test';
 import { LeaseList } from './List';
 import { LEASE_DUMMY_DATA } from './storyHelper';
 
-const { mockListView } = rstest.hoisted(() => ({
+const { mockListView } = rs.hoisted(() => ({
   mockListView: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/lease', () => ({
+rs.mock('../../lib/k8s/lease', () => ({
   Lease: { kind: 'Lease' },
 }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

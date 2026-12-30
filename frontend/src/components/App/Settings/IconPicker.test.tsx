@@ -18,7 +18,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import IconPicker, { PRESET_ICONS } from './IconPicker';
 
 // Mock i18n
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.split('|')[1] || key,
   }),

@@ -18,10 +18,10 @@ import App from '../../App';
 import type { KubeDeviceClass } from './deviceClass';
 import DeviceClass from './deviceClass';
 
-const { mockRequest } = rstest.hoisted(() => ({ mockRequest: testRunner.fn() }));
+const { mockRequest } = rs.hoisted(() => ({ mockRequest: testRunner.fn() }));
 
-rstest.mock('./api/v1/clusterRequests', () => ({
-  ...rstest.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
+rs.mock('./api/v1/clusterRequests', () => ({
+  ...rs.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
   request: mockRequest,
 }));
 

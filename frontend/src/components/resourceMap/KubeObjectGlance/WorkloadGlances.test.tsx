@@ -20,13 +20,13 @@ import { HorizontalPodAutoscalerGlance } from './HorizontalPodAutoscalerGlance';
 import { PodGlance } from './PodGlance';
 import { ReplicaSetGlance } from './ReplicaSetGlance';
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key.split('|').at(-1) }),
 }));
-rstest.mock('../../common/Label', () => ({
+rs.mock('../../common/Label', () => ({
   StatusLabel: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
 }));
-rstest.mock('../../pod/List', () => ({
+rs.mock('../../pod/List', () => ({
   makePodStatusLabel: (pod: any, detailed: boolean) =>
     `status:${pod.status?.phase ?? 'Unknown'}:${detailed}`,
 }));

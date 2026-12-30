@@ -57,12 +57,12 @@ describe('getClusterStatusLabel', () => {
 
 describe('MULTI_HOME_ENABLED', () => {
   beforeEach(() => {
-    rstest.resetModules();
+    rs.resetModules();
   });
   it('defaults to true when REACT_APP_MULTI_HOME_ENABLED is an empty string', async () => {
     try {
       testRunner.stubEnv('REACT_APP_MULTI_HOME_ENABLED', '');
-      const { MULTI_HOME_ENABLED } = await rstest.importActual<any>('./config');
+      const { MULTI_HOME_ENABLED } = await rs.importActual<any>('./config');
       expect(MULTI_HOME_ENABLED).toBe(true);
     } finally {
       testRunner.unstubAllEnvs();
@@ -72,7 +72,7 @@ describe('MULTI_HOME_ENABLED', () => {
   it('is false when REACT_APP_MULTI_HOME_ENABLED is set to "false"', async () => {
     try {
       testRunner.stubEnv('REACT_APP_MULTI_HOME_ENABLED', 'false');
-      const { MULTI_HOME_ENABLED } = await rstest.importActual<any>('./config');
+      const { MULTI_HOME_ENABLED } = await rs.importActual<any>('./config');
       expect(MULTI_HOME_ENABLED).toBe(false);
     } finally {
       testRunner.unstubAllEnvs();
@@ -82,7 +82,7 @@ describe('MULTI_HOME_ENABLED', () => {
   it('is true when REACT_APP_MULTI_HOME_ENABLED is set to "true"', async () => {
     try {
       testRunner.stubEnv('REACT_APP_MULTI_HOME_ENABLED', 'true');
-      const { MULTI_HOME_ENABLED } = await rstest.importActual<any>('./config');
+      const { MULTI_HOME_ENABLED } = await rs.importActual<any>('./config');
       expect(MULTI_HOME_ENABLED).toBe(true);
     } finally {
       testRunner.unstubAllEnvs();

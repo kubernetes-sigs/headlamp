@@ -22,22 +22,22 @@ import { TestContext } from '../../test';
 import CustomResourceList, { CustomResourceListTable } from './CustomResourceList';
 import { mockCRD } from './storyHelper';
 
-const { mockResourceListView } = rstest.hoisted(() => ({
+const { mockResourceListView } = rs.hoisted(() => ({
   mockResourceListView: testRunner.fn(),
 }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockResourceListView(props);
     return <div data-testid="custom-resource-list">{props.title}</div>;
   },
 }));
 
-rstest.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: () => null,
 }));
 
-rstest.mock('../../redux/hooks', () => ({
+rs.mock('../../redux/hooks', () => ({
   useSelectedClusters: () => ['main'],
 }));
 

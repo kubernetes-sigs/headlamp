@@ -14,29 +14,29 @@
  * limitations under the License.
  */
 
-rstest.mock('../cluster', () => ({
+rs.mock('../cluster', () => ({
   formatClusterPathParam: testRunner.fn(),
   getCluster: testRunner.fn(),
   getSelectedClusters: testRunner.fn(),
 }));
-rstest.mock('../../helpers/clusterSettings', () => ({ loadClusterSettings: testRunner.fn() }));
-rstest.mock('../router/createRouteURL', () => ({ createRouteURL: testRunner.fn() }));
-rstest.mock('../util', () => ({ timeAgo: testRunner.fn() }));
-rstest.mock('./api/v1/clusterRequests', () => ({ post: testRunner.fn() }));
-rstest.mock('./api/v1/factories', () => ({
+rs.mock('../../helpers/clusterSettings', () => ({ loadClusterSettings: testRunner.fn() }));
+rs.mock('../router/createRouteURL', () => ({ createRouteURL: testRunner.fn() }));
+rs.mock('../util', () => ({ timeAgo: testRunner.fn() }));
+rs.mock('./api/v1/clusterRequests', () => ({ post: testRunner.fn() }));
+rs.mock('./api/v1/factories', () => ({
   apiFactory: testRunner.fn(),
   apiFactoryWithNamespace: testRunner.fn(),
 }));
-rstest.mock('./api/v1/hooks', () => ({
+rs.mock('./api/v1/hooks', () => ({
   useConnectApi: testRunner.fn(),
   useSelectedClusters: testRunner.fn(),
 }));
-rstest.mock('./api/v2/hooks', () => ({ useKubeObject: testRunner.fn() }));
-rstest.mock('./api/v2/useKubeObjectList', () => ({
+rs.mock('./api/v2/hooks', () => ({ useKubeObject: testRunner.fn() }));
+rs.mock('./api/v2/useKubeObjectList', () => ({
   makeListRequests: testRunner.fn(),
   useKubeObjectList: testRunner.fn(),
 }));
-rstest.mock('./patchUtils', () => ({
+rs.mock('./patchUtils', () => ({
   computePatchOperations: testRunner.fn(),
   computeRawPatchCount: testRunner.fn(),
 }));

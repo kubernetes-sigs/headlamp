@@ -259,7 +259,7 @@ describe('credential auth cache lifecycle', () => {
         }
       }
     );
-    rstest.resetModules();
+    rs.resetModules();
 
     try {
       const secondTab = await import('./queryClient');
@@ -309,7 +309,7 @@ describe('credential auth cache lifecycle', () => {
       await expect(preparation).rejects.toBeDefined();
     } finally {
       testRunner.unstubAllGlobals();
-      rstest.resetModules();
+      rs.resetModules();
     }
   });
 });

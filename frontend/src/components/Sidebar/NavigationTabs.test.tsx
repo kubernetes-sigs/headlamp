@@ -22,11 +22,11 @@ import NavigationTabs from './NavigationTabs';
 import { DefaultSidebars } from './sidebarSlice';
 import { useSidebarItems } from './useSidebarItems';
 
-rstest.mock('./useSidebarItems', () => ({
+rs.mock('./useSidebarItems', () => ({
   useSidebarItems: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/router', () => ({
+rs.mock('../../lib/router', () => ({
   getRoute: testRunner.fn().mockReturnValue(undefined),
   createRouteURL: testRunner.fn().mockReturnValue('/mock-path'),
 }));

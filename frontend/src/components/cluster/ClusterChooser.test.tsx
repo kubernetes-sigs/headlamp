@@ -20,7 +20,7 @@ import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import ClusterChooser from './ClusterChooser';
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key,
     i18n: {

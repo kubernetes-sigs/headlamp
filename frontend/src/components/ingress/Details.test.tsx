@@ -22,18 +22,18 @@ import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import IngressDetails from './Details';
 
-const { mockDetailsGrid } = rstest.hoisted(() => ({
+const { mockDetailsGrid } = rs.hoisted(() => ({
   mockDetailsGrid: testRunner.fn(),
 }));
 
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;
   },
 }));
 
-rstest.mock('../../lib/k8s/ingress', () => ({
+rs.mock('../../lib/k8s/ingress', () => ({
   default: { kind: 'Ingress' },
 }));
 

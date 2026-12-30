@@ -52,14 +52,14 @@ import ClusterLayout from './ClusterLayout';
 import ClusterRouter from './ClusterRouter';
 import Home from './Home';
 
-rstest.mock('../../stateless/findKubeconfigByClusterName', () => ({
+rs.mock('../../stateless/findKubeconfigByClusterName', () => ({
   findKubeconfigByClusterName: testRunner.fn(async () => null),
 }));
-rstest.mock('../../stateless/getUserIdFromLocalStorage', () => ({
+rs.mock('../../stateless/getUserIdFromLocalStorage', () => ({
   getUserIdFromLocalStorage: () => 'router-test',
 }));
-rstest.mock('../../lib/auth', () => ({ logout: testRunner.fn() }));
-rstest.mock('../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => false) }));
+rs.mock('../../lib/auth', () => ({ logout: testRunner.fn() }));
+rs.mock('../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => false) }));
 
 function deferred() {
   let resolve!: () => void;

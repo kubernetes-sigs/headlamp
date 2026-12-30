@@ -32,7 +32,7 @@ const {
   terminalHookArgsRef,
   mockSocketRef,
   mockClusterRequest,
-} = rstest.hoisted(() => ({
+} = rs.hoisted(() => ({
   mockEnqueueSnackbar: testRunner.fn(),
   mockGetCluster: testRunner.fn(),
   mockLoadClusterSettings: testRunner.fn(),
@@ -46,8 +46,8 @@ const {
   mockClusterRequest: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/api/v1/clusterRequests', () => {
-  const actual = rstest.requireActual<typeof import('../../lib/k8s/api/v1/clusterRequests')>(
+rs.mock('../../lib/k8s/api/v1/clusterRequests', () => {
+  const actual = rs.requireActual<typeof import('../../lib/k8s/api/v1/clusterRequests')>(
     '../../lib/k8s/api/v1/clusterRequests'
   ) as Record<string, any>;
   return {
@@ -56,19 +56,16 @@ rstest.mock('../../lib/k8s/api/v1/clusterRequests', () => {
   };
 });
 
-rstest.mock('notistack', () => {
-  const actual = rstest.requireActual<typeof import('notistack')>('notistack') as Record<
-    string,
-    any
-  >;
+rs.mock('notistack', () => {
+  const actual = rs.requireActual<typeof import('notistack')>('notistack') as Record<string, any>;
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
   };
 });
 
-rstest.mock('../../lib/cluster', () => {
-  const actual = rstest.requireActual<typeof import('../../lib/cluster')>(
+rs.mock('../../lib/cluster', () => {
+  const actual = rs.requireActual<typeof import('../../lib/cluster')>(
     '../../lib/cluster'
   ) as Record<string, any>;
   return {
@@ -77,8 +74,8 @@ rstest.mock('../../lib/cluster', () => {
   };
 });
 
-rstest.mock('../../helpers/clusterSettings', () => {
-  const actual = rstest.requireActual<typeof import('../../helpers/clusterSettings')>(
+rs.mock('../../helpers/clusterSettings', () => {
+  const actual = rs.requireActual<typeof import('../../helpers/clusterSettings')>(
     '../../helpers/clusterSettings'
   ) as Record<string, any>;
   return {
@@ -87,8 +84,8 @@ rstest.mock('../../helpers/clusterSettings', () => {
   };
 });
 
-rstest.mock('../../lib/k8s/useTerminalStream', () => {
-  const actual = rstest.requireActual<typeof import('../../lib/k8s/useTerminalStream')>(
+rs.mock('../../lib/k8s/useTerminalStream', () => {
+  const actual = rs.requireActual<typeof import('../../lib/k8s/useTerminalStream')>(
     '../../lib/k8s/useTerminalStream'
   ) as Record<string, any>;
   return {

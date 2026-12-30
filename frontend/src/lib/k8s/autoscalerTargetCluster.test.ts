@@ -18,10 +18,10 @@ import HPA from './hpa';
 import VPA from './vpa';
 
 // These model tests do not render the application or format resource ages.
-rstest.mock('../util', () => ({ timeAgo: testRunner.fn() }));
-rstest.mock('.', () => ({
+rs.mock('../util', () => ({ timeAgo: testRunner.fn() }));
+rs.mock('.', () => ({
   ResourceClasses: {
-    Deployment: rstest.requireActual<typeof import('./deployment')>('./deployment').default,
+    Deployment: rs.requireActual<typeof import('./deployment')>('./deployment').default,
   },
 }));
 

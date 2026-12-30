@@ -18,14 +18,14 @@ import { createTheme } from '@mui/material/styles';
 import { act, render, screen } from '@testing-library/react';
 import ThemeProviderNexti18n from './ThemeProviderNexti18n';
 
-const mockI18n = rstest.hoisted(() => ({
+const mockI18n = rs.hoisted(() => ({
   language: undefined as string | undefined,
   on: testRunner.fn(),
   off: testRunner.fn(),
 }));
 
-rstest.mock('react-i18next', () => {
-  const actual = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
+rs.mock('react-i18next', () => {
+  const actual = rs.requireActual<typeof import('react-i18next')>('react-i18next');
 
   return {
     ...actual,

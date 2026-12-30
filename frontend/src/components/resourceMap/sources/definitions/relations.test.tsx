@@ -51,8 +51,8 @@ import {
   useGetAllRelations,
 } from './relations';
 
-rstest.mock('../../../../redux/filterSlice', () => ({
-  ...rstest.requireActual<typeof import('../../../../redux/filterSlice')>(
+rs.mock('../../../../redux/filterSlice', () => ({
+  ...rs.requireActual<typeof import('../../../../redux/filterSlice')>(
     '../../../../redux/filterSlice'
   ),
   useNamespaces: testRunner.fn(),

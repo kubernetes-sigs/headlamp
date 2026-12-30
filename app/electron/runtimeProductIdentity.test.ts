@@ -16,7 +16,7 @@
 
 import path from 'node:path';
 
-const runtimeApp = rstest.hoisted(() => ({
+const runtimeApp = rs.hoisted(() => ({
   commandLine: { hasSwitch: testRunner.fn(() => false) },
   getName: testRunner.fn(() => 'Headlamp'),
   getPath: testRunner.fn(() => ''),
@@ -25,7 +25,7 @@ const runtimeApp = rstest.hoisted(() => ({
   setPath: testRunner.fn(),
 }));
 
-rstest.mock('electron', () => ({ app: runtimeApp }));
+rs.mock('electron', () => ({ app: runtimeApp }));
 
 import {
   applyRuntimeProductIdentity,

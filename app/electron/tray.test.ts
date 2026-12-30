@@ -26,7 +26,7 @@ import {
   setTrayIconEnabled,
 } from './tray';
 
-const electronMocks = rstest.hoisted(() => {
+const electronMocks = rs.hoisted(() => {
   const image = {
     isEmpty: testRunner.fn(() => false),
     resize: testRunner.fn(),
@@ -50,7 +50,7 @@ const electronMocks = rstest.hoisted(() => {
   };
 });
 
-rstest.mock('electron', () => ({
+rs.mock('electron', () => ({
   app: { getPath: testRunner.fn(() => '/tmp'), name: 'Headlamp' },
   BrowserWindow: testRunner.fn(),
   Menu: { buildFromTemplate: electronMocks.buildFromTemplate },

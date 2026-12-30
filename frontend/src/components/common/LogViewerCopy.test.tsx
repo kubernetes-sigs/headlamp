@@ -21,14 +21,14 @@ import React from 'react';
 import { TestContext } from '../../test';
 import { LogViewer } from './LogViewer';
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key,
   }),
 }));
 
 // Fake xterm buffer; tests set `active` to exercise the buffer-backed copy path.
-const mockBuffer = rstest.hoisted(() => ({
+const mockBuffer = rs.hoisted(() => ({
   active: undefined as
     | undefined
     | {
@@ -42,7 +42,7 @@ const mockBuffer = rstest.hoisted(() => ({
       },
 }));
 
-rstest.mock('@xterm/xterm', () => ({
+rs.mock('@xterm/xterm', () => ({
   Terminal: testRunner.fn().mockImplementation(function () {
     return {
       buffer: mockBuffer,
@@ -59,7 +59,7 @@ rstest.mock('@xterm/xterm', () => ({
   }),
 }));
 
-rstest.mock('@xterm/addon-fit', () => ({
+rs.mock('@xterm/addon-fit', () => ({
   FitAddon: testRunner.fn().mockImplementation(function () {
     return {
       fit: testRunner.fn(),
@@ -68,7 +68,7 @@ rstest.mock('@xterm/addon-fit', () => ({
   }),
 }));
 
-rstest.mock('@xterm/addon-search', () => ({
+rs.mock('@xterm/addon-search', () => ({
   SearchAddon: testRunner.fn().mockImplementation(function () {
     return {
       activate: testRunner.fn(),
@@ -80,8 +80,8 @@ rstest.mock('@xterm/addon-search', () => ({
 }));
 
 const mockEnqueueSnackbar = testRunner.fn();
-rstest.mock('notistack', () => {
-  const actual = rstest.requireActual<typeof import('notistack')>('notistack');
+rs.mock('notistack', () => {
+  const actual = rs.requireActual<typeof import('notistack')>('notistack');
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),

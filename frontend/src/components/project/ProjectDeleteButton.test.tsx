@@ -18,35 +18,35 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 
-const { mockUseList } = rstest.hoisted(() => ({
+const { mockUseList } = rs.hoisted(() => ({
   mockUseList: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/namespace', () => ({
+rs.mock('../../lib/k8s/namespace', () => ({
   __esModule: true,
   default: {
     useList: mockUseList,
   },
 }));
 
-rstest.mock('./projectUtils', () => ({
+rs.mock('./projectUtils', () => ({
   PROJECT_ID_LABEL: 'headlamp.dev/project-id',
 }));
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key,
   }),
 }));
 
-rstest.mock('../common/ActionButton', () => ({
+rs.mock('../common/ActionButton', () => ({
   __esModule: true,
   default: ({ description, onClick }: { description: string; onClick: () => void }) => (
     <button onClick={onClick}>{description}</button>
   ),
 }));
 
-rstest.mock('./ProjectDeleteDialog', () => ({
+rs.mock('./ProjectDeleteDialog', () => ({
   ProjectDeleteDialog: ({
     open,
     canDeleteNamespaces,

@@ -18,11 +18,11 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { GraphNode } from './graph/graphModel';
 import { SelectionBreadcrumbs } from './SelectionBreadcrumbs';
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key.split('|').at(-1) }),
 }));
 
-rstest.mock('./kubeIcon/KubeIcon', () => ({
+rs.mock('./kubeIcon/KubeIcon', () => ({
   KubeIcon: ({ kind, apiGroup }: { kind: string; apiGroup: string }) => (
     <span data-testid="kube-icon">{`${kind}:${apiGroup}`}</span>
   ),

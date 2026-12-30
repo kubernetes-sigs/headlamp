@@ -18,11 +18,11 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ErrorComponent from './ErrorPage';
 
-const { mockEnqueueSnackbar } = rstest.hoisted(() => ({
+const { mockEnqueueSnackbar } = rs.hoisted(() => ({
   mockEnqueueSnackbar: testRunner.fn(),
 }));
 
-rstest.mock('notistack', () => ({
+rs.mock('notistack', () => ({
   useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
 }));
 

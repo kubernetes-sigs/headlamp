@@ -25,7 +25,7 @@ describe.each(['', '/headlamp/'])('OIDC development proxy with base %s', base =>
   it('keeps Rsbuild login landing pages outside the backend proxy', async () => {
     testRunner.stubEnv('PUBLIC_URL', base);
     testRunner.stubEnv('BASE_URL', '');
-    rstest.resetModules();
+    rs.resetModules();
     const { default: config } = await import('./rsbuild.config');
     const proxies = config.server?.proxy;
     if (!Array.isArray(proxies)) {

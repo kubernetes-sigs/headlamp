@@ -25,7 +25,7 @@ import {
   WorkloadDiagnosticsSection,
 } from './Diagnostics';
 
-rstest.mock('../common/ObjectEventList', () => ({
+rs.mock('../common/ObjectEventList', () => ({
   useObjectEvents: () => [],
 }));
 

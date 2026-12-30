@@ -17,37 +17,37 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { KubeObjectGlance } from './KubeObjectGlance';
 
-const mocks = rstest.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   objectEvents: testRunner.fn(),
   isClassOf: (kind: string) => testRunner.fn((resource: any) => resource.matches?.includes(kind)),
 }));
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key.split('|').at(-1) }),
 }));
-rstest.mock('@iconify/react', () => ({
+rs.mock('@iconify/react', () => ({
   Icon: ({ icon }: { icon: string }) => <span>{icon}</span>,
 }));
-rstest.mock('../../../lib/k8s/deployment', () => ({
+rs.mock('../../../lib/k8s/deployment', () => ({
   default: { isClassOf: mocks.isClassOf('Deployment') },
 }));
-rstest.mock('../../../lib/k8s/endpoints', () => ({
+rs.mock('../../../lib/k8s/endpoints', () => ({
   default: { isClassOf: mocks.isClassOf('Endpoints') },
 }));
-rstest.mock('../../../lib/k8s/hpa', () => ({
+rs.mock('../../../lib/k8s/hpa', () => ({
   default: { isClassOf: mocks.isClassOf('HorizontalPodAutoscaler') },
 }));
-rstest.mock('../../../lib/k8s/pod', () => ({ default: { isClassOf: mocks.isClassOf('Pod') } }));
-rstest.mock('../../../lib/k8s/replicaSet', () => ({
+rs.mock('../../../lib/k8s/pod', () => ({ default: { isClassOf: mocks.isClassOf('Pod') } }));
+rs.mock('../../../lib/k8s/replicaSet', () => ({
   default: { isClassOf: mocks.isClassOf('ReplicaSet') },
 }));
-rstest.mock('../../../lib/k8s/service', () => ({
+rs.mock('../../../lib/k8s/service', () => ({
   default: { isClassOf: mocks.isClassOf('Service') },
 }));
-rstest.mock('../../../lib/k8s/statefulSet', () => ({
+rs.mock('../../../lib/k8s/statefulSet', () => ({
   default: { isClassOf: mocks.isClassOf('StatefulSet') },
 }));
-rstest.mock('../../../lib/k8s/event', () => ({
+rs.mock('../../../lib/k8s/event', () => ({
   default: class MockEvent {
     static objectEvents = mocks.objectEvents;
     message: string;
@@ -59,22 +59,22 @@ rstest.mock('../../../lib/k8s/event', () => ({
     }
   },
 }));
-rstest.mock('../../common/Label', () => ({
+rs.mock('../../common/Label', () => ({
   DateLabel: ({ date, format }: { date: string; format: string }) => `${date}:${format}`,
 }));
-rstest.mock('../../common/Tooltip', () => ({
+rs.mock('../../common/Tooltip', () => ({
   LightTooltip: ({ title, children }: any) => <span aria-label={title}>{children}</span>,
 }));
-rstest.mock('./DeploymentGlance', () => ({
+rs.mock('./DeploymentGlance', () => ({
   DeploymentGlance: () => <div>deployment-glance</div>,
 }));
-rstest.mock('./EndpointsGlance', () => ({ EndpointsGlance: () => <div>endpoints-glance</div> }));
-rstest.mock('./HorizontalPodAutoscalerGlance', () => ({
+rs.mock('./EndpointsGlance', () => ({ EndpointsGlance: () => <div>endpoints-glance</div> }));
+rs.mock('./HorizontalPodAutoscalerGlance', () => ({
   HorizontalPodAutoscalerGlance: () => <div>hpa-glance</div>,
 }));
-rstest.mock('./PodGlance', () => ({ PodGlance: () => <div>pod-glance</div> }));
-rstest.mock('./ReplicaSetGlance', () => ({ ReplicaSetGlance: () => <div>set-glance</div> }));
-rstest.mock('./ServiceGlance', () => ({ ServiceGlance: () => <div>service-glance</div> }));
+rs.mock('./PodGlance', () => ({ PodGlance: () => <div>pod-glance</div> }));
+rs.mock('./ReplicaSetGlance', () => ({ ReplicaSetGlance: () => <div>set-glance</div> }));
+rs.mock('./ServiceGlance', () => ({ ServiceGlance: () => <div>service-glance</div> }));
 
 describe('KubeObjectGlance', () => {
   let consoleErrorSpy: ReturnType<typeof testRunner.spyOn>;

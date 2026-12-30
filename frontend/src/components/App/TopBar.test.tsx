@@ -33,30 +33,30 @@ import TopBar, { AppBarActionsMenu } from './TopBar';
 // imported (it transitively loads k8s resource classes through lib/k8s and
 // several child components).
 
-const mockDispatch = rstest.hoisted(() => testRunner.fn());
+const mockDispatch = rs.hoisted(() => testRunner.fn());
 let sidebarState: Pick<SidebarState, 'isSidebarOpen' | 'isSidebarOpenUserSelected'>;
 
-rstest.mock('../../lib/k8s', () => ({
+rs.mock('../../lib/k8s', () => ({
   useCluster: testRunner.fn(),
   useClustersConf: testRunner.fn(),
   useSelectedClusters: testRunner.fn(() => []),
 }));
-rstest.mock('../../lib/k8s/api/v1/clusterApi', () => ({
+rs.mock('../../lib/k8s/api/v1/clusterApi', () => ({
   getClusterUserInfo: testRunner.fn(),
 }));
-rstest.mock('../../lib/k8s/clusterAuthType', () => ({
+rs.mock('../../lib/k8s/clusterAuthType', () => ({
   canLogoutFromProvider: testRunner.fn(),
 }));
-rstest.mock('../../lib/auth', () => ({ logout: testRunner.fn() }));
-rstest.mock('../../lib/oidcLogout', () => ({ redirectToOIDCLogout: testRunner.fn() }));
-rstest.mock('../../helpers/getProductInfo', () => ({
+rs.mock('../../lib/auth', () => ({ logout: testRunner.fn() }));
+rs.mock('../../lib/oidcLogout', () => ({ redirectToOIDCLogout: testRunner.fn() }));
+rs.mock('../../helpers/getProductInfo', () => ({
   getDisplayVersion: testRunner.fn(() => '0.0.0'),
   getProductName: testRunner.fn(() => 'Headlamp'),
 }));
-rstest.mock('../../lib/router/createRouteURL', () => ({
+rs.mock('../../lib/router/createRouteURL', () => ({
   createRouteURL: testRunner.fn(() => '/'),
 }));
-rstest.mock('../../redux/hooks', () => ({
+rs.mock('../../redux/hooks', () => ({
   useTypedSelector: testRunner.fn((selector: (state: Record<string, unknown>) => unknown) =>
     selector({
       actionButtons: {
@@ -70,39 +70,39 @@ rstest.mock('../../redux/hooks', () => ({
     })
   ),
 }));
-rstest.mock('../../redux/uiSlice', () => ({
+rs.mock('../../redux/uiSlice', () => ({
   uiSlice: { actions: { setVersionDialogOpen: testRunner.fn() } },
 }));
-rstest.mock('../cluster/Chooser', () => ({
+rs.mock('../cluster/Chooser', () => ({
   ClusterTitle: () => null,
   useClusterTitleVisible: testRunner.fn(() => false),
 }));
-rstest.mock('../globalSearch/GlobalSearch', () => ({ GlobalSearch: () => null }));
-rstest.mock('../Sidebar/HeadlampButton', () => ({
+rs.mock('../globalSearch/GlobalSearch', () => ({ GlobalSearch: () => null }));
+rs.mock('../Sidebar/HeadlampButton', () => ({
   default: ({ onToggleOpen }: { onToggleOpen: () => void }) => (
     <button onClick={onToggleOpen}>Toggle sidebar</button>
   ),
 }));
-rstest.mock('./AppLogo', () => ({ AppLogo: () => null }));
-rstest.mock('../App/Settings', () => ({
+rs.mock('./AppLogo', () => ({ AppLogo: () => null }));
+rs.mock('../App/Settings', () => ({
   navigateToClusterSettings: testRunner.fn(),
   SettingsButton: () => null,
 }));
-rstest.mock('@tanstack/react-query', () => ({ useQueries: testRunner.fn(() => []) }));
-rstest.mock('react-redux', () => ({
+rs.mock('@tanstack/react-query', () => ({ useQueries: testRunner.fn(() => []) }));
+rs.mock('react-redux', () => ({
   useDispatch: () => mockDispatch,
   useSelector: testRunner.fn(),
 }));
-rstest.mock('react-router-dom', () => ({
+rs.mock('react-router-dom', () => ({
   useHistory: testRunner.fn(() => ({ push: testRunner.fn(), location: { pathname: '/' } })),
 }));
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: testRunner.fn(() => ({ t: (k: string) => k })),
 }));
-rstest.mock('@mui/material/useMediaQuery', () => ({ default: testRunner.fn(() => false) }));
+rs.mock('@mui/material/useMediaQuery', () => ({ default: testRunner.fn(() => false) }));
 
 // ErrorBoundary uses a React class component — render it as a pass-through in tests.
-rstest.mock('../common/ErrorBoundary', () => ({
+rs.mock('../common/ErrorBoundary', () => ({
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 

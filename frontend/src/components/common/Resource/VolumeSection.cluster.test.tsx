@@ -21,7 +21,7 @@ import { TestContext } from '../../../test';
 import { VolumeSection } from './Resource';
 
 // Record the cluster each volume link is opened in, without the router or drawer.
-rstest.mock('../Link', () => ({
+rs.mock('../Link', () => ({
   default: (props: any) => (
     <a
       href={`/${props.routeName}/${props.params.namespace}/${props.params.name}`}

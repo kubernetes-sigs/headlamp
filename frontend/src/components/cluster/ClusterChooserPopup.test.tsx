@@ -22,7 +22,7 @@ import ClusterChooserPopup from './ClusterChooserPopup';
 // ClusterChooserPopup transitively pulls in k8s resource classes which have a
 // circular dependency that breaks module initialisation in the test
 // environment. TestMock the two hooks it needs from there.
-rstest.mock('../../lib/k8s', () => ({
+rs.mock('../../lib/k8s', () => ({
   useClustersConf: () => ({ cluster0: { name: 'cluster0' }, cluster1: { name: 'cluster1' } }),
   useSelectedClusters: () => ['cluster0'],
 }));

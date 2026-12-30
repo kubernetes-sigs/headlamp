@@ -19,14 +19,14 @@ import type { Result } from 'axe-core';
 
 import { runA11yScan } from './a11yHelper';
 
-const { analyze, disableRules, exclude, withRules } = rstest.hoisted(() => ({
+const { analyze, disableRules, exclude, withRules } = rs.hoisted(() => ({
   analyze: testRunner.fn(),
   disableRules: testRunner.fn(),
   exclude: testRunner.fn(),
   withRules: testRunner.fn(),
 }));
 
-rstest.mock('@axe-core/playwright', () => ({
+rs.mock('@axe-core/playwright', () => ({
   AxeBuilder: class {
     analyze = analyze;
     disableRules = disableRules.mockReturnValue(this);

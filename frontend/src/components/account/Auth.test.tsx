@@ -18,8 +18,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { TestContext } from '../../test';
 import AuthToken, { PureAuthToken, PureAuthTokenProps } from './Auth';
 
-// testRunner.hoisted runs before imports, making values available to rstest.mock factories
-const { MockKubeObject, mockSetToken, mockTestAuth, mockGetCluster } = rstest.hoisted(() => {
+// rs.hoisted runs before imports, making values available to rs.mock factories
+const { MockKubeObject, mockSetToken, mockTestAuth, mockGetCluster } = rs.hoisted(() => {
   class MockKubeObject {
     jsonData: any;
     constructor(data: any) {
@@ -36,53 +36,53 @@ const { MockKubeObject, mockSetToken, mockTestAuth, mockGetCluster } = rstest.ho
 
 // --- K8s module mocks ---
 
-rstest.mock('../../lib/k8s/KubeObject', () => ({
+rs.mock('../../lib/k8s/KubeObject', () => ({
   KubeObject: MockKubeObject,
 }));
 
-rstest.mock('../../lib/k8s/deployment', () => ({
+rs.mock('../../lib/k8s/deployment', () => ({
   default: class Deployment extends MockKubeObject {},
   __esModule: true,
 }));
 
-rstest.mock('../../lib/k8s/pod', () => ({
+rs.mock('../../lib/k8s/pod', () => ({
   default: class Pod extends MockKubeObject {},
   __esModule: true,
 }));
 
-rstest.mock('../../lib/k8s/daemonSet', () => ({
+rs.mock('../../lib/k8s/daemonSet', () => ({
   default: class DaemonSet extends MockKubeObject {},
   __esModule: true,
 }));
 
-rstest.mock('../../lib/k8s/replicaSet', () => ({
+rs.mock('../../lib/k8s/replicaSet', () => ({
   default: class ReplicaSet extends MockKubeObject {},
   __esModule: true,
 }));
 
-rstest.mock('../../lib/k8s', () => ({
+rs.mock('../../lib/k8s', () => ({
   useClustersConf: () => ({ 'test-cluster': {} }),
 }));
 
 // --- Theme mock (AppLogo → useNavBarMode reads theme.palette.navbar, which is undefined without a ThemeProvider) ---
 
-rstest.mock('../../lib/themes', () => ({
+rs.mock('../../lib/themes', () => ({
   useNavBarMode: () => 'light',
   getThemeName: () => 'light',
 }));
 
 // --- Auth-specific mocks ---
 
-rstest.mock('../../lib/auth', () => ({
+rs.mock('../../lib/auth', () => ({
   setToken: (...args: any[]) => mockSetToken(...args),
 }));
 
-rstest.mock('../../lib/k8s/api/v1/clusterApi', () => ({
+rs.mock('../../lib/k8s/api/v1/clusterApi', () => ({
   testAuth: (...args: any[]) => mockTestAuth(...args),
 }));
 
-rstest.mock('../../lib/cluster', () => ({
-  ...rstest.requireActual<typeof import('../../lib/cluster')>('../../lib/cluster'),
+rs.mock('../../lib/cluster', () => ({
+  ...rs.requireActual<typeof import('../../lib/cluster')>('../../lib/cluster'),
   getCluster: () => mockGetCluster(),
   getClusterPrefixedPath: () => '/c/:cluster',
 }));

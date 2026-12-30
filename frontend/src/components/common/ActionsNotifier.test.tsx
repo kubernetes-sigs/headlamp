@@ -30,8 +30,8 @@ import ActionsNotifier, { PureActionsNotifier } from './ActionsNotifier';
 const mockEnqueueSnackbar = testRunner.fn();
 const mockCloseSnackbar = testRunner.fn();
 
-rstest.mock('notistack', () => {
-  const actual = rstest.requireActual<typeof import('notistack')>('notistack');
+rs.mock('notistack', () => {
+  const actual = rs.requireActual<typeof import('notistack')>('notistack');
   return {
     ...actual,
     useSnackbar: () => ({

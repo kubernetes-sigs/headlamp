@@ -21,7 +21,7 @@ import {
   PerformanceStats,
 } from './PerformanceStats';
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options?: { count?: number }) =>
       options?.count === undefined ? key : key.replace('{{count}}', String(options.count)),

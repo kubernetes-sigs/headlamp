@@ -20,21 +20,21 @@ import { TestContext } from '../../../test';
 import SettingsButton from './SettingsButton';
 
 const mockHistoryPush = testRunner.fn();
-const { mockGetCluster } = rstest.hoisted(() => ({
+const { mockGetCluster } = rs.hoisted(() => ({
   mockGetCluster: testRunner.fn<() => string | null>(),
 }));
 
-rstest.mock('react-router-dom', () => ({
-  ...rstest.requireActual<typeof import('react-router-dom')>('react-router-dom'),
+rs.mock('react-router-dom', () => ({
+  ...rs.requireActual<typeof import('react-router-dom')>('react-router-dom'),
   useHistory: () => ({ push: mockHistoryPush }),
 }));
 
-rstest.mock('../../../lib/cluster', () => ({
-  ...rstest.requireActual<typeof import('../../../lib/cluster')>('../../../lib/cluster'),
+rs.mock('../../../lib/cluster', () => ({
+  ...rs.requireActual<typeof import('../../../lib/cluster')>('../../../lib/cluster'),
   getCluster: () => mockGetCluster(),
 }));
 
-rstest.mock('../../../lib/router/createRouteURL', () => ({
+rs.mock('../../../lib/router/createRouteURL', () => ({
   createRouteURL: (_route: string, params?: { cluster?: string }) =>
     `/c/${params?.cluster ?? ''}/settings/cluster`,
 }));

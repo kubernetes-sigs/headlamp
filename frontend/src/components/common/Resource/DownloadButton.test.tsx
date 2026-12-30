@@ -18,26 +18,26 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
 import DownloadButton from './DownloadButton';
 
-const { mockFetchLatestKubeObject, mockDump, mockEnqueueSnackbar } = rstest.hoisted(() => ({
+const { mockFetchLatestKubeObject, mockDump, mockEnqueueSnackbar } = rs.hoisted(() => ({
   mockFetchLatestKubeObject: testRunner.fn(),
   mockDump: testRunner.fn(() => 'secret-yaml'),
   mockEnqueueSnackbar: testRunner.fn(),
 }));
 
-rstest.mock('./fetchLatestKubeObject', () => ({
+rs.mock('./fetchLatestKubeObject', () => ({
   fetchLatestKubeObject: (...args: unknown[]) => mockFetchLatestKubeObject(...args),
 }));
-const { mockUnverifiedNamespaces } = rstest.hoisted(() => ({
+const { mockUnverifiedNamespaces } = rs.hoisted(() => ({
   mockUnverifiedNamespaces: new WeakSet<object>(),
 }));
 
-rstest.mock('../../../lib/k8s/api/v2/useKubeObjectList', () => ({
+rs.mock('../../../lib/k8s/api/v2/useKubeObjectList', () => ({
   isUnverifiedNamespace: (item: object) => mockUnverifiedNamespaces.has(item),
 }));
-rstest.mock('js-yaml', () => ({ dump: mockDump }));
-rstest.mock('notistack', () => ({ useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }) }));
-rstest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-rstest.mock('../ActionButton', () => ({
+rs.mock('js-yaml', () => ({ dump: mockDump }));
+rs.mock('notistack', () => ({ useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }) }));
+rs.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+rs.mock('../ActionButton', () => ({
   default: ({ onClick }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
     <button onClick={onClick}>Download</button>
   ),

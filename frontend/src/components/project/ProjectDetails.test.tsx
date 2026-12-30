@@ -19,7 +19,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ReactElement, ReactNode } from 'react';
 
-const { MockKubeObject } = rstest.hoisted(() => {
+const { MockKubeObject } = rs.hoisted(() => {
   class MockKubeObject {
     static kind = '';
     jsonData: any;
@@ -36,21 +36,21 @@ const { MockKubeObject } = rstest.hoisted(() => {
   return { MockKubeObject };
 });
 
-rstest.mock('../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
-rstest.mock('../../lib/k8s/allowedNamespaces', () => ({
+rs.mock('../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
+rs.mock('../../lib/k8s/allowedNamespaces', () => ({
   useAllowedNamespacesFromSelector: () => ({
     error: null,
     isSuccess: false,
     namespaces: [],
   }),
 }));
-rstest.mock('./ProjectDeleteButton', () => ({ ProjectDeleteButton: () => null }));
+rs.mock('./ProjectDeleteButton', () => ({ ProjectDeleteButton: () => null }));
 
-const { lastResourceTablePropsListHolder } = rstest.hoisted(() => ({
+const { lastResourceTablePropsListHolder } = rs.hoisted(() => ({
   lastResourceTablePropsListHolder: { current: [] as any[] },
 }));
 
-rstest.mock('../common/Resource/ResourceTable', () => ({
+rs.mock('../common/Resource/ResourceTable', () => ({
   default: (props: any) => {
     lastResourceTablePropsListHolder.current.push(props);
     return null;
@@ -59,10 +59,10 @@ rstest.mock('../common/Resource/ResourceTable', () => ({
 
 // The Access tab lists Roles and RoleBindings via their resource classes' useList hook,
 // so stub those hooks out (the tables themselves are mocked above).
-rstest.mock('../../lib/k8s/role', () => ({
+rs.mock('../../lib/k8s/role', () => ({
   default: { useList: () => ({ items: [], errors: null }), pluralName: 'roles' },
 }));
-rstest.mock('../../lib/k8s/roleBinding', () => ({
+rs.mock('../../lib/k8s/roleBinding', () => ({
   default: { useList: () => ({ items: [], errors: null }), pluralName: 'rolebindings' },
 }));
 const eventProject = {
@@ -71,28 +71,27 @@ const eventProject = {
   clusters: ['cluster-1'],
 };
 
-const { useProjectMock } = rstest.hoisted(() => ({ useProjectMock: testRunner.fn() }));
+const { useProjectMock } = rs.hoisted(() => ({ useProjectMock: testRunner.fn() }));
 const defaultUseProject = () => ({ project: eventProject, isLoading: false });
 useProjectMock.mockImplementation(defaultUseProject);
 
-rstest.mock('./ProjectList', () => ({
+rs.mock('./ProjectList', () => ({
   useProject: (...args: unknown[]) => useProjectMock(...args),
 }));
 
-const { graphViewPropsHolder } = rstest.hoisted(() => ({
+const { graphViewPropsHolder } = rs.hoisted(() => ({
   graphViewPropsHolder: { current: [] as any[] },
 }));
 
-rstest.mock('../resourceMap/GraphView', () => ({
+rs.mock('../resourceMap/GraphView', () => ({
   GraphView: (props: any) => {
     graphViewPropsHolder.current.push(props);
     return <div>Graph view</div>;
   },
 }));
 
-rstest.mock('./ProjectResourcesTab', () => {
-  const actual =
-    rstest.requireActual<typeof import('./ProjectResourcesTab')>('./ProjectResourcesTab');
+rs.mock('./ProjectResourcesTab', () => {
+  const actual = rs.requireActual<typeof import('./ProjectResourcesTab')>('./ProjectResourcesTab');
   return {
     ...actual,
     ProjectResourcesTab: ({ selectedCategoryName }: { selectedCategoryName?: string }) => (
@@ -102,9 +101,9 @@ rstest.mock('./ProjectResourcesTab', () => {
 });
 
 // Let tests choose a resource's health through `jsonData.testStatus`.
-rstest.mock('../resourceMap/nodes/KubeObjectStatus', () => {
+rs.mock('../resourceMap/nodes/KubeObjectStatus', () => {
   return {
-    ...rstest.requireActual<typeof import('../resourceMap/nodes/KubeObjectStatus')>(
+    ...rs.requireActual<typeof import('../resourceMap/nodes/KubeObjectStatus')>(
       '../resourceMap/nodes/KubeObjectStatus'
     ),
     getStatus: (item: any) => item.jsonData?.testStatus ?? 'success',
@@ -130,7 +129,7 @@ import { namespaceClusterKey } from '../resourceMap/graph/graphFiltering';
 import ProjectDetails, { ProjectDetailsContent } from './ProjectDetails';
 import { useProjectItems } from './useProjectResources';
 
-rstest.mock('./useProjectResources', () => ({
+rs.mock('./useProjectResources', () => ({
   useProjectItems: testRunner.fn(),
 }));
 

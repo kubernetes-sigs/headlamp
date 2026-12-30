@@ -17,20 +17,20 @@
 import { render } from '@testing-library/react';
 import { JobsListRenderer } from './List';
 
-const { MockJobSuspendButton, mockResourceListView } = rstest.hoisted(() => ({
+const { MockJobSuspendButton, mockResourceListView } = rs.hoisted(() => ({
   MockJobSuspendButton: testRunner.fn(() => null),
   mockResourceListView: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/job', () => ({
+rs.mock('../../lib/k8s/job', () => ({
   default: { kind: 'Job' },
 }));
 
-rstest.mock('./JobSuspendButton', () => ({
+rs.mock('./JobSuspendButton', () => ({
   default: MockJobSuspendButton,
 }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockResourceListView(props);
     return null;

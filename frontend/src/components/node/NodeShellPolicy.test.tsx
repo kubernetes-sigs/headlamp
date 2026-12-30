@@ -33,25 +33,25 @@ import { AuthVisible } from '../common/Resource';
 import { NodeShellAction } from './NodeShellAction';
 import { NodeShellTerminal } from './NodeShellTerminal';
 
-const { enqueueSnackbar } = rstest.hoisted(() => ({ enqueueSnackbar: testRunner.fn() }));
+const { enqueueSnackbar } = rs.hoisted(() => ({ enqueueSnackbar: testRunner.fn() }));
 
-rstest.mock('../../lib/k8s/api/v1/apply', () => ({ apply: testRunner.fn() }));
-rstest.mock('../../lib/k8s/api/v1/streamingApi', () => ({ stream: testRunner.fn() }));
-rstest.mock('../../lib/k8s/useTerminalStream', () => ({
+rs.mock('../../lib/k8s/api/v1/apply', () => ({ apply: testRunner.fn() }));
+rs.mock('../../lib/k8s/api/v1/streamingApi', () => ({ stream: testRunner.fn() }));
+rs.mock('../../lib/k8s/useTerminalStream', () => ({
   useTerminalStream: testRunner.fn(() => ({
     xtermRef: { current: null },
     streamRef: { current: null },
     send: testRunner.fn(),
   })),
 }));
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   AuthVisible: testRunner.fn(({ children }: { children: ReactNode }) => <>{children}</>),
 }));
-rstest.mock('notistack', () => ({
-  ...rstest.requireActual<typeof import('notistack')>('notistack'),
+rs.mock('notistack', () => ({
+  ...rs.requireActual<typeof import('notistack')>('notistack'),
   useSnackbar: () => ({ enqueueSnackbar }),
 }));
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options?: Record<string, unknown>) =>
       (key.split('|')[1] || key).replace(/\{\{(\w+)\}\}/g, (match, name: string) =>

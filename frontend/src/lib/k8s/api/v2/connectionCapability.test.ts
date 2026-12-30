@@ -24,7 +24,7 @@ import {
 } from './connectionCapability';
 import { clusterFetch } from './fetch';
 
-rstest.mock('./fetch', () => ({
+rs.mock('./fetch', () => ({
   clusterFetch: testRunner.fn(),
 }));
 

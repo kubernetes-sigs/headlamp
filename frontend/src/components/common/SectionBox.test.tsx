@@ -26,7 +26,7 @@ import { TestContext } from '../../test';
 import { theme } from '../TestHelpers/theme';
 import SectionBox, { SectionBoxProps } from './SectionBox';
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.split('|')[1] || key,
   }),

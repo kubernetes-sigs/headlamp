@@ -24,7 +24,7 @@ import { TestContext } from '../../../test';
 import { ClusterNameEditor } from './ClusterNameEditor';
 import { useClusterSettings } from './useClusterSettings';
 
-rstest.mock('../../../lib/k8s/api/v1/clusterApi', () => ({
+rs.mock('../../../lib/k8s/api/v1/clusterApi', () => ({
   parseKubeConfig: testRunner.fn(),
   renameCluster: testRunner.fn(),
 }));

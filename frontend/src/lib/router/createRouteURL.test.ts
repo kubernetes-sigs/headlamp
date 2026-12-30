@@ -22,7 +22,7 @@ import { formatClusterPathParam, getSelectedClusters } from '../cluster';
 import { createClusterHistory } from './clusterHistory';
 import { createRouteURL, generateClusterPath } from './createRouteURL';
 
-rstest.mock('./getRoute', () => ({
+rs.mock('./getRoute', () => ({
   getRoute: testRunner.fn((name?: string) => {
     if (name === 'pluginParameterizedRoute') {
       return { path: '/plugin/:namespace/:name', useClusterURL: false };
@@ -40,11 +40,11 @@ rstest.mock('./getRoute', () => ({
   }),
 }));
 
-rstest.mock('./getRoutePath', () => ({
+rs.mock('./getRoutePath', () => ({
   getRoutePath: testRunner.fn((route: { path: string }) => route.path),
 }));
 
-rstest.mock('./getRouteUseClusterURL', () => ({
+rs.mock('./getRouteUseClusterURL', () => ({
   getRouteUseClusterURL: testRunner.fn(
     (route: { useClusterURL?: boolean }) => !!route.useClusterURL
   ),

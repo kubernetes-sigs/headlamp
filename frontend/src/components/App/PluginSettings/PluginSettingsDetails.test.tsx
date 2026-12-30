@@ -28,22 +28,23 @@ import { resolveSettingValue } from '../../../settings/settingsResolution';
 import { recordHeadlampEvents, TestContext } from '../../../test';
 import PluginSettingsDetails, { PluginSettingsDetailsPure } from './PluginSettingsDetails';
 
-const { mockPush, mockIsElectronRef } = rstest.hoisted(() => ({
+const { mockPush, mockIsElectronRef } = rs.hoisted(() => ({
   mockPush: testRunner.fn(),
   mockIsElectronRef: { current: false },
 }));
 
-rstest.mock('react-router-dom', () => {
-  const actual = rstest.requireActual<typeof import('react-router-dom')>(
-    'react-router-dom'
-  ) as Record<string, any>;
+rs.mock('react-router-dom', () => {
+  const actual = rs.requireActual<typeof import('react-router-dom')>('react-router-dom') as Record<
+    string,
+    any
+  >;
   return {
     ...actual,
     useHistory: () => ({ push: mockPush }),
   };
 });
 
-rstest.mock('../../../helpers/isElectron', () => ({
+rs.mock('../../../helpers/isElectron', () => ({
   isElectron: () => mockIsElectronRef.current,
 }));
 

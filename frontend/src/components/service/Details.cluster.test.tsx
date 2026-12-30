@@ -20,7 +20,7 @@ import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import ServiceDetails from './Details';
 
-const { service, unreachable, endpointsUseList, endpointSlicesUseList } = rstest.hoisted(() => {
+const { service, unreachable, endpointsUseList, endpointSlicesUseList } = rs.hoisted(() => {
   // Both selected clusters have a "web" Service with its own Endpoints and EndpointSlice.
   const endpoints = [
     { cluster: 'cluster-a', getName: () => 'web', getAddresses: () => ['10.0.0.1'] },
@@ -54,13 +54,13 @@ const { service, unreachable, endpointsUseList, endpointSlicesUseList } = rstest
   };
 });
 
-rstest.mock('../../lib/k8s/endpoints', () => ({ default: { useList: endpointsUseList } }));
-rstest.mock('../../lib/k8s/endpointSlices', () => ({
+rs.mock('../../lib/k8s/endpoints', () => ({ default: { useList: endpointsUseList } }));
+rs.mock('../../lib/k8s/endpointSlices', () => ({
   default: { useList: endpointSlicesUseList },
 }));
 
 // DetailsGrid normally fetches the Service. Render its extra sections for a fixed item.
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) =>
     props
       .extraSections(service.current)
@@ -69,7 +69,7 @@ rstest.mock('../common/Resource', () => ({
   TargetedPodsSection: () => null,
 }));
 
-rstest.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: (props: any) => <span>{props.kubeObject.getName()}</span>,
 }));
 

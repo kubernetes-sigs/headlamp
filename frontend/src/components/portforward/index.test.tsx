@@ -18,8 +18,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { TestContext } from '../../test';
 import PortForwardingList from './index';
-rstest.mock('react-i18next', () => {
-  const actual: any = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
+rs.mock('react-i18next', () => {
+  const actual: any = rs.requireActual<typeof import('react-i18next')>('react-i18next');
   const t = (key: string) => key;
   return {
     ...actual,
@@ -33,7 +33,7 @@ rstest.mock('react-i18next', () => {
   };
 });
 
-// testRunner.hoisted runs before imports so mock fns are available in rstest.mock factories
+// rs.hoisted runs before imports so mock fns are available in rs.mock factories
 const {
   mockListPortForward,
   mockStartPortForward,
@@ -41,7 +41,7 @@ const {
   mockGetCluster,
   mockTable,
   mockEnqueueSnackbar,
-} = rstest.hoisted(() => ({
+} = rs.hoisted(() => ({
   mockListPortForward: testRunner.fn(),
   mockStartPortForward: testRunner.fn(),
   mockStopOrDeletePortForward: testRunner.fn(),
@@ -50,26 +50,26 @@ const {
   mockEnqueueSnackbar: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/api/v1/portForward', () => ({
+rs.mock('../../lib/k8s/api/v1/portForward', () => ({
   listPortForward: (...args: any[]) => mockListPortForward(...args),
   startPortForward: (...args: any[]) => mockStartPortForward(...args),
   stopOrDeletePortForward: (...args: any[]) => mockStopOrDeletePortForward(...args),
 }));
 
-rstest.mock('../../lib/util', () => {
-  const actual = rstest.requireActual<typeof import('../../lib/util')>('../../lib/util') as any;
+rs.mock('../../lib/util', () => {
+  const actual = rs.requireActual<typeof import('../../lib/util')>('../../lib/util') as any;
   return {
     ...actual,
     getCluster: () => mockGetCluster(),
   };
 });
 
-rstest.mock('../../helpers/isDockerDesktop', () => ({
+rs.mock('../../helpers/isDockerDesktop', () => ({
   isDockerDesktop: () => false,
 }));
 
-rstest.mock('notistack', () => {
-  const actual: any = rstest.requireActual<typeof import('notistack')>('notistack');
+rs.mock('notistack', () => {
+  const actual: any = rs.requireActual<typeof import('notistack')>('notistack');
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
@@ -78,7 +78,7 @@ rstest.mock('notistack', () => {
 
 // Mock the Table component to avoid theme-dependent rendering (tables.head.borderColor)
 // while still exposing the data passed to it for assertions.
-rstest.mock('../common/Table', () => ({
+rs.mock('../common/Table', () => ({
   default: (props: any) => {
     mockTable(props);
     const filteredData = props.data || [];
@@ -103,7 +103,7 @@ rstest.mock('../common/Table', () => ({
 }));
 
 // Mock SectionBox to avoid SectionHeader theme dependency (palette.headerStyle)
-rstest.mock('../common/SectionBox', () => ({
+rs.mock('../common/SectionBox', () => ({
   default: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   __esModule: true,
 }));

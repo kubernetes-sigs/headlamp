@@ -26,8 +26,8 @@ import {
 import { useAllowedNamespacesFromSelector } from './allowedNamespaces';
 import Namespace from './namespace';
 
-// rstest.mock is hoisted above the imports by rstest, so Namespace resolves to this mock.
-rstest.mock('./namespace', () => ({
+// rs.mock is hoisted above the imports by rstest, so Namespace resolves to this mock.
+rs.mock('./namespace', () => ({
   default: { useList: testRunner.fn() },
 }));
 

@@ -20,22 +20,18 @@ import { clusterFetch } from '../../lib/k8s/api/v2/fetch';
 import { TestContext } from '../../test';
 import { NamespacesAutocomplete } from './NamespacesAutocomplete';
 
-rstest.mock('../../lib/k8s', () => ({
-  ...rstest.requireActual<typeof import('../../lib/k8s')>('../../lib/k8s'),
+rs.mock('../../lib/k8s', () => ({
+  ...rs.requireActual<typeof import('../../lib/k8s')>('../../lib/k8s'),
   useCluster: () => 'test',
   useClustersConf: () => ({}),
 }));
-rstest.mock('../../lib/k8s/api/v1/hooks', () => ({
-  ...rstest.requireActual<typeof import('../../lib/k8s/api/v1/hooks')>(
-    '../../lib/k8s/api/v1/hooks'
-  ),
+rs.mock('../../lib/k8s/api/v1/hooks', () => ({
+  ...rs.requireActual<typeof import('../../lib/k8s/api/v1/hooks')>('../../lib/k8s/api/v1/hooks'),
   useSelectedClusters: () => ['test'],
   useCluster: () => 'test',
 }));
-rstest.mock('../../lib/k8s/api/v2/fetch', () => ({
-  ...rstest.requireActual<typeof import('../../lib/k8s/api/v2/fetch')>(
-    '../../lib/k8s/api/v2/fetch'
-  ),
+rs.mock('../../lib/k8s/api/v2/fetch', () => ({
+  ...rs.requireActual<typeof import('../../lib/k8s/api/v2/fetch')>('../../lib/k8s/api/v2/fetch'),
   clusterFetch: testRunner.fn(async (url: string) => ({
     json: async () => ({ metadata: { name: String(url).split('/').pop() } }),
   })),

@@ -41,12 +41,12 @@ import {
 } from '../../../preparedClusterConnection';
 import { put, request } from './clusterRequests';
 
-rstest.mock('../../../../plugin/clusterPreOpen', () => ({
+rs.mock('../../../../plugin/clusterPreOpen', () => ({
   hasClusterPreOpenHooks: testRunner.fn(() => true),
   runClusterPreOpenHooks: testRunner.fn(),
 }));
-rstest.mock('./clusterRequests', () => ({
-  ...rstest.requireActual<typeof import('./clusterRequests')>('./clusterRequests'),
+rs.mock('./clusterRequests', () => ({
+  ...rs.requireActual<typeof import('./clusterRequests')>('./clusterRequests'),
   request: testRunner.fn(),
 }));
 

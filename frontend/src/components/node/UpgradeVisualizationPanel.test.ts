@@ -15,8 +15,8 @@
  */
 
 // Mock the K8s modules to avoid circular import issues in the test environment
-rstest.mock('../../lib/k8s/event', () => ({ default: {} }));
-rstest.mock('../../lib/k8s/node', () => ({ default: {} }));
+rs.mock('../../lib/k8s/event', () => ({ default: {} }));
+rs.mock('../../lib/k8s/node', () => ({ default: {} }));
 
 import { hasAKSManagedNodes, isUpgradeDetected } from './upgradeDetection';
 import { buildNodeUpgradeStates } from './upgradeState';

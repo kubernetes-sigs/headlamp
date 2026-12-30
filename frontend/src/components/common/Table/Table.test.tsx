@@ -20,7 +20,7 @@ import { MRT_VisibilityState } from 'material-react-table';
 import { createMuiTheme } from '../../../lib/themes';
 import Table, { TableProps } from './Table';
 
-const { tableMocks } = rstest.hoisted(() => ({
+const { tableMocks } = rs.hoisted(() => ({
   tableMocks: {
     bodyCellRenders: 0,
     cellContext: 'plain' as 'dialog' | 'plain' | 'switch',
@@ -34,7 +34,7 @@ const { tableMocks } = rstest.hoisted(() => ({
   },
 }));
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     // Keys stand in for their translation, with the interpolation i18next would do.
     t: (key: string, values?: Record<string, unknown>) =>
@@ -43,26 +43,26 @@ rstest.mock('react-i18next', () => ({
   }),
 }));
 
-rstest.mock('../../../lib/useShortcut', () => ({ useShortcut: testRunner.fn() }));
-rstest.mock('../../../lib/util', () => ({
+rs.mock('../../../lib/useShortcut', () => ({ useShortcut: testRunner.fn() }));
+rs.mock('../../../lib/util', () => ({
   useURLState: (_key: string, options: { defaultValue: number }) => [
     options.defaultValue,
     tableMocks.setURLState,
   ],
 }));
-rstest.mock('../../../helpers/tablesRowsPerPage', () => ({
+rs.mock('../../../helpers/tablesRowsPerPage', () => ({
   getTablesRowsPerPage: () => 10,
   setTablesRowsPerPage: tableMocks.setTablesRowsPerPage,
 }));
-rstest.mock('../../App/Settings/hook', () => ({ useSettings: () => [10] }));
-rstest.mock('../../resourceMap/useQueryParamsState', () => ({
+rs.mock('../../App/Settings/hook', () => ({ useSettings: () => [10] }));
+rs.mock('../../resourceMap/useQueryParamsState', () => ({
   useQueryParamsState: (_key: string, initialValue: unknown) => [initialValue, testRunner.fn()],
 }));
-rstest.mock('./ColumnVisibilityButton', () => ({
+rs.mock('./ColumnVisibilityButton', () => ({
   ColumnVisibilityButton: () => <button data-testid="column-visibility" />,
 }));
 
-rstest.mock('material-react-table', () => ({
+rs.mock('material-react-table', () => ({
   MRT_BottomToolbar: () => <div data-testid="bottom-toolbar" />,
   MRT_TableBodyCell: ({ cell }: any) => {
     tableMocks.bodyCellRenders++;

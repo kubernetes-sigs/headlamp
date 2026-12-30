@@ -39,22 +39,22 @@ import {
   streamResultsForCluster,
 } from './streamingApi';
 
-rstest.mock('./clusterRequests', () => ({
+rs.mock('./clusterRequests', () => ({
   clusterRequest: testRunner.fn(),
 }));
 
-rstest.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
+rs.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
   findKubeconfigByClusterName: testRunner.fn(),
 }));
 
-rstest.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
+rs.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
   getUserIdFromLocalStorage: testRunner.fn(),
 }));
 
-rstest.mock('../../../../helpers/debugVerbose', () => ({
+rs.mock('../../../../helpers/debugVerbose', () => ({
   isDebugVerbose: testRunner.fn(() => false),
 }));
-rstest.mock('../v2/connectionCapability', () => ({
+rs.mock('../v2/connectionCapability', () => ({
   BACKEND_CONNECTION_PROTOCOL: 'headlamp.backend.connection.k8s.io',
   ensureClusterConnectionCapability: testRunner.fn(),
 }));

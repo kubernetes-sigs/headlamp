@@ -24,13 +24,13 @@ import {
   useGatewayL4RouteAvailability,
 } from './gatewayL4RouteAvailability';
 
-rstest.mock('@tanstack/react-query', () => ({
+rs.mock('@tanstack/react-query', () => ({
   useQuery: testRunner.fn(),
 }));
-rstest.mock('./api/v1/hooks', () => ({
+rs.mock('./api/v1/hooks', () => ({
   useSelectedClusters: testRunner.fn(),
 }));
-rstest.mock('./api/v2/fetch', () => ({
+rs.mock('./api/v2/fetch', () => ({
   clusterFetch: testRunner.fn(),
 }));
 

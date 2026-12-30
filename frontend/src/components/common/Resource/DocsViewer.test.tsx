@@ -19,15 +19,15 @@ import React from 'react';
 import { TestContext } from '../../../test';
 import DocsViewer from './DocsViewer';
 
-rstest.mock('../../../lib/docs', () => ({ default: async () => ({ properties: {} }) }));
+rs.mock('../../../lib/docs', () => ({ default: async () => ({ properties: {} }) }));
 
 afterEach(() => {
-  rstest.doUnmock('@mui/x-tree-view/TreeView');
+  rs.doUnmock('@mui/x-tree-view/TreeView');
   testRunner.restoreAllMocks();
 });
 
 it('shows an error when the tree view fails to load', async () => {
-  rstest.doMock('@mui/x-tree-view/TreeView', () => {
+  rs.doMock('@mui/x-tree-view/TreeView', () => {
     throw new Error('chunk failed');
   });
   testRunner.spyOn(console, 'error').mockImplementation(() => {});

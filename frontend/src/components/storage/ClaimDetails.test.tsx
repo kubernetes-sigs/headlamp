@@ -18,15 +18,15 @@ import { render } from '@testing-library/react';
 import { TestContext } from '../../test';
 import VolumeClaimDetails from './ClaimDetails';
 
-const { mockDetailsGrid } = rstest.hoisted(() => ({
+const { mockDetailsGrid } = rs.hoisted(() => ({
   mockDetailsGrid: testRunner.fn(),
 }));
 
-rstest.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: ({ children }: any) => children,
 }));
 
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;

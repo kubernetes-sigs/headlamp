@@ -35,7 +35,7 @@ import { fetchStatelessClusterKubeConfigs } from '../../stateless';
 import { findKubeconfigByClusterName } from '../../stateless/findKubeconfigByClusterName';
 import { useClusterPreOpen } from './useClusterPreOpen';
 
-const { dispatch, config, plugins } = rstest.hoisted(() => ({
+const { dispatch, config, plugins } = rs.hoisted(() => ({
   dispatch: testRunner.fn(),
   plugins: {
     loaded: true,
@@ -58,23 +58,23 @@ const { dispatch, config, plugins } = rstest.hoisted(() => ({
   },
 }));
 
-rstest.mock('react-redux', () => ({ useDispatch: () => dispatch }));
-rstest.mock('../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => true) }));
-rstest.mock('../../lib/k8s', () => ({
+rs.mock('react-redux', () => ({ useDispatch: () => dispatch }));
+rs.mock('../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => true) }));
+rs.mock('../../lib/k8s', () => ({
   useCluster: testRunner.fn(() => 'cluster-a'),
   useClustersConf: testRunner.fn(() => ({ 'cluster-a': {} })),
   useSelectedClusters: testRunner.fn(() => ['cluster-a']),
 }));
-rstest.mock('../../plugin/clusterPreOpen', () => ({
+rs.mock('../../plugin/clusterPreOpen', () => ({
   getClusterPreOpenFailurePlugin: testRunner.fn(() => undefined),
   hasClusterPreOpenHooks: testRunner.fn(() => true),
   runClusterPreOpenHooks: testRunner.fn(),
 }));
-rstest.mock('../../stateless', () => ({ fetchStatelessClusterKubeConfigs: testRunner.fn() }));
-rstest.mock('../../stateless/findKubeconfigByClusterName', () => ({
+rs.mock('../../stateless', () => ({ fetchStatelessClusterKubeConfigs: testRunner.fn() }));
+rs.mock('../../stateless/findKubeconfigByClusterName', () => ({
   findKubeconfigByClusterName: testRunner.fn(),
 }));
-rstest.mock('../../redux/hooks', () => ({
+rs.mock('../../redux/hooks', () => ({
   useTypedSelector: (selector: (state: unknown) => unknown) =>
     selector({
       clusterProvider: { preOpenHooksRevision: 1, preparing: {} },

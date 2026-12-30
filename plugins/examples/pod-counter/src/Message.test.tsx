@@ -24,12 +24,12 @@ import userEvent from '@testing-library/user-event';
 import { Provider } from 'react-redux';
 import Message, { displayedErrorMessage } from './Message';
 
-const { mockSetting } = rstest.hoisted(() => ({
+const { mockSetting } = rs.hoisted(() => ({
   mockSetting: { value: undefined as string | null | number | undefined },
 }));
 
-rstest.mock('@kinvolk/headlamp-plugin/lib', () => {
-  const actual = rstest.requireActual<typeof import('@kinvolk/headlamp-plugin/lib')>(
+rs.mock('@kinvolk/headlamp-plugin/lib', () => {
+  const actual = rs.requireActual<typeof import('@kinvolk/headlamp-plugin/lib')>(
     '@kinvolk/headlamp-plugin/lib'
   );
   return {

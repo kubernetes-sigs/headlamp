@@ -36,7 +36,7 @@ import ActionsNotifier from '../../common/ActionsNotifier';
 import { PluginSettingsPure } from './PluginSettings';
 import { usePluginDelete } from './usePluginDelete';
 
-rstest.mock('../../../lib/k8s/api/v1/pluginsApi', () => ({ deletePlugin: testRunner.fn() }));
+rs.mock('../../../lib/k8s/api/v1/pluginsApi', () => ({ deletePlugin: testRunner.fn() }));
 
 const plugin: PluginInfo = {
   name: '@example/test-plugin',

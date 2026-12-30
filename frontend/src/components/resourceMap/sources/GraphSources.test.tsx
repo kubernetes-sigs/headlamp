@@ -29,7 +29,7 @@ import {
   useSources,
 } from './GraphSources';
 
-rstest.mock('lodash', () => ({
+rs.mock('lodash', () => ({
   throttle: (callback: (...args: any[]) => unknown) => callback,
 }));
 

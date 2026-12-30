@@ -30,7 +30,7 @@ import { setPluginSettings } from './pluginsSlice';
 
 let activeStore: any;
 
-rstest.mock('../redux/stores/store', () => {
+rs.mock('../redux/stores/store', () => {
   return {
     default: {
       dispatch: (action: any) => activeStore.dispatch(action),
@@ -40,7 +40,7 @@ rstest.mock('../redux/stores/store', () => {
   };
 });
 
-rstest.mock('../components/resourceMap/sources/definitions/relationIds', () => ({
+rs.mock('../components/resourceMap/sources/definitions/relationIds', () => ({
   BUILT_IN_RELATION_IDS: ['owner', 'owner-reversed', 'pod-configmap'],
 }));
 

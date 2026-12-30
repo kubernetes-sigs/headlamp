@@ -23,21 +23,21 @@ import defaultStore from '../../redux/stores/store';
 import { TestContext } from '../../test';
 import PodDetails, { getPodResourceRows, PodLogViewer } from './Details';
 
-const { mockActivityLaunch, mockDispatchHeadlampEvent } = rstest.hoisted(() => ({
+const { mockActivityLaunch, mockDispatchHeadlampEvent } = rs.hoisted(() => ({
   mockActivityLaunch: testRunner.fn(),
   mockDispatchHeadlampEvent: testRunner.fn(),
 }));
 
-rstest.mock('../activity/Activity', () => ({
+rs.mock('../activity/Activity', () => ({
   Activity: {
     launch: (...args: any[]) => mockActivityLaunch(...args),
     close: testRunner.fn(),
   },
 }));
 
-rstest.mock('../../redux/headlampEventSlice', () => {
+rs.mock('../../redux/headlampEventSlice', () => {
   return {
-    ...rstest.requireActual<typeof import('../../redux/headlampEventSlice')>(
+    ...rs.requireActual<typeof import('../../redux/headlampEventSlice')>(
       '../../redux/headlampEventSlice'
     ),
     useEventCallback: () => mockDispatchHeadlampEvent,
@@ -47,7 +47,7 @@ let capturedOnResourceUpdate: ((item: any, error?: any) => void) | undefined;
 let capturedExtraInfo: ((item: any) => any[]) | undefined;
 let capturedExtraSections: ((item: any, context: any) => any[]) | undefined;
 
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     capturedOnResourceUpdate = props.onResourceUpdate;
     capturedExtraInfo = props.extraInfo;
@@ -60,67 +60,67 @@ rstest.mock('../common/Resource', () => ({
   MetadataDictGrid: () => null,
 }));
 
-rstest.mock('../common/Terminal', () => ({
+rs.mock('../common/Terminal', () => ({
   default: () => <div data-testid="mock-terminal" />,
 }));
 
-rstest.mock('../common/LogViewer', () => ({
+rs.mock('../common/LogViewer', () => ({
   LogViewer: () => <div data-testid="mock-log-viewer" />,
 }));
 
-rstest.mock('../common/ActionButton', () => ({
+rs.mock('../common/ActionButton', () => ({
   default: () => null,
 }));
 
-rstest.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: ({ children }: any) => <span>{children}</span>,
 }));
 
-rstest.mock('../common/SectionBox', () => ({
+rs.mock('../common/SectionBox', () => ({
   default: ({ children }: any) => <div>{children}</div>,
 }));
 
-rstest.mock('../common/SimpleTable', () => ({
+rs.mock('../common/SimpleTable', () => ({
   default: () => null,
 }));
 
-rstest.mock('../common/Tooltip/TooltipLight', () => ({
+rs.mock('../common/Tooltip/TooltipLight', () => ({
   default: ({ children }: any) => <div>{children}</div>,
 }));
 
-rstest.mock('../common/Resource/AuthVisible', () => ({
+rs.mock('../common/Resource/AuthVisible', () => ({
   default: ({ children }: any) => <div>{children}</div>,
 }));
 
-rstest.mock('../diagnostics/Diagnostics', () => ({
+rs.mock('../diagnostics/Diagnostics', () => ({
   PodDiagnosticsSection: () => null,
 }));
 
-rstest.mock('../../lib/k8s', () => ({}));
+rs.mock('../../lib/k8s', () => ({}));
 
-rstest.mock('../../lib/k8s/pod', () => {
+rs.mock('../../lib/k8s/pod', () => {
   const Pod = testRunner.fn();
   return { default: Pod, __esModule: true };
 });
 
-rstest.mock('../../lib/k8s/cluster', () => ({}));
+rs.mock('../../lib/k8s/cluster', () => ({}));
 
-rstest.mock('./List', () => ({
+rs.mock('./List', () => ({
   makePodStatusLabel: () => 'Running',
 }));
 
-rstest.mock('./PodDebugAction', () => ({
+rs.mock('./PodDebugAction', () => ({
   PodDebugAction: () => null,
 }));
 
-rstest.mock('../globalSearch/useLocalStorageState', () => ({
+rs.mock('../globalSearch/useLocalStorageState', () => ({
   useLocalStorageState: (key: string, defaultValue: any) => {
     const stored = localStorage.getItem(key);
     return [stored === null ? defaultValue : JSON.parse(stored), testRunner.fn()];
   },
 }));
 
-rstest.mock('@xterm/xterm', () => ({
+rs.mock('@xterm/xterm', () => ({
   Terminal: testRunner.fn(),
 }));
 

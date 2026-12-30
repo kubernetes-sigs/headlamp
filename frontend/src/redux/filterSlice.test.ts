@@ -24,7 +24,7 @@ import filterReducer, {
 } from './filterSlice';
 
 // Mock getCluster to ensure a consistent key for localStorage tests
-rstest.mock('../lib/cluster', () => ({
+rs.mock('../lib/cluster', () => ({
   getCluster: () => 'test-cluster',
 }));
 

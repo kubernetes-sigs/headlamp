@@ -36,30 +36,31 @@ function renderWithTheme(ui: React.ReactElement) {
   );
 }
 
-const { mockActivityLaunch, mockActivityClose, mockUseSelectedClusters } = rstest.hoisted(() => ({
+const { mockActivityLaunch, mockActivityClose, mockUseSelectedClusters } = rs.hoisted(() => ({
   mockActivityLaunch: testRunner.fn(),
   mockActivityClose: testRunner.fn(),
   mockUseSelectedClusters: testRunner.fn(() => ['main']),
 }));
 
-rstest.mock('../../../lib/k8s', () => {
-  const actual = rstest.requireActual<typeof import('../../../lib/k8s')>(
-    '../../../lib/k8s'
-  ) as Record<string, any>;
+rs.mock('../../../lib/k8s', () => {
+  const actual = rs.requireActual<typeof import('../../../lib/k8s')>('../../../lib/k8s') as Record<
+    string,
+    any
+  >;
   return {
     ...actual,
     useSelectedClusters: () => mockUseSelectedClusters(),
   };
 });
 
-rstest.mock('../../activity/Activity', () => ({
+rs.mock('../../activity/Activity', () => ({
   Activity: {
     launch: (...args: any[]) => mockActivityLaunch(...args),
     close: (...args: any[]) => mockActivityClose(...args),
   },
 }));
 
-rstest.mock('../../pod/CreatePodForm', () => ({
+rs.mock('../../pod/CreatePodForm', () => ({
   default: (props: any) => (
     <div data-testid="create-pod-form">
       <span data-testid="form-resource-name">{props.resource?.metadata?.name ?? ''}</span>
@@ -77,7 +78,7 @@ rstest.mock('../../pod/CreatePodForm', () => ({
 }));
 
 let capturedEditorProps: any = null;
-rstest.mock('./EditorDialog', () => ({
+rs.mock('./EditorDialog', () => ({
   default: (props: any) => {
     capturedEditorProps = props;
     return (

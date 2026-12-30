@@ -18,19 +18,19 @@ import { render } from '@testing-library/react';
 import { TestContext } from '../../test';
 import PDBDetails from './Details';
 
-const { mockDetailsGrid } = rstest.hoisted(() => ({
+const { mockDetailsGrid } = rs.hoisted(() => ({
   mockDetailsGrid: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/podDisruptionBudget', () => ({
+rs.mock('../../lib/k8s/podDisruptionBudget', () => ({
   default: { kind: 'PodDisruptionBudget' },
 }));
 
-rstest.mock('../common/Label', () => ({
+rs.mock('../common/Label', () => ({
   StatusLabel: ({ children }: any) => children,
 }));
 
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;

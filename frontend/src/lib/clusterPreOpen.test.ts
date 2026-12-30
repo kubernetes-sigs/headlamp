@@ -41,11 +41,11 @@ import {
   settleClusterPreparationRun,
 } from './preparedClusterConnection';
 
-rstest.mock('../plugin/clusterPreOpen', () => ({
+rs.mock('../plugin/clusterPreOpen', () => ({
   hasClusterPreOpenHooks: testRunner.fn(() => true),
   runClusterPreOpenHooks: testRunner.fn(),
 }));
-rstest.mock('../stateless/findKubeconfigByClusterName', () => ({
+rs.mock('../stateless/findKubeconfigByClusterName', () => ({
   findKubeconfigByClusterName: testRunner.fn(),
 }));
 

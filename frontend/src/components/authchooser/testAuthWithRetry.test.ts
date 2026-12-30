@@ -18,7 +18,7 @@ import { testAuth } from '../../lib/k8s/api/v1/clusterApi';
 import type { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { testAuthWithRetry } from './testAuthWithRetry';
 
-rstest.mock('../../lib/k8s/api/v1/clusterApi', () => ({
+rs.mock('../../lib/k8s/api/v1/clusterApi', () => ({
   testAuth: testRunner.fn(),
 }));
 

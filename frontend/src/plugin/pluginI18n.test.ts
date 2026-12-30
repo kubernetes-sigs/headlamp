@@ -31,7 +31,7 @@ const mainI18n: { language: string; resolvedLanguage: string } = {
   resolvedLanguage: 'en',
 };
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ i18n: mainI18n }),
 }));
 

@@ -17,7 +17,7 @@
 import '../../i18n/config';
 import { fireEvent, render } from '@testing-library/react';
 
-rstest.mock('../../lib/k8s/namespace', () => ({
+rs.mock('../../lib/k8s/namespace', () => ({
   default: { useList: () => [[], null] },
 }));
 

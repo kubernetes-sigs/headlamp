@@ -35,7 +35,7 @@ const {
   conditionsTableRef,
   renderModeRef,
   node,
-} = rstest.hoisted(() => {
+} = rs.hoisted(() => {
   const sharedSpec = { podCIDR: '10.244.0.0/24', unschedulable: false, taints: [] };
   return {
     useList: testRunner.fn(),
@@ -80,28 +80,25 @@ const {
   };
 });
 
-rstest.mock('notistack', () => {
-  const actual = rstest.requireActual<typeof import('notistack')>('notistack') as Record<
-    string,
-    any
-  >;
+rs.mock('notistack', () => {
+  const actual = rs.requireActual<typeof import('notistack')>('notistack') as Record<string, any>;
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
   };
 });
 
-rstest.mock('../../lib/k8s/api/v1/apply', () => ({
+rs.mock('../../lib/k8s/api/v1/apply', () => ({
   apply: (...args: any[]) => mockApply(...args),
 }));
 
-rstest.mock('../../lib/k8s/api/v1/drainNode', () => ({
+rs.mock('../../lib/k8s/api/v1/drainNode', () => ({
   drainNode: (...args: any[]) => mockDrainNode(...args),
   drainNodeStatus: (...args: any[]) => mockDrainNodeStatus(...args),
 }));
 
-rstest.mock('../../redux/clusterActionSlice', () => {
-  const actual = rstest.requireActual<typeof import('../../redux/clusterActionSlice')>(
+rs.mock('../../redux/clusterActionSlice', () => {
+  const actual = rs.requireActual<typeof import('../../redux/clusterActionSlice')>(
     '../../redux/clusterActionSlice'
   ) as Record<string, any>;
   return {
@@ -110,29 +107,29 @@ rstest.mock('../../redux/clusterActionSlice', () => {
   };
 });
 
-rstest.mock('../cluster/Charts', () => ({
+rs.mock('../cluster/Charts', () => ({
   CpuCircularChart: () => <div data-testid="cpu-chart" />,
   MemoryCircularChart: () => <div data-testid="memory-chart" />,
   PodCapacityCircularChart: () => <div data-testid="pod-chart" />,
   EphemeralStorageCircularChart: () => <div data-testid="storage-chart" />,
 }));
 
-rstest.mock('./NodeShellAction', () => ({
+rs.mock('./NodeShellAction', () => ({
   NodeShellAction: () => <div data-testid="node-shell-action" />,
 }));
 
-rstest.mock('../../lib/k8s/node', () => ({
+rs.mock('../../lib/k8s/node', () => ({
   default: {
     useGet: (...args: any[]) => useGet(...args),
     useMetrics: () => useMetrics(),
     useNodeSummaryStats: () => useNodeSummaryStats(),
   },
 }));
-rstest.mock('../../lib/k8s/pod', () => ({ default: { useList } }));
+rs.mock('../../lib/k8s/pod', () => ({ default: { useList } }));
 
 // Keep the real allocation section and its table. Other node details and
 // actions do not participate in resource accounting.
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   ConditionsTable: () => <div data-testid="conditions-table" ref={conditionsTableRef} />,
   OwnedPodsSection: () => <div data-testid="owned-pods-section" />,
   MetadataDictGrid: ({ dict }: any) => (
@@ -180,7 +177,7 @@ rstest.mock('../common/Resource', () => ({
   },
 }));
 
-rstest.mock('../common/Resource/AuthVisible', () => ({
+rs.mock('../common/Resource/AuthVisible', () => ({
   default: ({ children }: any) => <>{children}</>,
 }));
 

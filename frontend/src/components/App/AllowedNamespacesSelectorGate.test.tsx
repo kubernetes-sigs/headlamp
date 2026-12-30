@@ -35,15 +35,15 @@ import AllowedNamespacesSelectorGate, {
 } from './AllowedNamespacesSelectorGate';
 import { useClusterSettings } from './Settings/useClusterSettings';
 
-const { namespaceLists } = rstest.hoisted(() => ({ namespaceLists: testRunner.fn() }));
-rstest.mock('../../lib/k8s/namespace', () => ({
+const { namespaceLists } = rs.hoisted(() => ({ namespaceLists: testRunner.fn() }));
+rs.mock('../../lib/k8s/namespace', () => ({
   default: { useList: namespaceLists },
 }));
-rstest.mock('../../lib/k8s/accessibleNamespaces', () => ({
+rs.mock('../../lib/k8s/accessibleNamespaces', () => ({
   shouldDiscoverNamespaces: testRunner.fn(() => false),
   useAccessibleNamespaces: testRunner.fn(() => ({ isPending: false, namespaces: undefined })),
 }));
-rstest.mock('../../redux/hooks', () => ({
+rs.mock('../../redux/hooks', () => ({
   useTypedSelector: testRunner.fn(() => false),
 }));
 

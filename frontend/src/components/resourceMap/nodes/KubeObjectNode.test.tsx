@@ -19,7 +19,7 @@ import { NodeProps } from '@xyflow/react';
 import { GraphNode } from '../graph/graphModel';
 import { KubeObjectNodeComponent } from './KubeObjectNode';
 
-const mocks = rstest.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   activityLaunch: testRunner.fn(),
   node: undefined as GraphNode | undefined,
   nodeSelection: undefined as string | undefined,
@@ -27,7 +27,7 @@ const mocks = rstest.hoisted(() => ({
   drawerLocation: 'split-right' as string,
 }));
 
-rstest.mock('../graphViewContext', () => ({
+rs.mock('../graphViewContext', () => ({
   useGraphView: () => ({
     nodeSelection: mocks.nodeSelection,
     setNodeSelection: mocks.setNodeSelection,
@@ -35,37 +35,37 @@ rstest.mock('../graphViewContext', () => ({
   useNode: () => mocks.node,
 }));
 
-rstest.mock('../../activity/Activity', () => ({
+rs.mock('../../activity/Activity', () => ({
   Activity: { launch: (...args: any[]) => mocks.activityLaunch(...args) },
 }));
 
-rstest.mock('../../../redux/hooks', () => ({
+rs.mock('../../../redux/hooks', () => ({
   useTypedSelector: (selector: any) =>
     selector({ drawerMode: { detailsDrawerLocation: mocks.drawerLocation } }),
 }));
 
-rstest.mock('../../../lib/k8s/cluster', () => ({}));
+rs.mock('../../../lib/k8s/cluster', () => ({}));
 
-rstest.mock('../../../lib/k8s/namespace', () => ({
+rs.mock('../../../lib/k8s/namespace', () => ({
   default: { isClassOf: () => false },
 }));
 
-rstest.mock('../../../lib/k8s/node', () => ({
+rs.mock('../../../lib/k8s/node', () => ({
   default: { isClassOf: () => false },
 }));
 
-rstest.mock('../../../lib/k8s/pod', () => ({
+rs.mock('../../../lib/k8s/pod', () => ({
   default: { isClassOf: () => false },
 }));
 
-rstest.mock('@xyflow/react', () => ({
+rs.mock('@xyflow/react', () => ({
   Handle: ({ position, type }: any) => (
     <span data-testid={`handle-${type}`} data-position={position} />
   ),
   Position: { Bottom: 'bottom', Top: 'top' },
 }));
 
-rstest.mock('@iconify/react', () => ({
+rs.mock('@iconify/react', () => ({
   Icon: ({ color, height, icon, width }: any) => (
     <span
       data-testid="status-icon"
@@ -77,7 +77,7 @@ rstest.mock('@iconify/react', () => ({
   ),
 }));
 
-rstest.mock('../kubeIcon/KubeIcon', () => ({
+rs.mock('../kubeIcon/KubeIcon', () => ({
   KubeIcon: ({ apiGroup, height, kind, width }: any) => (
     <span
       data-testid="kube-icon"
@@ -89,17 +89,17 @@ rstest.mock('../kubeIcon/KubeIcon', () => ({
   ),
 }));
 
-rstest.mock('../KubeObjectGlance/NodeGlance', () => ({
+rs.mock('../KubeObjectGlance/NodeGlance', () => ({
   NodeGlance: ({ node }: { node: GraphNode }) => <span data-testid="node-glance">{node.id}</span>,
 }));
 
-rstest.mock('../details/GraphNodeDetails', () => ({
+rs.mock('../details/GraphNodeDetails', () => ({
   GraphNodeDetails: ({ node }: { node: GraphNode }) => (
     <span data-testid="graph-node-details">{node.id}</span>
   ),
 }));
 
-rstest.mock('./GroupNode', () => ({
+rs.mock('./GroupNode', () => ({
   GroupNodeComponent: ({ id }: { id: string }) => <span data-testid="group-node">{id}</span>,
 }));
 

@@ -18,14 +18,14 @@ const mockTerminal = testRunner.fn();
 const mockFitAddon = testRunner.fn();
 const mockSearchAddon = testRunner.fn();
 
-rstest.mock('@xterm/xterm', () => ({ Terminal: mockTerminal }));
-rstest.mock('@xterm/addon-fit', () => ({ FitAddon: mockFitAddon }));
-rstest.mock('@xterm/addon-search', () => ({ SearchAddon: mockSearchAddon }));
-rstest.mock('@xterm/xterm/css/xterm.css', () => ({}));
+rs.mock('@xterm/xterm', () => ({ Terminal: mockTerminal }));
+rs.mock('@xterm/addon-fit', () => ({ FitAddon: mockFitAddon }));
+rs.mock('@xterm/addon-search', () => ({ SearchAddon: mockSearchAddon }));
+rs.mock('@xterm/xterm/css/xterm.css', () => ({}));
 
 describe('loadXterm', () => {
   beforeEach(() => {
-    rstest.resetModules();
+    rs.resetModules();
   });
 
   it('loads and caches xterm core modules synchronously after first load', async () => {
@@ -53,13 +53,13 @@ describe('loadXterm', () => {
   });
 
   it('tries again after a failed load', async () => {
-    rstest.doMock('@xterm/xterm', () => {
+    rs.doMock('@xterm/xterm', () => {
       throw new Error('chunk failed');
     });
     const mod = await import('./loadXterm');
     await expect(mod.loadXtermCore()).rejects.toThrow();
 
-    rstest.doMock('@xterm/xterm', () => ({ Terminal: mockTerminal }));
+    rs.doMock('@xterm/xterm', () => ({ Terminal: mockTerminal }));
 
     expect(await mod.loadXtermCore()).toEqual({ Terminal: mockTerminal, FitAddon: mockFitAddon });
   });

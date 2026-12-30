@@ -18,13 +18,13 @@ import { render } from '@testing-library/react';
 import { TestContext } from '../../test';
 import CertificateSigningRequestList from './List';
 
-const { mockListView } = rstest.hoisted(() => ({ mockListView: testRunner.fn() }));
+const { mockListView } = rs.hoisted(() => ({ mockListView: testRunner.fn() }));
 
-rstest.mock('../../lib/k8s/certificateSigningRequest', () => ({
+rs.mock('../../lib/k8s/certificateSigningRequest', () => ({
   default: { kind: 'CertificateSigningRequest', apiName: 'certificatesigningrequests' },
 }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

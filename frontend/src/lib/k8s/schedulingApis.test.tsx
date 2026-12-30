@@ -29,15 +29,15 @@ import {
   withApiVersion,
 } from './schedulingApis';
 
-const { mockRequest } = rstest.hoisted(() => ({ mockRequest: testRunner.fn() }));
+const { mockRequest } = rs.hoisted(() => ({ mockRequest: testRunner.fn() }));
 
-rstest.mock('./api/v1/clusterRequests', () => ({
-  ...rstest.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
+rs.mock('./api/v1/clusterRequests', () => ({
+  ...rs.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
   request: mockRequest,
 }));
 
-rstest.mock('./api/v1/hooks', () => ({
-  ...rstest.requireActual<typeof import('./api/v1/hooks')>('./api/v1/hooks'),
+rs.mock('./api/v1/hooks', () => ({
+  ...rs.requireActual<typeof import('./api/v1/hooks')>('./api/v1/hooks'),
   useSelectedClusters: testRunner.fn(),
 }));
 

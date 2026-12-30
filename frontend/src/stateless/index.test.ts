@@ -54,14 +54,14 @@ import {
 } from './index';
 import { updateStatelessClusterKubeconfig } from './updateStatelessClusterKubeconfig';
 
-rstest.mock('../lib/k8s/api/v1/clusterRequests', () => {
-  const actual = rstest.requireActual<typeof import('../lib/k8s/api/v1/clusterRequests')>(
+rs.mock('../lib/k8s/api/v1/clusterRequests', () => {
+  const actual = rs.requireActual<typeof import('../lib/k8s/api/v1/clusterRequests')>(
     '../lib/k8s/api/v1/clusterRequests'
   ) as any;
   return { ...actual, request: testRunner.fn() };
 });
 
-rstest.mock('../plugin/clusterPreOpen', () => ({
+rs.mock('../plugin/clusterPreOpen', () => ({
   hasClusterPreOpenHooks: testRunner.fn(() => false),
   runClusterPreOpenHooks: testRunner.fn(),
 }));

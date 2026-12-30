@@ -19,15 +19,15 @@ import { TestContext } from '../../test';
 import { RuntimeClassList } from './List';
 import { RUNTIME_CLASS_DUMMY_DATA } from './storyHelper';
 
-const { mockListView } = rstest.hoisted(() => ({
+const { mockListView } = rs.hoisted(() => ({
   mockListView: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/runtime', () => ({
+rs.mock('../../lib/k8s/runtime', () => ({
   RuntimeClass: { kind: 'RuntimeClass' },
 }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

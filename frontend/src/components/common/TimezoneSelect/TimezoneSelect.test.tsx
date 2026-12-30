@@ -20,7 +20,7 @@ import TimezoneSelect from './TimezoneSelect';
 
 let currentLanguage = 'en';
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.split('|')[1] || key,
     i18n: { language: currentLanguage },

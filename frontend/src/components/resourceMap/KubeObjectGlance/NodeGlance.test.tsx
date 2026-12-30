@@ -17,17 +17,17 @@
 import { render, screen } from '@testing-library/react';
 import { NodeGlance } from './NodeGlance';
 
-const mocks = rstest.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   state: { graphView: { glances: {} as Record<string, any> } },
 }));
 
-rstest.mock('react-redux', () => ({
+rs.mock('react-redux', () => ({
   useSelector: (selector: (state: any) => unknown) => selector(mocks.state),
 }));
-rstest.mock('../../../lib/k8s/KubeObject', () => ({
+rs.mock('../../../lib/k8s/KubeObject', () => ({
   KubeObject: class KubeObject {},
 }));
-rstest.mock('./KubeObjectGlance', () => ({
+rs.mock('./KubeObjectGlance', () => ({
   KubeObjectGlance: ({ resource }: any) => <div>kube:{resource.name}</div>,
 }));
 

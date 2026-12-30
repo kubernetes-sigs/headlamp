@@ -18,15 +18,15 @@ import { render } from '@testing-library/react';
 import { TestContext } from '../../test';
 import PriorityClassDetails from './Details';
 
-const { mockDetailsGrid } = rstest.hoisted(() => ({
+const { mockDetailsGrid } = rs.hoisted(() => ({
   mockDetailsGrid: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/priorityClass', () => ({
+rs.mock('../../lib/k8s/priorityClass', () => ({
   default: { kind: 'PriorityClass' },
 }));
 
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;

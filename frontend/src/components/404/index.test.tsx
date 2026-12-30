@@ -17,7 +17,7 @@
 import { render, screen } from '@testing-library/react';
 import NotFoundComponent from '.';
 
-rstest.mock('notistack', () => ({
+rs.mock('notistack', () => ({
   useSnackbar: () => ({ enqueueSnackbar: testRunner.fn() }),
 }));
 

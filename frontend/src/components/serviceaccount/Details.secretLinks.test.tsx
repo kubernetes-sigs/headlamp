@@ -21,7 +21,7 @@ import { getDefaultRoutes, setDefaultRoutes } from '../../lib/router/getDefaultR
 import { TestContext } from '../../test';
 import ServiceAccountDetails from './Details';
 
-const { serviceAccount, mockActivityLaunch, roleList, clusterRoleList } = rstest.hoisted(() => ({
+const { serviceAccount, mockActivityLaunch, roleList, clusterRoleList } = rs.hoisted(() => ({
   serviceAccount: { current: {} as any },
   mockActivityLaunch: testRunner.fn(),
   roleList: testRunner.fn(),
@@ -30,20 +30,20 @@ const { serviceAccount, mockActivityLaunch, roleList, clusterRoleList } = rstest
 
 // Importing the real k8s classes here runs into the lib/k8s import cycle, so only stub what
 // this page imports from there.
-rstest.mock('../../lib/k8s', () => ({
+rs.mock('../../lib/k8s', () => ({
   ResourceClasses: {},
   useSelectedClusters: () => ['cluster-b'],
 }));
-rstest.mock('../../lib/k8s/serviceAccount', () => ({ default: { kind: 'ServiceAccount' } }));
-rstest.mock('../../lib/k8s/roleBinding', () => ({ default: { useList: roleList } }));
-rstest.mock('../../lib/k8s/clusterRoleBinding', () => ({ default: { useList: clusterRoleList } }));
+rs.mock('../../lib/k8s/serviceAccount', () => ({ default: { kind: 'ServiceAccount' } }));
+rs.mock('../../lib/k8s/roleBinding', () => ({ default: { useList: roleList } }));
+rs.mock('../../lib/k8s/clusterRoleBinding', () => ({ default: { useList: clusterRoleList } }));
 
-rstest.mock('../common/SectionBox', () => {
+rs.mock('../common/SectionBox', () => {
   const SectionBox = ({ children }: PropsWithChildren) => <>{children}</>;
   return { default: SectionBox, SectionBox };
 });
 
-rstest.mock('../common/SimpleTable', () => ({
+rs.mock('../common/SimpleTable', () => ({
   default: ({
     data,
     errorMessage,
@@ -61,12 +61,12 @@ rstest.mock('../common/SimpleTable', () => ({
 }));
 
 // With the details drawer on (the default), Link opens the Secret through Activity.launch.
-rstest.mock('../activity/Activity', () => ({
+rs.mock('../activity/Activity', () => ({
   Activity: { launch: (...args: any[]) => mockActivityLaunch(...args) },
 }));
 
 // DetailsGrid normally fetches the ServiceAccount. Render its extra info rows for a fixed item.
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => (
     <div>
       {props.extraInfo(serviceAccount.current).map((row: any) => (

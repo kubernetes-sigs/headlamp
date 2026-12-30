@@ -29,8 +29,8 @@ import { Notification, setNotifications } from './notificationsSlice';
 const mockPush = testRunner.fn();
 let mockWarnings: Record<string, { warnings: any[] }> = {};
 
-rstest.mock('react-router', () => {
-  const actual = rstest.requireActual<typeof import('react-router')>('react-router') as Record<
+rs.mock('react-router', () => {
+  const actual = rs.requireActual<typeof import('react-router')>('react-router') as Record<
     string,
     any
   >;
@@ -40,8 +40,8 @@ rstest.mock('react-router', () => {
   };
 });
 
-rstest.mock('../../../lib/k8s/event', () => {
-  const actual = rstest.requireActual<typeof import('../../../lib/k8s/event')>(
+rs.mock('../../../lib/k8s/event', () => {
+  const actual = rs.requireActual<typeof import('../../../lib/k8s/event')>(
     '../../../lib/k8s/event'
   ) as Record<string, any>;
   return {
@@ -50,7 +50,7 @@ rstest.mock('../../../lib/k8s/event', () => {
   };
 });
 
-rstest.mock('react-window', () => ({
+rs.mock('react-window', () => ({
   FixedSizeList: ({ itemCount, children: Row }: any) => (
     <div data-testid="notifications-list">
       {Array.from({ length: itemCount }).map((_, index) => (

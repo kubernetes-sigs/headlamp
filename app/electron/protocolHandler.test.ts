@@ -18,7 +18,7 @@ import { dialog } from 'electron';
 import { registerOAuthProvider } from './oauthProvider';
 import { createProtocolHandler } from './protocolHandler';
 
-const electronMocks = rstest.hoisted(() => ({
+const electronMocks = rs.hoisted(() => ({
   listeners: new Map<string, (...args: any[]) => void>(),
   on: testRunner.fn((event: string, listener: (...args: any[]) => void) => {
     electronMocks.listeners.set(event, listener);
@@ -40,7 +40,7 @@ function webContents() {
   };
 }
 
-rstest.mock('electron', () => ({
+rs.mock('electron', () => ({
   app: { on: electronMocks.on },
   dialog: { showErrorBox: electronMocks.showErrorBox },
 }));

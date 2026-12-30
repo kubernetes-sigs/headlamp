@@ -21,13 +21,13 @@ import { TestContext } from '../../../test';
 import { NodesStatusCircleChart, PodsStatusCircleChart } from './StatusCharts';
 
 // Mock createRouteURL so history.push gets a cluster-aware path
-rstest.mock('../../../lib/router/createRouteURL', () => ({
+rs.mock('../../../lib/router/createRouteURL', () => ({
   createRouteURL: (routeName: string) => `/c/story-cluster/${routeName}`,
 }));
 
 // Mock Link to avoid the deep import chain:
 // Link → KubeNodeDetails → Deployment → replicaSet → KubeObject (circular)
-rstest.mock('../../common/Link', () => ({
+rs.mock('../../common/Link', () => ({
   default: ({
     children,
     routeName,
@@ -39,7 +39,7 @@ rstest.mock('../../common/Link', () => ({
 }));
 
 // Mock node upgrade detection (has its own async hooks)
-rstest.mock('../../node/upgradeDetection', () => ({
+rs.mock('../../node/upgradeDetection', () => ({
   hasAKSManagedNodes: () => false,
   useIsUpgradeDetected: () => false,
 }));

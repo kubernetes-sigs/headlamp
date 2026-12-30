@@ -24,13 +24,13 @@ import ResourceClaimList from './ResourceClaimList';
 // eslint-disable-next-line no-unused-vars
 const _dont_delete_me = App;
 
-const { mockListView } = rstest.hoisted(() => ({ mockListView: testRunner.fn() }));
+const { mockListView } = rs.hoisted(() => ({ mockListView: testRunner.fn() }));
 
-rstest.mock('../../lib/k8s/resourceAvailability', () => ({
+rs.mock('../../lib/k8s/resourceAvailability', () => ({
   useClustersServing: testRunner.fn(),
 }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

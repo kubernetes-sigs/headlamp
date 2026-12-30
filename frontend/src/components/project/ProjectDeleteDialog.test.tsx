@@ -17,8 +17,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 
-// Hoist the MockKubeObject before any imports so rstest.mock can use it
-const { MockKubeObject, mockClusterAction } = rstest.hoisted(() => {
+// Hoist the MockKubeObject before any imports so rs.mock can use it
+const { MockKubeObject, mockClusterAction } = rs.hoisted(() => {
   class MockKubeObject {
     jsonData: any;
     static kind = '';
@@ -40,14 +40,14 @@ const { MockKubeObject, mockClusterAction } = rstest.hoisted(() => {
   return { MockKubeObject, mockClusterAction };
 });
 
-rstest.mock('../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
-rstest.mock('../../lib/k8s/namespace', () => ({
+rs.mock('../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
+rs.mock('../../lib/k8s/namespace', () => ({
   __esModule: true,
   default: MockKubeObject,
 }));
 
-rstest.mock('../../redux/clusterActionSlice', () => {
-  const actual = rstest.requireActual<typeof import('../../redux/clusterActionSlice')>(
+rs.mock('../../redux/clusterActionSlice', () => {
+  const actual = rs.requireActual<typeof import('../../redux/clusterActionSlice')>(
     '../../redux/clusterActionSlice'
   );
   return {
@@ -56,7 +56,7 @@ rstest.mock('../../redux/clusterActionSlice', () => {
   };
 });
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options?: any) => {
       if (options?.projectName) {
@@ -67,7 +67,7 @@ rstest.mock('react-i18next', () => ({
   }),
 }));
 
-rstest.mock('../common/Resource/AuthVisible', () => ({
+rs.mock('../common/Resource/AuthVisible', () => ({
   __esModule: true,
   default: ({ children }: any) => <div>{children}</div>,
 }));

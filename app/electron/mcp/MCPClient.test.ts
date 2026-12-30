@@ -19,7 +19,7 @@ import os from 'os';
 import path from 'path';
 import MCPClient from './MCPClient';
 
-rstest.mock('electron', () => ({
+rs.mock('electron', () => ({
   app: {
     getPath: testRunner.fn().mockReturnValue('/tmp'),
   },
@@ -190,11 +190,11 @@ describe('MCPClient', () => {
       };
     });
 
-    rstest.resetModules();
-    rstest.doMock('@langchain/mcp-adapters', () => ({
+    rs.resetModules();
+    rs.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    rstest.doMock('./MCPSettings', () => ({
+    rs.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings: testRunner.fn().mockReturnValue({ serverA: { url: 'http://x' } }),
       hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
@@ -223,13 +223,13 @@ describe('MCPClient', () => {
 
   it('initialize leaves the MCP server client dormant', async () => {
     // Mock MCPSettings to return no servers
-    rstest.doMock('./MCPSettings', () => ({
+    rs.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings: testRunner.fn().mockReturnValue({}),
       hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
     // Mock MultiServerMCPClient just in case, it should not be constructed
     const MultiServerMCPClientMock = testRunner.fn();
-    rstest.doMock('@langchain/mcp-adapters', () => ({
+    rs.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
 
@@ -250,9 +250,9 @@ describe('MCPClient', () => {
       MultiServerMCPClient: testRunner.fn(),
     }));
 
-    rstest.resetModules();
-    rstest.doMock('@langchain/mcp-adapters', adapterFactory);
-    rstest.doMock('./MCPSettings', () => ({
+    rs.resetModules();
+    rs.doMock('@langchain/mcp-adapters', adapterFactory);
+    rs.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings: testRunner.fn().mockReturnValue({ serverA: { url: 'http://x' } }),
       hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
@@ -279,11 +279,11 @@ describe('MCPClient', () => {
       .fn()
       .mockReturnValue({ serverA: { url: 'http://x' } });
 
-    rstest.resetModules();
-    rstest.doMock('@langchain/mcp-adapters', () => ({
+    rs.resetModules();
+    rs.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    rstest.doMock('./MCPSettings', () => ({
+    rs.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings,
       hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
@@ -318,11 +318,11 @@ describe('MCPClient', () => {
       };
     });
 
-    rstest.resetModules();
-    rstest.doMock('@langchain/mcp-adapters', () => ({
+    rs.resetModules();
+    rs.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    rstest.doMock('./MCPSettings', () => ({
+    rs.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings: testRunner.fn().mockReturnValue({ serverA: { url: 'http://x' } }),
       hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
@@ -365,11 +365,11 @@ describe('MCPClient', () => {
       return instances.shift();
     });
 
-    rstest.resetModules();
-    rstest.doMock('@langchain/mcp-adapters', () => ({
+    rs.resetModules();
+    rs.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    rstest.doMock('./MCPSettings', () => ({
+    rs.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings,
       hasClusterDependentServers: testRunner.fn().mockReturnValue(true),
     }));
@@ -414,11 +414,11 @@ describe('MCPClient', () => {
       return instances.shift();
     });
 
-    rstest.resetModules();
-    rstest.doMock('@langchain/mcp-adapters', () => ({
+    rs.resetModules();
+    rs.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    rstest.doMock('./MCPSettings', () => ({
+    rs.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings,
       hasClusterDependentServers: testRunner.fn().mockReturnValue(true),
     }));
@@ -465,11 +465,11 @@ describe('MCPClient', () => {
       };
     });
 
-    rstest.resetModules();
-    rstest.doMock('@langchain/mcp-adapters', () => ({
+    rs.resetModules();
+    rs.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    rstest.doMock('./MCPSettings', () => ({
+    rs.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings: testRunner.fn().mockReturnValue({ serverA: {} }),
       hasClusterDependentServers: testRunner.fn().mockReturnValue(true),
     }));
@@ -509,9 +509,9 @@ describe('MCPClient', () => {
     }));
     const saveMCPSettings = testRunner.fn();
 
-    rstest.resetModules();
-    rstest.doMock('@langchain/mcp-adapters', adapterFactory);
-    rstest.doMock('./MCPSettings', () => ({
+    rs.resetModules();
+    rs.doMock('@langchain/mcp-adapters', adapterFactory);
+    rs.doMock('./MCPSettings', () => ({
       loadMCPSettings: testRunner.fn().mockReturnValue({ enabled: false, servers: [] }),
       saveMCPSettings,
       showSettingsChangeDialog: testRunner.fn().mockResolvedValue(true),
@@ -538,8 +538,8 @@ describe('MCPClient', () => {
   it('reconnects an active MCP client after configuration changes', async () => {
     const saveMCPSettings = testRunner.fn();
 
-    rstest.resetModules();
-    rstest.doMock('./MCPSettings', () => ({
+    rs.resetModules();
+    rs.doMock('./MCPSettings', () => ({
       loadMCPSettings: testRunner.fn().mockReturnValue({ enabled: true, servers: [] }),
       saveMCPSettings,
       showSettingsChangeDialog: testRunner.fn().mockResolvedValue(true),
@@ -580,11 +580,11 @@ describe('MCPClient', () => {
     });
     const saveMCPSettings = testRunner.fn();
 
-    rstest.resetModules();
-    rstest.doMock('@langchain/mcp-adapters', () => ({
+    rs.resetModules();
+    rs.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    rstest.doMock('./MCPSettings', () => ({
+    rs.doMock('./MCPSettings', () => ({
       loadMCPSettings: testRunner.fn().mockReturnValue({ enabled: true, servers: [] }),
       saveMCPSettings,
       showSettingsChangeDialog: testRunner.fn().mockResolvedValue(true),
@@ -614,8 +614,8 @@ describe('MCPClient', () => {
   it.each([null, ['old-cluster'], ['z-current', 'a-selected']])(
     'restores cluster context when an MCP restart fails from %j',
     async oldClusters => {
-      rstest.resetModules();
-      rstest.doMock('./MCPSettings', () => ({
+      rs.resetModules();
+      rs.doMock('./MCPSettings', () => ({
         makeMcpServersFromSettings: testRunner.fn().mockReturnValue({}),
         hasClusterDependentServers: testRunner.fn().mockReturnValue(true),
       }));
@@ -660,11 +660,11 @@ describe('MCPClient', () => {
         };
       });
 
-      rstest.resetModules();
-      rstest.doMock('@langchain/mcp-adapters', () => ({
+      rs.resetModules();
+      rs.doMock('@langchain/mcp-adapters', () => ({
         MultiServerMCPClient: MultiServerMCPClientMock,
       }));
-      rstest.doMock('./MCPSettings', () => ({
+      rs.doMock('./MCPSettings', () => ({
         makeMcpServersFromSettings: testRunner.fn().mockReturnValue({ privateServer: {} }),
         hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
       }));
@@ -699,14 +699,14 @@ describe('MCPClient', () => {
       return { getTools, close };
     });
 
-    rstest.resetModules();
-    rstest.doMock('@langchain/mcp-adapters', () => ({
+    rs.resetModules();
+    rs.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     // make servers exist, but indicate no cluster-dependent servers
     const makeMcpServersFromSettings = testRunner.fn().mockReturnValue({ serverA: {} });
     const hasClusterDependentServers = testRunner.fn().mockReturnValue(false);
-    rstest.doMock('./MCPSettings', () => ({
+    rs.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings,
       hasClusterDependentServers,
     }));
@@ -732,11 +732,11 @@ describe('MCPClient', () => {
       return { getTools, close };
     });
 
-    rstest.resetModules();
-    rstest.doMock('@langchain/mcp-adapters', () => ({
+    rs.resetModules();
+    rs.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    rstest.doMock('./MCPSettings', () => ({
+    rs.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings: testRunner.fn().mockReturnValue({ serverA: {} }),
       hasClusterDependentServers: testRunner.fn().mockReturnValue(true),
     }));
@@ -773,9 +773,9 @@ describe('MCPClient', () => {
       };
     });
 
-    rstest.resetModules();
-    rstest.doUnmock('./MCPSettings');
-    rstest.doMock('@langchain/mcp-adapters', () => ({
+    rs.resetModules();
+    rs.doUnmock('./MCPSettings');
+    rs.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     fs.writeFileSync(
@@ -821,11 +821,11 @@ describe('MCPClient', () => {
       return { getTools, close };
     });
 
-    rstest.resetModules();
-    rstest.doMock('@langchain/mcp-adapters', () => ({
+    rs.resetModules();
+    rs.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
-    rstest.doMock('./MCPSettings', () => ({
+    rs.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings: testRunner.fn().mockReturnValue({ serverA: {} }),
       hasClusterDependentServers: testRunner.fn().mockReturnValue(true),
     }));
@@ -851,12 +851,12 @@ describe('MCPClient', () => {
       return { getTools: testRunner.fn().mockResolvedValue([]), close };
     });
 
-    rstest.resetModules();
-    rstest.doMock('@langchain/mcp-adapters', () => ({
+    rs.resetModules();
+    rs.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     const makeMcpServersFromSettings = testRunner.fn().mockReturnValue({ serverA: {} });
-    rstest.doMock('./MCPSettings', () => ({
+    rs.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings,
       hasClusterDependentServers: testRunner.fn().mockReturnValue(true),
     }));
@@ -893,13 +893,13 @@ describe('MCPClient', () => {
     });
 
     // Ensure module cache is cleared so our doMock is respected when importing the MCPClient module
-    rstest.resetModules();
-    rstest.doMock('@langchain/mcp-adapters', () => ({
+    rs.resetModules();
+    rs.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: MultiServerMCPClientMock,
     }));
     const makeMcpServersFromSettings = testRunner.fn().mockReturnValue({ serverA: {} });
     const hasClusterDependentServers = testRunner.fn().mockReturnValue(true);
-    rstest.doMock('./MCPSettings', () => ({
+    rs.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings,
       hasClusterDependentServers,
     }));
@@ -987,12 +987,12 @@ describe('MCPClient#mcpExecuteTool', () => {
     if (debug) {
       process.env.HEADLAMP_MCP_DEBUG = 'true';
     }
-    rstest.resetModules();
-    rstest.doMock('./MCPSettings', () => ({
+    rs.resetModules();
+    rs.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings: testRunner.fn().mockReturnValue({}),
       hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
-    rstest.doMock('./MCPToolStateStore', () => ({
+    rs.doMock('./MCPToolStateStore', () => ({
       parseServerNameToolName: testRunner.fn().mockImplementation((fullName: string) => {
         const [serverName, ...rest] = fullName.split('.');
         return { serverName, toolName: rest.join('.') };
@@ -1009,7 +1009,7 @@ describe('MCPClient#mcpExecuteTool', () => {
     }));
 
     // Ensure initialize can construct a client with getTools/close methods
-    rstest.doMock('@langchain/mcp-adapters', () => ({
+    rs.doMock('@langchain/mcp-adapters', () => ({
       MultiServerMCPClient: testRunner.fn().mockImplementation(function () {
         return {
           getTools: testRunner.fn().mockResolvedValue([]),
@@ -1056,12 +1056,12 @@ describe('MCPClient#mcpExecuteTool', () => {
   });
 
   it('returns error when parameter validation fails', async () => {
-    rstest.resetModules();
-    rstest.doMock('./MCPSettings', () => ({
+    rs.resetModules();
+    rs.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings: testRunner.fn().mockReturnValue({}),
       hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
-    rstest.doMock('./MCPToolStateStore', () => ({
+    rs.doMock('./MCPToolStateStore', () => ({
       parseServerNameToolName: rs
         .fn()
         .mockReturnValue({ serverName: 'serverA', toolName: 'tool1' }),
@@ -1096,8 +1096,8 @@ describe('MCPClient#mcpExecuteTool', () => {
   });
 
   it('returns error when tool is disabled', async () => {
-    rstest.resetModules();
-    rstest.doMock('./MCPToolStateStore', () => ({
+    rs.resetModules();
+    rs.doMock('./MCPToolStateStore', () => ({
       parseServerNameToolName: testRunner.fn().mockReturnValue({ serverName: 's', toolName: 't' }),
       validateToolArgs: testRunner.fn().mockReturnValue({ valid: true }),
       MCPToolStateStore: testRunner.fn().mockImplementation(function () {
@@ -1122,8 +1122,8 @@ describe('MCPClient#mcpExecuteTool', () => {
   });
 
   it('returns error when tool not found', async () => {
-    rstest.resetModules();
-    rstest.doMock('./MCPToolStateStore', () => ({
+    rs.resetModules();
+    rs.doMock('./MCPToolStateStore', () => ({
       parseServerNameToolName: testRunner
         .fn()
         .mockReturnValue({ serverName: 'srv', toolName: 'missing' }),
@@ -1152,9 +1152,9 @@ describe('MCPClient#mcpExecuteTool', () => {
   });
 
   it('returns undefined when mcpToolState is not set', async () => {
-    rstest.resetModules();
+    rs.resetModules();
     // Keep default behavior for parse/validate but it's irrelevant here
-    rstest.doMock('./MCPToolStateStore', () => ({
+    rs.doMock('./MCPToolStateStore', () => ({
       parseServerNameToolName: testRunner.fn().mockReturnValue({ serverName: 'x', toolName: 'y' }),
       validateToolArgs: testRunner.fn().mockReturnValue({ valid: true }),
       MCPToolStateStore: testRunner.fn().mockImplementation(function () {
@@ -1181,15 +1181,15 @@ describe('MCPClient#mcpExecuteTool', () => {
     ['allOf allowing null', { allOf: [{}, { type: ['string', 'null'] }] }, null],
     ['oneOf allowing null', { oneOf: [{}, { type: 'string' }] }, null],
   ])('executes a required %s using real validateToolArgs', async (_name, propSchema, value) => {
-    rstest.resetModules();
-    rstest.doMock('./MCPSettings', () => ({
+    rs.resetModules();
+    rs.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings: testRunner.fn().mockReturnValue({}),
       hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
-    const realStore = await rstest.importActual<typeof import('./MCPToolStateStore')>(
+    const realStore = await rs.importActual<typeof import('./MCPToolStateStore')>(
       './MCPToolStateStore'
     );
-    rstest.doMock('./MCPToolStateStore', () => ({
+    rs.doMock('./MCPToolStateStore', () => ({
       ...realStore,
       parseServerNameToolName: rs
         .fn()
@@ -1258,15 +1258,15 @@ describe('MCPClient#mcpExecuteTool', () => {
       /got null/,
     ],
   ])('does not invoke the tool for a required %s', async (_name, propSchema, args, error) => {
-    rstest.resetModules();
-    rstest.doMock('./MCPSettings', () => ({
+    rs.resetModules();
+    rs.doMock('./MCPSettings', () => ({
       makeMcpServersFromSettings: testRunner.fn().mockReturnValue({}),
       hasClusterDependentServers: testRunner.fn().mockReturnValue(false),
     }));
-    const realStore = await rstest.importActual<typeof import('./MCPToolStateStore')>(
+    const realStore = await rs.importActual<typeof import('./MCPToolStateStore')>(
       './MCPToolStateStore'
     );
-    rstest.doMock('./MCPToolStateStore', () => ({
+    rs.doMock('./MCPToolStateStore', () => ({
       ...realStore,
       parseServerNameToolName: rs
         .fn()

@@ -26,12 +26,12 @@ import {
 } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 
-rstest.mock('../cluster', () => ({
+rs.mock('../cluster', () => ({
   formatClusterPathParam: testRunner.fn(),
   getCluster: testRunner.fn(),
   getSelectedClusters: testRunner.fn(),
 }));
-const discoveryStore = rstest.hoisted(() => {
+const discoveryStore = rs.hoisted(() => {
   const listeners = new Set<() => void>();
   return {
     version: 0,
@@ -42,7 +42,7 @@ const discoveryStore = rstest.hoisted(() => {
     },
   };
 });
-rstest.mock('../../helpers/clusterSettings', () => ({
+rs.mock('../../helpers/clusterSettings', () => ({
   loadClusterSettings: testRunner.fn(),
   getCombinedAllowedNamespaces: testRunner.fn(() => []),
   hasAllowedNamespacesRestriction: testRunner.fn(() => false),
@@ -54,22 +54,22 @@ rstest.mock('../../helpers/clusterSettings', () => ({
   getDiscoveredNamespacesVersion: () => discoveryStore.version,
   getDiscoveryGeneration: () => 0,
 }));
-rstest.mock('../router/createRouteURL', () => ({ createRouteURL: testRunner.fn() }));
-rstest.mock('../util', () => ({ timeAgo: testRunner.fn() }));
-rstest.mock('./api/v1/clusterRequests', () => ({ post: testRunner.fn() }));
-rstest.mock('./api/v1/factories', () => ({
+rs.mock('../router/createRouteURL', () => ({ createRouteURL: testRunner.fn() }));
+rs.mock('../util', () => ({ timeAgo: testRunner.fn() }));
+rs.mock('./api/v1/clusterRequests', () => ({ post: testRunner.fn() }));
+rs.mock('./api/v1/factories', () => ({
   apiFactory: testRunner.fn(),
   apiFactoryWithNamespace: testRunner.fn(),
 }));
-const { actualUseConnectApi } = rstest.hoisted(() => ({
+const { actualUseConnectApi } = rs.hoisted(() => ({
   actualUseConnectApi: {
     current: undefined as unknown as typeof import('./api/v1/hooks').useConnectApi,
   },
 }));
 
-rstest.mock('./api/v1/hooks', () => {
+rs.mock('./api/v1/hooks', () => {
   const actual: typeof import('./api/v1/hooks') =
-    rstest.requireActual<typeof import('./api/v1/hooks')>('./api/v1/hooks');
+    rs.requireActual<typeof import('./api/v1/hooks')>('./api/v1/hooks');
   // Keep the real hook reachable through a plain reference: mock implementations
   // are wiped by testRunner.resetAllMocks(), which other suites in this file call.
   actualUseConnectApi.current = actual.useConnectApi;
@@ -79,12 +79,12 @@ rstest.mock('./api/v1/hooks', () => {
     useSelectedClusters: testRunner.fn(),
   };
 });
-rstest.mock('./api/v2/hooks', () => ({ useKubeObject: testRunner.fn() }));
-rstest.mock('./api/v2/useKubeObjectList', () => ({
+rs.mock('./api/v2/hooks', () => ({ useKubeObject: testRunner.fn() }));
+rs.mock('./api/v2/useKubeObjectList', () => ({
   makeListRequests: testRunner.fn(),
   useKubeObjectList: testRunner.fn(),
 }));
-rstest.mock('./patchUtils', () => ({
+rs.mock('./patchUtils', () => ({
   computePatchOperations: testRunner.fn(),
   computeRawPatchCount: testRunner.fn(),
 }));

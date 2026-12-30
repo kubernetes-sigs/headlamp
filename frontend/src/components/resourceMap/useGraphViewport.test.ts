@@ -19,7 +19,7 @@ import { Node } from '@xyflow/react';
 import { maxZoom, minZoom, viewportPaddingPx } from './graphConstants';
 import { useGraphViewport } from './useGraphViewport';
 
-const mocks = rstest.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   getNodes: testRunner.fn(),
   getLayoutNodesBounds: testRunner.fn(),
   getFlowNodesBounds: testRunner.fn(),
@@ -28,7 +28,7 @@ const mocks = rstest.hoisted(() => ({
   setZoomMode: testRunner.fn(),
 }));
 
-rstest.mock('@xyflow/react', () => ({
+rs.mock('@xyflow/react', () => ({
   getNodesBounds: mocks.getLayoutNodesBounds,
   getViewportForBounds: mocks.getViewportForBounds,
   useReactFlow: () => ({
@@ -40,7 +40,7 @@ rstest.mock('@xyflow/react', () => ({
     selector({ width: 800, height: 400 }),
 }));
 
-rstest.mock('../globalSearch/useLocalStorageState', () => ({
+rs.mock('../globalSearch/useLocalStorageState', () => ({
   useLocalStorageState: () => ['100%', mocks.setZoomMode],
 }));
 

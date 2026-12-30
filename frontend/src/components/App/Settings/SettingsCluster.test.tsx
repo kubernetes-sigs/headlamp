@@ -55,7 +55,7 @@ const {
   mockCompleteClusterConnectionPreparation,
   mockGetAcceptedStoredKubeconfig,
   mockState,
-} = rstest.hoisted(() => ({
+} = rs.hoisted(() => ({
   mockDeleteCluster: testRunner.fn(),
   mockReloadStored: testRunner.fn(),
   mockNamespaceResolution: testRunner.fn<
@@ -80,9 +80,9 @@ const {
   },
 }));
 
-rstest.mock('../../../helpers/isElectron', () => ({ isElectron: () => mockState.electron }));
+rs.mock('../../../helpers/isElectron', () => ({ isElectron: () => mockState.electron }));
 
-rstest.mock('../../../lib/k8s', () => ({
+rs.mock('../../../lib/k8s', () => ({
   useCluster: () => mockState.activeCluster,
   useSelectedClusters: () => (mockState.activeCluster ? [mockState.activeCluster] : []),
   useClustersConf: () => (mockState.backendPending ? null : mockState.clustersConf),
@@ -90,13 +90,13 @@ rstest.mock('../../../lib/k8s', () => ({
 
 // Stub the selector resolver so the test does not pull in the real k8s model
 // graph (Namespace -> KubeObject -> ...), matching how lib/k8s is mocked above.
-rstest.mock('../../../lib/k8s/allowedNamespaces', () => ({
+rs.mock('../../../lib/k8s/allowedNamespaces', () => ({
   useAllowedNamespacesFromSelector: mockNamespaceResolution,
 }));
 
-rstest.mock('../../../lib/k8s/api/v1/clusterApi', () => ({ deleteCluster: mockDeleteCluster }));
-rstest.mock('../../../lib/preparedClusterConnection', () => {
-  const actual = rstest.requireActual<typeof import('../../../lib/preparedClusterConnection')>(
+rs.mock('../../../lib/k8s/api/v1/clusterApi', () => ({ deleteCluster: mockDeleteCluster }));
+rs.mock('../../../lib/preparedClusterConnection', () => {
+  const actual = rs.requireActual<typeof import('../../../lib/preparedClusterConnection')>(
     '../../../lib/preparedClusterConnection'
   );
   return {
@@ -106,21 +106,21 @@ rstest.mock('../../../lib/preparedClusterConnection', () => {
     retainPreparedClusterConnection: mockRetainPreparedClusterConnection,
   };
 });
-rstest.mock('../../../stateless', () => {
+rs.mock('../../../stateless', () => {
   return {
-    ...rstest.requireActual<typeof import('../../../stateless')>('../../../stateless'),
+    ...rs.requireActual<typeof import('../../../stateless')>('../../../stateless'),
     fetchStatelessClusterKubeConfigs: mockReloadStored,
   };
 });
-rstest.mock('../../common/ConfirmButton', () => ({
+rs.mock('../../common/ConfirmButton', () => ({
   default: ({ children, onConfirm }: { children: React.ReactNode; onConfirm: () => void }) => (
     <button onClick={onConfirm}>{children}</button>
   ),
 }));
-rstest.mock('./ClusterNameEditor', () => ({
+rs.mock('./ClusterNameEditor', () => ({
   ClusterNameEditor: () => <div>Cluster name editor</div>,
 }));
-rstest.mock('./ColorPicker', () => ({
+rs.mock('./ColorPicker', () => ({
   default: ({
     open,
     onClose,
@@ -137,7 +137,7 @@ rstest.mock('./ColorPicker', () => ({
       </div>
     ) : null,
 }));
-rstest.mock('./IconPicker', () => ({
+rs.mock('./IconPicker', () => ({
   default: ({
     open,
     onClose,
@@ -154,8 +154,8 @@ rstest.mock('./IconPicker', () => ({
       </div>
     ) : null,
 }));
-rstest.mock('./NodeShellSettings', () => ({ default: () => null }));
-rstest.mock('./PodDebugSettings', () => ({ default: () => null }));
+rs.mock('./NodeShellSettings', () => ({ default: () => null }));
+rs.mock('./PodDebugSettings', () => ({ default: () => null }));
 
 function renderSettings(
   settings: Record<string, unknown> = {},

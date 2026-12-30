@@ -20,11 +20,11 @@ import MutatingAdmissionPolicyList from './List';
 
 const mockListView = testRunner.fn();
 
-rstest.mock('../../lib/k8s/mutatingAdmissionPolicy', () => ({
+rs.mock('../../lib/k8s/mutatingAdmissionPolicy', () => ({
   default: { kind: 'MutatingAdmissionPolicy' },
 }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => (mockListView(props), null),
 }));
 

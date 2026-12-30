@@ -39,7 +39,7 @@ import store from '../../redux/stores/store';
 import { findKubeconfigByClusterName } from '../../stateless/findKubeconfigByClusterName';
 import { TestContext } from '../../test';
 
-rstest.mock('../../lib/k8s', () => ({
+rs.mock('../../lib/k8s', () => ({
   useCluster: testRunner.fn(() => null),
   useClustersConf: testRunner.fn(() => ({})),
   useClustersVersion: testRunner.fn(() => [{}, {}]),
@@ -47,28 +47,28 @@ rstest.mock('../../lib/k8s', () => ({
   useSelectedClusters: testRunner.fn(() => []),
 }));
 
-rstest.mock('../../lib/cluster', () => ({
-  ...(rstest.requireActual<typeof import('../../lib/cluster')>(
+rs.mock('../../lib/cluster', () => ({
+  ...(rs.requireActual<typeof import('../../lib/cluster')>(
     '../../lib/cluster'
   ) as typeof import('../../lib/cluster')),
   getCluster: testRunner.fn(() => null),
   getSelectedClusters: testRunner.fn(() => []),
 }));
-rstest.mock('../../stateless/findKubeconfigByClusterName', () => ({
+rs.mock('../../stateless/findKubeconfigByClusterName', () => ({
   findKubeconfigByClusterName: testRunner.fn(),
 }));
 
-rstest.mock('../authchooser/testAuthWithRetry', () => ({
+rs.mock('../authchooser/testAuthWithRetry', () => ({
   testAuthWithRetry: testRunner.fn(() => Promise.resolve(true)),
 }));
 
-rstest.mock('../../lib/k8s/event', () => ({
+rs.mock('../../lib/k8s/event', () => ({
   default: class Event {},
   useEventWarningList: testRunner.fn(() => ({})),
 }));
-rstest.mock('../common/AlertNotification', () => ({ default: () => null }));
-rstest.mock('../common/ObjectEventList', () => ({ default: () => null }));
-rstest.mock('./Home', () => ({ default: () => null }));
+rs.mock('../common/AlertNotification', () => ({ default: () => null }));
+rs.mock('../common/ObjectEventList', () => ({ default: () => null }));
+rs.mock('./Home', () => ({ default: () => null }));
 
 import '../../lib/router/index';
 import { testAuthWithRetry } from '../authchooser/testAuthWithRetry';

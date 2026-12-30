@@ -42,11 +42,11 @@ import { findKubeconfigByClusterName } from '../stateless/findKubeconfigByCluste
 import { setAdminSettings, SettingsSource } from './adminSettingsSlice';
 import { useClusterDefinedSettings } from './fetchClusterSettings';
 
-rstest.mock('../lib/k8s/api/v2/fetch', () => ({
+rs.mock('../lib/k8s/api/v2/fetch', () => ({
   backendFetch: testRunner.fn(),
   clusterFetch: testRunner.fn(),
 }));
-rstest.mock('../stateless/findKubeconfigByClusterName', () => ({
+rs.mock('../stateless/findKubeconfigByClusterName', () => ({
   findKubeconfigByClusterName: testRunner.fn(),
 }));
 

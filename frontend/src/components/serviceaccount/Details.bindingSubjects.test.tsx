@@ -18,10 +18,10 @@ import { getServiceAccountSubjects } from './Details';
 
 // Importing the real k8s classes here runs into the lib/k8s import cycle, so only stub what
 // this page imports from there. getServiceAccountSubjects only reads plain fields.
-rstest.mock('../../lib/k8s', () => ({ ResourceClasses: {} }));
-rstest.mock('../../lib/k8s/serviceAccount', () => ({ default: {} }));
-rstest.mock('../../lib/k8s/roleBinding', () => ({ default: {} }));
-rstest.mock('../../lib/k8s/clusterRoleBinding', () => ({ default: {} }));
+rs.mock('../../lib/k8s', () => ({ ResourceClasses: {} }));
+rs.mock('../../lib/k8s/serviceAccount', () => ({ default: {} }));
+rs.mock('../../lib/k8s/roleBinding', () => ({ default: {} }));
+rs.mock('../../lib/k8s/clusterRoleBinding', () => ({ default: {} }));
 
 const RBAC_GROUP = 'rbac.authorization.k8s.io';
 

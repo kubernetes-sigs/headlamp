@@ -18,17 +18,17 @@ import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, renderHook, screen, waitFor } from '@testing-library/react';
 
-const { mockPendingClusters } = rstest.hoisted(() => ({
+const { mockPendingClusters } = rs.hoisted(() => ({
   mockPendingClusters: testRunner.fn((): string[] => []),
 }));
 
-rstest.mock('./useProjectResources', () => ({
+rs.mock('./useProjectResources', () => ({
   useProjectItems: () => ({ items: [], isLoading: false }),
 }));
 // ProjectList wraps itself in its own selector provider, so a cluster waiting for discovery
 // is stubbed here rather than provided around it.
-rstest.mock('../App/AllowedNamespacesSelectorGate', () => ({
-  ...rstest.requireActual<typeof import('../App/AllowedNamespacesSelectorGate')>(
+rs.mock('../App/AllowedNamespacesSelectorGate', () => ({
+  ...rs.requireActual<typeof import('../App/AllowedNamespacesSelectorGate')>(
     '../App/AllowedNamespacesSelectorGate'
   ),
   useDiscoveryPendingClusters: () => mockPendingClusters(),

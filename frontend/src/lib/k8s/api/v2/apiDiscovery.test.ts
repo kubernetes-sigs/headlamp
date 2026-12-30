@@ -69,7 +69,7 @@ function isNumberSummary(value: unknown): value is { type: 'number'; value: unkn
 }
 
 // Mock the clusterFetch module
-rstest.mock('./fetch', () => ({
+rs.mock('./fetch', () => ({
   clusterFetch: testRunner.fn(),
 }));
 
@@ -702,7 +702,7 @@ describe('apiDiscovery', () => {
   describe('logs the cause of every fallback or skipped fetch (#4840)', () => {
     // One shared spy created in beforeEach and torn down in afterEach so the
     // cleanup runs even when an assertion throws. Restoring the single spy
-    // (rather than `testRunner.restoreAllMocks()`) leaves the file-level `rstest.mock`
+    // (rather than `testRunner.restoreAllMocks()`) leaves the file-level `rs.mock`
     // for `./fetch` intact and avoids cross-test interference.
     let debugSpy: TestMockInstance<Console['debug']>;
 

@@ -26,11 +26,11 @@ import {
 } from './cluster';
 import { registerClusterLocation } from './router/clusterLocation';
 
-rstest.mock('../helpers/getBaseUrl', () => ({
+rs.mock('../helpers/getBaseUrl', () => ({
   getBaseUrl: testRunner.fn(),
 }));
 
-rstest.mock('../helpers/isElectron', () => ({
+rs.mock('../helpers/isElectron', () => ({
   isElectron: testRunner.fn(),
 }));
 

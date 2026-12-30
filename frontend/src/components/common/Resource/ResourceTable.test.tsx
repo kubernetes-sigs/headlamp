@@ -39,21 +39,21 @@ function createStoreWithNamespaces(namespaces: string[]) {
   });
 }
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
   initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 
-rstest.mock('../../../lib/k8s', () => ({
+rs.mock('../../../lib/k8s', () => ({
   useSelectedClusters: testRunner.fn(() => ['test-cluster']),
 }));
 
 // Capture the props passed to Table using a hoisted holder object
-const { lastTablePropsHolder } = rstest.hoisted(() => ({
+const { lastTablePropsHolder } = rs.hoisted(() => ({
   lastTablePropsHolder: { current: null as any },
 }));
 
-rstest.mock('../Table', () => {
+rs.mock('../Table', () => {
   return {
     default: (props: any) => {
       lastTablePropsHolder.current = props;

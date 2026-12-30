@@ -19,7 +19,7 @@ import React from 'react';
 import { TestContext } from '../../test';
 import ConfirmDialog, { ConfirmDialogProps } from './ConfirmDialog';
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.split('|')[1] || key,
   }),

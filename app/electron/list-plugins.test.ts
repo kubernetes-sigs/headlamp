@@ -17,9 +17,9 @@
 import path from 'path';
 import { runListPluginsCommand } from './list-plugins';
 
-const execFileSync = rstest.hoisted(() => testRunner.fn());
+const execFileSync = rs.hoisted(() => testRunner.fn());
 
-rstest.mock('child_process', () => ({ execFileSync }));
+rs.mock('child_process', () => ({ execFileSync }));
 
 describe('runListPluginsCommand', () => {
   it('writes the plugin list and succeeds', () => {

@@ -17,30 +17,30 @@
 import type Node from '../../lib/k8s/node';
 import { filterNode } from './List';
 
-rstest.mock('../../lib/k8s', () => ({
+rs.mock('../../lib/k8s', () => ({
   useConnectApi: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/node', () => ({
+rs.mock('../../lib/k8s/node', () => ({
   default: class Node {
     static useMetrics: ReturnType<typeof testRunner.fn> = testRunner.fn(() => [null, null]);
     static useList: ReturnType<typeof testRunner.fn> = testRunner.fn(() => ({ items: [] }));
   },
 }));
 
-rstest.mock('./Charts', () => ({
+rs.mock('./Charts', () => ({
   UsageBarChart: () => null,
 }));
 
-rstest.mock('./Details', () => ({
+rs.mock('./Details', () => ({
   NodeReadyLabel: () => null,
 }));
 
-rstest.mock('./UpgradeVisualizationPanel', () => ({
+rs.mock('./UpgradeVisualizationPanel', () => ({
   default: () => null,
 }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: () => null,
 }));
 

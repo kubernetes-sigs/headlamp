@@ -22,7 +22,7 @@ import path from 'path';
 import { runInNewContext } from 'vm';
 
 const { createConnectionMock, createServerMock, execFileMock, probedPorts, spawnMock, statMock } =
-  rstest.hoisted(() => ({
+  rs.hoisted(() => ({
     createConnectionMock: testRunner.fn(),
     createServerMock: testRunner.fn(),
     execFileMock: testRunner.fn(),
@@ -33,18 +33,18 @@ const { createConnectionMock, createServerMock, execFileMock, probedPorts, spawn
 const PROXY_CAPABILITY = '0123456789abcdef0123456789abcdef';
 const createdProxyChildren: ChildProcessWithoutNullStreams[] = [];
 
-rstest.mock('child_process', () => ({
-  ...rstest.requireActual<typeof import('child_process')>('child_process'),
+rs.mock('child_process', () => ({
+  ...rs.requireActual<typeof import('child_process')>('child_process'),
   execFile: execFileMock,
   spawn: spawnMock,
 }));
 
-rstest.mock('net', () => ({
+rs.mock('net', () => ({
   createConnection: createConnectionMock,
   createServer: createServerMock,
 }));
-rstest.mock('fs/promises', () => ({
-  ...rstest.requireActual<typeof import('fs/promises')>('fs/promises'),
+rs.mock('fs/promises', () => ({
+  ...rs.requireActual<typeof import('fs/promises')>('fs/promises'),
   stat: statMock,
 }));
 
@@ -337,10 +337,10 @@ describe('buildProxySpawnSpec', () => {
   });
 
   it.runIf(process.platform === 'win32')('executes a real .cmd entry point', async () => {
-    const { spawn: actualSpawn } = await rstest.importActual<typeof import('child_process')>(
+    const { spawn: actualSpawn } = await rs.importActual<typeof import('child_process')>(
       'child_process'
     );
-    const { stat } = await rstest.importActual<typeof import('fs/promises')>('fs/promises');
+    const { stat } = await rs.importActual<typeof import('fs/promises')>('fs/promises');
     statMock.mockImplementation(stat);
     const directory = await mkdtemp(path.join(tmpdir(), 'headlamp Azure CLI '));
     const untrustedDirectory = await mkdtemp(path.join(tmpdir(), 'headlamp-untrusted-cwd-'));

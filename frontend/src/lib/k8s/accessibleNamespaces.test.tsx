@@ -47,7 +47,7 @@ import { ApiError } from './api/v2/ApiError';
 import { clusterFetch } from './api/v2/fetch';
 
 // The backend endpoint is the external dependency; everything else is real.
-rstest.mock('./api/v2/fetch', () => ({
+rs.mock('./api/v2/fetch', () => ({
   clusterFetch: testRunner.fn(),
 }));
 

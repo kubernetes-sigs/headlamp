@@ -16,14 +16,14 @@
 
 import { render, screen, waitFor } from '@testing-library/react';
 
-rstest.mock('./GraphView', () => {
+rs.mock('./GraphView', () => {
   return { GraphView: () => <div>loaded graph</div> };
 });
 
 describe('ResourceMapGraphView', () => {
   // The lazy import is cached once it resolves, so load a fresh copy per test.
   beforeEach(() => {
-    rstest.resetModules();
+    rs.resetModules();
   });
 
   test('reserves the requested height while the graph loads', async () => {

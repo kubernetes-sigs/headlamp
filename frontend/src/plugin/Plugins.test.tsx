@@ -21,17 +21,17 @@ import reducers from '../redux/reducers/reducers';
 import { TestContext } from '../test';
 import Plugins from './Plugins';
 
-const { mockFetchAndExecutePlugins, mockEnqueueSnackbar } = rstest.hoisted(() => ({
+const { mockFetchAndExecutePlugins, mockEnqueueSnackbar } = rs.hoisted(() => ({
   mockFetchAndExecutePlugins: testRunner.fn(),
   mockEnqueueSnackbar: testRunner.fn(),
 }));
 
-rstest.mock('./index', () => ({
+rs.mock('./index', () => ({
   fetchAndExecutePlugins: mockFetchAndExecutePlugins,
   getPluginInitializationFailure: testRunner.fn(() => 'broken-plugin'),
 }));
 
-rstest.mock('notistack', () => ({
+rs.mock('notistack', () => ({
   useSnackbar: () => ({
     enqueueSnackbar: mockEnqueueSnackbar,
     closeSnackbar: testRunner.fn(),

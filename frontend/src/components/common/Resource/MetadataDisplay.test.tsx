@@ -22,8 +22,8 @@ import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';
 import { MetadataDisplay } from './MetadataDisplay';
 
-// Use testRunner.hoisted to ensure the mock data is available before the rstest.mock call
-const { mockResourceClasses } = rstest.hoisted(() => {
+// Use rs.hoisted to ensure the mock data is available before the rs.mock call
+const { mockResourceClasses } = rs.hoisted(() => {
   return {
     mockResourceClasses: {
       Job: {
@@ -38,7 +38,7 @@ const { mockResourceClasses } = rstest.hoisted(() => {
   };
 });
 
-rstest.mock('../../../lib/k8s', () => ({
+rs.mock('../../../lib/k8s', () => ({
   ResourceClasses: mockResourceClasses,
   useSelectedClusters: testRunner.fn(() => ['test-cluster']),
   getResourceClass: (kind: string, apiVersion?: string) => {

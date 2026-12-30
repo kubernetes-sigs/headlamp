@@ -20,9 +20,9 @@ import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';
 import { ContainerInfo } from './Resource';
 
-const { mockPortForward } = rstest.hoisted(() => ({ mockPortForward: testRunner.fn() }));
+const { mockPortForward } = rs.hoisted(() => ({ mockPortForward: testRunner.fn() }));
 
-rstest.mock('./PortForward', () => ({
+rs.mock('./PortForward', () => ({
   default: (props: any) => {
     mockPortForward(props);
     return null;

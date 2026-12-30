@@ -21,7 +21,7 @@ import type { FormSection } from './CreateResourceForm';
 // Avoid pulling the lib/k8s barrel (and its circular ResourceClasses chain) into
 // the test. ContainerTextField does not use Namespace, but CreateResourceForm
 // imports it for NamespaceTextField, which is enough to trigger the cycle.
-rstest.mock('../../../../lib/k8s/namespace', () => ({
+rs.mock('../../../../lib/k8s/namespace', () => ({
   default: { useList: () => [[], null] },
 }));
 

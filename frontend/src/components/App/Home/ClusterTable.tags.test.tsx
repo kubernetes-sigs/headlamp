@@ -31,8 +31,8 @@ import { TestContext } from '../../../test';
 import ClusterTable, { ClusterTableProps } from './ClusterTable';
 import { CLUSTERS, CLUSTERS_BY_NAME, VERSIONS, WARNING_LABELS } from './storyHelper';
 
-rstest.mock('react-i18next', () => {
-  const actual = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
+rs.mock('react-i18next', () => {
+  const actual = rs.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({

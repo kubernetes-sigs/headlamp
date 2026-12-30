@@ -18,27 +18,27 @@
  * Tests for certificate handling module.
  */
 
-// Mock fs module using testRunner.hoisted for proper hoisting
-const { mockReadFileSync } = rstest.hoisted(() => ({
+// Mock fs module using rs.hoisted for proper hoisting
+const { mockReadFileSync } = rs.hoisted(() => ({
   mockReadFileSync: testRunner.fn(),
 }));
 
-rstest.mock('node:fs', () => {
-  const actual = rstest.requireActual<typeof import('node:fs')>('node:fs');
+rs.mock('node:fs', () => {
+  const actual = rs.requireActual<typeof import('node:fs')>('node:fs');
   return {
     ...actual,
     readFileSync: mockReadFileSync,
   };
 });
 
-// Mock the tls module using testRunner.hoisted for proper hoisting
-const { mockGetCACertificates, mockSetDefaultCACertificates } = rstest.hoisted(() => ({
+// Mock the tls module using rs.hoisted for proper hoisting
+const { mockGetCACertificates, mockSetDefaultCACertificates } = rs.hoisted(() => ({
   mockGetCACertificates: testRunner.fn(),
   mockSetDefaultCACertificates: testRunner.fn(),
 }));
 
-rstest.mock('node:tls', () => {
-  const actual = rstest.requireActual<typeof import('node:tls')>('node:tls');
+rs.mock('node:tls', () => {
+  const actual = rs.requireActual<typeof import('node:tls')>('node:tls');
   return {
     ...actual,
     rootCertificates: ['-----BEGIN CERTIFICATE-----\nmock-node-ca\n-----END CERTIFICATE-----'],

@@ -20,11 +20,11 @@ import { TestContext } from '../../test';
 import JobDetails from './Details';
 import JobSuspendButton from './JobSuspendButton';
 
-const { mockDetailsGrid } = rstest.hoisted(() => ({
+const { mockDetailsGrid } = rs.hoisted(() => ({
   mockDetailsGrid: testRunner.fn(),
 }));
 
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     const { onResourceUpdate } = props;
@@ -40,15 +40,15 @@ rstest.mock('../common/Resource', () => ({
   OwnedPodsSection: () => null,
 }));
 
-rstest.mock('../diagnostics/Diagnostics', () => ({
+rs.mock('../diagnostics/Diagnostics', () => ({
   WorkloadDiagnosticsSection: () => null,
 }));
 
-rstest.mock('../../lib/k8s/job', () => ({
+rs.mock('../../lib/k8s/job', () => ({
   default: { kind: 'Job' },
 }));
 
-rstest.mock('./List', () => ({
+rs.mock('./List', () => ({
   makeJobStatusLabel: (job: any) => {
     if (!job?.status?.conditions) return null;
     const condition = job.status.conditions.find(
@@ -58,7 +58,7 @@ rstest.mock('./List', () => ({
   },
 }));
 
-rstest.mock('../../lib/util', () => ({
+rs.mock('../../lib/util', () => ({
   formatDuration: () => '5s',
 }));
 

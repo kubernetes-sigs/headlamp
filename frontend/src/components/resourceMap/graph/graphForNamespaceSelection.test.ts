@@ -18,7 +18,7 @@ import type Namespace from '../../../lib/k8s/namespace';
 import { getGraphForNamespaceSelection } from './graphForNamespaceSelection';
 import { getGraphForSelectedNamespace } from './graphSimplification';
 
-rstest.mock('./graphSimplification', () => ({
+rs.mock('./graphSimplification', () => ({
   getGraphForSelectedNamespace: testRunner.fn((_filtered, simplified) => simplified),
 }));
 

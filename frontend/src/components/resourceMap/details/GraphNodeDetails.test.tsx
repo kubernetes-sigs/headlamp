@@ -24,7 +24,7 @@ const kubeObjectDetailsMock = testRunner.fn(({ resource, customResourceDefinitio
   </div>
 ));
 
-rstest.mock('./KubeNodeDetails', () => ({
+rs.mock('./KubeNodeDetails', () => ({
   KubeObjectDetails: (props: any) => kubeObjectDetailsMock(props),
 }));
 

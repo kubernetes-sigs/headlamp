@@ -81,15 +81,15 @@ globalThis.Worker = class {
 if (globalThis.window) {
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
-    value: rs.fn().mockImplementation(query => ({
+    value: testRunner.fn().mockImplementation(query => ({
       matches: false,
       media: query,
       onchange: null,
-      addListener: rs.fn(), // Deprecated
-      removeListener: rs.fn(), // Deprecated
-      addEventListener: rs.fn(),
-      removeEventListener: rs.fn(),
-      dispatchEvent: rs.fn(),
+      addListener: testRunner.fn(), // Deprecated
+      removeListener: testRunner.fn(), // Deprecated
+      addEventListener: testRunner.fn(),
+      removeEventListener: testRunner.fn(),
+      dispatchEvent: testRunner.fn(),
     })),
   });
 }

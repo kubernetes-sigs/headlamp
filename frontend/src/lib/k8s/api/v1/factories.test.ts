@@ -26,11 +26,11 @@ import {
 import { apiScaleFactory } from './scaleApi';
 import { streamResult, streamResultsForCluster } from './streamingApi';
 
-rstest.mock('../../../cluster', () => ({
+rs.mock('../../../cluster', () => ({
   getCluster: testRunner.fn(() => 'default-cluster'),
 }));
 
-rstest.mock('./clusterRequests', () => ({
+rs.mock('./clusterRequests', () => ({
   clusterRequest: testRunner.fn(),
   post: testRunner.fn().mockResolvedValue({ ok: 'post' }),
   put: testRunner.fn().mockResolvedValue({ ok: 'put' }),
@@ -39,12 +39,12 @@ rstest.mock('./clusterRequests', () => ({
   remove: testRunner.fn().mockResolvedValue({ ok: 'delete' }),
 }));
 
-rstest.mock('./streamingApi', () => ({
+rs.mock('./streamingApi', () => ({
   streamResult: testRunner.fn(),
   streamResultsForCluster: testRunner.fn(),
 }));
 
-rstest.mock('./scaleApi', () => ({
+rs.mock('./scaleApi', () => ({
   apiScaleFactory: testRunner.fn(() => ({ get: testRunner.fn(), put: testRunner.fn() })),
 }));
 

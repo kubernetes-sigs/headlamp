@@ -18,13 +18,13 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import Settings, { AutoSaveInput } from './settings';
 
-const { setConfig, storedConfig } = rstest.hoisted(() => ({
+const { setConfig, storedConfig } = rs.hoisted(() => ({
   setConfig: testRunner.fn(),
   storedConfig: { value: {} as Record<string, unknown> },
 }));
 
-rstest.mock('@kinvolk/headlamp-plugin/lib', () => {
-  const actual = rstest.requireActual<typeof import('@kinvolk/headlamp-plugin/lib')>(
+rs.mock('@kinvolk/headlamp-plugin/lib', () => {
+  const actual = rs.requireActual<typeof import('@kinvolk/headlamp-plugin/lib')>(
     '@kinvolk/headlamp-plugin/lib'
   );
   return {
@@ -61,7 +61,7 @@ rstest.mock('@kinvolk/headlamp-plugin/lib', () => {
   };
 });
 
-rstest.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
+rs.mock('@kinvolk/headlamp-plugin/lib/CommonComponents', () => ({
   NameValueTable: ({ rows }: { rows: Array<{ value: ReactNode }> }) => rows.map(row => row.value),
 }));
 

@@ -18,12 +18,12 @@ import { render } from '@testing-library/react';
 import { TestContext } from '../../test';
 import MutatingAdmissionPolicyBindingDetails from './Details';
 
-const { mockDetailsGrid } = rstest.hoisted(() => ({ mockDetailsGrid: testRunner.fn() }));
+const { mockDetailsGrid } = rs.hoisted(() => ({ mockDetailsGrid: testRunner.fn() }));
 
-rstest.mock('../../lib/k8s/mutatingAdmissionPolicyBinding', () => ({
+rs.mock('../../lib/k8s/mutatingAdmissionPolicyBinding', () => ({
   default: { kind: 'MutatingAdmissionPolicyBinding' },
 }));
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => (mockDetailsGrid(props), null),
 }));
 

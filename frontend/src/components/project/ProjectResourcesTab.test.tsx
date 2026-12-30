@@ -24,7 +24,7 @@ import {
   useResourceCategoriesList,
 } from './ProjectResourcesTab';
 
-const { mockActivityLaunch } = rstest.hoisted(() => ({ mockActivityLaunch: testRunner.fn() }));
+const { mockActivityLaunch } = rs.hoisted(() => ({ mockActivityLaunch: testRunner.fn() }));
 const categories = new Map<string, { label: string; description: string; icon: string }>();
 const mockGetKubeObjectCategory = testRunner.fn((resource: KubeObject) => {
   const categoryName = (resource as KubeObject & { category?: string }).category ?? resource.kind;
@@ -42,32 +42,32 @@ const mockGetResourcesHealth = testRunner.fn((resources: KubeObject[]) => {
   return { success: 1, warning: 0, error: 0 };
 });
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (text: string) => text }),
 }));
 
-rstest.mock('../../lib/k8s/ResourceCategory', () => ({
+rs.mock('../../lib/k8s/ResourceCategory', () => ({
   getKubeObjectCategory: (resource: KubeObject) => mockGetKubeObjectCategory(resource),
 }));
 
-rstest.mock('./projectUtils', () => ({
+rs.mock('./projectUtils', () => ({
   getResourcesHealth: (resources: KubeObject[]) => mockGetResourcesHealth(resources),
 }));
 
-rstest.mock('../common', () => ({
+rs.mock('../common', () => ({
   StatusLabel: ({ children }: { children: React.ReactNode }) => children,
 }));
 
-rstest.mock('../resourceMap/nodes/KubeObjectStatus', () => ({
+rs.mock('../resourceMap/nodes/KubeObjectStatus', () => ({
   getStatus: (resource: KubeObject & { healthStatus?: string }) =>
     resource.healthStatus ?? 'success',
 }));
 
-rstest.mock('../activity/Activity', () => ({
+rs.mock('../activity/Activity', () => ({
   Activity: { launch: mockActivityLaunch, close: testRunner.fn() },
 }));
 
-rstest.mock('./ResourceCategoriesList', () => ({
+rs.mock('./ResourceCategoriesList', () => ({
   ResourceCategoriesList: ({
     categoryList,
     onCategoryClick,
@@ -85,7 +85,7 @@ rstest.mock('./ResourceCategoriesList', () => ({
   ),
 }));
 
-rstest.mock('../common/Table', () => ({
+rs.mock('../common/Table', () => ({
   default: ({
     columns,
     data,
@@ -116,21 +116,21 @@ rstest.mock('../common/Table', () => ({
   ),
 }));
 
-rstest.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: ({ children }: { children: React.ReactNode }) => children,
 }));
-rstest.mock('../common/Resource/AuthVisible', () => ({
+rs.mock('../common/Resource/AuthVisible', () => ({
   default: ({ children }: { children: React.ReactNode }) => children,
 }));
-rstest.mock('../common/Resource/DeleteButton', () => ({ default: () => null }));
-rstest.mock('../common/Resource/ScaleButton', () => ({ default: () => null }));
-rstest.mock('../common/ActionButton/ActionButton', () => ({
+rs.mock('../common/Resource/DeleteButton', () => ({ default: () => null }));
+rs.mock('../common/Resource/ScaleButton', () => ({ default: () => null }));
+rs.mock('../common/ActionButton/ActionButton', () => ({
   default: ({ description, onClick }: { description: string; onClick: () => void }) => (
     <button onClick={onClick}>{description}</button>
   ),
 }));
-rstest.mock('../common/Terminal', () => ({ default: () => null }));
-rstest.mock('../pod/Details', () => ({ PodLogViewer: () => null }));
+rs.mock('../common/Terminal', () => ({ default: () => null }));
+rs.mock('../pod/Details', () => ({ PodLogViewer: () => null }));
 
 function resource(kind: string, name: string, overrides: Record<string, unknown> = {}): KubeObject {
   const metadata = {

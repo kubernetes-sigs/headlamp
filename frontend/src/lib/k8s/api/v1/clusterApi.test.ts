@@ -43,48 +43,48 @@ import {
 import { deleteCluster, renameCluster, setCluster, updateClusterTags } from './clusterApi';
 import { request } from './clusterRequests';
 
-rstest.mock('../../../../helpers/addBackstageAuthHeaders', () => ({
+rs.mock('../../../../helpers/addBackstageAuthHeaders', () => ({
   addBackstageAuthHeaders: testRunner.fn((headers: Record<string, string>) => headers),
 }));
 
-rstest.mock('../../../../helpers/getHeadlampAPIHeaders', () => ({
+rs.mock('../../../../helpers/getHeadlampAPIHeaders', () => ({
   getHeadlampAPIHeaders: testRunner.fn(() => ({
     'X-HEADLAMP_BACKEND-TOKEN': 'backend-token',
   })),
 }));
 
-rstest.mock('../../../../stateless', () => ({
+rs.mock('../../../../stateless', () => ({
   storeStatelessClusterKubeconfig: testRunner.fn(),
 }));
 
-rstest.mock('../../../../stateless/deleteClusterKubeconfig', () => ({
+rs.mock('../../../../stateless/deleteClusterKubeconfig', () => ({
   deleteClusterKubeconfig: testRunner.fn(),
   removeStatelessClusterKubeconfigRow: testRunner.fn(),
 }));
 
-rstest.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
+rs.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
   findKubeconfigByClusterName: testRunner.fn(),
 }));
 
-rstest.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
+rs.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
   getUserIdFromLocalStorage: testRunner.fn(() => 'browser-user'),
 }));
 
-rstest.mock('../../../../stateless/updateStatelessClusterKubeconfig', () => ({
+rs.mock('../../../../stateless/updateStatelessClusterKubeconfig', () => ({
   updateStatelessClusterKubeconfig: testRunner.fn(),
 }));
 
-rstest.mock('../../../../plugin/clusterPreOpen', () => ({
+rs.mock('../../../../plugin/clusterPreOpen', () => ({
   hasClusterPreOpenHooks: testRunner.fn(() => false),
   runClusterPreOpenHooks: testRunner.fn(),
 }));
 
-rstest.mock('../../../cluster', () => ({
+rs.mock('../../../cluster', () => ({
   getCluster: testRunner.fn(),
   getSelectedClusters: testRunner.fn(() => []),
 }));
 
-rstest.mock('./clusterRequests', () => ({
+rs.mock('./clusterRequests', () => ({
   clusterRequest: testRunner.fn(),
   post: testRunner.fn(),
   request: testRunner.fn(),

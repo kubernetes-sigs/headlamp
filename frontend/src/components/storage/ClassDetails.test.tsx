@@ -18,15 +18,15 @@ import { render } from '@testing-library/react';
 import { TestContext } from '../../test';
 import StorageClassDetails from './ClassDetails';
 
-const { mockDetailsGrid } = rstest.hoisted(() => ({
+const { mockDetailsGrid } = rs.hoisted(() => ({
   mockDetailsGrid: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/storageClass', () => ({
+rs.mock('../../lib/k8s/storageClass', () => ({
   default: { kind: 'StorageClass' },
 }));
 
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;

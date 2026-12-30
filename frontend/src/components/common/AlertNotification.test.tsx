@@ -19,8 +19,8 @@ import { MemoryRouter, useHistory } from 'react-router-dom';
 import { TestContext } from '../../test';
 import { PureAlertNotification } from './AlertNotification';
 
-rstest.mock('../../lib/cluster', () => ({
-  ...rstest.requireActual<typeof import('../../lib/cluster')>('../../lib/cluster'),
+rs.mock('../../lib/cluster', () => ({
+  ...rs.requireActual<typeof import('../../lib/cluster')>('../../lib/cluster'),
   getCluster: () => 'test-cluster',
 }));
 

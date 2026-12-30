@@ -23,7 +23,7 @@ import { TestContext } from '../../test';
 import { ConditionList, getReadyCondition } from './ConditionList';
 
 // Mock translation to strip the namespace prefix and yield human-readable column headers
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.replace(/^(glossary|translation)\|/, ''),
   }),

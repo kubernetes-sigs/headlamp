@@ -19,7 +19,7 @@ import { loadSettings, saveSettings } from '../settings';
 import { expandEnvAndResolvePaths, loadMCPSettings, saveMCPSettings } from './MCPSettings';
 import * as MCP from './MCPSettings';
 
-rstest.mock('electron', () => ({
+rs.mock('electron', () => ({
   app: {
     getPath: testRunner.fn().mockReturnValue('/tmp'),
   },
@@ -28,7 +28,7 @@ rstest.mock('electron', () => ({
   },
 }));
 
-rstest.mock('../settings', () => ({
+rs.mock('../settings', () => ({
   loadSettings: testRunner.fn(),
   saveSettings: testRunner.fn(),
 }));

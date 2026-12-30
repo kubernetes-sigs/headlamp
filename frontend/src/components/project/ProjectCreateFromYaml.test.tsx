@@ -24,7 +24,7 @@ import { TestContext } from '../../test';
 import { CreateNew, splitKubernetesResources } from './ProjectCreateFromYaml';
 import { PROJECT_ID_LABEL } from './projectUtils';
 
-const { apply, push, namespaces, pendingClusters, capturedTableColumns } = rstest.hoisted(() => ({
+const { apply, push, namespaces, pendingClusters, capturedTableColumns } = rs.hoisted(() => ({
   apply: testRunner.fn(),
   push: testRunner.fn(),
   namespaces: testRunner.fn(),
@@ -36,12 +36,12 @@ const { apply, push, namespaces, pendingClusters, capturedTableColumns } = rstes
   }>,
 }));
 
-rstest.mock('../../lib/k8s', () => ({
+rs.mock('../../lib/k8s', () => ({
   useClustersConf: () => ({ 'cluster-a': { name: 'cluster-a' } }),
 }));
-rstest.mock('../../lib/k8s/namespace', () => {
+rs.mock('../../lib/k8s/namespace', () => {
   const actual =
-    rstest.requireActual<typeof import('../../lib/k8s/namespace')>('../../lib/k8s/namespace');
+    rs.requireActual<typeof import('../../lib/k8s/namespace')>('../../lib/k8s/namespace');
   return {
     ...actual,
     default: class extends actual.default {
@@ -49,28 +49,28 @@ rstest.mock('../../lib/k8s/namespace', () => {
     },
   };
 });
-rstest.mock('../../lib/k8s/api/v1/apply', () => ({ apply }));
-rstest.mock('../App/AllowedNamespacesSelectorGate', () => ({
-  ...rstest.requireActual<typeof import('../App/AllowedNamespacesSelectorGate')>(
+rs.mock('../../lib/k8s/api/v1/apply', () => ({ apply }));
+rs.mock('../App/AllowedNamespacesSelectorGate', () => ({
+  ...rs.requireActual<typeof import('../App/AllowedNamespacesSelectorGate')>(
     '../App/AllowedNamespacesSelectorGate'
   ),
   useDiscoveryPendingClusters: pendingClusters,
 }));
-rstest.mock('react-router', () => ({
-  ...rstest.requireActual<typeof import('react-router')>('react-router'),
+rs.mock('react-router', () => ({
+  ...rs.requireActual<typeof import('react-router')>('react-router'),
   useHistory: () => ({ push }),
 }));
-rstest.mock('../../lib/router/createRouteURL', () => ({
+rs.mock('../../lib/router/createRouteURL', () => ({
   createRouteURL: (route: string, params?: { name: string }) =>
     params ? `/projects/${params.name}` : `/${route}`,
 }));
-rstest.mock('../advancedSearch/ResourceSearch', () => ({
+rs.mock('../advancedSearch/ResourceSearch', () => ({
   ViewYaml: () => <span>View YAML</span>,
 }));
-rstest.mock('../resourceMap/kubeIcon/KubeIcon', () => ({
+rs.mock('../resourceMap/kubeIcon/KubeIcon', () => ({
   KubeIcon: () => <span />,
 }));
-rstest.mock('../common/Table', () => ({
+rs.mock('../common/Table', () => ({
   default: ({
     data,
     columns,

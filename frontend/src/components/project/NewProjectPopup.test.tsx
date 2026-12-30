@@ -23,7 +23,7 @@ const {
   mockHistoryPush,
   mockUseTypedSelector,
   mockUnverifiedNamespaces,
-} = rstest.hoisted(() => {
+} = rs.hoisted(() => {
   class MockKubeObject {
     jsonData: any;
     static kind = '';
@@ -59,22 +59,22 @@ const {
   };
 });
 
-rstest.mock('../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
-rstest.mock('../../lib/k8s/namespace', () => ({
+rs.mock('../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
+rs.mock('../../lib/k8s/namespace', () => ({
   __esModule: true,
   default: MockKubeObject,
 }));
-rstest.mock('../../lib/k8s/api/v2/useKubeObjectList', () => ({
-  ...rstest.requireActual<typeof import('../../lib/k8s/api/v2/useKubeObjectList')>(
+rs.mock('../../lib/k8s/api/v2/useKubeObjectList', () => ({
+  ...rs.requireActual<typeof import('../../lib/k8s/api/v2/useKubeObjectList')>(
     '../../lib/k8s/api/v2/useKubeObjectList'
   ),
   isUnverifiedNamespace: (namespace: object) => mockUnverifiedNamespaces.has(namespace),
 }));
-rstest.mock('../../lib/k8s', () => ({
+rs.mock('../../lib/k8s', () => ({
   useClustersConf: testRunner.fn().mockReturnValue({ 'cluster-1': { name: 'cluster-1' } }),
 }));
-rstest.mock('react-router', () => {
-  const actual = rstest.requireActual<typeof import('react-router')>('react-router');
+rs.mock('react-router', () => {
+  const actual = rs.requireActual<typeof import('react-router')>('react-router');
   return {
     ...(actual as any),
     useHistory: () => ({
@@ -82,8 +82,8 @@ rstest.mock('react-router', () => {
     }),
   };
 });
-rstest.mock('react-i18next', () => {
-  const actual = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
+rs.mock('react-i18next', () => {
+  const actual = rs.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...(actual as any),
     useTranslation: () => ({
@@ -97,10 +97,10 @@ rstest.mock('react-i18next', () => {
     Trans: ({ children }: any) => children,
   };
 });
-rstest.mock('../../redux/hooks', () => ({
+rs.mock('../../redux/hooks', () => ({
   useTypedSelector: mockUseTypedSelector,
 }));
-rstest.mock('@iconify/react', () => ({
+rs.mock('@iconify/react', () => ({
   Icon: () => <span />,
 }));
 

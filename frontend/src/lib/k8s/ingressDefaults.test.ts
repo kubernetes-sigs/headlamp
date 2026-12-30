@@ -18,7 +18,7 @@ import type { IngressRule } from './ingress';
 import Ingress from './ingress';
 
 // Keep template tests independent of UI age formatting and its resource cycle.
-rstest.mock('../util', () => ({ timeAgo: testRunner.fn() }));
+rs.mock('../util', () => ({ timeAgo: testRunner.fn() }));
 
 describe('Ingress creation defaults', () => {
   it('defines the path type required by networking.k8s.io/v1', () => {

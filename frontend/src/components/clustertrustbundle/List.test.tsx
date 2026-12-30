@@ -20,24 +20,24 @@ import { useClustersServing } from '../../lib/k8s/resourceAvailability';
 import { TestContext } from '../../test';
 import ClusterTrustBundleList from './List';
 
-const { mockListView } = rstest.hoisted(() => ({ mockListView: testRunner.fn() }));
+const { mockListView } = rs.hoisted(() => ({ mockListView: testRunner.fn() }));
 
-rstest.mock('../../lib/k8s/clusterTrustBundle', () => ({
+rs.mock('../../lib/k8s/clusterTrustBundle', () => ({
   default: { kind: 'ClusterTrustBundle', apiName: 'clustertrustbundles' },
 }));
 
-rstest.mock('../../lib/k8s/resourceAvailability', () => ({
+rs.mock('../../lib/k8s/resourceAvailability', () => ({
   useClustersServing: testRunner.fn(),
 }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;
   },
 }));
 
-rstest.mock('../common/SectionBox', () => ({
+rs.mock('../common/SectionBox', () => ({
   default: ({ children }: { children: ReactNode }) => children,
 }));
 

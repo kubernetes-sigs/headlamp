@@ -19,12 +19,12 @@ import { render, waitFor } from '@testing-library/react';
 import Deployment from '../../../lib/k8s/deployment';
 import { RestartButton } from './RestartButton';
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.split('|')[1] || key,
   }),
 }));
-const { MockKubeObject } = rstest.hoisted(() => {
+const { MockKubeObject } = rs.hoisted(() => {
   class MockKubeObject {
     jsonData: any;
 
@@ -62,11 +62,11 @@ const { MockKubeObject } = rstest.hoisted(() => {
   return { MockKubeObject };
 });
 
-rstest.mock('../../../lib/k8s/KubeObject', () => ({
+rs.mock('../../../lib/k8s/KubeObject', () => ({
   KubeObject: MockKubeObject,
 }));
 
-rstest.mock('../../../lib/k8s/deployment', () => {
+rs.mock('../../../lib/k8s/deployment', () => {
   class Deployment extends MockKubeObject {
     static kind = 'Deployment';
   }
@@ -77,7 +77,7 @@ rstest.mock('../../../lib/k8s/deployment', () => {
   };
 });
 
-rstest.mock('../../../lib/k8s/statefulSet', () => {
+rs.mock('../../../lib/k8s/statefulSet', () => {
   class StatefulSet extends MockKubeObject {
     static kind = 'StatefulSet';
   }
@@ -88,7 +88,7 @@ rstest.mock('../../../lib/k8s/statefulSet', () => {
   };
 });
 
-rstest.mock('../../../lib/k8s/daemonSet', () => {
+rs.mock('../../../lib/k8s/daemonSet', () => {
   class DaemonSet extends MockKubeObject {
     static kind = 'DaemonSet';
   }
@@ -101,8 +101,8 @@ rstest.mock('../../../lib/k8s/daemonSet', () => {
 
 const mockDispatch = testRunner.fn();
 
-rstest.mock('react-redux', () => {
-  const actual = rstest.requireActual<typeof import('react-redux')>('react-redux');
+rs.mock('react-redux', () => {
+  const actual = rs.requireActual<typeof import('react-redux')>('react-redux');
   return {
     ...actual,
     useDispatch: Object.assign(() => mockDispatch, {
@@ -111,8 +111,8 @@ rstest.mock('react-redux', () => {
   };
 });
 
-rstest.mock('react-router', () => {
-  const actual = rstest.requireActual<typeof import('react-router')>('react-router');
+rs.mock('react-router', () => {
+  const actual = rs.requireActual<typeof import('react-router')>('react-router');
   return {
     ...actual,
     useLocation: () => ({

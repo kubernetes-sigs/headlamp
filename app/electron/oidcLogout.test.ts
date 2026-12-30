@@ -33,7 +33,7 @@
 import { BrowserWindow } from 'electron';
 import { isOIDCLogoutNavigation, openOIDCLogout } from './oidcLogout';
 
-rstest.mock('electron', () => ({ BrowserWindow: testRunner.fn() }));
+rs.mock('electron', () => ({ BrowserWindow: testRunner.fn() }));
 
 describe('desktop OIDC logout', () => {
   const origin = 'http://127.0.0.1:4466';

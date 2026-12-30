@@ -22,19 +22,19 @@ import * as xtermLoader from '../common/loadXterm';
 import { PodLogViewer } from './Details';
 import { ANSI_BLUE, ANSI_RESET } from './jsonHandling';
 
-rstest.mock('../../lib/k8s', () => ({}));
-rstest.mock('../../lib/k8s/pod', () => ({ default: testRunner.fn(), __esModule: true }));
-rstest.mock('../../lib/k8s/cluster', () => ({}));
+rs.mock('../../lib/k8s', () => ({}));
+rs.mock('../../lib/k8s/pod', () => ({ default: testRunner.fn(), __esModule: true }));
+rs.mock('../../lib/k8s/cluster', () => ({}));
 
 const logPreferences = new Map<string, unknown>();
-rstest.mock('../globalSearch/useLocalStorageState', () => ({
+rs.mock('../globalSearch/useLocalStorageState', () => ({
   useLocalStorageState: (key: string, defaultValue: unknown) => [
     logPreferences.get(key) ?? defaultValue,
     testRunner.fn(),
   ],
 }));
 
-rstest.mock('@xterm/xterm', () => ({
+rs.mock('@xterm/xterm', () => ({
   Terminal: testRunner.fn().mockImplementation(function () {
     return {
       open: testRunner.fn(),
@@ -50,7 +50,7 @@ rstest.mock('@xterm/xterm', () => ({
   }),
 }));
 
-rstest.mock('@xterm/addon-fit', () => ({
+rs.mock('@xterm/addon-fit', () => ({
   FitAddon: testRunner.fn().mockImplementation(function () {
     return {
       fit: testRunner.fn(),
@@ -85,7 +85,7 @@ describe('PodLogViewer', () => {
       .mockReturnValue(loading.promise);
     logPreferences.set('headlamp.logs.severityFilter', ['error']);
     logPreferences.set('headlamp.logs.prettifyLogs', true);
-    rstest.mocked(Terminal).mockClear();
+    testRunner.mocked(Terminal).mockClear();
 
     try {
       const getLogs = testRunner.fn<
@@ -114,7 +114,7 @@ describe('PodLogViewer', () => {
 
       await act(async () => loading.resolve(modules));
 
-      const { write } = rstest.mocked(Terminal).mock.results[0].value;
+      const { write } = testRunner.mocked(Terminal).mock.results[0].value;
       const written = write.mock.calls.flat().join('');
       expect(written).toContain(`${ANSI_BLUE}"message"${ANSI_RESET}:`);
       expect(written.match(/keep me/g)).toHaveLength(1);
@@ -137,7 +137,7 @@ describe('PodLogViewer', () => {
 
     beforeEach(async () => {
       await xtermLoader.loadXtermWithSearch();
-      rstest.mocked(Terminal).mockClear();
+      testRunner.mocked(Terminal).mockClear();
       getLogs.mockClear();
       testRunner.useFakeTimers();
     });
@@ -164,7 +164,7 @@ describe('PodLogViewer', () => {
 
     /** Everything written since the terminal was last reset. */
     function shown() {
-      const { write } = rstest.mocked(Terminal).mock.results[0].value;
+      const { write } = testRunner.mocked(Terminal).mock.results[0].value;
       return write.mock.calls.flat().join('').split('\x1bc').pop();
     }
 
@@ -422,7 +422,7 @@ describe('PodLogViewer', () => {
         fireEvent.click(screen.getByRole('option', { name: 'Last 5 minutes' }));
         expect(getLogs).toHaveBeenCalledTimes(2);
 
-        const terminals = rstest.mocked(Terminal).mock.results.map(result => result.value);
+        const terminals = testRunner.mocked(Terminal).mock.results.map(result => result.value);
         terminals.forEach(terminal => terminal.write.mockClear());
 
         act(() => {

@@ -29,7 +29,7 @@ import * as stateless from '../../stateless';
 import { enqueueConfigOperation } from '../../stateless/configOperationQueue';
 import { fetchClusterConfig } from './fetchClusterConfig';
 
-rstest.mock('../../lib/k8s/api/v1/clusterRequests', () => ({ request: testRunner.fn() }));
+rs.mock('../../lib/k8s/api/v1/clusterRequests', () => ({ request: testRunner.fn() }));
 beforeEach(() => {
   testRunner.clearAllMocks();
   store.dispatch(setConfig({ clusters: null }));

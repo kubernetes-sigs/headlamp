@@ -37,28 +37,28 @@ import { useNamespaces } from '../../../../redux/filterSlice';
 import { GraphSource } from '../../graph/graphModel';
 import { useGetAllSources } from './sources';
 
-rstest.mock('@tanstack/react-query', () => ({
-  ...rstest.requireActual<typeof import('@tanstack/react-query')>('@tanstack/react-query'),
+rs.mock('@tanstack/react-query', () => ({
+  ...rs.requireActual<typeof import('@tanstack/react-query')>('@tanstack/react-query'),
   useQuery: testRunner.fn(),
 }));
-rstest.mock('../../../../lib/k8s/api/v1/hooks', () => ({
-  ...rstest.requireActual<typeof import('../../../../lib/k8s/api/v1/hooks')>(
+rs.mock('../../../../lib/k8s/api/v1/hooks', () => ({
+  ...rs.requireActual<typeof import('../../../../lib/k8s/api/v1/hooks')>(
     '../../../../lib/k8s/api/v1/hooks'
   ),
   useCluster: testRunner.fn(),
   useSelectedClusters: testRunner.fn(),
 }));
-rstest.mock('../../../../redux/filterSlice', () => ({
-  ...rstest.requireActual<typeof import('../../../../redux/filterSlice')>(
+rs.mock('../../../../redux/filterSlice', () => ({
+  ...rs.requireActual<typeof import('../../../../redux/filterSlice')>(
     '../../../../redux/filterSlice'
   ),
   useNamespaces: testRunner.fn(),
 }));
-rstest.mock('../../../../lib/k8s/gatewayL4RouteAvailability', () => ({
+rs.mock('../../../../lib/k8s/gatewayL4RouteAvailability', () => ({
   useGatewayL4RouteAvailability: testRunner.fn(),
 }));
-rstest.mock('../../../../lib/k8s/schedulingApis', () => ({
-  ...rstest.requireActual<typeof import('../../../../lib/k8s/schedulingApis')>(
+rs.mock('../../../../lib/k8s/schedulingApis', () => ({
+  ...rs.requireActual<typeof import('../../../../lib/k8s/schedulingApis')>(
     '../../../../lib/k8s/schedulingApis'
   ),
   usePodGroupClustersByVersion: testRunner.fn(),

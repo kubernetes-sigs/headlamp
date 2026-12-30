@@ -33,7 +33,7 @@ import Welcome, {
   WELCOME_DISMISSED_STORAGE_KEY,
 } from './Welcome';
 
-rstest.mock('../../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => false) }));
+rs.mock('../../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => false) }));
 
 // cyclic imports fix
 // eslint-disable-next-line no-unused-vars

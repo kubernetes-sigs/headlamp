@@ -20,25 +20,25 @@ import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { TestContext } from '../../test';
 import ChildGroupsSection from './ChildGroups';
 
-const { mockCompositeList, mockPodGroupList, mockTable } = rstest.hoisted(() => ({
+const { mockCompositeList, mockPodGroupList, mockTable } = rs.hoisted(() => ({
   mockCompositeList: testRunner.fn(),
   mockPodGroupList: testRunner.fn(),
   mockTable: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/compositePodGroup', () => ({
+rs.mock('../../lib/k8s/compositePodGroup', () => ({
   default: { useList: mockCompositeList },
 }));
 
-rstest.mock('../../lib/k8s/podGroup', () => ({
+rs.mock('../../lib/k8s/podGroup', () => ({
   default: { useList: mockPodGroupList },
 }));
 
-rstest.mock('../common/SectionBox', () => ({
+rs.mock('../common/SectionBox', () => ({
   SectionBox: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
-rstest.mock('../common/SimpleTable', () => ({
+rs.mock('../common/SimpleTable', () => ({
   default: (props: any) => {
     mockTable(props);
     return null;

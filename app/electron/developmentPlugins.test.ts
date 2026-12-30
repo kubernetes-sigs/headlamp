@@ -19,24 +19,24 @@ const {
   revokeRunCmdCapabilities,
   setDevelopmentPluginsEnabled,
   showMessageBoxSync,
-} = rstest.hoisted(() => ({
+} = rs.hoisted(() => ({
   areDevelopmentPluginsEnabled: testRunner.fn(),
   revokeRunCmdCapabilities: testRunner.fn(),
   setDevelopmentPluginsEnabled: testRunner.fn(),
   showMessageBoxSync: testRunner.fn(),
 }));
 
-rstest.mock('electron', () => ({
+rs.mock('electron', () => ({
   dialog: { showMessageBoxSync },
 }));
 
-rstest.mock('./i18next.config', () => ({
+rs.mock('./i18next.config', () => ({
   default: { t: (message: string) => message },
 }));
 
-rstest.mock('./runCmd', () => ({ revokeRunCmdCapabilities }));
+rs.mock('./runCmd', () => ({ revokeRunCmdCapabilities }));
 
-rstest.mock('./settings', () => ({
+rs.mock('./settings', () => ({
   areDevelopmentPluginsEnabled,
   setDevelopmentPluginsEnabled,
 }));

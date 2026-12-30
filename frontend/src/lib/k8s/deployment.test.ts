@@ -23,8 +23,8 @@ import ReplicaSet from './replicaSet';
 // eslint-disable-next-line no-unused-vars
 const _dont_delete_me = App;
 
-rstest.mock('./api/v1/clusterRequests', () => {
-  const actual = rstest.requireActual<typeof import('./api/v1/clusterRequests')>(
+rs.mock('./api/v1/clusterRequests', () => {
+  const actual = rs.requireActual<typeof import('./api/v1/clusterRequests')>(
     './api/v1/clusterRequests'
   );
   return {

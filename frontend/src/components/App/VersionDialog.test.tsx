@@ -22,7 +22,7 @@ import uiReducer, { uiSlice } from '../../redux/uiSlice';
 import { TestContext } from '../../test';
 import VersionDialog from './VersionDialog';
 
-const { getProductName, getProductVersion, translate } = rstest.hoisted(() => ({
+const { getProductName, getProductVersion, translate } = rs.hoisted(() => ({
   getProductName: testRunner.fn<() => string | undefined>(() => 'Headlamp'),
   getProductVersion: testRunner.fn<() => string | undefined>(),
   translate: testRunner.fn((key: string, options?: { productName?: string }) =>
@@ -33,11 +33,11 @@ const { getProductName, getProductVersion, translate } = rstest.hoisted(() => ({
   ),
 }));
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: translate }),
 }));
 
-rstest.mock('../../helpers/getProductInfo', () => ({
+rs.mock('../../helpers/getProductInfo', () => ({
   getProductName,
   getProductVersion,
   getVersion: () => ({ VERSION: 'unused', GIT_VERSION: 'unused' }),

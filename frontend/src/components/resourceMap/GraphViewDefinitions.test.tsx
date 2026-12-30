@@ -20,11 +20,11 @@ import { GraphViewDefinitions } from './GraphViewDefinitions';
 import { useGetAllRelations } from './sources/definitions/relations';
 import { useGetAllSources } from './sources/definitions/sources';
 
-rstest.mock('./sources/definitions/relations', () => ({
+rs.mock('./sources/definitions/relations', () => ({
   useGetAllRelations: testRunner.fn(),
 }));
 
-rstest.mock('./sources/definitions/sources', () => ({
+rs.mock('./sources/definitions/sources', () => ({
   useGetAllSources: testRunner.fn(),
 }));
 

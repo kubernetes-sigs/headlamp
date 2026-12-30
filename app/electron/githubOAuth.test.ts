@@ -17,7 +17,7 @@
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
 
-const { handlers, openExternal, renderer } = rstest.hoisted(() => ({
+const { handlers, openExternal, renderer } = rs.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   openExternal: testRunner.fn(),
   // Routes the real preload bridge to captured main-process handlers.
@@ -28,7 +28,7 @@ const { handlers, openExternal, renderer } = rstest.hoisted(() => ({
   },
 }));
 
-rstest.mock('electron', () => ({
+rs.mock('electron', () => ({
   contextBridge: {
     exposeInMainWorld: (_key: string, api: unknown) => (renderer.api = api),
   },

@@ -30,7 +30,7 @@ import adminSettingsReducer, {
 import { useClusterDefinedSettings } from './fetchClusterSettings';
 import { applyAdminSettings, parseAdminSettings } from './parseAdminSettings';
 
-rstest.mock('../lib/k8s/api/v2/fetch', () => ({ clusterFetch: testRunner.fn() }));
+rs.mock('../lib/k8s/api/v2/fetch', () => ({ clusterFetch: testRunner.fn() }));
 
 const queryClients: QueryClient[] = [];
 const response = (data: unknown) =>

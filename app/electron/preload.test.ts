@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-const electronMocks = rstest.hoisted(() => ({
+const electronMocks = rs.hoisted(() => ({
   exposeInMainWorld: testRunner.fn(),
   invoke: testRunner.fn(),
   on: testRunner.fn(),
@@ -22,7 +22,7 @@ const electronMocks = rstest.hoisted(() => ({
   send: testRunner.fn(),
 }));
 
-rstest.mock('electron', () => ({
+rs.mock('electron', () => ({
   contextBridge: {
     exposeInMainWorld: electronMocks.exposeInMainWorld,
   },

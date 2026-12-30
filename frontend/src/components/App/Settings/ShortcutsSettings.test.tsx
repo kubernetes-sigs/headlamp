@@ -24,7 +24,7 @@ import ShortcutsSettings from './ShortcutsSettings';
 let mockLang = 'en';
 let changeLanguageMock: (lang: string) => void;
 
-rstest.mock('react-i18next', () => {
+rs.mock('react-i18next', () => {
   return {
     useTranslation: () => {
       const [, setTick] = React.useState(0);
@@ -51,7 +51,7 @@ rstest.mock('react-i18next', () => {
   };
 });
 
-rstest.mock('../../common/NameValueTable', () => ({
+rs.mock('../../common/NameValueTable', () => ({
   default: ({ rows }: any) => (
     <div data-testid="mock-name-value-table">
       {rows.map((r: any, i: number) => (

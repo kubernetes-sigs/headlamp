@@ -16,11 +16,11 @@
 
 import { render, screen } from '@testing-library/react';
 
-const { mockDetailsGrid } = rstest.hoisted(() => ({
+const { mockDetailsGrid } = rs.hoisted(() => ({
   mockDetailsGrid: testRunner.fn(),
 }));
 
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;
@@ -28,13 +28,13 @@ rstest.mock('../common/Resource', () => ({
   MetadataDictGrid: () => null,
 }));
 
-rstest.mock('../../lib/k8s/limitRange', () => ({
+rs.mock('../../lib/k8s/limitRange', () => ({
   LimitRange: {
     kind: 'LimitRange',
   },
 }));
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.replace(/^translation\|/, ''),
   }),

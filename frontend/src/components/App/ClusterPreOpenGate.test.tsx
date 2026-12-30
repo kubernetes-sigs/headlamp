@@ -31,12 +31,12 @@ import type { UIPanel } from '../../redux/uiSlice';
 import ClusterLayout from './ClusterLayout';
 import { ClusterPreOpenState, useClusterPreOpen } from './useClusterPreOpen';
 
-rstest.mock('../../lib/k8s', () => ({
+rs.mock('../../lib/k8s', () => ({
   useCluster: testRunner.fn(() => 'test-cluster'),
   useSelectedClusters: testRunner.fn(() => ['test-cluster']),
 }));
 
-rstest.mock('../../lib/k8s/allowedNamespaces', () => ({
+rs.mock('../../lib/k8s/allowedNamespaces', () => ({
   useAllowedNamespacesFromSelector: testRunner.fn(() => ({
     namespaces: [],
     isFetching: false,
@@ -45,16 +45,16 @@ rstest.mock('../../lib/k8s/allowedNamespaces', () => ({
   })),
 }));
 
-rstest.mock('../../redux/hooks', () => ({
+rs.mock('../../redux/hooks', () => ({
   useTypedSelector: (selector: (state: any) => any) =>
     selector({ config: { namespaceDiscoveryEnabled: true } }),
 }));
 
-rstest.mock('./useClusterPreOpen', () => ({
+rs.mock('./useClusterPreOpen', () => ({
   useClusterPreOpen: testRunner.fn(),
 }));
 
-rstest.mock('../common/AlertNotification', () => ({
+rs.mock('../common/AlertNotification', () => ({
   default: () => <div>health-poller</div>,
 }));
 

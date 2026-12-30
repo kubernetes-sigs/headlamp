@@ -98,7 +98,7 @@ it('shows configured writable-cgroup and OCI seccomp options', () => {
   expect(screen.getByText('OCI: registry.example.com/security/app@sha256:abc')).toBeVisible();
 });
 
-rstest.mock('@monaco-editor/react', () => ({
+rs.mock('@monaco-editor/react', () => ({
   default: ({
     value,
     language,

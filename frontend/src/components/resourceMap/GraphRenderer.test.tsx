@@ -17,11 +17,11 @@
 import { act, render } from '@testing-library/react';
 import { GraphRenderer } from './GraphRenderer';
 
-const mocks = rstest.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   reactFlowProps: undefined as Record<string, any> | undefined,
 }));
 
-rstest.mock('@xyflow/react', () => ({
+rs.mock('@xyflow/react', () => ({
   Background: () => null,
   BackgroundVariant: { Dots: 'dots' },
   ConnectionMode: { Loose: 'loose' },
@@ -32,19 +32,19 @@ rstest.mock('@xyflow/react', () => ({
   },
 }));
 
-rstest.mock('./GraphControls', () => ({
+rs.mock('./GraphControls', () => ({
   GraphControls: ({ children }: { children: React.ReactNode }) => children,
 }));
 
-rstest.mock('./edges/GraphEdgeComponent', () => ({
+rs.mock('./edges/GraphEdgeComponent', () => ({
   GraphEdgeComponent: () => null,
 }));
 
-rstest.mock('./nodes/KubeObjectNode', () => ({
+rs.mock('./nodes/KubeObjectNode', () => ({
   KubeObjectNodeComponent: () => null,
 }));
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 

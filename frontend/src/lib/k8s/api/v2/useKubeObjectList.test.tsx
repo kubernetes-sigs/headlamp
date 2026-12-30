@@ -41,19 +41,19 @@ const mockSubscribe = testRunner.fn().mockImplementation(() => Promise.resolve((
 const mockResumeWatchAfterSnapshot = testRunner.fn();
 const mockClusterFetch = testRunner.mocked(clusterFetch);
 
-rstest.mock('./webSocket', () => ({
+rs.mock('./webSocket', () => ({
   useWebSockets: (...args: any[]) => mockUseWebSockets(...args),
   BASE_WS_URL: 'http://localhost:3000',
 }));
 
-rstest.mock('./multiplexer', () => ({
+rs.mock('./multiplexer', () => ({
   WebSocketManager: {
     subscribe: (...args: any[]) => mockSubscribe(...args),
     resumeWatchAfterSnapshot: (...args: any[]) => mockResumeWatchAfterSnapshot(...args),
   },
 }));
 
-rstest.mock('./fetch', () => ({
+rs.mock('./fetch', () => ({
   clusterFetch: testRunner.fn(),
 }));
 

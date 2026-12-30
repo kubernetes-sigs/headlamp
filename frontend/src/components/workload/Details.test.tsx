@@ -20,7 +20,7 @@ import { TestContext } from '../../test';
 import WorkloadDetails from './Details';
 
 const { mockLaunchWorkloadLogs, mockDetailsGrid, mockOwnedPodsSection, mockDiagnosticsSection } =
-  rstest.hoisted(() => ({
+  rs.hoisted(() => ({
     mockLaunchWorkloadLogs: testRunner.fn(),
     mockDetailsGrid: testRunner.fn(),
     mockOwnedPodsSection: testRunner.fn(),
@@ -29,7 +29,7 @@ const { mockLaunchWorkloadLogs, mockDetailsGrid, mockOwnedPodsSection, mockDiagn
 
 // The test passes a fake workload through the mocked DetailsGrid's onResourceUpdate.
 // All other DetailsGrid concerns (data fetching, rendering) are out of scope here.
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     const { onResourceUpdate, extraSections } = props;
@@ -62,7 +62,7 @@ rstest.mock('../common/Resource', () => ({
   LOGGABLE_WORKLOAD_KINDS: new Set(['Deployment', 'ReplicaSet', 'DaemonSet', 'StatefulSet']),
 }));
 
-rstest.mock('../diagnostics/Diagnostics', () => ({
+rs.mock('../diagnostics/Diagnostics', () => ({
   WorkloadDiagnosticsSection: (props: any) => {
     mockDiagnosticsSection(props);
     return null;

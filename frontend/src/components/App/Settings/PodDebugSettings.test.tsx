@@ -21,14 +21,14 @@ import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';
 import PodDebugSettings from './PodDebugSettings';
 
-const { mockUseTypedSelector } = rstest.hoisted(() => ({ mockUseTypedSelector: testRunner.fn() }));
+const { mockUseTypedSelector } = rs.hoisted(() => ({ mockUseTypedSelector: testRunner.fn() }));
 const theme = createMuiTheme({ name: 'Light', base: 'light' });
 
-rstest.mock('../../../redux/hooks', () => ({
+rs.mock('../../../redux/hooks', () => ({
   useTypedSelector: mockUseTypedSelector,
 }));
 
-rstest.mock('../../common/SectionBox', () => ({
+rs.mock('../../common/SectionBox', () => ({
   default: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 

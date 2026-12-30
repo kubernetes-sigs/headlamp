@@ -15,8 +15,6 @@
  */
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import * as __rstestActual0 from 'react-i18next' with { rstest: 'importActual' };
-import * as __rstestActual1 from '../../redux/clusterActionSlice' with { rstest: 'importActual' };
 import { TestContext } from '../../test';
 import CronJobDetails from './Details';
 
@@ -44,7 +42,9 @@ rs.mock('../../lib/k8s/job', () => ({
 }));
 
 rs.mock('../../redux/clusterActionSlice', () => ({
-  ...__rstestActual1,
+  ...rs.requireActual<typeof import('../../redux/clusterActionSlice')>(
+    '../../redux/clusterActionSlice'
+  ),
   clusterAction: testRunner.fn((action: () => Promise<void>) => {
     capturedAction.current = action;
     return { type: 'clusterAction/test' };
@@ -52,7 +52,7 @@ rs.mock('../../redux/clusterActionSlice', () => ({
 }));
 
 rs.mock('react-i18next', () => ({
-  ...__rstestActual0,
+  ...rs.requireActual<typeof import('react-i18next')>('react-i18next'),
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 

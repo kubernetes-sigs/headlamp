@@ -22,11 +22,11 @@ import DaemonSetDetails from './Details';
 
 const theme = createMuiTheme({ name: 'light', base: 'light' });
 
-const { mockDetailsGrid } = rstest.hoisted(() => ({
+const { mockDetailsGrid } = rs.hoisted(() => ({
   mockDetailsGrid: testRunner.fn(),
 }));
 
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;
@@ -39,7 +39,7 @@ rstest.mock('../common/Resource', () => ({
   RollbackButton: () => null,
 }));
 
-rstest.mock('../../lib/k8s/daemonSet', () => ({
+rs.mock('../../lib/k8s/daemonSet', () => ({
   default: { kind: 'DaemonSet' },
 }));
 

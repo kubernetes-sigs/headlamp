@@ -22,19 +22,19 @@ import type { KubeRoleBinding } from '../../lib/k8s/roleBinding';
 import { TestContext } from '../../test';
 import RoleBindingList, { sortBindingsByKind } from './BindingList';
 
-const { mockListView } = rstest.hoisted(() => ({
+const { mockListView } = rs.hoisted(() => ({
   mockListView: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/roleBinding', () => ({
+rs.mock('../../lib/k8s/roleBinding', () => ({
   default: { useList: () => ({ items: [], errors: null }) },
 }));
 
-rstest.mock('../../lib/k8s/clusterRoleBinding', () => ({
+rs.mock('../../lib/k8s/clusterRoleBinding', () => ({
   default: { useList: () => ({ items: [], errors: null }) },
 }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

@@ -18,17 +18,17 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { GraphNode } from '../graph/graphModel';
 import { GroupNodeComponent } from './GroupNode';
 
-const mocks = rstest.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   node: undefined as GraphNode | undefined,
   setNodeSelection: testRunner.fn(),
 }));
 
-rstest.mock('../graphViewContext', () => ({
+rs.mock('../graphViewContext', () => ({
   useGraphView: () => ({ setNodeSelection: mocks.setNodeSelection }),
   useNode: () => mocks.node,
 }));
 
-rstest.mock('../kubeIcon/KubeIcon', () => ({
+rs.mock('../kubeIcon/KubeIcon', () => ({
   KubeIcon: ({ apiGroup, height, kind, width }: any) => (
     <span
       data-testid="kube-icon"
@@ -40,7 +40,7 @@ rstest.mock('../kubeIcon/KubeIcon', () => ({
   ),
 }));
 
-rstest.mock('../../common/Tooltip', () => ({
+rs.mock('../../common/Tooltip', () => ({
   LightTooltip: ({ children, title }: any) => (
     <span data-testid="tooltip" data-title={title}>
       {children}

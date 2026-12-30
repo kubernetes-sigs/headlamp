@@ -25,7 +25,7 @@ describe('configSlice storage initialization', () => {
   }
 
   beforeEach(() => {
-    rstest.resetModules();
+    rs.resetModules();
     localStorage.clear();
   });
 

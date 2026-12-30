@@ -17,8 +17,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-rstest.mock('react-i18next', () => {
-  const actual = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
+rs.mock('react-i18next', () => {
+  const actual = rs.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({
@@ -32,7 +32,7 @@ rstest.mock('react-i18next', () => {
 // chain. The stub is enough to prove EmptyStateActions renders it (or omits
 // it) based on the resourceClass prop. The real labeled variant is exercised
 // in CreateResourceButton.test.tsx.
-rstest.mock('../CreateResourceButton', () => ({
+rs.mock('../CreateResourceButton', () => ({
   CreateResourceButton: ({ variant }: { variant?: string }) => (
     <button data-testid="create-btn" data-variant={variant}>
       Create

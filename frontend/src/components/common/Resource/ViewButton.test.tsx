@@ -19,49 +19,49 @@ import { KubeObject } from '../../../lib/k8s/cluster';
 import ViewButton from './ViewButton';
 
 const { mockActivityClose, mockActivityLaunch, mockFetchLatestKubeObject, mockEnqueueSnackbar } =
-  rstest.hoisted(() => ({
+  rs.hoisted(() => ({
     mockActivityClose: testRunner.fn(),
     mockActivityLaunch: testRunner.fn(),
     mockFetchLatestKubeObject: testRunner.fn(),
     mockEnqueueSnackbar: testRunner.fn(),
   }));
 
-const { mockUnverifiedNamespaces } = rstest.hoisted(() => ({
+const { mockUnverifiedNamespaces } = rs.hoisted(() => ({
   mockUnverifiedNamespaces: new WeakSet<object>(),
 }));
 
-rstest.mock('../../../lib/k8s/api/v2/useKubeObjectList', () => ({
+rs.mock('../../../lib/k8s/api/v2/useKubeObjectList', () => ({
   isUnverifiedNamespace: (item: object) => mockUnverifiedNamespaces.has(item),
 }));
 
-rstest.mock('notistack', () => ({ useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }) }));
+rs.mock('notistack', () => ({ useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }) }));
 
-rstest.mock('../../activity/Activity', () => ({
+rs.mock('../../activity/Activity', () => ({
   Activity: {
     close: (...args: unknown[]) => mockActivityClose(...args),
     launch: (...args: unknown[]) => mockActivityLaunch(...args),
   },
 }));
 
-rstest.mock('./fetchLatestKubeObject', () => ({
+rs.mock('./fetchLatestKubeObject', () => ({
   fetchLatestKubeObject: (...args: unknown[]) => mockFetchLatestKubeObject(...args),
 }));
 
-rstest.mock('../ActionButton', () => ({
+rs.mock('../ActionButton', () => ({
   default: ({ onClick }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
     <button onClick={onClick}>View</button>
   ),
 }));
 
-rstest.mock('./EditorDialog', () => ({
+rs.mock('./EditorDialog', () => ({
   default: () => null,
 }));
 
-rstest.mock('@iconify/react', () => ({
+rs.mock('@iconify/react', () => ({
   Icon: () => null,
 }));
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 

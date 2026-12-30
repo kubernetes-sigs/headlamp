@@ -19,19 +19,19 @@ import { TestContext } from '../../test';
 import { LeaseDetails } from './Details';
 import { LEASE_DUMMY_DATA } from './storyHelper';
 
-const { mockDetailsGrid } = rstest.hoisted(() => ({
+const { mockDetailsGrid } = rs.hoisted(() => ({
   mockDetailsGrid: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/lease', () => ({
+rs.mock('../../lib/k8s/lease', () => ({
   Lease: { kind: 'Lease' },
 }));
 
-rstest.mock('../common/Label', () => ({
+rs.mock('../common/Label', () => ({
   DateLabel: () => null,
 }));
 
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;

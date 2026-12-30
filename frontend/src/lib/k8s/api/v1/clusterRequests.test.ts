@@ -37,23 +37,23 @@ import {
 import { resetAccessibleNamespaces } from '../../../queryClient';
 import { clusterRequest } from './clusterRequests';
 
-rstest.mock('../../../../helpers/addBackstageAuthHeaders', () => ({
+rs.mock('../../../../helpers/addBackstageAuthHeaders', () => ({
   addBackstageAuthHeaders: testRunner.fn(headers => headers),
 }));
 
-rstest.mock('../../../../helpers/isBackstage', () => ({
+rs.mock('../../../../helpers/isBackstage', () => ({
   isBackstage: testRunner.fn(() => false),
 }));
 
-rstest.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
+rs.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
   findKubeconfigByClusterName: testRunner.fn(),
 }));
 
-rstest.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
+rs.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
   getUserIdFromLocalStorage: testRunner.fn(),
 }));
 
-rstest.mock('../../../auth', () => ({
+rs.mock('../../../auth', () => ({
   logout: testRunner.fn(),
 }));
 

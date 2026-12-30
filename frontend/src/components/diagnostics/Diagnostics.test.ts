@@ -14,14 +14,14 @@
  * limitations under the License.
  */
 
-rstest.mock('../../lib/k8s/event', () => ({
+rs.mock('../../lib/k8s/event', () => ({
   default: class Event {
     static objectEvents: ReturnType<typeof testRunner.fn> = testRunner.fn();
   },
   __esModule: true,
 }));
 
-rstest.mock('../../lib/k8s/pod', () => ({
+rs.mock('../../lib/k8s/pod', () => ({
   default: class Pod {
     static useList: ReturnType<typeof testRunner.fn> = testRunner.fn(() => ({
       items: [],
@@ -31,7 +31,7 @@ rstest.mock('../../lib/k8s/pod', () => ({
   __esModule: true,
 }));
 
-rstest.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: ({ children }: any) => children,
   __esModule: true,
 }));

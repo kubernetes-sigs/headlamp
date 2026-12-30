@@ -29,12 +29,12 @@ import store from '../../redux/stores/store';
 import OIDCAuth, { resetHandledAuthUrls } from '../oidcauth';
 import AuthChooser, { PureAuthChooser } from './index';
 
-rstest.mock('../../lib/k8s/api/v1/clusterApi', () => ({
+rs.mock('../../lib/k8s/api/v1/clusterApi', () => ({
   testAuth: testRunner.fn(),
   getClusterUserInfo: testRunner.fn().mockResolvedValue({ username: 'unknown' }),
 }));
 
-rstest.mock('../../lib/cluster', () => ({
+rs.mock('../../lib/cluster', () => ({
   formatClusterPathParam: testRunner.fn((clusters: string[]) => clusters.join('+')),
   getCluster: testRunner.fn(() => 'test-cluster'),
   getClusterPrefixedPath: testRunner.fn((path?: string | null) => {
@@ -47,7 +47,7 @@ rstest.mock('../../lib/cluster', () => ({
   getClusterGroup: testRunner.fn(() => ''),
 }));
 
-rstest.mock('../../lib/k8s', () => ({
+rs.mock('../../lib/k8s', () => ({
   useCluster: testRunner.fn(() => null),
   useClustersConf: testRunner.fn(() => {
     const clusters = store.getState().config.clusters;
@@ -59,8 +59,8 @@ rstest.mock('../../lib/k8s', () => ({
   useSelectedClusters: testRunner.fn(() => []),
 }));
 
-rstest.mock('react-i18next', () => {
-  const actual: any = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
+rs.mock('react-i18next', () => {
+  const actual: any = rs.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({
@@ -469,7 +469,7 @@ describe('AuthChooser component', () => {
   it.each(['loading', 'shadowed'])(
     'preserves the discovery origin when saving auth while the management route is %s',
     async state => {
-      const realK8s = await rstest.importActual<typeof import('../../lib/k8s')>('../../lib/k8s');
+      const realK8s = await rs.importActual<typeof import('../../lib/k8s')>('../../lib/k8s');
       testRunner.mocked(useClustersConf).mockImplementation(realK8s.useClustersConf);
       const previous = store.getState().config;
       const hub = { name: 'hub', auth_type: '' };
@@ -717,7 +717,7 @@ describe('AuthChooser component', () => {
     }
 
     it('real restricted 403 gets one IdP attempt; actual callback prevents a repeat or credential clear', async () => {
-      const actual = await rstest.importActual<typeof import('../../lib/k8s/api/v1/clusterApi')>(
+      const actual = await rs.importActual<typeof import('../../lib/k8s/api/v1/clusterApi')>(
         '../../lib/k8s/api/v1/clusterApi'
       );
       testRunner.mocked(testAuth).mockImplementation(actual.testAuth);

@@ -16,18 +16,18 @@
 
 import { ComponentProps, ReactElement } from 'react';
 
-rstest.mock('@iconify/react', () => ({ Icon: () => null }));
-rstest.mock('../../lib/k8s/cluster', () => ({ KubeObject: class KubeObject {} }));
-rstest.mock('../../lib/k8s/deployment', () => ({ default: class Deployment {} }));
-rstest.mock('../../lib/k8s/pod', () => ({ default: class Pod {} }));
-rstest.mock('../../lib/k8s/replicaSet', () => ({ default: class ReplicaSet {} }));
-rstest.mock('../../lib/k8s/service', () => ({ default: class Service {} }));
-rstest.mock('../../test', () => ({
+rs.mock('@iconify/react', () => ({ Icon: () => null }));
+rs.mock('../../lib/k8s/cluster', () => ({ KubeObject: class KubeObject {} }));
+rs.mock('../../lib/k8s/deployment', () => ({ default: class Deployment {} }));
+rs.mock('../../lib/k8s/pod', () => ({ default: class Pod {} }));
+rs.mock('../../lib/k8s/replicaSet', () => ({ default: class ReplicaSet {} }));
+rs.mock('../../lib/k8s/service', () => ({ default: class Service {} }));
+rs.mock('../../test', () => ({
   API_BASE: 'http://localhost',
   TestContext: ({ children }: { children: ReactElement }) => children,
 }));
-rstest.mock('../pod/storyHelper', () => ({ podList: [{ metadata: {} }] }));
-rstest.mock('./GraphView', () => ({ GraphView: () => null }));
+rs.mock('../pod/storyHelper', () => ({ podList: [{ metadata: {} }] }));
+rs.mock('./GraphView', () => ({ GraphView: () => null }));
 
 test('BasicExample disables default relation discovery', async () => {
   const { GraphView } = await import('./GraphView');

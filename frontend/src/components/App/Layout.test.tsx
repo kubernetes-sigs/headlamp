@@ -30,23 +30,23 @@ import { uiSlice } from '../../redux/uiSlice';
 import { TestContext } from '../../test';
 import { applyAdminTheme, applyBackendThemeConfig } from './themeSlice';
 
-const { mockRouteMount } = rstest.hoisted(() => ({ mockRouteMount: testRunner.fn() }));
+const { mockRouteMount } = rs.hoisted(() => ({ mockRouteMount: testRunner.fn() }));
 
-rstest.mock('../../lib/k8s/api/v1/clusterRequests', () => ({
+rs.mock('../../lib/k8s/api/v1/clusterRequests', () => ({
   request: testRunner.fn(),
 }));
 
-rstest.mock('../../helpers/isBackstage', () => ({
+rs.mock('../../helpers/isBackstage', () => ({
   isBackstage: testRunner.fn(() => true),
 }));
 
-rstest.mock('../../lib/cluster', () => ({
+rs.mock('../../lib/cluster', () => ({
   getCluster: testRunner.fn(() => null),
   getSelectedClusters: testRunner.fn(() => []),
 }));
 
-rstest.mock('../../lib/storage', () => {
-  const actual = rstest.requireActual<typeof import('../../lib/storage')>(
+rs.mock('../../lib/storage', () => {
+  const actual = rs.requireActual<typeof import('../../lib/storage')>(
     '../../lib/storage'
   ) as Record<string, any>;
   return {
@@ -55,48 +55,50 @@ rstest.mock('../../lib/storage', () => {
   };
 });
 
-rstest.mock('../../lib/themes', () => {
-  const actual = rstest.requireActual<typeof import('../../lib/themes')>(
-    '../../lib/themes'
-  ) as Record<string, any>;
+rs.mock('../../lib/themes', () => {
+  const actual = rs.requireActual<typeof import('../../lib/themes')>('../../lib/themes') as Record<
+    string,
+    any
+  >;
   return {
     ...actual,
     getUserSelectedThemeName: testRunner.fn(() => null),
   };
 });
 
-rstest.mock('../../stateless/', () => {
-  const actual = rstest.requireActual<typeof import('../../stateless/')>(
-    '../../stateless/'
-  ) as Record<string, any>;
+rs.mock('../../stateless/', () => {
+  const actual = rs.requireActual<typeof import('../../stateless/')>('../../stateless/') as Record<
+    string,
+    any
+  >;
   return {
     ...actual,
     fetchStatelessClusterKubeConfigs: testRunner.fn(),
   };
 });
 
-rstest.mock('../../lib/k8s', () => ({
+rs.mock('../../lib/k8s', () => ({
   useCluster: testRunner.fn(() => null),
   useClustersConf: testRunner.fn(() => ({})),
   useSelectedClusters: testRunner.fn(() => []),
 }));
 
-rstest.mock('../../settings/fetchClusterSettings', () => ({
+rs.mock('../../settings/fetchClusterSettings', () => ({
   useClusterDefinedSettings: testRunner.fn(),
 }));
 
-rstest.mock('../../settings/useAdminSettings', () => ({
+rs.mock('../../settings/useAdminSettings', () => ({
   useSetting: testRunner.fn(() => ({ value: '', disabled: false, hidden: false })),
 }));
 
-rstest.mock('../Sidebar', () => ({
+rs.mock('../Sidebar', () => ({
   default: () => null,
   NavigationTabs: () => null,
 }));
 
-rstest.mock('./TopBar', () => ({ default: () => <div data-testid="topbar" /> }));
-rstest.mock('./RouteSwitcher', () => {
-  const ReactModule = rstest.requireActual<typeof import('react')>('react');
+rs.mock('./TopBar', () => ({ default: () => <div data-testid="topbar" /> }));
+rs.mock('./RouteSwitcher', () => {
+  const ReactModule = rs.requireActual<typeof import('react')>('react');
   return {
     default: function MockRouteSwitcher({ requiresToken }: { requiresToken: () => boolean }) {
       ReactModule.useEffect(() => mockRouteMount(), []);
@@ -104,8 +106,8 @@ rstest.mock('./RouteSwitcher', () => {
     },
   };
 });
-rstest.mock('./VersionDialog', () => ({ default: () => null }));
-rstest.mock('./AllowedNamespacesSelectorGate', () => ({
+rs.mock('./VersionDialog', () => ({ default: () => null }));
+rs.mock('./AllowedNamespacesSelectorGate', () => ({
   default: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="allowed-namespaces-gate">{children}</div>
   ),
@@ -121,13 +123,13 @@ rstest.mock('./AllowedNamespacesSelectorGate', () => ({
     </div>
   ),
 }));
-rstest.mock('./ResourceShortcuts', () => ({ default: () => null }));
-rstest.mock('./Settings/ShortcutsSettings', () => ({ default: () => null }));
-rstest.mock('../activity/Activity', () => ({ ActivitiesRenderer: () => null }));
-rstest.mock('../common/ActionsNotifier', () => ({ default: () => null }));
-rstest.mock('../common/AlertNotification', () => ({ default: () => null }));
-rstest.mock('../common/Resource/DetailsDrawer', () => ({ default: () => null }));
-rstest.mock('../common', () => ({
+rs.mock('./ResourceShortcuts', () => ({ default: () => null }));
+rs.mock('./Settings/ShortcutsSettings', () => ({ default: () => null }));
+rs.mock('../activity/Activity', () => ({ ActivitiesRenderer: () => null }));
+rs.mock('../common/ActionsNotifier', () => ({ default: () => null }));
+rs.mock('../common/AlertNotification', () => ({ default: () => null }));
+rs.mock('../common/Resource/DetailsDrawer', () => ({ default: () => null }));
+rs.mock('../common', () => ({
   ErrorPage: () => <div data-testid="error-page" />,
   Loader: ({ title }: { title: string }) => <div data-testid="loader">{title}</div>,
 }));

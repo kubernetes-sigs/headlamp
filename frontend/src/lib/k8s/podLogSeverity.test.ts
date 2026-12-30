@@ -28,9 +28,9 @@ import Pod from './pod';
 // eslint-disable-next-line no-unused-vars
 const _dont_delete_me = App;
 
-rstest.mock('./api/v1/streamingApi', () => {
+rs.mock('./api/v1/streamingApi', () => {
   return {
-    ...rstest.requireActual<typeof import('./api/v1/streamingApi')>('./api/v1/streamingApi'),
+    ...rs.requireActual<typeof import('./api/v1/streamingApi')>('./api/v1/streamingApi'),
     stream: testRunner.fn(),
   };
 });

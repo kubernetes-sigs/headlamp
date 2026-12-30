@@ -323,9 +323,9 @@ it('isolates delayed save failures and busy state across selection changes with 
   }
 });
 
-rstest.mock('./api/v1/clusterRequests', () => {
+rs.mock('./api/v1/clusterRequests', () => {
   return {
-    ...rstest.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
+    ...rs.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
     clusterRequest: testRunner.fn(),
   };
 });

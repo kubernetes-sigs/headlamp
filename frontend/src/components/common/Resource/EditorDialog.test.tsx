@@ -35,7 +35,7 @@ const {
   mockOnChangeRef,
   MockYAMLException,
   capturedAction,
-} = rstest.hoisted(() => {
+} = rs.hoisted(() => {
   const textarea = document.createElement('textarea');
   class YAMLException extends Error {
     reason: string;
@@ -81,7 +81,7 @@ const {
   };
 });
 
-rstest.mock('js-yaml', () => {
+rs.mock('js-yaml', () => {
   return {
     YAMLException: MockYAMLException,
     dump: testRunner.fn((value: unknown) => JSON.stringify(value, null, 2)),
@@ -89,33 +89,33 @@ rstest.mock('js-yaml', () => {
   };
 });
 
-rstest.mock('../../../lib/cluster', () => ({
+rs.mock('../../../lib/cluster', () => ({
   getCluster: mockGetCluster,
 }));
 
-rstest.mock('../../../lib/k8s/api/v1/apply', () => ({
+rs.mock('../../../lib/k8s/api/v1/apply', () => ({
   apply: mockApply,
 }));
 
-rstest.mock('../../../redux/clusterActionSlice', () => {
+rs.mock('../../../redux/clusterActionSlice', () => {
   return {
-    ...rstest.requireActual<typeof import('../../../redux/clusterActionSlice')>(
+    ...rs.requireActual<typeof import('../../../redux/clusterActionSlice')>(
       '../../../redux/clusterActionSlice'
     ),
     clusterAction: mockClusterAction,
   };
 });
 
-rstest.mock('../../../redux/headlampEventSlice', () => {
+rs.mock('../../../redux/headlampEventSlice', () => {
   return {
-    ...rstest.requireActual<typeof import('../../../redux/headlampEventSlice')>(
+    ...rs.requireActual<typeof import('../../../redux/headlampEventSlice')>(
       '../../../redux/headlampEventSlice'
     ),
     useEventCallback: () => mockDispatchCreateEvent,
   };
 });
 
-rstest.mock('@monaco-editor/react', () => {
+rs.mock('@monaco-editor/react', () => {
   return {
     Monaco: {} as any,
     Editor: ({ onChange, onMount }: any) => {
@@ -147,13 +147,13 @@ rstest.mock('@monaco-editor/react', () => {
   };
 });
 
-rstest.mock('./DocsViewer', () => ({
+rs.mock('./DocsViewer', () => ({
   default: ({ docSpecs }: any) => (
     <div data-testid="mock-docs-viewer">{JSON.stringify(docSpecs)}</div>
   ),
 }));
 
-rstest.mock('../ConfirmButton', () => ({
+rs.mock('../ConfirmButton', () => ({
   default: ({
     children,
     onConfirm,

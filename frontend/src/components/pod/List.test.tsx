@@ -26,7 +26,7 @@ import {
   resourceCellValue,
 } from './List';
 
-const { mockTranslation, listViewProps } = rstest.hoisted(() => ({
+const { mockTranslation, listViewProps } = rs.hoisted(() => ({
   listViewProps: { current: null as any },
   mockTranslation: testRunner.fn((key: string, values?: Record<string, string>) => {
     const label = key.split('|').at(-1)!;
@@ -37,30 +37,30 @@ const { mockTranslation, listViewProps } = rstest.hoisted(() => ({
   }),
 }));
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: mockTranslation }),
   initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 
-rstest.mock('@iconify/react', () => ({
+rs.mock('@iconify/react', () => ({
   Icon: (props: any) => <span data-icon={props.icon} style={props.style} />,
 }));
 
-rstest.mock('../../lib/k8s/pod', () => ({
+rs.mock('../../lib/k8s/pod', () => ({
   default: class Pod {},
 }));
 
-rstest.mock('../../lib/k8s/PodMetrics', () => ({
+rs.mock('../../lib/k8s/PodMetrics', () => ({
   METRIC_REFETCH_INTERVAL_MS: 30_000,
   PodMetrics: class PodMetrics {},
 }));
 
-rstest.mock('../common', () => ({
+rs.mock('../common', () => ({
   CreateResourceButton: () => null,
 }));
 
-rstest.mock('../common/Tooltip', () => {
-  const original = rstest.requireActual<typeof import('../common/Tooltip')>('../common/Tooltip');
+rs.mock('../common/Tooltip', () => {
+  const original = rs.requireActual<typeof import('../common/Tooltip')>('../common/Tooltip');
   if (typeof original !== 'object' || original === null) {
     throw new Error('Tooltip module is not an object');
   }
@@ -71,7 +71,7 @@ rstest.mock('../common/Tooltip', () => {
   };
 });
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     listViewProps.current = props;
     return (
@@ -83,7 +83,7 @@ rstest.mock('../common/Resource/ResourceListView', () => ({
   },
 }));
 
-rstest.mock('../common/Resource/ResourceTable', () => ({
+rs.mock('../common/Resource/ResourceTable', () => ({
   useThrottle: (value: unknown) => value,
 }));
 

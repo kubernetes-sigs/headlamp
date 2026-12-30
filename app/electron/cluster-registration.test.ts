@@ -21,13 +21,13 @@ import os from 'node:os';
 import path from 'node:path';
 import yaml from 'yaml';
 
-const mocks = rstest.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   getShellEnvironment: testRunner.fn(),
   spawn: testRunner.fn(),
 }));
 
-rstest.mock('cross-spawn', () => ({ default: mocks.spawn }));
-rstest.mock('./main', () => ({ getShellEnvironment: mocks.getShellEnvironment }));
+rs.mock('cross-spawn', () => ({ default: mocks.spawn }));
+rs.mock('./main', () => ({ getShellEnvironment: mocks.getShellEnvironment }));
 
 import {
   ClusterRegistrationProvider,

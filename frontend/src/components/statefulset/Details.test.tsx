@@ -19,11 +19,11 @@ import StatefulSet from '../../lib/k8s/statefulSet';
 import { TestContext } from '../../test';
 import StatefulSetDetails from './Details';
 
-const { mockDetailsGrid } = rstest.hoisted(() => ({
+const { mockDetailsGrid } = rs.hoisted(() => ({
   mockDetailsGrid: testRunner.fn(),
 }));
 
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;
@@ -36,8 +36,8 @@ rstest.mock('../common/Resource', () => ({
   RollbackButton: () => null,
 }));
 
-rstest.mock('react-i18next', () => ({
-  ...rstest.requireActual<typeof import('react-i18next')>('react-i18next'),
+rs.mock('react-i18next', () => ({
+  ...rs.requireActual<typeof import('react-i18next')>('react-i18next'),
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 

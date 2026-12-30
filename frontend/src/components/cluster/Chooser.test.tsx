@@ -25,7 +25,7 @@ import { useShortcut } from '../../lib/useShortcut';
 import { TestContext } from '../../test';
 import Chooser, { ClusterDialog, ClusterTitle, useClusterTitleVisible } from './Chooser';
 
-// Mutable object mutated per-test so that rstest.mock's closure picks up changes.
+// Mutable object mutated per-test so that rs.mock's closure picks up changes.
 const mockState: {
   plugins: { loaded: boolean };
   ui: { clusterChooserButtonComponent: any };
@@ -34,31 +34,31 @@ const mockState: {
   ui: { clusterChooserButtonComponent: undefined },
 };
 
-rstest.mock('../../redux/hooks', () => ({
+rs.mock('../../redux/hooks', () => ({
   useTypedSelector: (selector: any) => selector(mockState),
 }));
 
 // Chooser.tsx transitively pulls in k8s resource classes which have a circular
 // dependency that breaks module initialisation in the test environment. TestMock
 // the modules that trigger that chain so only useClusterTitleVisible is loaded.
-rstest.mock('../../lib/k8s', () => ({ useClustersConf: testRunner.fn() }));
-rstest.mock('../../lib/useShortcut', () => ({ useShortcut: testRunner.fn() }));
-rstest.mock('../../helpers/recentClusters', () => ({
+rs.mock('../../lib/k8s', () => ({ useClustersConf: testRunner.fn() }));
+rs.mock('../../lib/useShortcut', () => ({ useShortcut: testRunner.fn() }));
+rs.mock('../../helpers/recentClusters', () => ({
   getRecentClusters: testRunner.fn(() => []),
   setRecentCluster: testRunner.fn(),
 }));
-rstest.mock('../../helpers/clusterAppearance', () => ({
+rs.mock('../../helpers/clusterAppearance', () => ({
   getClusterAppearanceFromMeta: testRunner.fn(() => ({ icon: undefined, accentColor: undefined })),
 }));
-rstest.mock('../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => false) }));
-rstest.mock('../../lib/router/createRouteURL', () => ({
+rs.mock('../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => false) }));
+rs.mock('../../lib/router/createRouteURL', () => ({
   createRouteURL: testRunner.fn(() => '/load'),
   generateClusterPath: testRunner.fn((path: string, cluster: string) =>
     path.replace(':cluster', cluster)
   ),
 }));
-rstest.mock('../../lib/util', () => {
-  const actual = rstest.requireActual<typeof import('../../lib/util')>('../../lib/util') as Record<
+rs.mock('../../lib/util', () => {
+  const actual = rs.requireActual<typeof import('../../lib/util')>('../../lib/util') as Record<
     string,
     any
   >;
@@ -68,14 +68,14 @@ rstest.mock('../../lib/util', () => {
     getClusterPrefixedPath: testRunner.fn(() => '/c/:cluster'),
   };
 });
-rstest.mock('../common/ActionButton', () => ({
+rs.mock('../common/ActionButton', () => ({
   default: ({ description, onClick }: any) => (
     <button onClick={onClick} data-testid="action-button">
       {description}
     </button>
   ),
 }));
-rstest.mock('../common/Dialog', () => ({
+rs.mock('../common/Dialog', () => ({
   DialogTitle: ({ children, buttons }: any) => (
     <div data-testid="dialog-title">
       {children}
@@ -83,18 +83,18 @@ rstest.mock('../common/Dialog', () => ({
     </div>
   ),
 }));
-rstest.mock('../common/ErrorBoundary', () => ({ default: ({ children }: any) => children }));
-rstest.mock('../common/Loader', () => ({
+rs.mock('../common/ErrorBoundary', () => ({ default: ({ children }: any) => children }));
+rs.mock('../common/Loader', () => ({
   default: ({ title }: any) => <div data-testid="loader">{title}</div>,
 }));
-rstest.mock('./ClusterChooser', () => ({
+rs.mock('./ClusterChooser', () => ({
   default: React.forwardRef(({ clickHandler, cluster }: any, ref: any) => (
     <button ref={ref} data-testid="cluster-chooser-btn" onClick={clickHandler}>
       {cluster}
     </button>
   )),
 }));
-rstest.mock('./ClusterChooserPopup', () => ({
+rs.mock('./ClusterChooserPopup', () => ({
   default: ({ anchor, onClose }: any) =>
     anchor ? (
       <div data-testid="cluster-chooser-popup">
@@ -104,7 +104,7 @@ rstest.mock('./ClusterChooserPopup', () => ({
       </div>
     ) : null,
 }));
-rstest.mock('../App/AppLogo', () => ({ AppLogo: () => <div data-testid="app-logo" /> }));
+rs.mock('../App/AppLogo', () => ({ AppLogo: () => <div data-testid="app-logo" /> }));
 
 const TWO_CLUSTERS = {
   'cluster-a': { name: 'cluster-a' } as any,

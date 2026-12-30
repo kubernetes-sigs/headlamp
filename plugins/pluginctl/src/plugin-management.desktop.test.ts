@@ -391,9 +391,9 @@ describe('plugin management loading', () => {
     const tarFactory = testRunner.fn(() => ({}));
     const semverFactory = testRunner.fn(() => ({}));
 
-    rstest.resetModules();
-    rstest.doMock('tar', tarFactory);
-    rstest.doMock('semver', semverFactory);
+    rs.resetModules();
+    rs.doMock('tar', tarFactory);
+    rs.doMock('semver', semverFactory);
 
     try {
       await import('./plugin-management');
@@ -401,8 +401,8 @@ describe('plugin management loading', () => {
       expect(tarFactory).not.toHaveBeenCalled();
       expect(semverFactory).not.toHaveBeenCalled();
     } finally {
-      rstest.doUnmock('tar');
-      rstest.doUnmock('semver');
+      rs.doUnmock('tar');
+      rs.doUnmock('semver');
     }
   });
 });

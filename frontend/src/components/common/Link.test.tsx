@@ -26,19 +26,17 @@ import Secret from '../../lib/k8s/secret';
 import { createClusterHistory } from '../../lib/router/clusterHistory';
 import Link from './Link';
 
-rstest.mock('../../redux/hooks', () => ({
+rs.mock('../../redux/hooks', () => ({
   useTypedSelector: () => false,
 }));
-rstest.mock('../../lib/router/getRoute', () => ({
+rs.mock('../../lib/router/getRoute', () => ({
   getRoute: (name: string) =>
     name === 'settingsCluster' || name === 'settingsClusterHomeContext'
       ? { path: '/settings/cluster', useClusterURL: false }
       : undefined,
 }));
-rstest.mock('../../lib/k8s/api/v2/hooks', () => ({
-  ...rstest.requireActual<typeof import('../../lib/k8s/api/v2/hooks')>(
-    '../../lib/k8s/api/v2/hooks'
-  ),
+rs.mock('../../lib/k8s/api/v2/hooks', () => ({
+  ...rs.requireActual<typeof import('../../lib/k8s/api/v2/hooks')>('../../lib/k8s/api/v2/hooks'),
   useEndpoints: () => ({ endpoint: { version: 'v1', resource: 'secrets' } }),
 }));
 

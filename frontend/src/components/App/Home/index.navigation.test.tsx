@@ -33,9 +33,9 @@ import store from '../../../redux/stores/store';
 import ClusterRouter from '../ClusterRouter';
 import Home from './index';
 
-rstest.mock('../../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => false) }));
-rstest.mock('./RecentClusters', () => ({ default: () => null }));
-rstest.mock('../../project/ProjectList', () => ({ default: () => null }));
+rs.mock('../../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => false) }));
+rs.mock('./RecentClusters', () => ({ default: () => null }));
+rs.mock('../../project/ProjectList', () => ({ default: () => null }));
 
 const clusterA = { name: 'cluster-a', auth_type: '' };
 const clusterB = { name: 'cluster-b', auth_type: '' };

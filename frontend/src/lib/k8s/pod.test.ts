@@ -27,8 +27,8 @@ const _dont_delete_me = App;
 // Module-level capture array for addEphemeralContainer patch tests
 const capturedPatchBodies: any[] = [];
 
-rstest.mock('./api/v1/clusterRequests', () => {
-  const actual = rstest.requireActual<typeof import('./api/v1/clusterRequests')>(
+rs.mock('./api/v1/clusterRequests', () => {
+  const actual = rs.requireActual<typeof import('./api/v1/clusterRequests')>(
     './api/v1/clusterRequests'
   );
   return {
@@ -40,9 +40,8 @@ rstest.mock('./api/v1/clusterRequests', () => {
   };
 });
 
-rstest.mock('./api/v1/streamingApi', () => {
-  const actual =
-    rstest.requireActual<typeof import('./api/v1/streamingApi')>('./api/v1/streamingApi');
+rs.mock('./api/v1/streamingApi', () => {
+  const actual = rs.requireActual<typeof import('./api/v1/streamingApi')>('./api/v1/streamingApi');
   return {
     ...actual,
     stream: testRunner.fn(() => ({ cancel: testRunner.fn(), failed: () => false })),

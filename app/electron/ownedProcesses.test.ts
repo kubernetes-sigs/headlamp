@@ -14,11 +14,11 @@
  * limitations under the License.
  */
 
-const execFileMock = rstest.hoisted(() => testRunner.fn());
-const userInfoMock = rstest.hoisted(() => testRunner.fn());
+const execFileMock = rs.hoisted(() => testRunner.fn());
+const userInfoMock = rs.hoisted(() => testRunner.fn());
 
-rstest.mock('node:child_process', () => ({ execFile: execFileMock }));
-rstest.mock('node:os', () => ({ userInfo: userInfoMock }));
+rs.mock('node:child_process', () => ({ execFile: execFileMock }));
+rs.mock('node:os', () => ({ userInfo: userInfoMock }));
 
 import { filterUserOwnedPids } from './ownedProcesses';
 

@@ -46,22 +46,22 @@ import { CreateResourceButton } from '../CreateResourceButton';
 import ResourceListView from './ResourceListView';
 
 const { createButtonProps, lastResourceTablePropsHolder, lastSectionFilterHeaderPropsHolder } =
-  rstest.hoisted(() => ({
+  rs.hoisted(() => ({
     createButtonProps: testRunner.fn(),
     lastResourceTablePropsHolder: { current: null as any },
     lastSectionFilterHeaderPropsHolder: { current: null as any },
   }));
 
-rstest.mock('../CreateResourceButton', () => ({
+rs.mock('../CreateResourceButton', () => ({
   CreateResourceButton: (props: any) => {
     createButtonProps(props);
     return null;
   },
 }));
 
-rstest.mock('../../workload/Charts', () => ({ WorkloadCircleChart: () => null }));
+rs.mock('../../workload/Charts', () => ({ WorkloadCircleChart: () => null }));
 
-rstest.mock('../SectionBox', () => {
+rs.mock('../SectionBox', () => {
   const SectionBox = (props: any) => (
     <>
       {props.title}
@@ -71,7 +71,7 @@ rstest.mock('../SectionBox', () => {
   return { default: SectionBox, SectionBox };
 });
 
-rstest.mock('../SectionFilterHeader', () => ({
+rs.mock('../SectionFilterHeader', () => ({
   default: (props: any) => {
     lastSectionFilterHeaderPropsHolder.current = props;
     return <>{props.titleSideActions}</>;
@@ -80,7 +80,7 @@ rstest.mock('../SectionFilterHeader', () => ({
 
 // Capture props ResourceListView forwards to ResourceTable, so we can inspect
 // the auto-injected emptyActions without dragging in the whole table stack.
-rstest.mock('./ResourceTable', () => ({
+rs.mock('./ResourceTable', () => ({
   __esModule: true,
   default: (props: any) => {
     lastResourceTablePropsHolder.current = props;
@@ -101,7 +101,7 @@ rstest.mock('./ResourceTable', () => ({
 }));
 
 // Mark the EmptyStateActions rendering so we can detect the auto-default.
-rstest.mock('./EmptyStateActions', () => ({
+rs.mock('./EmptyStateActions', () => ({
   EmptyStateActions: ({ resourceClass, cluster }: any) => (
     <div data-testid="empty-state-actions" data-kind={resourceClass?.kind} data-cluster={cluster} />
   ),

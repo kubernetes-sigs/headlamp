@@ -34,8 +34,8 @@ import { getAppUrl } from '../helpers/getAppUrl';
 import { backendFetch } from './k8s/api/v2/fetch';
 import { redirectToOIDCLogout } from './oidcLogout';
 
-rstest.mock('../helpers/getAppUrl', () => ({ getAppUrl: testRunner.fn() }));
-rstest.mock('./k8s/api/v2/fetch', () => ({ backendFetch: testRunner.fn() }));
+rs.mock('../helpers/getAppUrl', () => ({ getAppUrl: testRunner.fn() }));
+rs.mock('./k8s/api/v2/fetch', () => ({ backendFetch: testRunner.fn() }));
 afterEach(() => {
   testRunner.unstubAllGlobals();
 });

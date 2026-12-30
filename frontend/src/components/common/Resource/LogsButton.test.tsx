@@ -34,7 +34,7 @@ const {
   mockActivityLaunch,
   mockXTermWrite,
   mockXTermClear,
-} = rstest.hoisted(() => {
+} = rs.hoisted(() => {
   class MockKubeObject {
     jsonData: any;
     _clusterName: string;
@@ -82,16 +82,16 @@ const {
   };
 });
 
-rstest.mock('../../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
+rs.mock('../../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
 
-rstest.mock('../../../lib/k8s/deployment', () => {
+rs.mock('../../../lib/k8s/deployment', () => {
   class Deployment extends MockKubeObject {
     static kind = 'Deployment';
   }
   return { default: Deployment, __esModule: true };
 });
 
-rstest.mock('../../../lib/k8s/pod', () => {
+rs.mock('../../../lib/k8s/pod', () => {
   class Pod extends MockKubeObject {
     static kind = 'Pod';
     getLogs() {
@@ -101,42 +101,42 @@ rstest.mock('../../../lib/k8s/pod', () => {
   return { default: Pod, __esModule: true };
 });
 
-rstest.mock('../../../lib/k8s/daemonSet', () => {
+rs.mock('../../../lib/k8s/daemonSet', () => {
   class DaemonSet extends MockKubeObject {
     static kind = 'DaemonSet';
   }
   return { default: DaemonSet, __esModule: true };
 });
 
-rstest.mock('../../../lib/k8s/replicaSet', () => {
+rs.mock('../../../lib/k8s/replicaSet', () => {
   class ReplicaSet extends MockKubeObject {
     static kind = 'ReplicaSet';
   }
   return { default: ReplicaSet, __esModule: true };
 });
 
-rstest.mock('../../../lib/k8s/statefulSet', () => {
+rs.mock('../../../lib/k8s/statefulSet', () => {
   class StatefulSet extends MockKubeObject {
     static kind = 'StatefulSet';
   }
   return { default: StatefulSet, __esModule: true };
 });
 
-rstest.mock('../../../lib/k8s/job', () => {
+rs.mock('../../../lib/k8s/job', () => {
   class Job extends MockKubeObject {
     static kind = 'Job';
   }
   return { default: Job, __esModule: true };
 });
 
-rstest.mock('../../../lib/k8s/jobSet', () => {
+rs.mock('../../../lib/k8s/jobSet', () => {
   class JobSet extends MockKubeObject {
     static kind = 'JobSet';
   }
   return { default: JobSet, __esModule: true };
 });
 
-rstest.mock('../../../lib/k8s/leaderWorkerSet', () => {
+rs.mock('../../../lib/k8s/leaderWorkerSet', () => {
   class LeaderWorkerSet extends MockKubeObject {
     static kind = 'LeaderWorkerSet';
   }
@@ -152,8 +152,8 @@ rstest.mock('../../../lib/k8s/leaderWorkerSet', () => {
 // returns undefined instead of the interpolated string. Keep everything else
 // from the real module intact (other code, e.g. the redux store, calls
 // i18next.t() too) and only patch t() to do simple key interpolation.
-rstest.mock('i18next', () => {
-  const actual = rstest.requireActual<typeof import('i18next')>('i18next');
+rs.mock('i18next', () => {
+  const actual = rs.requireActual<typeof import('i18next')>('i18next');
   const fakeT = (key: string, options?: { itemName?: string }) => {
     // Keep existing tests stable by defaulting to returning the key unchanged.
     if (key !== 'glossary|Logs: {{ itemName }}') {
@@ -174,15 +174,15 @@ rstest.mock('i18next', () => {
     default: defaultExport,
   };
 });
-rstest.mock('../../../lib/k8s', () => ({ labelSelectorToQuery: testRunner.fn(() => 'app=test') }));
-rstest.mock('../../../lib/k8s/api/v2/fetch', () => ({
+rs.mock('../../../lib/k8s', () => ({ labelSelectorToQuery: testRunner.fn(() => 'app=test') }));
+rs.mock('../../../lib/k8s/api/v2/fetch', () => ({
   clusterFetch: (...args: any[]) => mockClusterFetch(...args),
 }));
-rstest.mock('notistack', () => ({
+rs.mock('notistack', () => ({
   useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
   SnackbarProvider: ({ children }: any) => children,
 }));
-rstest.mock('../../activity/Activity', () => ({
+rs.mock('../../activity/Activity', () => ({
   Activity: {
     launch: (...args: any[]) => mockActivityLaunch(...args),
     close: testRunner.fn(),
@@ -190,7 +190,7 @@ rstest.mock('../../activity/Activity', () => ({
   ActivitiesRenderer: () => null,
 }));
 let terminalLoading: Promise<void> | undefined;
-rstest.mock('../LogViewer', () => ({
+rs.mock('../LogViewer', () => ({
   LogViewer: (props: any) => {
     const { xtermRef, onTerminalReady } = props;
     const onReadyRef = React.useRef(onTerminalReady);
@@ -226,12 +226,12 @@ rstest.mock('../LogViewer', () => ({
 }));
 
 // Mock Icon to avoid undefined component error
-rstest.mock('@iconify/react', () => ({
+rs.mock('@iconify/react', () => ({
   Icon: () => <span data-testid="icon" />,
 }));
 
 // Mock Tooltip components
-rstest.mock('../Tooltip', () => ({
+rs.mock('../Tooltip', () => ({
   LightTooltip: ({ children }: any) => <div>{children}</div>,
 }));
 
@@ -364,7 +364,7 @@ describe('LogsButton', () => {
       ).toBe(true);
     });
 
-    expect(rstest.mocked(labelSelectorToQuery)).toHaveBeenCalledWith(jobData.spec.selector);
+    expect(testRunner.mocked(labelSelectorToQuery)).toHaveBeenCalledWith(jobData.spec.selector);
   });
 
   it('falls back to batch.kubernetes.io/job-name label when Job has no spec.selector', async () => {
@@ -407,7 +407,7 @@ describe('LogsButton', () => {
       ).toBe(true);
     });
 
-    expect(rstest.mocked(labelSelectorToQuery)).not.toHaveBeenCalled();
+    expect(testRunner.mocked(labelSelectorToQuery)).not.toHaveBeenCalled();
   });
 
   // Neither kind has a pod selector, so their pods are found by the label their
@@ -441,7 +441,7 @@ describe('LogsButton', () => {
         expect.anything()
       );
     });
-    expect(rstest.mocked(labelSelectorToQuery)).not.toHaveBeenCalled();
+    expect(testRunner.mocked(labelSelectorToQuery)).not.toHaveBeenCalled();
   });
 
   describe('with pods that run different containers', () => {
@@ -568,7 +568,7 @@ describe('LogsButton', () => {
   });
 
   it('shows an error when the workload has no label selector', async () => {
-    rstest.mocked(labelSelectorToQuery).mockReturnValueOnce('');
+    testRunner.mocked(labelSelectorToQuery).mockReturnValueOnce('');
 
     render(
       <TestContext>
@@ -938,7 +938,7 @@ describe('LogsButton', () => {
     const activityContent = mockActivityLaunch.mock.calls[0][0].content;
     render(<TestContext>{activityContent}</TestContext>);
 
-    const getLogsMock = rstest.mocked(Pod.prototype.getLogs);
+    const getLogsMock = testRunner.mocked(Pod.prototype.getLogs);
     await waitFor(() => expect(getLogsMock).toHaveBeenCalled());
     getLogsMock.mockClear();
 
@@ -988,7 +988,7 @@ describe('LogsButton', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Follow' }));
 
     // With Follow off and logs already loaded, the stream is paused and not refetched.
-    const callsBefore = rstest.mocked(Pod.prototype.getLogs).mock.calls.length;
+    const callsBefore = testRunner.mocked(Pod.prototype.getLogs).mock.calls.length;
     fireEvent.mouseDown(document.querySelectorAll('.MuiSelect-select')[3]);
     fireEvent.click(await screen.findByText('Last 15 minutes'));
 
@@ -999,7 +999,7 @@ describe('LogsButton', () => {
         expect.objectContaining({ sinceSeconds: 900, follow: false })
       );
     });
-    expect(rstest.mocked(Pod.prototype.getLogs).mock.calls.length).toBeGreaterThan(callsBefore);
+    expect(testRunner.mocked(Pod.prototype.getLogs).mock.calls.length).toBeGreaterThan(callsBefore);
   });
 
   it('debounces processAllLogs and batches multiple pod updates', async () => {

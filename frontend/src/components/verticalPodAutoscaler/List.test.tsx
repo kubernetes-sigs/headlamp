@@ -18,18 +18,18 @@ import { render, waitFor } from '@testing-library/react';
 import { TestContext } from '../../test';
 import VpaList from './List';
 
-const { mockListView } = rstest.hoisted(() => ({
+const { mockListView } = rs.hoisted(() => ({
   mockListView: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/vpa', () => ({
+rs.mock('../../lib/k8s/vpa', () => ({
   default: { kind: 'VerticalPodAutoscaler', isEnabled: () => Promise.resolve(true) },
 }));
 
 // Only the list view is under test, not the "checking if enabled" placeholder.
-rstest.mock('../common/SectionBox', () => ({ default: () => null }));
+rs.mock('../common/SectionBox', () => ({ default: () => null }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

@@ -14,17 +14,17 @@
  * limitations under the License.
  */
 
-const { mockDereference, mockRequest, parserLoaded } = rstest.hoisted(() => ({
+const { mockDereference, mockRequest, parserLoaded } = rs.hoisted(() => ({
   mockDereference: testRunner.fn((docs: unknown) => docs),
   mockRequest: testRunner.fn(),
   parserLoaded: testRunner.fn(),
 }));
 
-rstest.mock('./k8s/api/v1/clusterRequests', () => ({
+rs.mock('./k8s/api/v1/clusterRequests', () => ({
   request: mockRequest,
 }));
 
-rstest.mock('@apidevtools/swagger-parser', () => {
+rs.mock('@apidevtools/swagger-parser', () => {
   parserLoaded();
   return {
     default: {
@@ -35,7 +35,7 @@ rstest.mock('@apidevtools/swagger-parser', () => {
 
 describe('OpenAPI documentation loading', () => {
   beforeEach(() => {
-    rstest.resetModules();
+    rs.resetModules();
     testRunner.clearAllMocks();
   });
 

@@ -21,8 +21,8 @@ import { setConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
 import OIDCAuth, { resetHandledAuthUrls } from './index';
 
-rstest.mock('react-i18next', () => {
-  const actual: any = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
+rs.mock('react-i18next', () => {
+  const actual: any = rs.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({ t: (key: string) => key }),

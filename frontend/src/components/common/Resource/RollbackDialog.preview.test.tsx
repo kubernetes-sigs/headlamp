@@ -21,7 +21,7 @@ import type { RollbackableResource } from './RollbackButton';
 import RollbackDialog from './RollbackDialog';
 
 // The preview window shows the YAML in Monaco, which doesn't run in jsdom. Its title is enough here.
-rstest.mock('./DryRunPreviewDialog', () => ({
+rs.mock('./DryRunPreviewDialog', () => ({
   default: ({ open, title }: { open: boolean; title: string }) =>
     open ? <div>{title}</div> : null,
 }));

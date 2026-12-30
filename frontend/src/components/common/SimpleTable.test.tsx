@@ -20,7 +20,7 @@ import { createMuiTheme } from '../../lib/themes';
 import { TestContext, TestContextProps } from '../../test';
 import SimpleTable, { SimpleTableProps } from './SimpleTable';
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 

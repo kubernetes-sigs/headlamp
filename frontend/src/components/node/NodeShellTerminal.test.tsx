@@ -35,7 +35,7 @@ const {
   mockClear,
   terminalHookArgsRef,
   mockSocketRef,
-} = rstest.hoisted(() => ({
+} = rs.hoisted(() => ({
   mockEnqueueSnackbar: testRunner.fn(),
   mockGetCluster: testRunner.fn(),
   mockApply: testRunner.fn(),
@@ -50,19 +50,16 @@ const {
   mockSocketRef: { current: null as any },
 }));
 
-rstest.mock('notistack', () => {
-  const actual = rstest.requireActual<typeof import('notistack')>('notistack') as Record<
-    string,
-    any
-  >;
+rs.mock('notistack', () => {
+  const actual = rs.requireActual<typeof import('notistack')>('notistack') as Record<string, any>;
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
   };
 });
 
-rstest.mock('../../lib/cluster', () => {
-  const actual = rstest.requireActual<typeof import('../../lib/cluster')>(
+rs.mock('../../lib/cluster', () => {
+  const actual = rs.requireActual<typeof import('../../lib/cluster')>(
     '../../lib/cluster'
   ) as Record<string, any>;
   return {
@@ -71,20 +68,20 @@ rstest.mock('../../lib/cluster', () => {
   };
 });
 
-rstest.mock('../../lib/k8s/api/v1/apply', () => ({
+rs.mock('../../lib/k8s/api/v1/apply', () => ({
   apply: (...args: any[]) => mockApply(...args),
 }));
 
-rstest.mock('../../lib/k8s/api/v1/clusterRequests', () => ({
+rs.mock('../../lib/k8s/api/v1/clusterRequests', () => ({
   remove: (...args: any[]) => mockRemove(...args),
 }));
 
-rstest.mock('../../lib/k8s/api/v1/streamingApi', () => ({
+rs.mock('../../lib/k8s/api/v1/streamingApi', () => ({
   stream: (...args: any[]) => mockStream(...args),
 }));
 
-rstest.mock('../../lib/k8s/useTerminalStream', () => {
-  const actual = rstest.requireActual<typeof import('../../lib/k8s/useTerminalStream')>(
+rs.mock('../../lib/k8s/useTerminalStream', () => {
+  const actual = rs.requireActual<typeof import('../../lib/k8s/useTerminalStream')>(
     '../../lib/k8s/useTerminalStream'
   ) as Record<string, any>;
   return {

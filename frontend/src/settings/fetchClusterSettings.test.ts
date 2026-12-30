@@ -36,7 +36,7 @@ import {
   useClusterDefinedSettings,
 } from './fetchClusterSettings';
 
-rstest.mock('../lib/k8s/api/v2/fetch', () => ({
+rs.mock('../lib/k8s/api/v2/fetch', () => ({
   clusterFetch: testRunner.fn(),
 }));
 

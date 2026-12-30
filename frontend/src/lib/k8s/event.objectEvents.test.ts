@@ -18,9 +18,9 @@ import { request } from './api/v1/clusterRequests';
 import Event from './event';
 import type { KubeObject } from './KubeObject';
 
-rstest.mock('.', () => ({ ResourceClasses: {} }));
-rstest.mock('./KubeObject', () => ({ KubeObject: class {} }));
-rstest.mock('./api/v1/clusterRequests', () => ({ request: testRunner.fn() }));
+rs.mock('.', () => ({ ResourceClasses: {} }));
+rs.mock('./KubeObject', () => ({ KubeObject: class {} }));
+rs.mock('./api/v1/clusterRequests', () => ({ request: testRunner.fn() }));
 
 function object(uid?: string, namespace: string | undefined = 'default'): KubeObject {
   return {

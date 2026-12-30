@@ -19,7 +19,7 @@
 // (or remove it) and use a fresh module registry for each case.
 describe('plugin slices module-load state', () => {
   beforeEach(() => {
-    rstest.resetModules();
+    rs.resetModules();
     localStorage.clear();
     testRunner.spyOn(console, 'warn').mockImplementation(() => {});
   });

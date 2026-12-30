@@ -16,14 +16,14 @@
 
 import fs from 'node:fs';
 
-const initializationOrder = rstest.hoisted(() => [] as string[]);
+const initializationOrder = rs.hoisted(() => [] as string[]);
 
-rstest.mock('./runtimeProductIdentity', () => {
+rs.mock('./runtimeProductIdentity', () => {
   initializationOrder.push('runtimeProductIdentity');
   return {};
 });
 
-rstest.mock('./main', () => {
+rs.mock('./main', () => {
   initializationOrder.push('main');
   return {};
 });

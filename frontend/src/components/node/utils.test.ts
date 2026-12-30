@@ -18,8 +18,8 @@ import { render, screen } from '@testing-library/react';
 import { createElement } from 'react';
 
 // Mock the K8s modules to avoid circular import issues in the test environment
-rstest.mock('../../lib/k8s/node', () => ({ default: {} }));
-rstest.mock('../../lib/k8s/pod', () => ({ default: {} }));
+rs.mock('../../lib/k8s/node', () => ({ default: {} }));
+rs.mock('../../lib/k8s/pod', () => ({ default: {} }));
 
 import type Node from '../../lib/k8s/node';
 import type Pod from '../../lib/k8s/pod';

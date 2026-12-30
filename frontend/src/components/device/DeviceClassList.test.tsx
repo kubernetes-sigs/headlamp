@@ -19,17 +19,17 @@ import { useClustersServing } from '../../lib/k8s/resourceAvailability';
 import { TestContext } from '../../test';
 import DeviceClassList from './DeviceClassList';
 
-const { mockListView } = rstest.hoisted(() => ({ mockListView: testRunner.fn() }));
+const { mockListView } = rs.hoisted(() => ({ mockListView: testRunner.fn() }));
 
-rstest.mock('../../lib/k8s/deviceClass', () => ({
+rs.mock('../../lib/k8s/deviceClass', () => ({
   default: { kind: 'DeviceClass', apiName: 'deviceclasses' },
 }));
 
-rstest.mock('../../lib/k8s/resourceAvailability', () => ({
+rs.mock('../../lib/k8s/resourceAvailability', () => ({
   useClustersServing: testRunner.fn(),
 }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

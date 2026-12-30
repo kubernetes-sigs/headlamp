@@ -27,7 +27,7 @@ import * as tagStorage from './useClusterTagStorage';
 
 // Like CreateResourceForm.test.tsx: the tags editor comes from CreateResourceForm, which
 // imports Namespace, and that is enough to pull in the lib/k8s barrel and its import cycle.
-rstest.mock('../../../lib/k8s/namespace', () => ({
+rs.mock('../../../lib/k8s/namespace', () => ({
   default: { useList: () => [[], null] },
 }));
 

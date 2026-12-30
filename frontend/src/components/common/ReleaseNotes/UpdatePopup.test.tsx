@@ -19,7 +19,7 @@ import React from 'react';
 import { TestContext } from '../../../test';
 import UpdatePopup from './UpdatePopup';
 
-rstest.mock('@iconify/react', () => ({ Icon: () => null }));
+rs.mock('@iconify/react', () => ({ Icon: () => null }));
 
 // Regression coverage: all three Snackbar variants used to set
 // ContentProps={{ 'aria-describedby': 'updatePopup' }} on the container, but

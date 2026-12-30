@@ -44,28 +44,28 @@ import {
 import { BASE_WS_URL } from './webSocket';
 
 // Mock dependencies
-rstest.mock('../../../cluster', () => ({
+rs.mock('../../../cluster', () => ({
   getCluster: testRunner.fn(),
   getSelectedClusters: () => [],
 }));
 
-rstest.mock('./fetch', () => ({
+rs.mock('./fetch', () => ({
   clusterFetch: (...args: any[]) => mockClusterFetch(...args),
 }));
 
-rstest.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
+rs.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
   findKubeconfigByClusterName: testRunner.fn(),
 }));
 
-rstest.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
+rs.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
   getUserIdFromLocalStorage: testRunner.fn(),
 }));
 
-rstest.mock('../../../auth', () => ({
+rs.mock('../../../auth', () => ({
   getToken: testRunner.fn(),
 }));
 
-rstest.mock('./makeUrl', () => ({
+rs.mock('./makeUrl', () => ({
   makeUrl: testRunner.fn((paths: string[] | string, query = {}) => {
     const url = Array.isArray(paths) ? paths.filter(Boolean).join('/') : paths;
     const queryString = new URLSearchParams(query).toString();

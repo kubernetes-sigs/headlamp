@@ -17,7 +17,7 @@
 import { Lease } from './lease';
 
 // The draft does not need the UI's age formatter and its resource import cycle.
-rstest.mock('../util', () => ({ timeAgo: testRunner.fn() }));
+rs.mock('../util', () => ({ timeAgo: testRunner.fn() }));
 
 describe('Lease creation defaults', () => {
   it('leaves renewTime unset because the API cannot decode an empty time', () => {

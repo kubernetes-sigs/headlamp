@@ -18,32 +18,32 @@ import { render, screen } from '@testing-library/react';
 import { TestContext } from '../../test';
 import ServiceDetails from './Details';
 
-const { mockDetailsGrid, mockPortForward } = rstest.hoisted(() => ({
+const { mockDetailsGrid, mockPortForward } = rs.hoisted(() => ({
   mockDetailsGrid: testRunner.fn(),
   mockPortForward: testRunner.fn(),
 }));
 
-rstest.mock('@iconify/react', () => ({
+rs.mock('@iconify/react', () => ({
   InlineIcon: () => null,
 }));
 
-rstest.mock('../../lib/k8s/service', () => ({
+rs.mock('../../lib/k8s/service', () => ({
   default: { kind: 'Service' },
 }));
 
-rstest.mock('../../lib/k8s/endpoints', () => ({
+rs.mock('../../lib/k8s/endpoints', () => ({
   default: { useList: () => [[], null] },
 }));
 
-rstest.mock('../../lib/k8s/endpointSlices', () => ({
+rs.mock('../../lib/k8s/endpointSlices', () => ({
   default: { useList: () => [[], null] },
 }));
 
-rstest.mock('../../lib/k8s/pod', () => ({
+rs.mock('../../lib/k8s/pod', () => ({
   default: { useList: () => [[], null] },
 }));
 
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;
@@ -51,18 +51,18 @@ rstest.mock('../common/Resource', () => ({
   MetadataDictGrid: () => null,
 }));
 
-rstest.mock('../common/Resource/PortForward', () => ({
+rs.mock('../common/Resource/PortForward', () => ({
   default: (props: any) => {
     mockPortForward(props);
     return null;
   },
 }));
 
-rstest.mock('../common/SectionBox', () => ({
+rs.mock('../common/SectionBox', () => ({
   SectionBox: ({ children }: any) => <div>{children}</div>,
 }));
 
-rstest.mock('../common/SimpleTable', () => ({
+rs.mock('../common/SimpleTable', () => ({
   default: ({ data, columns, reflectInURL }: any) => (
     <div data-reflect-in-url={reflectInURL}>
       {data.map((row: any, i: number) => (

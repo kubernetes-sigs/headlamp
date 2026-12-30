@@ -23,14 +23,14 @@ import TileChart, { TileChartProps } from './TileChart';
 
 const mockPercentageCircle = testRunner.fn();
 
-rstest.mock('../Chart', () => ({
+rs.mock('../Chart', () => ({
   PercentageCircle: (props: PercentageCircleProps) => {
     mockPercentageCircle(props);
     return <div data-testid="percentage-circle" />;
   },
 }));
 
-rstest.mock('../Tooltip', () => ({
+rs.mock('../Tooltip', () => ({
   TooltipIcon: ({ children }: { children: React.ReactNode }) => (
     <span data-testid="tooltip-icon">{children}</span>
   ),

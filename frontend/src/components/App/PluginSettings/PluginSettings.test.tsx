@@ -29,7 +29,7 @@ import { lightTheme } from '../defaultAppThemes';
 import PluginSettings, { PluginSettingsPure } from './PluginSettings';
 import * as pluginSettingsStories from './PluginSettings.stories';
 
-rstest.mock('../../../helpers/isElectron', () => ({
+rs.mock('../../../helpers/isElectron', () => ({
   isElectron: () => true,
 }));
 

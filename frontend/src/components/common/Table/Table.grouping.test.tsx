@@ -25,26 +25,26 @@ import { useEffect, useState } from 'react';
 import { createMuiTheme } from '../../../lib/themes';
 import Table, { TableColumn, TableProps } from './Table';
 
-rstest.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key,
     i18n: { language: 'en' },
   }),
 }));
 
-rstest.mock('../../../lib/useShortcut', () => ({ useShortcut: testRunner.fn() }));
-rstest.mock('../../../lib/util', () => ({
+rs.mock('../../../lib/useShortcut', () => ({ useShortcut: testRunner.fn() }));
+rs.mock('../../../lib/util', () => ({
   useURLState: (_key: string, options: { defaultValue: number }) => [
     options.defaultValue,
     testRunner.fn(),
   ],
 }));
-rstest.mock('../../../helpers/tablesRowsPerPage', () => ({
+rs.mock('../../../helpers/tablesRowsPerPage', () => ({
   getTablesRowsPerPage: () => 10,
   setTablesRowsPerPage: testRunner.fn(),
 }));
-rstest.mock('../../App/Settings/hook', () => ({ useSettings: () => [10] }));
-rstest.mock('../../resourceMap/useQueryParamsState', () => ({
+rs.mock('../../App/Settings/hook', () => ({ useSettings: () => [10] }));
+rs.mock('../../resourceMap/useQueryParamsState', () => ({
   useQueryParamsState: (_key: string, initialValue: unknown) => [initialValue, testRunner.fn()],
 }));
 

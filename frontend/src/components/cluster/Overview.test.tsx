@@ -19,70 +19,68 @@ import type React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import Overview from './Overview';
 
-const { chartMocks, eventUseList, nodeUseList, nodeUseMetrics, podUseList } = rstest.hoisted(
-  () => ({
-    chartMocks: {
-      CpuCircularChart: () => <div>cpu</div>,
-      MemoryCircularChart: () => <div>memory</div>,
-      NodesStatusCircleChart: () => <div>nodes</div>,
-      PodsStatusCircleChart: () => <div>pods</div>,
-    },
-    eventUseList: testRunner.fn(() => ({ items: [], errors: null })),
-    nodeUseList: testRunner.fn(() => [[]]),
-    nodeUseMetrics: testRunner.fn(() => [[], null]),
-    podUseList: testRunner.fn(() => [[]]),
-  })
-);
+const { chartMocks, eventUseList, nodeUseList, nodeUseMetrics, podUseList } = rs.hoisted(() => ({
+  chartMocks: {
+    CpuCircularChart: () => <div>cpu</div>,
+    MemoryCircularChart: () => <div>memory</div>,
+    NodesStatusCircleChart: () => <div>nodes</div>,
+    PodsStatusCircleChart: () => <div>pods</div>,
+  },
+  eventUseList: testRunner.fn(() => ({ items: [], errors: null })),
+  nodeUseList: testRunner.fn(() => [[]]),
+  nodeUseMetrics: testRunner.fn(() => [[], null]),
+  podUseList: testRunner.fn(() => [[]]),
+}));
 
-rstest.mock('react-i18next', () => ({
-  ...rstest.requireActual<typeof import('react-i18next')>('react-i18next'),
+rs.mock('react-i18next', () => ({
+  ...rs.requireActual<typeof import('react-i18next')>('react-i18next'),
   useTranslation: () => ({
     t: (key: string) => key,
   }),
 }));
 
-rstest.mock('../../lib/k8s/event', () => ({
+rs.mock('../../lib/k8s/event', () => ({
   default: {
     maxLimit: 2000,
     useList: eventUseList,
   },
 }));
 
-rstest.mock('../../lib/k8s/node', () => ({
+rs.mock('../../lib/k8s/node', () => ({
   default: {
     useList: nodeUseList,
     useMetrics: nodeUseMetrics,
   },
 }));
 
-rstest.mock('../../lib/k8s/pod', () => ({
+rs.mock('../../lib/k8s/pod', () => ({
   default: {
     useList: podUseList,
   },
 }));
 
-rstest.mock('../../lib/util', () => ({
+rs.mock('../../lib/util', () => ({
   useFilterFunc: () => () => true,
 }));
 
-rstest.mock('../../redux/filterSlice', () => ({
-  ...rstest.requireActual<typeof import('../../redux/filterSlice')>('../../redux/filterSlice'),
+rs.mock('../../redux/filterSlice', () => ({
+  ...rs.requireActual<typeof import('../../redux/filterSlice')>('../../redux/filterSlice'),
   useNamespaces: () => [],
 }));
 
-rstest.mock('../../redux/hooks', () => ({
+rs.mock('../../redux/hooks', () => ({
   useTypedSelector: (selector: any) => selector({ overviewCharts: { processors: [] } }),
 }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: ({ title }: { title: string }) => <div>{title}</div>,
 }));
 
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   PageGrid: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 
-rstest.mock('../common/SectionBox', () => ({
+rs.mock('../common/SectionBox', () => ({
   default: ({ children, title }: { children: React.ReactNode; title: string }) => (
     <section>
       <h2>{title}</h2>
@@ -97,8 +95,8 @@ rstest.mock('../common/SectionBox', () => ({
   ),
 }));
 
-rstest.mock('./Charts', () => chartMocks);
-rstest.mock('./Charts/index', () => chartMocks);
+rs.mock('./Charts', () => chartMocks);
+rs.mock('./Charts/index', () => chartMocks);
 
 describe('Overview', () => {
   it('polls overview resources instead of opening watch streams', () => {

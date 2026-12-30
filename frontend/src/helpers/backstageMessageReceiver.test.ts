@@ -28,7 +28,7 @@ import {
 } from './backstageMessageReceiver';
 import { decodeBase64, encodeBase64 } from './base64';
 
-rstest.mock('./isBackstage', () => ({
+rs.mock('./isBackstage', () => ({
   isBackstage: () => true,
 }));
 

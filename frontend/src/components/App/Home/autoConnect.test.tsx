@@ -21,21 +21,21 @@ import { TestContext } from '../../../test';
 
 // Mock the data-fetching hooks so we can assert exactly which clusters Home
 // auto-connects to. Home must only poll recently-used clusters, not all.
-rstest.mock('../../../lib/k8s', () => ({
+rs.mock('../../../lib/k8s', () => ({
   useClustersConf: testRunner.fn(() => ({})),
   useClustersVersion: testRunner.fn(() => [{}, {}]),
 }));
 
-rstest.mock('../../../lib/k8s/event', () => ({
+rs.mock('../../../lib/k8s/event', () => ({
   default: class Event {},
   useEventWarningList: testRunner.fn(() => ({})),
 }));
 
 // Keep the test focused on the auto-connect wiring by stubbing the heavy children.
-rstest.mock('./ClusterTable', () => ({ default: () => null }));
-rstest.mock('./RecentClusters', () => ({ default: () => null }));
-rstest.mock('../../project/ProjectList', () => ({ default: () => null }));
-rstest.mock('../../common/SectionBox', () => ({
+rs.mock('./ClusterTable', () => ({ default: () => null }));
+rs.mock('./RecentClusters', () => ({ default: () => null }));
+rs.mock('../../project/ProjectList', () => ({ default: () => null }));
+rs.mock('../../common/SectionBox', () => ({
   default: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
 }));
 

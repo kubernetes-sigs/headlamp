@@ -32,14 +32,14 @@ import { TestContext } from '../../test';
 import PoolAvailability from './PoolAvailability';
 import { RESOURCE_SLICE_DUMMY_DATA } from './storyHelper';
 
-const { mockPost, mockRemove, mockRequest } = rstest.hoisted(() => ({
+const { mockPost, mockRemove, mockRequest } = rs.hoisted(() => ({
   mockPost: testRunner.fn(),
   mockRemove: testRunner.fn(),
   mockRequest: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/api/v1/clusterRequests', () => ({
-  ...rstest.requireActual<typeof import('../../lib/k8s/api/v1/clusterRequests')>(
+rs.mock('../../lib/k8s/api/v1/clusterRequests', () => ({
+  ...rs.requireActual<typeof import('../../lib/k8s/api/v1/clusterRequests')>(
     '../../lib/k8s/api/v1/clusterRequests'
   ),
   post: mockPost,

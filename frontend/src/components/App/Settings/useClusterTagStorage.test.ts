@@ -20,7 +20,7 @@ import type { Cluster } from '../../../lib/k8s/cluster';
 import * as prepared from '../../../lib/preparedClusterConnection';
 import { useClusterTagStorage } from './useClusterTagStorage';
 
-const mocks = rstest.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   dispatch: testRunner.fn(),
   update: testRunner.fn(),
   stateless: testRunner.fn(),
@@ -36,17 +36,17 @@ const mocks = rstest.hoisted(() => ({
     | undefined,
 }));
 
-rstest.mock('react-redux', () => ({ useDispatch: () => mocks.dispatch }));
-rstest.mock('react-i18next', () => ({
+rs.mock('react-redux', () => ({ useDispatch: () => mocks.dispatch }));
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, values?: { error: string }) => key.replace('{{ error }}', values?.error ?? ''),
   }),
 }));
-rstest.mock('../../../redux/hooks', () => ({
+rs.mock('../../../redux/hooks', () => ({
   useTypedSelector: (selector: (state: { config: typeof mocks.config }) => unknown) =>
     selector({ config: mocks.config }),
 }));
-rstest.mock('../../../redux/stores/store', () => ({
+rs.mock('../../../redux/stores/store', () => ({
   default: {
     getState: () => ({
       config:
@@ -59,20 +59,20 @@ rstest.mock('../../../redux/stores/store', () => ({
     }),
   },
 }));
-rstest.mock('../../../lib/k8s/api/v1/clusterApi', () => ({
+rs.mock('../../../lib/k8s/api/v1/clusterApi', () => ({
   updateClusterTags: mocks.update,
   parseKubeConfig: mocks.parse,
 }));
-rstest.mock('../../../stateless/updateStatelessClusterTags', () => ({
+rs.mock('../../../stateless/updateStatelessClusterTags', () => ({
   updateStatelessClusterTags: mocks.stateless,
   readStatelessClusterTagTarget: mocks.configs,
 }));
-rstest.mock('../../../stateless', () => ({
+rs.mock('../../../stateless', () => ({
   mergeStatelessConfigState: (_old: unknown, parsed: { clusters: Cluster[] }) => ({
     statelessClusters: Object.fromEntries(parsed.clusters.map(cluster => [cluster.name, cluster])),
   }),
 }));
-rstest.mock('../../../helpers/isElectron', () => ({ isElectron: () => false }));
+rs.mock('../../../helpers/isElectron', () => ({ isElectron: () => false }));
 
 function cluster(source: string): Cluster {
   return { name: 'test', auth_type: '', meta_data: { source, clusterID: 'config+test' } };

@@ -34,7 +34,7 @@ import { Dialog } from './Dialog';
 // real browser viewport.
 // ---------------------------------------------------------------------------
 const mockUseMediaQuery = testRunner.fn<() => boolean>();
-rstest.mock('@mui/material/useMediaQuery', () => ({
+rs.mock('@mui/material/useMediaQuery', () => ({
   default: () => mockUseMediaQuery(),
 }));
 

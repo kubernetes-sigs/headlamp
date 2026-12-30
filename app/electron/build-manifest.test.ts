@@ -454,7 +454,7 @@ describe('platform metadata', () => {
       './fixtures/platform-build-manifest.json'
     );
 
-    rstest.resetModules();
+    rs.resetModules();
     const { default: config } = await import('../electron-builder.config.ts');
 
     expect(config.linux).toMatchObject({
@@ -2097,7 +2097,7 @@ describe('build manifest selection', () => {
     const manifestFile = temporaryFile('{"plugins":[]}');
     process.env.HEADLAMP_BUILD_MANIFEST = manifestFile;
 
-    rstest.resetModules();
+    rs.resetModules();
     const { default: config } = await import('../electron-builder.config.ts');
     expect(config.extraResources).toContainEqual({
       from: manifestFile,
@@ -2113,7 +2113,7 @@ describe('build manifest selection', () => {
     const manifestFile = temporaryFile('{"proxy-urls":["file:///etc/passwd"]}');
     process.env.HEADLAMP_BUILD_MANIFEST = manifestFile;
 
-    rstest.resetModules();
+    rs.resetModules();
     await expect(import('../electron-builder.config.ts')).rejects.toThrow('proxy-urls');
   });
 

@@ -22,15 +22,15 @@ import { Channel, useTerminalStream } from './useTerminalStream';
 const mockXtermInstances: any[] = [];
 const mockFitAddonInstances: any[] = [];
 
-rstest.mock('@mui/material/styles', () => ({
+rs.mock('@mui/material/styles', () => ({
   useTheme: () => ({ palette: { mode: 'dark' } }),
 }));
 
-rstest.mock('../../components/common/xtermTheme', () => ({
+rs.mock('../../components/common/xtermTheme', () => ({
   getXtermTheme: () => ({ background: '#000000' }),
 }));
 
-rstest.mock('@xterm/xterm', () => ({
+rs.mock('@xterm/xterm', () => ({
   Terminal: testRunner.fn(function (this: any, opts: any) {
     this.options = { ...opts };
     this.cols = 80;
@@ -56,7 +56,7 @@ rstest.mock('@xterm/xterm', () => ({
   }),
 }));
 
-rstest.mock('@xterm/addon-fit', () => ({
+rs.mock('@xterm/addon-fit', () => ({
   FitAddon: testRunner.fn(function (this: any) {
     this.fit = testRunner.fn();
     mockFitAddonInstances.push(this);

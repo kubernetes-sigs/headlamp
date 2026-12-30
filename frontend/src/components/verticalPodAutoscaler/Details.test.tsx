@@ -18,31 +18,31 @@ import { render } from '@testing-library/react';
 import { TestContext } from '../../test';
 import VpaDetails from './Details';
 
-const { mockDetailsGrid } = rstest.hoisted(() => ({
+const { mockDetailsGrid } = rs.hoisted(() => ({
   mockDetailsGrid: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/vpa', () => ({
+rs.mock('../../lib/k8s/vpa', () => ({
   default: { kind: 'VerticalPodAutoscaler' },
 }));
 
-rstest.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: ({ children }: any) => <a href="/reference">{children}</a>,
 }));
 
-rstest.mock('../common/Label', () => ({
+rs.mock('../common/Label', () => ({
   DateLabel: () => null,
 }));
 
-rstest.mock('../common/SimpleTable', () => ({
+rs.mock('../common/SimpleTable', () => ({
   default: () => null,
 }));
 
-rstest.mock('../common/SectionBox', () => ({
+rs.mock('../common/SectionBox', () => ({
   default: () => null,
 }));
 
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;

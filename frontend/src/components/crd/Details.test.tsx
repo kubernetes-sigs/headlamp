@@ -19,8 +19,8 @@ import { TestContext } from '../../test';
 import CustomResourceDefinitionDetails from './Details';
 import { mockCRD } from './storyHelper';
 
-rstest.mock('react-i18next', () => {
-  const actual: any = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
+rs.mock('react-i18next', () => {
+  const actual: any = rs.requireActual<typeof import('react-i18next')>('react-i18next');
 
   return {
     ...actual,
@@ -30,15 +30,15 @@ rstest.mock('react-i18next', () => {
   };
 });
 
-const { mockDetailsGrid } = rstest.hoisted(() => ({
+const { mockDetailsGrid } = rs.hoisted(() => ({
   mockDetailsGrid: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/crd', () => ({
+rs.mock('../../lib/k8s/crd', () => ({
   default: { kind: 'CustomResourceDefinition' },
 }));
 
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;

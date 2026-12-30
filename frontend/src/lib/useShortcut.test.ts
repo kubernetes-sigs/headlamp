@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-rstest.mock('react-hotkeys-hook', () => {
-  const actual = rstest.requireActual<typeof import('react-hotkeys-hook')>('react-hotkeys-hook');
+rs.mock('react-hotkeys-hook', () => {
+  const actual = rs.requireActual<typeof import('react-hotkeys-hook')>('react-hotkeys-hook');
   return { ...actual, useHotkeys: testRunner.fn() };
 });
 

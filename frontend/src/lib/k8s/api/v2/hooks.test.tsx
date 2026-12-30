@@ -26,7 +26,7 @@ import type { KubeObjectEndpoint } from './KubeObjectEndpoint';
 type MultiplexerModule = typeof import('./multiplexer');
 type WebSocketModule = typeof import('./webSocket');
 
-rstest.mock('./fetch', () => ({
+rs.mock('./fetch', () => ({
   backendFetch: testRunner.fn().mockResolvedValue({}),
   clusterFetch: testRunner.fn(),
 }));
@@ -34,20 +34,20 @@ rstest.mock('./fetch', () => ({
 const mockUseWebSocket = testRunner.fn();
 const mockUseWebSockets = testRunner.fn();
 
-rstest.mock('./multiplexer', () => ({
+rs.mock('./multiplexer', () => ({
   useWebSocket: (...args: any[]) => mockUseWebSocket(...args),
   WebSocketManager: {
     subscribe: testRunner.fn().mockImplementation(() => Promise.resolve(() => {})),
   },
 }));
 
-rstest.mock('./webSocket', () => ({
+rs.mock('./webSocket', () => ({
   useWebSockets: (...args: any[]) => mockUseWebSockets(...args),
   BASE_WS_URL: 'http://localhost:3000',
   getBaseWsUrl: () => 'ws://localhost:3000/',
 }));
 
-rstest.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
+rs.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
   findKubeconfigByClusterName: testRunner.fn().mockResolvedValue(null),
 }));
 
@@ -802,8 +802,8 @@ describe('useKubeObject watch wiring', () => {
       'fences real transport sessions after an empty-cursor GET is %s',
       async snapshot => {
         testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', String(multiplexer));
-        const realMultiplexer = await rstest.importActual<MultiplexerModule>('./multiplexer');
-        const realLegacy = await rstest.importActual<WebSocketModule>('./webSocket');
+        const realMultiplexer = await rs.importActual<MultiplexerModule>('./multiplexer');
+        const realLegacy = await rs.importActual<WebSocketModule>('./webSocket');
         mockUseWebSocket.mockImplementation(realMultiplexer.useWebSocket);
         mockUseWebSockets.mockImplementation(realLegacy.useWebSockets);
         const created: ControlledSocket[] = [];

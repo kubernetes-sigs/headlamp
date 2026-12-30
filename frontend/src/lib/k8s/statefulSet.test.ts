@@ -19,7 +19,7 @@ import { jsonPatch } from './api/v1/clusterRequests';
 import ControllerRevision from './controllerRevision';
 import StatefulSet from './statefulSet';
 
-rstest.mock('./api/v1/clusterRequests', () => ({
+rs.mock('./api/v1/clusterRequests', () => ({
   jsonPatch: testRunner.fn(),
 }));
 

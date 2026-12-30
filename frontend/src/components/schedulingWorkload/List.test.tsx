@@ -18,15 +18,15 @@ import { render } from '@testing-library/react';
 import { TestContext } from '../../test';
 import SchedulingWorkloadList from './List';
 
-const { mockListView } = rstest.hoisted(() => ({
+const { mockListView } = rs.hoisted(() => ({
   mockListView: testRunner.fn(),
 }));
 
-rstest.mock('../../lib/k8s/schedulingWorkload', () => ({
+rs.mock('../../lib/k8s/schedulingWorkload', () => ({
   default: { kind: 'Workload' },
 }));
 
-rstest.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

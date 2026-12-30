@@ -21,8 +21,8 @@ import { TestContext } from '../../test';
 import DeviceClassDetails from './DeviceClassDetails';
 import { DEVICE_CLASS_DUMMY_DATA } from './storyHelper';
 
-const details = rstest.hoisted(() => ({ extraInfo: undefined as any }));
-rstest.mock('../common/Resource', () => ({
+const details = rs.hoisted(() => ({ extraInfo: undefined as any }));
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     details.extraInfo = props.extraInfo;
     return null;

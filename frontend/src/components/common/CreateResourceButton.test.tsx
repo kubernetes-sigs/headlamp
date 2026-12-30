@@ -18,13 +18,13 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { Activity } from '../activity/Activity';
 import { CreateResourceButton } from './CreateResourceButton';
 
-const { authVisibleProps, editorDialogProps } = rstest.hoisted(() => ({
+const { authVisibleProps, editorDialogProps } = rs.hoisted(() => ({
   authVisibleProps: testRunner.fn(),
   editorDialogProps: testRunner.fn(),
 }));
 
-rstest.mock('react-i18next', () => {
-  const actual = rstest.requireActual<typeof import('react-i18next')>('react-i18next');
+rs.mock('react-i18next', () => {
+  const actual = rs.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({
@@ -34,15 +34,15 @@ rstest.mock('react-i18next', () => {
   };
 });
 
-rstest.mock('../../lib/k8s', () => ({
+rs.mock('../../lib/k8s', () => ({
   useSelectedClusters: () => ['legacy', 'dra'],
 }));
 
-rstest.mock('../activity/Activity', () => ({
+rs.mock('../activity/Activity', () => ({
   Activity: { launch: testRunner.fn(), close: testRunner.fn() },
 }));
 
-rstest.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   AuthVisible: (props: any) => {
     authVisibleProps(props);
     return props.children;
@@ -53,7 +53,7 @@ rstest.mock('../common/Resource', () => ({
   },
 }));
 
-rstest.mock('./Resource/CreateButton', () => ({
+rs.mock('./Resource/CreateButton', () => ({
   parseEditorObject: testRunner.fn(),
   RESOURCE_DEFINITIONS: {},
 }));
