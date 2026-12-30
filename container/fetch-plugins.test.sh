@@ -68,6 +68,24 @@ MANIFEST_FILE=$good_manifest "$FETCH" "$dest" >/dev/null
 test -f "$dest/example-plugin/main.js" || fail "expected extracted plugin"
 pass "extracts a plugin whose digest matches"
 
+upper_manifest=$WORKDIR/upper.json
+upper_digest=$(printf '%s' "$digest" | tr 'a-f' 'A-F')
+cat >"$upper_manifest" <<EOF
+{
+  "plugins": [
+    {
+      "name": "example-plugin",
+      "archive": "$archive_dir/example-plugin.tgz",
+      "sha256": "$upper_digest"
+    }
+  ]
+}
+EOF
+
+MANIFEST_FILE=$upper_manifest "$FETCH" "$WORKDIR/upper-out" >/dev/null
+test -f "$WORKDIR/upper-out/example-plugin/main.js" || fail "expected uppercase digest to match"
+pass "accepts an uppercase digest"
+
 bad_manifest=$WORKDIR/bad.json
 cat >"$bad_manifest" <<EOF
 {

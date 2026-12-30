@@ -56,7 +56,9 @@ verify_sha256() {
     exit 1
   fi
 
-  actual=$(file_sha256 "$archive")
+  # Checksum tools print lowercase hex, so compare case-insensitively.
+  expected=$(printf '%s' "$expected" | tr 'A-F' 'a-f')
+  actual=$(file_sha256 "$archive" | tr 'A-F' 'a-f')
   if [ "$actual" != "$expected" ]; then
     echo "Checksum mismatch for $name: expected $expected, got $actual" >&2
     exit 1
