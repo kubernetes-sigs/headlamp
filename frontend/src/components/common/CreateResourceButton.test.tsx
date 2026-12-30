@@ -102,6 +102,12 @@ describe('CreateResourceButton', () => {
     expect(authVisibleProps.mock.calls[0][0].cluster).toBe('dra');
     expect(editorDialogProps.mock.calls[0][0].cluster).toBe('dra');
   });
+
+  it('configures EditorDialog as create-only so existing resources are not replaced', () => {
+    launchCreate();
+
+    expect(editorDialogProps.mock.calls[0][0].createOnly).toBe(true);
+  });
 });
 
 describe('CreateResourceButton variants', () => {

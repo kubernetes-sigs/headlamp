@@ -846,6 +846,308 @@ describe('EditorDialog', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it('passes createOnly to apply for save and dry run when createOnly is enabled', async () => {
+    const onClose = vi.fn();
+    renderEditorDialog({ onClose, createOnly: true });
+    fireEvent.change(screen.getByRole('textbox', { name: /code/i }), {
+      target: { value: 'valid yaml' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /dry run/i }));
+    await act(async () => capturedAction.current?.());
+    expect(mockApply).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'Node' }),
+      'url-cluster',
+      { dryRun: true, createOnly: true }
+    );
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /save & apply/i }));
+    await act(async () => capturedAction.current?.());
+    expect(mockApply).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'Node' }),
+      'url-cluster',
+      { createOnly: true }
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the dialog open and shows the conflict error when createOnly apply rejects', async () => {
+    const onClose = vi.fn();
+    const conflictError = Object.assign(
+      new Error('Conflict - configmaps "app-config" already exists'),
+      { status: 409 }
+    );
+    mockLoadAll.mockReturnValueOnce([
+      { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'app-config' } },
+    ]);
+    mockApply.mockRejectedValueOnce(conflictError);
+    renderEditorDialog({ onClose, createOnly: true });
+    fireEvent.change(screen.getByRole('textbox', { name: /code/i }), {
+      target: { value: 'apiVersion: v1\nkind: ConfigMap' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /save & apply/i }));
+
+    await act(async () => {
+      await expect(capturedAction.current?.()).rejects.toThrow(
+        'Failed to create ConfigMap app-config.'
+      );
+    });
+    expect(
+      screen.getByText('Conflict - configmaps "app-config" already exists')
+    ).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('drops succeeded documents on partial createOnly failure so retry only posts failed items', async () => {
+    const onClose = vi.fn();
+    const cm1 = { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'cm-1' } };
+    const cm2 = { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'cm-2' } };
+    const cm2Renamed = { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'cm-2-renamed' } };
+    const conflictError = Object.assign(new Error('Conflict - configmaps "cm-2" already exists'), {
+      status: 409,
+    });
+
+    mockLoadAll.mockImplementation((raw: string) =>
+      raw === 'multi-doc yaml' ? [cm1, cm2] : raw.split('\n---\n').map(doc => JSON.parse(doc))
+    );
+    mockApply.mockImplementation((doc: any) =>
+      doc?.metadata?.name === 'cm-2' ? Promise.reject(conflictError) : Promise.resolve(doc)
+    );
+
+    renderEditorDialog({ onClose, createOnly: true });
+    const editor = screen.getByRole('textbox', { name: /code/i });
+    fireEvent.change(editor, { target: { value: 'multi-doc yaml' } });
+    fireEvent.click(screen.getByRole('button', { name: /save & apply/i }));
+
+    await act(async () => {
+      await expect(capturedAction.current?.()).rejects.toThrow(
+        'Failed to create ConfigMap cm-2 in v1.'
+      );
+    });
+
+    expect(
+      screen.getByText('Conflict - configmaps "cm-2" already exists (Created: ConfigMap cm-1)')
+    ).toBeInTheDocument();
+    expect(editor).toHaveValue(JSON.stringify(cm2, null, 2));
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Retry after renaming the conflicting document should only POST cm-2-renamed.
+    mockApply.mockClear();
+    fireEvent.change(editor, { target: { value: JSON.stringify(cm2Renamed, null, 2) } });
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    fireEvent.click(screen.getByRole('button', { name: /save & apply/i }));
+    await act(async () => capturedAction.current?.());
+
+    expect(mockApply).toHaveBeenCalledTimes(1);
+    expect(mockApply).toHaveBeenCalledWith(cm2Renamed, 'url-cluster', { createOnly: true });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('notifies onEditorChanged on partial createOnly failure so the Form tab tracks the remaining document', async () => {
+    const dep1 = {
+      apiVersion: 'apps/v1',
+      kind: 'Deployment',
+      metadata: { name: 'dep-1' },
+      spec: { replicas: 1 },
+    };
+    const dep2 = {
+      apiVersion: 'apps/v1',
+      kind: 'Deployment',
+      metadata: { name: 'dep-2' },
+      spec: { replicas: 3 },
+    };
+    const conflictError = Object.assign(
+      new Error('Conflict - deployments.apps "dep-2" already exists'),
+      { status: 409 }
+    );
+    const onEditorChangedSpy = vi.fn();
+
+    mockLoadAll.mockImplementation((raw: string) =>
+      raw === 'multi-doc deployments' ? [dep1, dep2] : [JSON.parse(raw)]
+    );
+    mockApply.mockImplementation((doc: any) =>
+      doc?.metadata?.name === 'dep-2' ? Promise.reject(conflictError) : Promise.resolve(doc)
+    );
+
+    function FormSyncHost() {
+      const [item, setItem] = React.useState<any>(dep1);
+      const [formResource, setFormResource] = React.useState<any>(dep1);
+      const [errorMessage, setErrorMessage] = React.useState('');
+
+      const handleFormChange = (nextItem: any) => {
+        setFormResource(nextItem);
+        setItem(nextItem);
+      };
+
+      const handleEditorChanged = (newValue: string) => {
+        onEditorChangedSpy(newValue);
+        setErrorMessage('');
+        try {
+          const parsed = JSON.parse(newValue);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            setFormResource(parsed);
+          }
+        } catch {
+          // Ignore non-JSON multi-doc input while editing.
+        }
+      };
+
+      return (
+        <TestContext>
+          <EditorDialog
+            open
+            keepMounted
+            noDialog
+            createOnly
+            treatItemChangesAsEdits
+            item={item}
+            errorMessage={errorMessage}
+            onEditorChanged={handleEditorChanged}
+            onClose={vi.fn()}
+            formContent={
+              <div>
+                <span data-testid="form-name">{formResource.metadata?.name}</span>
+                <span data-testid="form-replicas">{formResource.spec?.replicas}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleFormChange({
+                      ...formResource,
+                      metadata: { ...formResource.metadata, name: 'dep-2-fixed' },
+                    })
+                  }
+                >
+                  Rename from form
+                </button>
+              </div>
+            }
+          />
+        </TestContext>
+      );
+    }
+
+    render(<FormSyncHost />);
+    const editor = screen.getByRole('textbox', { name: /code/i });
+    fireEvent.change(editor, { target: { value: 'multi-doc deployments' } });
+    fireEvent.click(screen.getByRole('button', { name: /save & apply/i }));
+
+    await act(async () => {
+      await expect(capturedAction.current?.()).rejects.toThrow(
+        'Failed to create Deployment dep-2 in apps/v1.'
+      );
+    });
+
+    expect(onEditorChangedSpy).toHaveBeenLastCalledWith(JSON.stringify(dep2, null, 2));
+    expect(
+      screen.getByText(
+        'Conflict - deployments.apps "dep-2" already exists (Created: Deployment dep-1)'
+      )
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Form' }));
+    expect(screen.getByTestId('form-name')).toHaveTextContent('dep-2');
+    expect(screen.getByTestId('form-replicas')).toHaveTextContent('3');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rename from form' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Editor' }));
+    const updatedEditor = screen.getByRole('textbox', { name: /code/i });
+    expect(updatedEditor).toHaveValue(
+      JSON.stringify({
+        ...dep2,
+        metadata: { ...dep2.metadata, name: 'dep-2-fixed' },
+      })
+    );
+  });
+
+  it('preserves edits made during the action delay when a partial createOnly failure resolves', async () => {
+    const cm1 = { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'cm-1' } };
+    const cm2 = { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'cm-2' } };
+    const conflictError = Object.assign(new Error('Conflict - configmaps "cm-2" already exists'), {
+      status: 409,
+    });
+    const onEditorChanged = vi.fn();
+
+    mockLoadAll.mockReturnValueOnce([cm1, cm2]);
+    mockApply.mockImplementation((doc: any) =>
+      doc?.metadata?.name === 'cm-2' ? Promise.reject(conflictError) : Promise.resolve(doc)
+    );
+
+    renderEditorDialog({ createOnly: true, onEditorChanged });
+    const editor = screen.getByRole('textbox', { name: /code/i });
+    fireEvent.change(editor, { target: { value: 'multi-doc yaml' } });
+    fireEvent.click(screen.getByRole('button', { name: /save & apply/i }));
+
+    // Edit during the 5-second clusterAction grace period before apply executes.
+    fireEvent.change(editor, { target: { value: 'edited during delay' } });
+    onEditorChanged.mockClear();
+
+    await act(async () => {
+      await expect(capturedAction.current?.()).rejects.toThrow(
+        'Failed to create ConfigMap cm-2 in v1.'
+      );
+    });
+
+    expect(
+      screen.getByText('Conflict - configmaps "cm-2" already exists (Created: ConfigMap cm-1)')
+    ).toBeInTheDocument();
+    expect(editor).toHaveValue('edited during delay');
+    expect(onEditorChanged).not.toHaveBeenCalled();
+  });
+
+  it('preserves edits made while partial createOnly requests are in flight', async () => {
+    const cm1 = { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'cm-1' } };
+    const cm2 = { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'cm-2' } };
+    const conflictError = Object.assign(new Error('Conflict - configmaps "cm-2" already exists'), {
+      status: 409,
+    });
+    const onEditorChanged = vi.fn();
+
+    let resolveCm1!: (value: unknown) => void;
+    let rejectCm2!: (reason?: unknown) => void;
+    mockLoadAll.mockReturnValueOnce([cm1, cm2]);
+    mockApply.mockImplementation((doc: any) =>
+      doc?.metadata?.name === 'cm-2'
+        ? new Promise((_resolve, reject) => {
+            rejectCm2 = reject;
+          })
+        : new Promise(resolve => {
+            resolveCm1 = resolve;
+          })
+    );
+
+    renderEditorDialog({ createOnly: true, onEditorChanged });
+    const editor = screen.getByRole('textbox', { name: /code/i });
+    fireEvent.change(editor, { target: { value: 'multi-doc yaml' } });
+    fireEvent.click(screen.getByRole('button', { name: /save & apply/i }));
+
+    let actionPromise!: Promise<void>;
+    act(() => {
+      actionPromise = capturedAction.current!();
+    });
+    const assertion = expect(actionPromise).rejects.toThrow(
+      'Failed to create ConfigMap cm-2 in v1.'
+    );
+
+    // Edit after requests started and before Promise.allSettled finishes.
+    fireEvent.change(editor, { target: { value: 'edited while pending' } });
+    onEditorChanged.mockClear();
+
+    await act(async () => {
+      resolveCm1(cm1);
+      rejectCm2(conflictError);
+      await assertion;
+    });
+
+    expect(
+      screen.getByText('Conflict - configmaps "cm-2" already exists (Created: ConfigMap cm-1)')
+    ).toBeInTheDocument();
+    expect(editor).toHaveValue('edited while pending');
+    expect(onEditorChanged).not.toHaveBeenCalled();
+  });
+
   it('uses fallback resource labels and an empty cluster for dry runs', async () => {
     mockLoadAll.mockReturnValueOnce([
       { apiVersion: 'v1', kind: 'Node', metadata: {} },

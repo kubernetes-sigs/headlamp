@@ -84,6 +84,7 @@ function CreateResourceActivityContent(props: {
       setOpen={() => {}}
       onClose={onClose}
       cluster={cluster}
+      createOnly
       saveLabel={t('translation|Apply')}
       errorMessage={errorMessage}
       onEditorChanged={handleEditorChanged}

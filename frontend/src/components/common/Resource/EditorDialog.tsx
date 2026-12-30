@@ -91,6 +91,9 @@ export interface EditorDialogProps extends DialogProps {
   cluster?: string;
   /** When true, the Apply button is disabled due to form validation errors. */
   formInvalid?: boolean;
+  /** When true, save and dry-run only create new resources (POST) and fail
+   *  instead of falling back to PUT on conflict. */
+  createOnly?: boolean;
   /** Called when the user accepts/discards an external-modification conflict via
    *  "Undo Changes", with the server object the editor is rebased onto. Callers that
    *  compute their own save-time JSON Patch (rather than relying on `onSave`'s object
@@ -116,6 +119,7 @@ export default function EditorDialog(props: EditorDialogProps) {
     treatItemChangesAsEdits,
     cluster,
     formInvalid,
+    createOnly,
     onBaselineAccepted,
     noDialog,
     ...other
@@ -273,6 +277,7 @@ export default function EditorDialog(props: EditorDialogProps) {
       if (!treatItemChangesAsEdits) {
         originalCodeRef.current = { code: itemCode, format };
       }
+      codeRef.current = { code: itemCode, format };
       setCode({ code: itemCode, format });
       // Drop stale apply errors so a failed apply doesn't leave Apply disabled after the user edits.
       setError('');
@@ -405,10 +410,12 @@ export default function EditorDialog(props: EditorDialogProps) {
       }
     }, 500); // ms
 
-    setCode(currentCode => ({ code: value as string, format: currentCode.format }));
+    const nextValue = value as string;
+    codeRef.current = { code: nextValue, format: codeRef.current.format };
+    setCode(currentCode => ({ code: nextValue, format: currentCode.format }));
 
     if (onEditorChanged) {
-      onEditorChanged(value as string);
+      onEditorChanged(nextValue);
     }
   }
 
@@ -481,6 +488,7 @@ export default function EditorDialog(props: EditorDialogProps) {
 
   function onUndo() {
     window.clearTimeout(lastCodeCheckHandler.current);
+    codeRef.current = originalCodeRef.current;
     setCode(originalCodeRef.current);
     setError('');
     if (monacoRef.current && editorRef.current) {
@@ -503,35 +511,62 @@ export default function EditorDialog(props: EditorDialogProps) {
   const applyFunc = async (
     newItems: KubeObjectInterface[],
     clusterName: string,
-    options?: ApplyOptions
+    options?: ApplyOptions,
+    submittedCode?: string
   ) => {
-    await Promise.allSettled(newItems.map(newItem => apply(newItem, clusterName, options))).then(
-      (values: any) => {
-        values.forEach((value: any, index: number) => {
-          if (value.status === 'rejected') {
-            let msg;
-            const kind = newItems[index]?.kind || '';
-            const name =
-              newItems[index]?.metadata?.name || newItems[index]?.metadata?.generateName || '';
-            const apiVersion = newItems[index]?.apiVersion || '';
-            if (newItems.length === 1) {
-              msg = t('translation|Failed to create {{ kind }} {{ name }}.', { kind, name });
-            } else {
-              msg = t('translation|Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.', {
+    const opts = createOnly ? { ...options, createOnly: true } : options;
+    const values = await Promise.allSettled(
+      newItems.map(newItem => apply(newItem, clusterName, opts))
+    );
+    const succeededLabels: string[] = [];
+    const failedItems: KubeObjectInterface[] = [];
+    let firstMsg = '';
+    let firstErrorDetail = '';
+
+    values.forEach((value, index) => {
+      const currentItem = newItems[index];
+      const kind = currentItem?.kind || '';
+      const name = currentItem?.metadata?.name || currentItem?.metadata?.generateName || '';
+      const apiVersion = currentItem?.apiVersion || '';
+      if (value.status === 'fulfilled') {
+        succeededLabels.push([kind, name].filter(Boolean).join(' '));
+        return;
+      }
+      failedItems.push(currentItem);
+      if (!firstMsg) {
+        firstMsg =
+          newItems.length === 1
+            ? t('translation|Failed to create {{ kind }} {{ name }}.', { kind, name })
+            : t('translation|Failed to create {{ kind }} {{ name }} in {{ apiVersion }}.', {
                 kind,
                 name,
                 apiVersion,
               });
-            }
-            const errorDetail = value.reason?.message || msg;
-            setError(errorDetail);
-            setOpen?.(true);
-            // throw msg;
-            throw new Error(msg);
-          }
-        });
+        firstErrorDetail = value.reason?.message || firstMsg;
       }
-    );
+    });
+
+    if (failedItems.length > 0) {
+      if (createOnly && !options?.dryRun && succeededLabels.length > 0) {
+        const createdSummary = `${t('translation|Created')}: ${succeededLabels.join(', ')}`;
+        if (submittedCode !== undefined && codeRef.current.code === submittedCode) {
+          const format = codeRef.current.format || 'yaml';
+          const nextCode =
+            format === 'json'
+              ? JSON.stringify(failedItems.length === 1 ? failedItems[0] : failedItems, null, 2)
+              : failedItems.map(doc => yaml.dump(doc)).join('---\n');
+          codeRef.current = { code: nextCode, format };
+          setCode({ code: nextCode, format });
+          setDocSpecs(failedItems);
+          onEditorChanged?.(nextCode);
+        }
+        setError(`${firstErrorDetail} (${createdSummary})`);
+      } else {
+        setError(firstErrorDetail);
+      }
+      setOpen?.(true);
+      throw new Error(firstMsg);
+    }
 
     if (!options?.dryRun) {
       onClose();
@@ -588,10 +623,11 @@ export default function EditorDialog(props: EditorDialogProps) {
         newItemDef => newItemDef.metadata?.name || newItemDef.kind || t('translation|resource')
       );
       const clusterName = cluster || (item as KubeObjectIsh)?.cluster || getCluster() || '';
+      const submittedCode = code.code;
 
       setError('');
       dispatch(
-        clusterAction(() => applyFunc(newItemDefs, clusterName), {
+        clusterAction(() => applyFunc(newItemDefs, clusterName, undefined, submittedCode), {
           startMessage: t('translation|Applying {{ newItemName }}…', {
             newItemName: resourceNames.join(','),
           }),

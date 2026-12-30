@@ -24,12 +24,15 @@ import type { QueryParameters } from './queryParameters';
 
 export interface ApplyOptions {
   dryRun?: boolean;
+  /** When true, only issue a POST request and do not fall back to PUT on 409/403. */
+  createOnly?: boolean;
 }
 
 /**
  * Applies the provided body to the Kubernetes API.
  *
- * Tries to POST, and if there's a conflict it does a PUT to the api endpoint.
+ * Tries to POST, and if there's a conflict it does a PUT to the api endpoint
+ * unless `options.createOnly` is true.
  *
  * Overloads:
  * - When called with a KubeObjectInterfaceCreate body, the parameter type is the create type.
@@ -83,6 +86,8 @@ export async function apply<T extends KubeObjectInterface>(
     delete bodyToApply.metadata.resourceVersion;
     return await apiEndpoint.post(bodyToApply, queryParams, cluster!);
   } catch (err) {
+    if (options.createOnly) throw err;
+
     // We had a conflict or cannot create. Try a PUT in case the resource already exists.
     const errorCode = (err as ApiError).status;
     if (errorCode !== 409 && errorCode !== 403) throw err;
