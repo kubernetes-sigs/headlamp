@@ -99,4 +99,21 @@ describe('ServiceGlance', () => {
     expect(screen.getByText('Cluster IP: None')).toBeInTheDocument();
     expect(screen.queryByText(/^External IP:/)).not.toBeInTheDocument();
   });
+
+  it('omits the cluster IP of an ExternalName service', () => {
+    render(
+      <ServiceGlance
+        service={
+          {
+            spec: { type: 'ExternalName', externalName: 'db.example.com' },
+            getExternalAddresses: () => 'db.example.com',
+          } as any
+        }
+      />
+    );
+
+    expect(screen.getByText('Type: ExternalName')).toBeInTheDocument();
+    expect(screen.getByText('External IP: db.example.com')).toBeInTheDocument();
+    expect(screen.queryByText(/^Cluster IP:/)).not.toBeInTheDocument();
+  });
 });
