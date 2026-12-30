@@ -79,6 +79,8 @@ func TestNewOIDCTokenRefreshMiddleware_BaseURL(t *testing.T) {
 	tokenCache := &fakeCache{store: map[string]interface{}{"oidc-token-" + oldToken: "REFRESH_OLD"}}
 	seedRefreshOwner(tokenCache, oldToken, "cid", srv.URL)
 
+	tokenCache.store["oidc-token-binding-"+oldToken] = auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"}
+
 	config := auth.OIDCTokenRefreshConfig{
 		KubeConfigStore:  kubeConfigStore,
 		Cache:            tokenCache,
@@ -191,4 +193,108 @@ func TestSetTokenFromCookie(t *testing.T) {
 	got := req.Header.Get("Authorization")
 	want := "Bearer " + testToken
 	assert.Equal(t, want, got)
+}
+
+func TestNewOIDCTokenRefreshMiddleware_ContextResolver(t *testing.T) {
+	const (
+		cluster   = "dyn-cluster"
+		userScope = cluster + "\x00alice"
+	)
+
+	oldToken := makeTestToken(t, map[string]interface{}{"exp": float64(time.Now().Unix())})
+
+	srv := newOIDCProviderServer(t, "", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(oauthSuccessBody))
+	})
+
+	kubeConfigStore := kubeconfig.NewContextStore()
+	require.NoError(t, kubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:     userScope,
+		OidcConf: &kubeconfig.OidcConfig{ClientID: "cid", ClientSecret: "secret", IdpIssuerURL: srv.URL},
+	}))
+
+	tokenCache := &fakeCache{store: map[string]interface{}{"oidc-token-" + oldToken: "REFRESH_OLD"}}
+	seedRefreshOwner(tokenCache, oldToken, "cid", srv.URL)
+
+	tokenCache.store["oidc-token-binding-"+oldToken] = auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"}
+
+	config := auth.OIDCTokenRefreshConfig{
+		KubeConfigStore:  kubeConfigStore,
+		Cache:            tokenCache,
+		TelemetryHandler: &telemetry.RequestHandler{},
+		ResolveContext: func(_ *http.Request, _ string) (*kubeconfig.Context, error) {
+			return kubeConfigStore.GetContext(userScope)
+		},
+	}
+
+	var gotAuth string
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+
+		w.WriteHeader(http.StatusOK)
+	})
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/clusters/"+cluster+"/api/v1/pods", nil)
+	req.Header.Set("Authorization", "Bearer "+oldToken)
+
+	rec := httptest.NewRecorder()
+	auth.NewOIDCTokenRefreshMiddleware(config)(handler).ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "Bearer NEW", gotAuth)
+
+	resp := rec.Result()
+	defer func() { _ = resp.Body.Close() }()
+
+	cookieVal, ok := findAuthCookie(resp, cluster)
+	require.True(t, ok, "expected refreshed token cookie for cluster")
+	assert.Equal(t, "NEW", cookieVal)
+}
+
+func TestNewOIDCTokenRefreshMiddleware_NilContextWithoutError(t *testing.T) {
+	oldToken := makeTestToken(t, map[string]interface{}{"exp": float64(time.Now().Unix())})
+
+	var refreshCalls int
+
+	srv := newOIDCProviderServer(t, "", func(w http.ResponseWriter, _ *http.Request) {
+		refreshCalls++
+
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	_ = srv
+
+	config := auth.OIDCTokenRefreshConfig{
+		KubeConfigStore: kubeconfig.NewContextStore(),
+		Cache: &fakeCache{store: map[string]interface{}{
+			"oidc-token-" + oldToken:         "REFRESH_OLD",
+			"oidc-token-binding-" + oldToken: auth.RefreshTokenBinding{IssuerURL: srv.URL, ClientID: "cid"},
+		}},
+		TelemetryHandler: &telemetry.RequestHandler{},
+		ResolveContext: func(_ *http.Request, _ string) (*kubeconfig.Context, error) {
+			return nil, nil
+		},
+	}
+
+	nextCalled := false
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		nextCalled = true
+
+		w.WriteHeader(http.StatusOK)
+	})
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/clusters/dyn-cluster/api/v1/pods", nil)
+	req.Header.Set("Authorization", "Bearer "+oldToken)
+
+	rec := httptest.NewRecorder()
+
+	require.NotPanics(t, func() {
+		auth.NewOIDCTokenRefreshMiddleware(config)(handler).ServeHTTP(rec, req)
+	})
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.True(t, nextCalled)
+	assert.Zero(t, refreshCalls)
 }
