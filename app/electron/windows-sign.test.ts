@@ -18,8 +18,6 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
 const require = createRequire(import.meta.url);
 const { default: signWindowsFile } = require('../windows/sign');
 
@@ -28,18 +26,18 @@ describe('Windows signing with a product signer', () => {
 
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-windows-sign-'));
-    vi.stubEnv('ESRP_PATH', path.join(directory, 'missing-esrp.exe'));
+    testRunner.stubEnv('ESRP_PATH', path.join(directory, 'missing-esrp.exe'));
   });
 
   afterEach(() => {
-    vi.unstubAllEnvs();
+    testRunner.unstubAllEnvs();
     fs.rmSync(directory, { recursive: true, force: true });
   });
 
   function useSigner(body: string) {
     const signer = path.join(directory, 'signer.cjs');
     fs.writeFileSync(signer, `exports.sign = async filePath => { ${body} };`);
-    vi.stubEnv('HEADLAMP_WINDOWS_SIGNER', signer);
+    testRunner.stubEnv('HEADLAMP_WINDOWS_SIGNER', signer);
   }
 
   it('signs with it instead of ESRP, including the uninstaller ESRP skips', async () => {

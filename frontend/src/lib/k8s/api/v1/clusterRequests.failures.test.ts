@@ -154,8 +154,8 @@ describe('clusterRequest failure handling', () => {
         statusText: status === 502 ? 'Bad Gateway' : 'Forbidden',
         headers: code ? { 'X-Headlamp-Proxy-Error': code } : {},
       });
-      vi.spyOn(response, 'redirected', 'get').mockReturnValue(redirected);
-      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+      testRunner.spyOn(response, 'redirected', 'get').mockReturnValue(redirected);
+      testRunner.stubGlobal('fetch', testRunner.fn().mockResolvedValue(response));
 
       const error = await clusterRequest('/version', { cluster }).catch(err => err);
 

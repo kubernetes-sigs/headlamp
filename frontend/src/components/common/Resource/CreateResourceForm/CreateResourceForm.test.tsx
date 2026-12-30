@@ -152,7 +152,7 @@ describe('Container port validation feedback', () => {
   });
 
   it('rejects whitespace-only required text fields', () => {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     render(
       <CreatePodForm
         resource={{
