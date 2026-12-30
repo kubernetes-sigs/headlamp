@@ -545,7 +545,7 @@ function useCRDListFallback<K extends KubeObject>(
         }
         const cr = listResult.clusterResults?.[cluster];
         if (cr) {
-          return !cr.isError && (cr.hasCompleteSnapshot ?? !!cr.data);
+          return cr.hasCompleteSnapshot ?? (!cr.isError && !!cr.data);
         }
         return !!listResult.hasCompleteSnapshot;
       });

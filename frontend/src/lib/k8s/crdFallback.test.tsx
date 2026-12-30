@@ -382,6 +382,35 @@ describe('CustomResourceDefinition API discovery fallback', () => {
       expect(result.current.isSuccess).toBe(false);
     });
 
+    it('retains an empty complete snapshot when another cluster discovers no CRDs', async () => {
+      const refreshError = { status: 403, message: 'Refresh forbidden', cluster: 'cluster-a' };
+      const discoveryError = { status: 403, message: 'List forbidden', cluster: 'cluster-b' };
+      vi.spyOn(KubeObject, 'useList').mockReturnValue({
+        items: [],
+        error: refreshError,
+        errors: [refreshError, discoveryError],
+        isLoading: false,
+        isFetching: false,
+        isError: true,
+        clusterResults: {
+          'cluster-a': { items: [], error: refreshError, isError: true, hasCompleteSnapshot: true },
+        },
+      } as any);
+      const discover = vi
+        .spyOn(apiDiscoveryModule, 'discoverClusterApiResources')
+        .mockResolvedValue([]);
+      const { result } = renderHook(
+        () => CustomResourceDefinition.useList({ clusters: ['cluster-a', 'cluster-b'] }),
+        { wrapper: createWrapper() }
+      );
+
+      await waitFor(() => expect(result.current.hasCompleteSnapshot).toBe(true));
+      expect(discover).toHaveBeenCalledExactlyOnceWith('cluster-b');
+      expect(result.current.items).toEqual([]);
+      expect(result.current.errors).toEqual([refreshError]);
+      expect(result.current.isError).toBe(true);
+    });
+
     it('preserves distinct per-cluster resources when multiple clusters are forbidden', async () => {
       const forbiddenA = { status: 403, message: 'Forbidden', cluster: 'cluster-a' };
       const forbiddenB = { status: 403, message: 'Forbidden', cluster: 'cluster-b' };
