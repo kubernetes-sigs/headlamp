@@ -437,7 +437,7 @@ annotations:
 ```
 
 :::tip Real-world example
-The [KEDA plugin's `artifacthub-pkg.yml`](https://github.com/headlamp-k8s/plugins/blob/main/keda/artifacthub-pkg.yml) is a good reference for a production-ready file.
+The [KEDA plugin's `artifacthub-pkg.yml`](https://github.com/headlamp-k8s/plugins/blob/main/keda/0.1.2/artifacthub-pkg.yml) is a good reference for a production-ready file.
 :::
 
 ### Field reference
@@ -662,7 +662,7 @@ annotations:
 
 - [Artifact Hub — Headlamp annotations reference](https://artifacthub.io/docs/topics/annotations/headlamp/)
 - [Artifact Hub — Headlamp plugin repository format](https://artifacthub.io/docs/topics/repositories/headlamp-plugins)
-- [KEDA plugin `artifacthub-pkg.yml`](https://github.com/headlamp-k8s/plugins/blob/main/keda/artifacthub-pkg.yml) — real-world example
+- [KEDA plugin `artifacthub-pkg.yml`](https://github.com/headlamp-k8s/plugins/blob/main/keda/0.1.2/artifacthub-pkg.yml) — real-world example
 - [Headlamp Plugin Catalog README](https://github.com/headlamp-k8s/plugins/tree/main/plugin-catalog#readme)
 - [Existing Headlamp plugins on Artifact Hub](https://artifacthub.io/packages/search?kind=21)
 - [Plugin publishing guide](https://headlamp.dev/docs/latest/development/plugins/publishing/)
