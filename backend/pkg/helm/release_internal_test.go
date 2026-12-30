@@ -1380,6 +1380,113 @@ func TestRollbackReleaseHandler(t *testing.T) {
 	assert.Equal(t, release.StatusDeployed, rolled.Info.Status)
 }
 
+// unavailableStatusCache reads normally but fails every status write.
+type unavailableStatusCache struct {
+	cache.Cache[interface{}]
+}
+
+func (unavailableStatusCache) SetWithTTL(context.Context, string, interface{}, time.Duration) error {
+	return errors.New("status cache unavailable")
+}
+
+func TestReleaseOperationsDontStartWithoutStatus(t *testing.T) {
+	srv, client := newFakeHelmSecretsServer(t, &release.Release{
+		Name:      "test-release",
+		Namespace: "default",
+		Version:   1,
+		Chart:     &chart.Chart{Metadata: &chart.Metadata{Name: "demo", Version: "1.0.0"}},
+		Info:      &release.Info{Status: release.StatusDeployed},
+	}, "dev")
+	defer srv.Close()
+
+	h := newChartRefHandler(t, "repo")
+	h.Cache = unavailableStatusCache{cache.New[interface{}]()}
+
+	operations := []struct {
+		name, method, target, body string
+		serve                      func(clientcmd.ClientConfig, http.ResponseWriter, *http.Request)
+	}{
+		{
+			"install", http.MethodPost, "/helm/release/install",
+			`{"name":"new-release","namespace":"default","description":"d","chart":"repo/c","version":"1.0.0"}`,
+			h.InstallRelease,
+		},
+		{
+			"upgrade", http.MethodPut, "/helm/release/upgrade",
+			`{"name":"test-release","namespace":"default","description":"d","chart":"repo/c","version":"1.0.0"}`,
+			h.UpgradeRelease,
+		},
+		{
+			"rollback", http.MethodPut, "/helm/releases/rollback",
+			`{"name":"test-release","namespace":"default","revision":1}`, h.RollbackRelease,
+		},
+		{
+			"uninstall", http.MethodDelete, "/helm/releases/uninstall?name=test-release&namespace=default",
+			"", h.UninstallRelease,
+		},
+	}
+
+	for _, operation := range operations {
+		t.Run(operation.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(context.Background(),
+				operation.method, operation.target, strings.NewReader(operation.body))
+			rr := httptest.NewRecorder()
+
+			operation.serve(clientConfigFor(srv.URL), rr, req)
+			assert.Equal(t, http.StatusInternalServerError, rr.Code)
+			assert.Contains(t, rr.Body.String(), "status cache unavailable")
+
+			releases := storage.Init(driver.NewSecrets(client.CoreV1().Secrets("default")))
+			stored, err := releases.ListReleases()
+			require.NoError(t, err)
+			require.Len(t, stored, 1)
+			assert.Equal(t, 1, stored[0].Version)
+			assert.Equal(t, release.StatusDeployed, stored[0].Info.Status)
+		})
+	}
+}
+
+func TestReleaseReadReportsFailureAfterLookup(t *testing.T) {
+	h := &Handler{}
+	query := "?name=my-release&namespace=default"
+	reads := map[string]struct {
+		target string
+		serve  func(clientcmd.ClientConfig, http.ResponseWriter, *http.Request)
+	}{
+		"release": {"/helm/releases" + query, h.GetRelease},
+		"history": {"/helm/release/history" + query, h.GetReleaseHistory},
+	}
+
+	for name, read := range reads {
+		t.Run(name, func(t *testing.T) {
+			srv, client := newFakeHelmSecretsServer(t, &release.Release{
+				Name:      "my-release",
+				Namespace: "default",
+				Version:   1,
+				Info:      &release.Info{Status: release.StatusDeployed},
+			}, "dev")
+			defer srv.Close()
+
+			var lists atomic.Int32
+
+			client.PrependReactor("list", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+				if lists.Add(1) == 1 {
+					return false, nil, nil
+				}
+
+				return true, nil, apierrors.NewInternalError(errors.New("storage went away"))
+			})
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, read.target, nil)
+			rr := httptest.NewRecorder()
+			read.serve(clientConfigFor(srv.URL), rr, req)
+
+			assert.Equal(t, http.StatusInternalServerError, rr.Code)
+			assert.Contains(t, rr.Body.String(), "storage went away")
+		})
+	}
+}
+
 func TestReleaseWorkerFailures(t *testing.T) {
 	srv, _ := newFakeHelmSecretsServer(t, nil, "alice")
 	defer srv.Close()
@@ -1715,6 +1822,23 @@ func TestVerifyUserBadRestConfig(t *testing.T) {
 	cfg := &action.Configuration{
 		RESTClientGetter: badRESTClientGetter{},
 	}
+	assert.False(t, VerifyUser(cfg, InstallRequest{}))
+}
+
+type staticRESTConfigGetter struct {
+	genericclioptions.RESTClientGetter
+	config *rest.Config
+}
+
+func (g staticRESTConfigGetter) ToRESTConfig() (*rest.Config, error) {
+	return g.config, nil
+}
+
+func TestVerifyUserRejectsUnusableClusterCA(t *testing.T) {
+	cfg := &action.Configuration{RESTClientGetter: staticRESTConfigGetter{config: &rest.Config{
+		Host:            "https://cluster.example.test",
+		TLSClientConfig: rest.TLSClientConfig{CAData: []byte("not a certificate")},
+	}}}
 	assert.False(t, VerifyUser(cfg, InstallRequest{}))
 }
 
