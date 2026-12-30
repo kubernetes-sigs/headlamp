@@ -3323,6 +3323,112 @@ describe('installation receipts', () => {
     }
   });
 
+  test('restores a valid install backup when update staging has an incomplete backup', async () => {
+    const targetDir = path.join(destination, 'fallback-install');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'main.js'), '// restored install 1.0.0');
+    fs.writeFileSync(
+      path.join(targetDir, 'package.json'),
+      JSON.stringify({
+        name: 'fallback-install',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    const keeperDir = path.join(destination, 'keeper-plugin');
+    fs.mkdirSync(keeperDir, { recursive: true });
+    fs.writeFileSync(path.join(keeperDir, 'main.js'), '// keeper 1.0.0');
+    fs.writeFileSync(
+      path.join(keeperDir, 'package.json'),
+      JSON.stringify({
+        name: 'keeper-plugin',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    const incompleteUpdateBackup = path.join(updateRoot, 'fallback-install.update-backup-u1');
+    fs.mkdirSync(incompleteUpdateBackup, { recursive: true });
+    fs.writeFileSync(
+      path.join(incompleteUpdateBackup, 'package.json'),
+      JSON.stringify({
+        name: 'fallback-install',
+        version: '2.0.0',
+      })
+    );
+
+    const installRoot = path.join(destination, '.headlamp-plugin-installs');
+    const validInstallBackup = path.join(installRoot, 'fallback-install.install-backup-i1');
+    fs.mkdirSync(installRoot, { recursive: true });
+    const keeperInstallReady = path.join(installRoot, 'keeper-plugin.install-ready-k1');
+    fs.mkdirSync(keeperInstallReady, { recursive: true });
+
+    pluginManagement.setPluginDataPath(path.dirname(receiptFile));
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(targetDir, {
+        repository: 'example',
+        package: 'fallback-install',
+        packageId,
+        repositoryId,
+      });
+      await pluginManagement.recordPluginInstallationIntegrity(keeperDir, {
+        repository: 'example',
+        package: 'keeper-plugin',
+        packageId: '33333333-3333-4333-8333-333333333333',
+        repositoryId,
+      });
+      fs.renameSync(targetDir, validInstallBackup);
+
+      const beforeRemoveCalls: string[] = [];
+      const progressEvents: unknown[] = [];
+      PluginManager.uninstall(
+        'fallback-install',
+        destination,
+        event => progressEvents.push(event),
+        folderName => {
+          beforeRemoveCalls.push(folderName);
+          expect(fs.readFileSync(path.join(targetDir, 'main.js'), 'utf8')).toBe(
+            '// restored install 1.0.0'
+          );
+          expect(
+            JSON.parse(fs.readFileSync(path.join(targetDir, 'package.json'), 'utf8'))
+              .isManagedByHeadlampPlugin
+          ).toBe(true);
+        }
+      );
+
+      expect(beforeRemoveCalls).toEqual(['fallback-install']);
+      expect(progressEvents).toContainEqual({
+        type: 'success',
+        message: 'Plugin Uninstalled',
+      });
+      expect(fs.existsSync(targetDir)).toBe(false);
+      expect(fs.existsSync(updateRoot)).toBe(false);
+      expect(
+        fs.readdirSync(installRoot).some(entry => entry.startsWith('fallback-install.'))
+      ).toBe(false);
+      expect(fs.existsSync(keeperDir)).toBe(true);
+      expect(fs.existsSync(keeperInstallReady)).toBe(true);
+      expect(
+        pluginManagement.readPluginInstallationReceipt(keeperDir, {
+          repository: 'example',
+          package: 'keeper-plugin',
+          packageId: '33333333-3333-4333-8333-333333333333',
+          repositoryId,
+        })
+      ).toBeDefined();
+      const receipts = JSON.parse(
+        fs.readFileSync(pluginManagement.pluginInstallationReceiptsPath(), 'utf8')
+      ).receipts;
+      expect(receipts.some(r => r.bundleName === 'fallback-install')).toBe(false);
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+    }
+  });
+
   test('propagates unrelated filesystem errors when listing or uninstalling', () => {
     const brokenDir = path.join(destination, 'eisdir-plugin');
     fs.mkdirSync(brokenDir, { recursive: true });

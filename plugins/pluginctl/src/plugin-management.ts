@@ -1243,7 +1243,7 @@ function recoverPluginStaging(
         fs.rmSync(path.join(stagingRoot, entry.name), { force: true });
       }
       renameWithRetry(path.join(stagingRoot, latestBackup.name), bundlePath);
-      restoredBackup = true;
+      restoredBackup = isLiveBundleValid(bundlePath);
     }
   }
   if (signal?.aborted) throw pluginLifecycleAbortError();
