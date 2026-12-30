@@ -48,6 +48,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	oidc "github.com/coreos/go-oidc/v3/oidc"
 	"github.com/google/uuid"
@@ -82,6 +84,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
 
+	"golang.org/x/net/http/httpguts"
 	"golang.org/x/oauth2"
 )
 
@@ -3030,16 +3033,21 @@ func processTokenProtocol(r *http.Request, protocol, tokenPrefix string) {
 		return
 	}
 
-	// Try to decode token from base64
-	decodedBytes, err := base64.URLEncoding.DecodeString(token)
-	if err == nil {
-		token = string(decodedBytes)
-	} else {
-		// Account for the possibility of tokens without base64 padding
-		decodedBytes, err := base64.RawStdEncoding.DecodeString(token)
-		if err == nil {
-			token = string(decodedBytes)
+	// Decode padded or unpadded base64url tokens.
+	decoded, err := base64.URLEncoding.DecodeString(token)
+	if err != nil {
+		decoded, err = base64.RawURLEncoding.DecodeString(token)
+		if err != nil {
+			return
 		}
+	}
+
+	// Only forward a single nonempty, valid UTF-8 bearer token. Invalid
+	// protocol entries must leave credentials unset for subsequent selection.
+	token = string(decoded)
+	if token == "" || !utf8.ValidString(token) || strings.IndexFunc(token, unicode.IsSpace) >= 0 ||
+		!httpguts.ValidHeaderFieldValue(token) {
+		return
 	}
 
 	r.Header.Set("Authorization", "Bearer "+token)
