@@ -73,23 +73,74 @@ func (rt *userAgentRoundTripper) RoundTrip(req *http.Request) (*http.Response, e
 	return rt.base.RoundTrip(newReq)
 }
 
-// execCredentialRetryRoundTripper retries safe requests once after client-go
-// refreshes an exec credential in response to a 401. client-go refreshes the
-// credential before returning the 401, but only uses it on the next request.
+const (
+	// RetryExecHeader allows an explicit manual retry to clear a paused exec authenticator.
+	RetryExecHeader = "X-Headlamp-Retry-Exec"
+	// ExecAuthErrorHeader marks HTTP 401 responses caused by an exec credential plugin failure.
+	ExecAuthErrorHeader = "X-Headlamp-Exec-Auth-Error"
+)
+
+// execCredentialRetryRoundTripper retries safe requests once after an exec
+// credential rotates in response to a 401. When the refresh itself fails or
+// exec retries are paused, it avoids triggering a second exec run.
 type execCredentialRetryRoundTripper struct {
 	base http.RoundTripper
 }
 
-func (rt *execCredentialRetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Header.Get("Authorization") != "" || !isSafeRetryRequest(req) {
-		return rt.base.RoundTrip(req)
+func prepareExecRequest(req *http.Request) (*http.Request, *exec.RefreshTracker) {
+	ctx := req.Context()
+	if strings.EqualFold(req.Header.Get(RetryExecHeader), "true") {
+		ctx = exec.WithForceRetry(ctx)
 	}
 
-	firstReq := req.Clone(req.Context())
+	reqCtx, tracker := exec.WithRefreshTracker(ctx)
+	prepared := req.Clone(reqCtx)
+	prepared.Header.Del(RetryExecHeader)
+
+	return prepared, tracker
+}
+
+func sanitizeExecAuthErrorResponse(resp *http.Response, tracker *exec.RefreshTracker) {
+	if resp == nil {
+		return
+	}
+
+	// Never trust an upstream header/trailer claiming an exec auth failure.
+	stripReservedHeadersFromResponse(resp, ExecAuthErrorHeader)
+
+	if resp.StatusCode != http.StatusUnauthorized || !tracker.Failed() {
+		return
+	}
+
+	if resp.Header == nil {
+		resp.Header = make(http.Header)
+	}
+
+	resp.Header.Set(ExecAuthErrorHeader, "true")
+}
+
+func (rt *execCredentialRetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	firstReq, tracker := prepareExecRequest(req)
+
+	if firstReq.Header.Get("Authorization") != "" || !isSafeRetryRequest(firstReq) {
+		resp, err := rt.base.RoundTrip(firstReq)
+		sanitizeExecAuthErrorResponse(resp, tracker)
+
+		return resp, err
+	}
 
 	resp, err := rt.base.RoundTrip(firstReq)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		sanitizeExecAuthErrorResponse(resp, tracker)
+
 		return resp, err
+	}
+
+	// If the 401 refresh failed or is paused, do not retry immediately or spawn another tab.
+	if tracker.Failed() {
+		sanitizeExecAuthErrorResponse(resp, tracker)
+
+		return resp, nil
 	}
 
 	if resp.Body != nil {
@@ -97,12 +148,17 @@ func (rt *execCredentialRetryRoundTripper) RoundTrip(req *http.Request) (*http.R
 		_ = resp.Body.Close()
 	}
 
-	retryReq := req.Clone(req.Context())
+	retryCtx, retryTracker := exec.WithRefreshTracker(req.Context())
+	retryReq := req.Clone(retryCtx)
+	retryReq.Header.Del(RetryExecHeader)
 	// The exec transport adds Authorization to the original request. Remove it
-	// so the retry uses the credential client-go refreshed after the first 401.
+	// so the retry uses the credential refreshed after the first 401.
 	retryReq.Header.Del("Authorization")
 
-	return rt.base.RoundTrip(retryReq)
+	resp, err = rt.base.RoundTrip(retryReq)
+	sanitizeExecAuthErrorResponse(resp, retryTracker)
+
+	return resp, err
 }
 
 func isSafeRetryRequest(req *http.Request) bool {
@@ -1063,22 +1119,44 @@ func retainLastClientCertificateForTransport(t *http.Transport, certFile, keyFil
 	}
 }
 
-// makeTransportFor creates an HTTP transport configuration with special handling for
-// Windows systems to prevent terminal window flashing during exec-based authentication.
-func makeTransportFor(conf *rest.Config) (http.RoundTripper, error) {
+// hasEffectiveExecAuth reports whether client-go will invoke conf.ExecProvider
+// for requests after accounting for AuthProvider mutual exclusion and static
+// credential precedence (token, token-file, basic auth, or client certificates).
+func hasEffectiveExecAuth(conf *rest.Config) bool {
+	if conf == nil || conf.ExecProvider == nil || conf.AuthProvider != nil {
+		return false
+	}
+
+	if conf.BearerToken != "" || conf.BearerTokenFile != "" || conf.Username != "" {
+		return false
+	}
+
+	hasCertAuth := (len(conf.CertData) != 0 || conf.CertFile != "") &&
+		(len(conf.KeyData) != 0 || conf.KeyFile != "")
+
+	return !hasCertAuth
+}
+
+// TransportConfigFor builds a transport.Config for conf, routing any ExecProvider
+// through Headlamp's coordinated exec authenticator on all platforms.
+func TransportConfigFor(conf *rest.Config) (*transport.Config, error) {
 	if conf == nil {
 		return nil, fmt.Errorf("configuration cannot be nil")
 	}
 
-	// Use standard transport for non-Windows systems or when ExecProvider is not configured
-	if conf.ExecProvider == nil || runtime.GOOS != "windows" {
-		return rest.TransportFor(conf)
+	if conf.ExecProvider == nil {
+		return conf.TransportConfig()
+	}
+
+	if conf.AuthProvider != nil {
+		return nil, errors.New("execProvider and authProvider cannot be used in combination")
 	}
 
 	confNoExec := *conf
 	confNoExec.ExecProvider = nil
-	// Get the Transport Config but without the ExecProvider because we will set
-	// it up with our version.
+
+	// Build base transport config without ExecProvider so we can wire our
+	// coordinated single-flight/pause-gated authenticator on all OSes.
 	cfg, err := confNoExec.TransportConfig()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get transport config: %w", err)
@@ -1087,15 +1165,12 @@ func makeTransportFor(conf *rest.Config) (http.RoundTripper, error) {
 	var cluster *clientauthentication.Cluster
 
 	if conf.ExecProvider.ProvideClusterInfo {
-		var err error
-
 		cluster, err = rest.ConfigToExecCluster(conf)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get cluster info: %w", err)
 		}
 	}
 
-	// Configure authentication provider using custom authenticator
 	provider, err := exec.GetAuthenticator(conf.ExecProvider, cluster)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get authenticator: %w", err)
@@ -1103,6 +1178,81 @@ func makeTransportFor(conf *rest.Config) (http.RoundTripper, error) {
 
 	if err := provider.UpdateTransportConfig(cfg); err != nil {
 		return nil, fmt.Errorf("failed to update transport config: %w", err)
+	}
+
+	return cfg, nil
+}
+
+// TLSConfigFor builds a TLS configuration for conf using TransportConfigFor.
+func TLSConfigFor(conf *rest.Config) (*tls.Config, error) {
+	cfg, err := TransportConfigFor(conf)
+	if err != nil {
+		return nil, err
+	}
+
+	return transport.TLSConfigFor(cfg)
+}
+
+// MakeTransportFor creates an http.RoundTripper for conf using TransportConfigFor.
+func MakeTransportFor(conf *rest.Config) (http.RoundTripper, error) {
+	return makeTransportFor(conf)
+}
+
+// HTTPClientFor creates an http.Client backed by MakeTransportFor.
+func HTTPClientFor(conf *rest.Config) (*http.Client, error) {
+	rt, err := makeTransportFor(conf)
+	if err != nil {
+		return nil, err
+	}
+
+	return &http.Client{
+		Transport: rt,
+		Timeout:   conf.Timeout,
+	}, nil
+}
+
+// BindExecTransport binds any ExecProvider on conf to a transport created via
+// MakeTransportFor so client-go constructors (such as discovery or Helm actions)
+// share Headlamp's single-flight and pause-gated exec flow instead of invoking
+// client-go's uncoordinated exec plugin runner. When ExecProvider is nil, conf
+// is returned unchanged.
+func BindExecTransport(conf *rest.Config) (*rest.Config, error) {
+	if !hasEffectiveExecAuth(conf) {
+		return conf, nil
+	}
+
+	rt, err := makeTransportFor(conf)
+	if err != nil {
+		return nil, err
+	}
+
+	bound := rest.CopyConfig(conf)
+	bound.Transport = rt
+	// TransportConfigFor already folded TLS, auth, proxy, dial, and wrapper settings
+	// into rt; clear them so client-go does not reject Transport alongside TLS fields
+	// or double-wrap static credentials.
+	bound.TLSClientConfig = rest.TLSClientConfig{}
+	bound.ExecProvider = nil
+	bound.AuthProvider = nil
+	bound.AuthConfigPersister = nil
+	bound.BearerToken = ""
+	bound.BearerTokenFile = ""
+	bound.Username = ""
+	bound.Password = ""
+	bound.Impersonate = rest.ImpersonationConfig{}
+	bound.WrapTransport = nil
+	bound.Dial = nil
+	bound.Proxy = nil
+
+	return bound, nil
+}
+
+// makeTransportFor creates an HTTP transport configuration using Headlamp's coordinated
+// exec authenticator whenever ExecProvider is set.
+func makeTransportFor(conf *rest.Config) (http.RoundTripper, error) {
+	cfg, err := TransportConfigFor(conf)
+	if err != nil {
+		return nil, err
 	}
 
 	return transport.New(cfg)
@@ -1291,6 +1441,15 @@ func (c *Context) clientSetWithToken(token string, ownTransport bool) (*kubernet
 		retainLastClientCertificate(restConf)
 	}
 
+	if hasEffectiveExecAuth(restConf) {
+		httpClient, err := HTTPClientFor(restConf)
+		if err != nil {
+			return nil, err
+		}
+
+		return kubernetes.NewForConfigAndClient(restConf, httpClient)
+	}
+
 	return kubernetes.NewForConfig(restConf)
 }
 
@@ -1327,7 +1486,7 @@ func (c *Context) SourceStr() string {
 // setupProxyTransport configures the reverse proxy transport. The REST config
 // already points at the API proxy when one is configured, so the same
 // transport serves both cases.
-func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
+func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) (bool, error) {
 	// For OIDC clusters, log a hint upon receiving a 401 from the API server (StatusUnauthorized),
 	// as it can indicate the API server does not trust the same OIDC provider as Headlamp.
 	if c.AuthType() == "oidc" {
@@ -1355,7 +1514,7 @@ func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
 
 	restConf, err := c.RESTConfig()
 	if err != nil {
-		return fmt.Errorf("build proxy configuration: %w", err)
+		return false, fmt.Errorf("build proxy configuration: %w", err)
 	}
 
 	if c.usesPersistedFileTransport() {
@@ -1365,12 +1524,12 @@ func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
 
 	roundTripper, err := makeTransportFor(restConf)
 	if err != nil {
-		return fmt.Errorf("build proxy transport: %w", err)
+		return false, fmt.Errorf("build proxy transport: %w", err)
 	}
 
-	// Static bearer/basic auth takes precedence over exec in client-go.
-	if restConf.ExecProvider != nil &&
-		restConf.BearerToken == "" && restConf.BearerTokenFile == "" && restConf.Username == "" {
+	// Static token, basic, or client-certificate auth takes precedence over exec in client-go.
+	hasExecRetry := hasEffectiveExecAuth(restConf)
+	if hasExecRetry {
 		roundTripper = &execCredentialRetryRoundTripper{base: roundTripper}
 	}
 
@@ -1380,7 +1539,7 @@ func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
 		userAgent: buildUserAgent(),
 	}
 
-	return nil
+	return hasExecRetry, nil
 }
 
 // sandboxProxyResponses isolates every response the cluster proxy forwards from
@@ -1390,7 +1549,7 @@ func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
 // clients are unaffected. Headers are enforced on the upstream response rather
 // than the ResponseWriter so they still hold after ReverseProxy clears
 // ResponseWriter headers following a 1xx response.
-func sandboxProxyResponses(proxy *httputil.ReverseProxy) {
+func sandboxProxyResponses(proxy *httputil.ReverseProxy, stripExecAuth bool) {
 	modifyResponse := proxy.ModifyResponse
 
 	proxy.ModifyResponse = func(resp *http.Response) error {
@@ -1400,7 +1559,7 @@ func sandboxProxyResponses(proxy *httputil.ReverseProxy) {
 			}
 		}
 
-		stripProxyErrorFromResponse(resp)
+		stripProxyErrorFromResponse(resp, stripExecAuth)
 		resp.Header.Set("Content-Security-Policy", "sandbox")
 		resp.Header.Del("Content-Security-Policy-Report-Only")
 		resp.Header.Set("X-Content-Type-Options", "nosniff")
@@ -1453,13 +1612,14 @@ func (c *Context) buildProxy() (*httputil.ReverseProxy, error) {
 
 	proxy := httputil.NewSingleHostReverseProxy(URL)
 
-	if err := c.setupProxyTransport(proxy); err != nil {
+	hasExecRetry, err := c.setupProxyTransport(proxy)
+	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldContext: c.Name}, err, "Failed to set up proxy transport")
 
 		return nil, err
 	}
 
-	sandboxProxyResponses(proxy)
+	sandboxProxyResponses(proxy, !hasExecRetry)
 
 	if gateway, err := c.APIProxy(); err == nil && gateway == nil {
 		proxy.Transport = &traceUpstreamDial{base: proxy.Transport, target: URL}
@@ -1476,40 +1636,78 @@ func (c *Context) buildProxy() (*httputil.ReverseProxy, error) {
 	return proxy, nil
 }
 
-// proxyErrorHandler returns a reverse-proxy error handler that restores the
-// proxy response security headers on 502 errors, including after a 1xx
-// response clears the ResponseWriter headers.
-func proxyErrorHandler(contextName string) func(http.ResponseWriter, *http.Request, error) {
-	return func(w http.ResponseWriter, _ *http.Request, err error) {
-		w.Header().Set("Content-Security-Policy", "sandbox")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
+func writeExecAuthErrorResponse(w http.ResponseWriter, err error) {
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set(ExecAuthErrorHeader, "true")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusUnauthorized)
 
-		if !errors.Is(err, context.Canceled) {
-			logger.Log(logger.LevelError, map[string]string{logFieldContext: contextName}, err,
-				"proxying cluster request")
-		}
+	statusBody := metav1.Status{
+		TypeMeta: metav1.TypeMeta{
+			Kind:       "Status",
+			APIVersion: "v1",
+		},
+		Status:  metav1.StatusFailure,
+		Message: err.Error(),
+		Reason:  metav1.StatusReasonUnauthorized,
+		Code:    http.StatusUnauthorized,
+	}
 
-		writeProxyBadGateway(w, err)
+	if encoded, encErr := json.Marshal(statusBody); encErr == nil {
+		_, _ = w.Write(encoded)
 	}
 }
 
-// sharedDynamicProxyErrorHandler returns a reverse-proxy error handler for a
-// shared dynamic context. A destination-policy denial is reported as 403 with
-// an explanation rather than as an unreachable upstream; any other proxy
-// error keeps the default 502 response. contextName labels the logged error.
+// sharedDynamicProxyErrorHandler returns the reverse-proxy error handler for shared
+// dynamic contexts.
 func sharedDynamicProxyErrorHandler(contextName string) func(http.ResponseWriter, *http.Request, error) {
+	return proxyErrorHandlerWithPolicy(contextName, true)
+}
+
+// proxyErrorHandler returns the reverse-proxy error handler for cluster contexts.
+func proxyErrorHandler(contextName string) func(http.ResponseWriter, *http.Request, error) {
+	return proxyErrorHandlerWithPolicy(contextName, false)
+}
+
+// proxyErrorHandlerWithPolicy restores proxy response security headers on error responses,
+// maps exec credential failures to 401 Unauthorized, shared dynamic policy denials
+// to 403 Forbidden, and any other proxy failure to 502.
+func proxyErrorHandlerWithPolicy(
+	contextName string,
+	sharedDynamic bool,
+) func(http.ResponseWriter, *http.Request, error) {
 	return func(w http.ResponseWriter, _ *http.Request, err error) {
 		w.Header().Set("Content-Security-Policy", "sandbox")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 
-		if errors.Is(err, networkpolicy.ErrDestinationDenied) {
+		if sharedDynamic && errors.Is(err, networkpolicy.ErrDestinationDenied) {
 			http.Error(w, "dynamic cluster destination is not allowed", http.StatusForbidden)
 
 			return
 		}
 
-		logger.Log(logger.LevelError, map[string]string{logFieldContext: contextName}, err,
-			"proxying dynamic cluster request")
+		if exec.IsAuthError(err) {
+			if !errors.Is(err, exec.ErrAuthPaused) {
+				logger.Log(logger.LevelWarn, map[string]string{logFieldContext: contextName}, err,
+					"exec credential plugin authentication failed; pausing automatic retries")
+			}
+
+			writeExecAuthErrorResponse(w, err)
+
+			return
+		}
+
+		if !errors.Is(err, context.Canceled) {
+			if sharedDynamic {
+				logger.Log(logger.LevelError, map[string]string{logFieldContext: contextName}, err,
+					"proxying dynamic cluster request")
+			} else {
+				logger.Log(logger.LevelError, map[string]string{logFieldContext: contextName}, err,
+					"proxying cluster request")
+			}
+		}
+
 		writeProxyBadGateway(w, err)
 	}
 }
@@ -1521,6 +1719,29 @@ func (c *Context) AuthType() string {
 	}
 
 	return ""
+}
+
+// HasExecAuth reports whether the context effectively authenticates via a
+// client-go exec credential plugin after TLS checks, credential precedence,
+// and API-proxy overrides.
+func (c *Context) HasExecAuth() bool {
+	if c == nil || c.AuthInfo == nil || c.AuthInfo.Exec == nil || c.Cluster == nil {
+		return false
+	}
+
+	ctxCopy := *c
+	ctxCopy.AuthInfo = c.AuthInfo.DeepCopy()
+
+	if ctxCopy.KubeContext == nil {
+		ctxCopy.KubeContext = &api.Context{}
+	}
+
+	restConf, err := ctxCopy.RESTConfig()
+	if err != nil {
+		return false
+	}
+
+	return hasEffectiveExecAuth(restConf)
 }
 
 // ContextLoadError represents an error associated with a specific context.

@@ -2031,6 +2031,7 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			"X-HEADLAMP_BACKEND-TOKEN", "X-Requested-With", "Content-Type",
 			"Authorization", "Forward-To",
 			"KUBECONFIG", "X-HEADLAMP-USER-ID",
+			kubeconfig.RetryExecHeader,
 		})
 		methods := handlers.AllowedMethods([]string{"GET", "POST", "PUT", "HEAD", "DELETE", "PATCH", "OPTIONS"})
 
@@ -2045,6 +2046,7 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 				"X-Headlamp-Identity-Unchanged",
 				"X-Headlamp-Connection-Capability",
 				kubeconfig.ProxyErrorHeader,
+				kubeconfig.ExecAuthErrorHeader,
 				dynamicOwnerSessionHeader,
 				dynamicOwnerSessionExpiresHeader,
 			}),
@@ -3179,14 +3181,19 @@ func parseCustomNameClusters(contexts []kubeconfig.Context) ([]Cluster, []error)
 			}
 		}
 
+		metadata := map[string]interface{}{
+			"source":     "dynamic_cluster",
+			"extensions": context.KubeContext.Extensions,
+		}
+		if context.HasExecAuth() {
+			metadata["hasExecAuth"] = true
+		}
+
 		clusters = append(clusters, Cluster{
 			Name:     context.Name,
 			Server:   context.Cluster.Server,
 			AuthType: context.AuthType(),
-			Metadata: map[string]interface{}{
-				"source":     "dynamic_cluster",
-				"extensions": context.KubeContext.Extensions,
-			},
+			Metadata: metadata,
 		})
 	}
 
@@ -5837,6 +5844,10 @@ func clusterMetadata(context *kubeconfig.Context, managementClusters map[string]
 	}
 
 	metadata["presentation"] = context.PublicPresentation()
+
+	if context.HasExecAuth() {
+		metadata["hasExecAuth"] = true
+	}
 
 	return metadata
 }

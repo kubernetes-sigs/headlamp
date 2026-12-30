@@ -987,7 +987,12 @@ type restConfigGetter struct {
 }
 
 func (r *restConfigGetter) ToRESTConfig() (*rest.Config, error) {
-	return r.clientConfig.ClientConfig()
+	config, err := r.clientConfig.ClientConfig()
+	if err != nil {
+		return nil, err
+	}
+
+	return kubeconfig.BindExecTransport(config)
 }
 
 func (r *restConfigGetter) ToRawKubeConfigLoader() clientcmd.ClientConfig {

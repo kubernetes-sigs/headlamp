@@ -35,28 +35,47 @@ import (
 // ProxyErrorHeader carries a Headlamp-generated cluster proxy error code.
 const ProxyErrorHeader = "X-Headlamp-Proxy-Error"
 
-// Only locally generated 502s may carry the marker. Remove it from final
-// response headers and the announced trailer keys before ReverseProxy copies them.
-func stripProxyErrorFromResponse(resp *http.Response) {
-	resp.Header.Del(ProxyErrorHeader)
-	resp.Trailer.Del(ProxyErrorHeader)
+// Only locally generated proxy errors may carry these markers. Remove them from
+// final response headers and the announced trailer keys before ReverseProxy copies them.
+func stripReservedHeadersFromResponse(resp *http.Response, headers ...string) {
+	if resp == nil || len(headers) == 0 {
+		return
+	}
+
+	for _, header := range headers {
+		resp.Header.Del(header)
+		resp.Trailer.Del(header)
+	}
 
 	// ReverseProxy closes the body after reading it and before copying the final
 	// trailers. Don't wrap upgrades: ReverseProxy needs the original writable body.
-	if resp.StatusCode != http.StatusSwitchingProtocols {
-		resp.Body = &proxyErrorTrailerBody{ReadCloser: resp.Body, response: resp}
+	if resp.StatusCode != http.StatusSwitchingProtocols && resp.Body != nil {
+		resp.Body = &proxyErrorTrailerBody{ReadCloser: resp.Body, response: resp, headers: headers}
 	}
+}
+
+func stripProxyErrorFromResponse(resp *http.Response, stripExecAuth bool) {
+	if stripExecAuth {
+		stripReservedHeadersFromResponse(resp, ProxyErrorHeader, ExecAuthErrorHeader)
+
+		return
+	}
+
+	stripReservedHeadersFromResponse(resp, ProxyErrorHeader)
 }
 
 type proxyErrorTrailerBody struct {
 	io.ReadCloser
 	response *http.Response
+	headers  []string
 }
 
 func (b *proxyErrorTrailerBody) Close() error {
 	err := b.ReadCloser.Close()
 	// Reading the body may replace the trailer map or add unannounced keys.
-	b.response.Trailer.Del(ProxyErrorHeader)
+	for _, header := range b.headers {
+		b.response.Trailer.Del(header)
+	}
 
 	return err
 }
@@ -71,6 +90,7 @@ func (rt stripProxyErrorFromInformational) RoundTrip(req *http.Request) (*http.R
 		// forwards informational responses without calling ModifyResponse.
 		Got1xxResponse: func(_ int, header textproto.MIMEHeader) error {
 			header.Del(ProxyErrorHeader)
+			header.Del(ExecAuthErrorHeader)
 
 			return nil
 		},

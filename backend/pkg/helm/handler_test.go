@@ -21,6 +21,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -28,10 +32,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/cli"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/exec"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 )
 
@@ -481,4 +488,118 @@ func TestGetReleaseStatusUnmarshalError(t *testing.T) {
 
 	_, err = h.getReleaseStatus("install", "badrelease")
 	assert.Error(t, err)
+}
+
+const (
+	helmExecHelperEnv = "HEADLAMP_TEST_HELM_EXEC_HELPER"
+	helmExecCountEnv  = "HEADLAMP_TEST_HELM_EXEC_COUNT"
+)
+
+func TestHelmExecPluginProcess(t *testing.T) {
+	if os.Getenv(helmExecHelperEnv) != "1" {
+		return
+	}
+
+	if countFile := os.Getenv(helmExecCountEnv); countFile != "" {
+		f, err := os.OpenFile(countFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // test counter path.
+		if err == nil {
+			_, _ = f.WriteString("1\n")
+			_ = f.Close()
+		}
+	}
+
+	os.Exit(1)
+}
+
+func countHelmExecLines(t *testing.T, path string) int {
+	t.Helper()
+
+	data, err := os.ReadFile(path) //nolint:gosec // test path.
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
+
+	require.NoError(t, err)
+
+	return strings.Count(string(data), "\n")
+}
+
+func newFailingHelmExecConfig(t *testing.T, serverURL, countFile string) clientcmd.ClientConfig {
+	t.Helper()
+
+	exe, err := os.Executable()
+	require.NoError(t, err)
+
+	cfg := clientcmdapi.NewConfig()
+	cfg.Clusters["test"] = &clientcmdapi.Cluster{
+		Server:                serverURL,
+		InsecureSkipTLSVerify: true,
+	}
+	cfg.AuthInfos["test"] = &clientcmdapi.AuthInfo{
+		Exec: &clientcmdapi.ExecConfig{
+			APIVersion: "client.authentication.k8s.io/v1beta1",
+			Command:    exe,
+			Args:       []string{"-test.run=^TestHelmExecPluginProcess$"},
+			Env: []clientcmdapi.ExecEnvVar{
+				{Name: helmExecHelperEnv, Value: "1"},
+				{Name: helmExecCountEnv, Value: countFile},
+			},
+			InteractiveMode: clientcmdapi.IfAvailableExecInteractiveMode,
+		},
+	}
+	cfg.Contexts["test"] = &clientcmdapi.Context{Cluster: "test", AuthInfo: "test"}
+	cfg.CurrentContext = "test"
+
+	return clientcmd.NewDefaultClientConfig(*cfg, &clientcmd.ConfigOverrides{})
+}
+
+func TestRestConfigGetterBlocksPausedExecInDiscoveryAndActionConfig(t *testing.T) {
+	countFile := filepath.Join(t.TempDir(), "count")
+
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	cc := newFailingHelmExecConfig(t, upstream.URL, countFile)
+	h, err := NewHandler(newTestCache())
+	require.NoError(t, err)
+
+	rec1 := httptest.NewRecorder()
+	req1 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/?namespace=default", nil)
+	h.ListRelease(cc, rec1, req1)
+	assert.Equal(t, http.StatusUnauthorized, rec1.Code)
+	assert.Equal(t, "true", rec1.Header().Get(kubeconfig.ExecAuthErrorHeader))
+	assert.Equal(t, 1, countHelmExecLines(t, countFile))
+
+	getter := &restConfigGetter{clientConfig: cc, namespace: "default"}
+	restCfg, err := getter.ToRESTConfig()
+	require.NoError(t, err)
+	assert.Nil(t, restCfg.ExecProvider)
+
+	httpClient, err := rest.HTTPClientFor(restCfg)
+	require.NoError(t, err)
+
+	actionReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, upstream.URL+"/api", nil)
+	require.NoError(t, err)
+
+	resp, actionErr := httpClient.Do(actionReq)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+
+	require.ErrorIs(t, actionErr, exec.ErrAuthPaused)
+
+	dc, err := getter.ToDiscoveryClient()
+	require.NoError(t, err)
+
+	_, discErr := dc.ServerGroups()
+	require.ErrorIs(t, discErr, exec.ErrAuthPaused)
+
+	rec2 := httptest.NewRecorder()
+	req2 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/?namespace=default", nil)
+	h.ListRelease(cc, rec2, req2)
+	assert.Equal(t, http.StatusUnauthorized, rec2.Code)
+	assert.Equal(t, "true", rec2.Header().Get(kubeconfig.ExecAuthErrorHeader))
+	assert.Equal(t, 1, countHelmExecLines(t, countFile))
 }
