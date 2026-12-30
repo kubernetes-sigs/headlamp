@@ -20,9 +20,10 @@ import LeaderWorkerSet from '../../lib/k8s/leaderWorkerSet';
 import ResourceListView from '../common/Resource/ResourceListView';
 
 // Explicit priority to make the rendered condition stable and meaningful: an
-// in-flight rollout or scale-up says more about the current state than the
+// explicit Degraded condition takes precedence over an in-flight rollout or
+// progression, which in turn says more about the current state than the
 // steady-state Available condition it sits alongside.
-const conditionPriority = ['UpdateInProgress', 'Progressing', 'Available'];
+const conditionPriority = ['Degraded', 'UpdateInProgress', 'Progressing', 'Available'];
 
 function getReadyGroups(leaderWorkerSet: LeaderWorkerSet): string {
   return `${leaderWorkerSet.getReadyReplicas()}/${leaderWorkerSet.getDesiredReplicas()}`;

@@ -108,13 +108,75 @@ describe('LeaderWorkerSet class', () => {
       ).toBe('transitional');
     });
 
+    it('classifies a degraded leader worker set as degraded even while progressing', () => {
+      expect(
+        makeLeaderWorkerSet(
+          { replicas: 3 },
+          {
+            readyReplicas: 0,
+            conditions: [
+              { type: 'Available', status: 'False' },
+              { type: 'Progressing', status: 'True' },
+              { type: 'UpdateInProgress', status: 'False' },
+              { type: 'Degraded', status: 'True' },
+            ],
+          }
+        ).getHealth()
+      ).toBe('degraded');
+    });
+
+    it('classifies a degraded leader worker set as degraded during an update or while pods remain ready', () => {
+      expect(
+        makeLeaderWorkerSet(
+          { replicas: 3 },
+          {
+            readyReplicas: 3,
+            conditions: [
+              { type: 'UpdateInProgress', status: 'True' },
+              { type: 'Progressing', status: 'True' },
+              { type: 'Degraded', status: 'True' },
+            ],
+          }
+        ).getHealth()
+      ).toBe('degraded');
+
+      expect(
+        makeLeaderWorkerSet(
+          { replicas: 3 },
+          {
+            readyReplicas: 3,
+            conditions: [{ type: 'Degraded', status: 'True' }],
+          }
+        ).getHealth()
+      ).toBe('degraded');
+    });
+
     it('ignores conditions that are not True', () => {
       expect(
         makeLeaderWorkerSet(
           { replicas: 2 },
-          { readyReplicas: 2, conditions: [{ type: 'UpdateInProgress', status: 'False' }] }
+          {
+            readyReplicas: 2,
+            conditions: [
+              { type: 'UpdateInProgress', status: 'False' },
+              { type: 'Degraded', status: 'False' },
+            ],
+          }
         ).getHealth()
       ).toBe('healthy');
+
+      expect(
+        makeLeaderWorkerSet(
+          { replicas: 3 },
+          {
+            readyReplicas: 0,
+            conditions: [
+              { type: 'Progressing', status: 'True' },
+              { type: 'Degraded', status: 'False' },
+            ],
+          }
+        ).getHealth()
+      ).toBe('transitional');
     });
   });
 });
