@@ -225,15 +225,17 @@ func newServiceProxyTestServer(t *testing.T, upstream *httptest.Server) *httptes
 }
 
 // getServiceProxyTestServer returns the status code and body that a client
-// receives from proxy, and any error reading the body.
-func getServiceProxyTestServer(t *testing.T, proxy *httptest.Server) (int, []byte, error) {
-	t.Helper()
-
+// receives from proxy, and any request or body-read error.
+func getServiceProxyTestServer(proxy *httptest.Server) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, proxy.URL, nil)
-	require.NoError(t, err)
+	if err != nil {
+		return 0, nil, err
+	}
 
 	resp, err := proxy.Client().Do(req)
-	require.NoError(t, err)
+	if err != nil {
+		return 0, nil, err
+	}
 
 	defer func() { _ = resp.Body.Close() }()
 
@@ -266,7 +268,7 @@ func TestHandleServiceProxyAbortsWhenUpstreamDropsMidBody(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	statusCode, body, err := getServiceProxyTestServer(t, newServiceProxyTestServer(t, upstream))
+	statusCode, body, err := getServiceProxyTestServer(newServiceProxyTestServer(t, upstream))
 
 	assert.Equal(t, http.StatusOK, statusCode)
 	assert.ErrorIs(t, err, io.ErrUnexpectedEOF, "a truncated response must not look complete")
@@ -286,7 +288,7 @@ func TestHandleServiceProxyStreamsBodyPastResponseHeaderTimeout(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	statusCode, body, err := getServiceProxyTestServer(t, newServiceProxyTestServer(t, upstream))
+	statusCode, body, err := getServiceProxyTestServer(newServiceProxyTestServer(t, upstream))
 
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, statusCode)
@@ -331,7 +333,7 @@ func TestHandleServiceProxyFollowsRedirectWithStalledBody(t *testing.T) {
 	done := make(chan result, 1)
 
 	go func() {
-		statusCode, body, err := getServiceProxyTestServer(t, newServiceProxyTestServer(t, upstream))
+		statusCode, body, err := getServiceProxyTestServer(newServiceProxyTestServer(t, upstream))
 		done <- result{statusCode, body, err}
 	}()
 
@@ -351,7 +353,7 @@ func TestHandleServiceProxyStopsAfterTooManyRedirects(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	statusCode, body, err := getServiceProxyTestServer(t, newServiceProxyTestServer(t, upstream))
+	statusCode, body, err := getServiceProxyTestServer(newServiceProxyTestServer(t, upstream))
 
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusInternalServerError, statusCode)
@@ -382,7 +384,7 @@ func TestHandleServiceProxyStopsAtRedirectLimitWithStalledBody(t *testing.T) {
 	done := make(chan result, 1)
 
 	go func() {
-		statusCode, body, err := getServiceProxyTestServer(t, newServiceProxyTestServer(t, upstream))
+		statusCode, body, err := getServiceProxyTestServer(newServiceProxyTestServer(t, upstream))
 		done <- result{statusCode, body, err}
 	}()
 
@@ -407,7 +409,7 @@ func TestHandleServiceProxyTimesOutWaitingForResponseHeaders(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	statusCode, body, err := getServiceProxyTestServer(t, newServiceProxyTestServer(t, upstream))
+	statusCode, body, err := getServiceProxyTestServer(newServiceProxyTestServer(t, upstream))
 
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusInternalServerError, statusCode)
