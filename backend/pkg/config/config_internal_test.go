@@ -18,10 +18,12 @@ package config
 
 import (
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/nsdiscovery"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -62,4 +64,14 @@ func TestConfigParseAndDirHelpers(t *testing.T) {
 		require.NoError(t, setKubeConfigPath(cfg))
 		assert.NotEmpty(t, cfg.KubeConfigPath)
 	})
+}
+
+func TestNamespaceDiscoveryQPSUsageMatchesProbeCount(t *testing.T) {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	addNamespaceDiscoveryFlags(fs)
+
+	qps := fs.Lookup("namespace-discovery-qps")
+	require.NotNil(t, qps)
+	assert.Contains(t, qps.Usage,
+		fmt.Sprintf("up to %d reviews per namespace", len(nsdiscovery.DefaultProbes)))
 }
