@@ -283,6 +283,7 @@ MinimumReplicaValidation.play = async ({ canvasElement }) => {
 export const ScaleInProgress = Template.bind({});
 ScaleInProgress.args = {
   item: createMockDeployment(3, () => new Promise(() => {})),
+  options: { startOptions: { persist: true } },
 };
 ScaleInProgress.parameters = {
   storyshots: { disable: true },
@@ -319,6 +320,7 @@ ScaleSuccessFeedback.args = {
     scaleCalls.push(numReplicas);
     return Promise.resolve({});
   }),
+  options: { successOptions: { variant: 'success', persist: true } },
 };
 ScaleSuccessFeedback.parameters = {
   storyshots: { disable: true },
@@ -358,6 +360,7 @@ ScaleSuccessFeedback.play = async ({ canvasElement }) => {
 export const ScaleErrorState = Template.bind({});
 ScaleErrorState.args = {
   item: createMockDeployment(3, () => Promise.reject(new Error('Unauthorized or cluster error'))),
+  options: { errorOptions: { variant: 'error', persist: true } },
 };
 ScaleErrorState.parameters = {
   storyshots: { disable: true },
