@@ -1499,6 +1499,13 @@ export function useKubeObjectList<K extends KubeObject>({
         const isSuccess = clusterQueryResults.every(
           result => result.isSuccess && !result.isPlaceholderData
         );
+        const loadedNamespaces = [
+          ...new Set(
+            withData
+              .map(result => result.data?.namespace)
+              .filter((namespace): namespace is string => typeof namespace === 'string')
+          ),
+        ];
         clusterResults[cluster] = {
           data: withData[0].data,
           error: errors[0] ?? null,
@@ -1516,6 +1523,7 @@ export function useKubeObjectList<K extends KubeObject>({
           hasCompleteSnapshot: clusterQueryResults.every(
             result => result.data !== null && result.data !== undefined
           ),
+          loadedNamespaces,
           isPartial: withData.some(result => result.data?.incomplete === true),
         };
       });

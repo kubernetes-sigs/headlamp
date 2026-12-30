@@ -45,6 +45,46 @@ function getJobSetPodKey(cluster: string | undefined, namespace: string | undefi
   return JSON.stringify([cluster ?? '', namespace ?? '', name]);
 }
 
+function getPodsCoverage(podsList: ReturnType<typeof Pod.useList>) {
+  const clusterResults = podsList.clusterResults;
+  const clusterCoverage: Record<string, string[]> | null = clusterResults
+    ? Object.create(null)
+    : null;
+  if (clusterResults && clusterCoverage) {
+    for (const cluster of Object.keys(clusterResults).sort()) {
+      const result = clusterResults[cluster];
+      if (
+        !result?.hasCompleteSnapshot ||
+        result.isError ||
+        !Array.isArray(result.loadedNamespaces)
+      ) {
+        continue;
+      }
+      clusterCoverage[cluster] = result.loadedNamespaces.includes('')
+        ? ['']
+        : [...new Set(result.loadedNamespaces)].sort();
+    }
+  }
+  const errors = podsList.errors ?? [];
+  const hasGlobalError = errors.some(err => !err.cluster);
+  const errorClusters = [
+    ...new Set(errors.map(err => err.cluster).filter((cluster): cluster is string => !!cluster)),
+  ].sort();
+  const hasCompleteSnapshot = podsList.hasCompleteSnapshot !== false;
+  return {
+    key: JSON.stringify([
+      clusterCoverage ? Object.entries(clusterCoverage) : null,
+      hasCompleteSnapshot,
+      hasGlobalError,
+      errorClusters,
+    ]),
+    clusterCoverage,
+    hasCompleteSnapshot,
+    hasGlobalError,
+    errorClusters,
+  };
+}
+
 function getJobSetTotalPods(jobSet: JobSet): number {
   const replicatedJobs = jobSet.spec?.replicatedJobs;
   if (!Array.isArray(replicatedJobs)) {
@@ -164,20 +204,29 @@ export default function Overview() {
     return counts;
   }, [pods]);
 
-  function hasClusterPods(cluster: string | undefined): boolean {
+  const podsCoverage = getPodsCoverage(podsList);
+
+  function hasClusterPods(cluster: string | undefined, namespace: string | undefined): boolean {
     if (!pods) {
       return false;
     }
-    const clusterResults = podsList.clusterResults;
-    if (clusterResults && cluster !== undefined) {
-      const clusterResult = Object.prototype.hasOwnProperty.call(clusterResults, cluster)
-        ? clusterResults[cluster]
+    if (podsCoverage.clusterCoverage && cluster !== undefined) {
+      const loadedNamespaces = Object.prototype.hasOwnProperty.call(
+        podsCoverage.clusterCoverage,
+        cluster
+      )
+        ? podsCoverage.clusterCoverage[cluster]
         : undefined;
-      return !!clusterResult?.hasCompleteSnapshot && !clusterResult.isError;
+      return (
+        !!loadedNamespaces &&
+        (loadedNamespaces.includes('') ||
+          (namespace !== undefined && loadedNamespaces.includes(namespace)))
+      );
     }
     return (
-      podsList.hasCompleteSnapshot !== false &&
-      !(podsList.errors ?? []).some(err => !err.cluster || err.cluster === cluster)
+      podsCoverage.hasCompleteSnapshot &&
+      !podsCoverage.hasGlobalError &&
+      (cluster === undefined || !podsCoverage.errorClusters.includes(cluster))
     );
   }
 
@@ -186,10 +235,11 @@ export default function Overview() {
       return null;
     }
     if (JobSet.isClassOf(item)) {
-      if (!hasClusterPods(item.cluster)) {
+      const namespace = item.metadata?.namespace;
+      if (!hasClusterPods(item.cluster, namespace)) {
         return null;
       }
-      const key = getJobSetPodKey(item.cluster, item.metadata?.namespace, item.metadata.name);
+      const key = getJobSetPodKey(item.cluster, namespace, item.metadata.name);
       return {
         ready: jobSetReadyPods.get(key) ?? 0,
         total: getJobSetTotalPods(item),
@@ -218,6 +268,8 @@ export default function Overview() {
   }
 
   // All items except the pods since those shouldn't be shown in the table (only the chart).
+  // Rebuild when Pod coverage changes without new item arrays so TanStack Table clears cached
+  // getPods accessor values.
   const jointItems = React.useMemo(() => {
     let joint: Workload[] = [];
 
@@ -237,7 +289,8 @@ export default function Overview() {
     }
 
     return joint;
-  }, [workloadsData]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- invalidates cached getPods values
+  }, [workloadsData, podsCoverage.key]);
 
   const workloads: WorkloadClass[] = [
     Pod,

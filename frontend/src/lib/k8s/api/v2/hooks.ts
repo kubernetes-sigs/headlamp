@@ -98,6 +98,11 @@ export interface QueryListResponse<DataType, ItemType, ErrorType>
   /** Every request represented by this combined result produced a snapshot. */
   hasCompleteSnapshot?: boolean;
   /**
+   * Namespaces represented by loaded snapshots in this cluster result.
+   * An empty string indicates a cluster-wide snapshot covering all namespaces.
+   */
+  loadedNamespaces?: string[];
+  /**
    * Some objects in scope could not be read, so `items` may omit them or contain
    * unverified placeholders. Unlike errors this does not affect loading or display
    * state; check it before acting on the whole set (e.g. deleting everything listed).
