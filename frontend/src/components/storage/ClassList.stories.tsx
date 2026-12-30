@@ -59,3 +59,64 @@ Items.parameters = {
     },
   },
 };
+
+const DEFAULT_ANNOTATION = {
+  'storageclass.kubernetes.io/is-default-class': 'true',
+};
+
+export const MultipleDefaults = Template.bind({});
+MultipleDefaults.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(`${API_BASE}/apis/storage.k8s.io/v1/storageclasses`, () =>
+          HttpResponse.json({
+            kind: 'StorageClassList',
+            items: [
+              {
+                ...BASE_SC,
+                metadata: {
+                  ...BASE_SC.metadata,
+                  uid: '10',
+                  name: 'old-default',
+                  creationTimestamp: '2023-01-01T00:00:00Z',
+                  annotations: DEFAULT_ANNOTATION,
+                },
+              },
+              {
+                ...BASE_SC,
+                metadata: {
+                  ...BASE_SC.metadata,
+                  uid: '11',
+                  name: 'newer-default-b',
+                  creationTimestamp: '2024-06-15T12:00:00Z',
+                  annotations: DEFAULT_ANNOTATION,
+                },
+              },
+              {
+                ...BASE_SC,
+                metadata: {
+                  ...BASE_SC.metadata,
+                  uid: '12',
+                  name: 'newer-default-a',
+                  creationTimestamp: '2024-06-15T12:00:00Z',
+                  annotations: DEFAULT_ANNOTATION,
+                },
+              },
+              {
+                ...BASE_SC,
+                metadata: {
+                  ...BASE_SC.metadata,
+                  uid: '13',
+                  name: 'non-default',
+                  creationTimestamp: '2025-01-01T00:00:00Z',
+                },
+              },
+            ],
+            metadata: {},
+          })
+        ),
+      ],
+    },
+  },
+};
