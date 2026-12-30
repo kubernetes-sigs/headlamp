@@ -164,6 +164,20 @@ WithUnhealthyPodEvictionPolicy.parameters = {
   },
 };
 
+export const PendingStatus = Template.bind({});
+PendingStatus.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(
+          `${API_BASE}/apis/policy/v1/namespaces/my-namespace/poddisruptionbudgets/my-endpoint`,
+          () => HttpResponse.json({ ...mockPDB, metadata: { ...mockPDB.metadata, generation: 2 } })
+        ),
+      ],
+    },
+  },
+};
+
 export const Error = Template.bind({});
 Error.parameters = {
   msw: {
