@@ -568,10 +568,11 @@ test('an empty successful bulk configuration exits zero', () => {
   run(['install', '--config', config, '--folderName', path.join(directory, 'installed')]);
 });
 
-function watchConfig(config: string) {
+function watchConfig(config: string, nodeArgs: string[] = []) {
   const child = spawn(
     process.execPath,
     [
+      ...nodeArgs,
       cli,
       'install',
       '--config',
@@ -713,3 +714,57 @@ test(
     }
   }
 );
+
+test('installs once a config file missing at startup appears', async () => {
+  const config = path.join(directory, 'plugins.json');
+  const { waitFor, stop, output } = watchConfig(config);
+
+  try {
+    await waitFor(`Watching ${config}`);
+    assert.match(output(), /Configuration file not found/);
+    fs.writeFileSync(config, JSON.stringify({ plugins: [] }));
+    await waitFor('Plugins reinstalled successfully');
+  } finally {
+    await stop();
+  }
+});
+
+test('reinstalls when the config changes during the first install', async () => {
+  const config = path.join(directory, 'plugins.json');
+  fs.writeFileSync(
+    config,
+    JSON.stringify({
+      plugins: [
+        { name: 'example', source: 'https://artifacthub.io/packages/headlamp/example/example' },
+      ],
+    })
+  );
+  // Hold the first install open until the change to the config is reported.
+  const release = path.join(directory, 'release');
+  const preload = path.join(directory, 'fetch-held.cjs');
+  fs.writeFileSync(
+    preload,
+    [
+      `const fs = require('node:fs');`,
+      `global.fetch = async () => {`,
+      `  console.log('Fixture fetch started');`,
+      `  while (!fs.existsSync(${JSON.stringify(release)})) {`,
+      `    await new Promise(resolve => setTimeout(resolve, 25));`,
+      `  }`,
+      `  throw new Error('Fixture metadata failure');`,
+      `};`,
+    ].join('\n')
+  );
+  const { waitFor, stop, output } = watchConfig(config, ['--require', preload]);
+
+  try {
+    await waitFor('Fixture fetch started');
+    fs.writeFileSync(config, JSON.stringify({ plugins: [] }));
+    await waitFor('Config file changed');
+    assert.ok(!output().includes(`Watching ${config}`), output());
+    fs.writeFileSync(release, '');
+    await waitFor('Plugins reinstalled successfully');
+  } finally {
+    await stop();
+  }
+});
