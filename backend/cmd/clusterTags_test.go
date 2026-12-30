@@ -410,13 +410,31 @@ func TestUpdateClusterTagsSplitReferences(t *testing.T) {
 		Name:   "oidc",
 		Config: map[string]string{"idp-issuer-url": "https://issuer.example.test", "client-id": "test"},
 	}}
+	connection.Contexts["external"] = &api.Context{Cluster: "cluster", AuthInfo: "user"}
 	require.NoError(t, clientcmd.WriteToFile(*connection, other))
 
 	before := addUnusedMalformedEntries(t, other)
 
+	const malformedContext = `contexts:
+- name: invalid-context
+  context:
+    cluster: cluster
+    user: user
+    namespace: []
+`
+
+	withMalformed := strings.Replace(string(before), "contexts:\n", malformedContext, 1)
+	require.NotEqual(t, string(before), withMalformed)
+	before = []byte(withMalformed)
+	require.NoError(t, os.WriteFile(other, before, 0o600))
+
 	paths := path + string(os.PathListSeparator) + other
 	store := kubeconfig.NewContextStore()
-	require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, paths, kubeconfig.KubeConfig, nil))
+	require.ErrorContains(t, kubeconfig.LoadAndStoreKubeConfigs(
+		store, paths, kubeconfig.KubeConfig, nil,
+	), "invalid-context")
+	_, err := store.GetContext("invalid-context")
+	require.Error(t, err)
 	cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
 		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store, KubeConfigPath: paths},
 	}}

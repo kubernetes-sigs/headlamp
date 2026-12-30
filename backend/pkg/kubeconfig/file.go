@@ -1894,14 +1894,9 @@ func loadExternalUpdateConfig(data []byte) (*clientcmdapi.Config, error) {
 		return nil, err
 	}
 
-	contextData, err := yaml.Marshal(map[string]interface{}{
-		"apiVersion": "v1", "kind": "Config", "contexts": raw["contexts"],
-	})
-	if err != nil {
-		return nil, err
-	}
+	config := clientcmdapi.NewConfig()
 
-	config, err := clientcmd.Load(contextData)
+	config.Contexts, err = externalUpdateContextReferences(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -1918,6 +1913,48 @@ func loadExternalUpdateConfig(data []byte) (*clientcmdapi.Config, error) {
 	)
 
 	return config, err
+}
+
+// externalUpdateContextReferences reads each context's references independently.
+// The update snapshot uses external contexts only for orphan pruning; it does
+// not load them for connections. Keep any usable references even when another
+// field (or the context name) is malformed, so deletion cannot discard a
+// cluster or user still referenced in an untouched file.
+func externalUpdateContextReferences(raw map[string]interface{}) (map[string]*clientcmdapi.Context, error) {
+	result := make(map[string]*clientcmdapi.Context)
+	if raw["contexts"] == nil {
+		return result, nil
+	}
+
+	items, ok := raw["contexts"].([]interface{})
+	if !ok {
+		return nil, errors.New("invalid kubeconfig contexts collection")
+	}
+
+	for i, item := range items {
+		entry, ok := item.(map[interface{}]interface{})
+		if !ok {
+			continue
+		}
+
+		contextData, ok := entry["context"].(map[interface{}]interface{})
+		if !ok {
+			continue
+		}
+
+		cluster, _ := contextData["cluster"].(string)
+		user, _ := contextData["user"].(string)
+
+		if cluster == "" && user == "" {
+			continue
+		}
+
+		// Only the values are used for pruning. Index keys retain every
+		// reference, including those from duplicate context names.
+		result[fmt.Sprint(i)] = &clientcmdapi.Context{Cluster: cluster, AuthInfo: user}
+	}
+
+	return result, nil
 }
 
 func externalUpdateEntries[T any](raw map[string]interface{}, section string,

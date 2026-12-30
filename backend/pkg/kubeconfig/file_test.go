@@ -510,6 +510,65 @@ users:
 	require.Equal(t, "https://cluster.example", contexts[0].Cluster.Server)
 }
 
+func TestRemoveContextFromFileMixedExternalContexts(t *testing.T) {
+	for _, refs := range []struct {
+		name, validCluster, validUser, invalidCluster, invalidUser string
+		keepCluster, keepUser                                      bool
+	}{
+		{"valid refs", "cluster", "user", "other", "other", true, true},
+		{"invalid context refs", "other", "other", "cluster", "user", true, true},
+		{"orphaned refs", "other", "other", "other", "other", false, false},
+		{"independent refs", "other", "other", "cluster", "other", true, false},
+	} {
+		t.Run(refs.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path, other := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+			config := api.NewConfig()
+			config.Contexts["a"] = &api.Context{Cluster: "cluster", AuthInfo: "user"}
+			config.Clusters["cluster"] = &api.Cluster{Server: "https://cluster.example"}
+			config.AuthInfos["user"] = &api.AuthInfo{Token: "synthetic"}
+			require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+			split := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: other
+  cluster:
+    server: https://other.example
+users:
+- name: other
+  user: {}
+contexts:
+- name: valid
+  context:
+    cluster: %s
+    user: %s
+- name: invalid
+  context:
+    cluster: %s
+    user: %s
+    namespace: []
+`, refs.validCluster, refs.validUser, refs.invalidCluster, refs.invalidUser)
+			require.NoError(t, os.WriteFile(other, []byte(split), 0o600))
+
+			paths := path + string(os.PathListSeparator) + other
+			policy := kubeconfig.NewFilePolicy()
+			require.NoError(t, policy.SetAdministratorPaths(paths))
+			require.NoError(t, policy.RemoveContextFromFileAndPublish("a", path, kubeconfig.KubeConfig, nil))
+
+			saved, err := clientcmd.LoadFromFile(path)
+			require.NoError(t, err)
+			require.Empty(t, saved.Contexts)
+			require.Equal(t, refs.keepCluster, saved.Clusters["cluster"] != nil)
+			require.Equal(t, refs.keepUser, saved.AuthInfos["user"] != nil)
+
+			after, err := os.ReadFile(other) //nolint:gosec // Test-owned kubeconfig.
+			require.NoError(t, err)
+			require.Equal(t, split, string(after))
+		})
+	}
+}
+
 func TestResolveContextReferencesRejectsSelectedInvalidEntry(t *testing.T) {
 	dir := t.TempDir()
 	path, other, later := filepath.Join(dir, "context"), filepath.Join(dir, "first"), filepath.Join(dir, "later")
