@@ -208,7 +208,9 @@ describe('build resource validation', () => {
   });
 
   describe('when Windows signing is configured', () => {
-    afterEach(() => testRunner.unstubAllEnvs());
+    afterEach(() => {
+      testRunner.unstubAllEnvs();
+    });
 
     it.each([
       ['HEADLAMP_WINDOWS_SIGNER', 'win', { from: './tools/windows.exe', to: 'tools/tool.exe' }],
