@@ -73,7 +73,10 @@ export function usesDiscoveryServerContext(clusterName: string) {
 export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void) {
   let previous = store.getState().config;
   let stopped = false;
-  const pendingLookups = new Map<string, Promise<string | null>>();
+  const pendingLookups = new Map<
+    string,
+    { lookup: Promise<string | null>; canUseBrowserAfter: boolean }
+  >();
   const reentrantHandledStack: Array<Set<string>> = [];
   const reentrantNotifiedStack: Array<Set<string>> = [];
 
@@ -101,9 +104,9 @@ export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void
 
     // A stored context can also match by its original name, before or after a browser rename.
     const lookup = findKubeconfigByClusterName(name, undefined, true);
-    pendingLookups.set(name, lookup);
+    pendingLookups.set(name, { lookup, canUseBrowserAfter });
     const finishLookup = (browserRoutePossible: boolean) => {
-      if (stopped || pendingLookups.get(name) !== lookup) return;
+      if (stopped || pendingLookups.get(name)?.lookup !== lookup) return;
       pendingLookups.delete(name);
       const currentConfig = store.getState().config;
       if (
@@ -117,7 +120,7 @@ export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void
     void lookup.then(
       kubeconfig => finishLookup(kubeconfig !== null),
       error => {
-        if (stopped || pendingLookups.get(name) !== lookup) return;
+        if (stopped || pendingLookups.get(name)?.lookup !== lookup) return;
         console.error('Could not check the browser route for cluster', name, error);
         // A failed read cannot rule out resources cached from a browser connection.
         finishLookup(true);
@@ -148,12 +151,6 @@ export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void
         const isBrowserEligible = canUseBrowserRoute(name, config);
         if (wasBrowserEligible === isBrowserEligible) continue;
         const wasKnownBrowser = wasBrowserEligible && has(previousConfig.statelessClusters, [name]);
-        if (wasKnownBrowser ? notifiedByNested.has(name) : handledByNested.has(name)) {
-          continue;
-        }
-        for (let i = 0; i < reentrantHandledStack.length - 1; i++) {
-          reentrantHandledStack[i].add(name);
-        }
         const currentConfig = store.getState().config;
         if (
           currentConfig !== config &&
@@ -161,6 +158,18 @@ export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void
             (!wasKnownBrowser && isBrowserEligible !== canUseBrowserRoute(name, currentConfig)))
         ) {
           continue;
+        }
+        const pendingMatchesLiveRoute =
+          pendingLookups.get(name)?.canUseBrowserAfter === canUseBrowserRoute(name, currentConfig);
+        if (
+          wasKnownBrowser
+            ? notifiedByNested.has(name)
+            : handledByNested.has(name) && (notifiedByNested.has(name) || pendingMatchesLiveRoute)
+        ) {
+          continue;
+        }
+        for (let i = 0; i < reentrantHandledStack.length - 1; i++) {
+          reentrantHandledStack[i].add(name);
         }
         checkBrowserRoute(
           name,

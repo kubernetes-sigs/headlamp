@@ -472,6 +472,59 @@ describe('discoveryOrigin', () => {
       expect(onChange.mock.calls).toEqual([['c1'], ['c2']]);
     });
 
+    it('replaces a stale nested lookup when a cluster is removed and re-added with dynamic mode re-enabled', async () => {
+      vi.spyOn(findKubeconfigModule, 'findKubeconfigByClusterName').mockResolvedValue(
+        'kubeconfig-c2'
+      );
+      store.dispatch(
+        setConfig({
+          clusters: {
+            c1: makeCluster('c1'),
+            c2: makeCluster('c2', 'mgmt'),
+          },
+          isDynamicClusterEnabled: false,
+        })
+      );
+      store.dispatch(setStatelessConfig({ statelessClusters: { c1: makeCluster('c1') } }));
+
+      let triggered = false;
+      const onChange = vi.fn((name: string) => {
+        if (name === 'c1' && !triggered) {
+          triggered = true;
+          // Disable dynamic mode and remove c2, then re-enable dynamic mode and re-add c2.
+          store.dispatch(
+            setConfig({
+              clusters: { c1: makeCluster('c1') },
+              isDynamicClusterEnabled: false,
+            })
+          );
+          store.dispatch(
+            setConfig({
+              clusters: {
+                c1: makeCluster('c1'),
+                c2: makeCluster('c2'),
+              },
+              isDynamicClusterEnabled: true,
+            })
+          );
+        }
+      });
+      trackStop(observeDiscoveryRouteChanges(onChange));
+
+      store.dispatch(
+        setConfig({
+          clusters: {
+            c1: makeCluster('c1'),
+            c2: makeCluster('c2'),
+          },
+          isDynamicClusterEnabled: true,
+        })
+      );
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      expect(onChange.mock.calls).toEqual([['c1'], ['c1'], ['c1'], ['c2']]);
+    });
+
     it('stops notifying remaining clusters when onChange calls stop()', () => {
       store.dispatch(
         setConfig({
