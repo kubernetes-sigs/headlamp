@@ -666,13 +666,20 @@ const getWorkingEndpoint = async (
   throw firstError;
 };
 
-const probeEndpoints = (
+const probeEndpoints = async (
   endpoints: KubeObjectEndpoint[],
   cluster: string,
   namespace?: string,
   name?: string
 ) => {
-  const promises = endpoints.map(endpoint => {
+  type ProbeOutcome =
+    | { status: 'fulfilled'; endpoint: KubeObjectEndpoint }
+    | { status: 'rejected'; reason: unknown };
+
+  // Start all probes concurrently with rejection handlers attached so we can
+  // return on the first fulfilled endpoint in priority order without waiting
+  // for slower or stalled fallback probes.
+  const probePromises: Promise<ProbeOutcome>[] = endpoints.map(endpoint => {
     const resourceUrl = KubeObjectEndpoint.toUrl(endpoint, namespace);
     // If a name is provided, we probe for that specific resource.
     // Otherwise we probe for the list of resources with limit=1 to avoid fetching full lists.
@@ -681,17 +688,24 @@ const probeEndpoints = (
     return clusterFetch(url, {
       method: 'GET',
       cluster: cluster ?? getCluster() ?? '',
-    }).then(() => endpoint);
-  });
-
-  return Promise.any(promises).catch((aggregateError: AggregateError) => {
-    // An unauthorized result is not endpoint-version-specific. Prefer it over
-    // a version-not-found error so namespace fallback stops immediately.
-    throw (
-      aggregateError.errors.find(error => (error as ApiError)?.status === 401) ??
-      aggregateError.errors[0]
+    }).then(
+      () => ({ status: 'fulfilled' as const, endpoint }),
+      reason => ({ status: 'rejected' as const, reason })
     );
   });
+
+  const errors: unknown[] = [];
+  for (const probePromise of probePromises) {
+    const outcome = await probePromise;
+    if (outcome.status === 'fulfilled') {
+      return outcome.endpoint;
+    }
+    errors.push(outcome.reason);
+  }
+
+  // An unauthorized result is not endpoint-version-specific. Prefer it over
+  // a version-not-found error so namespace fallback stops immediately.
+  throw errors.find(error => (error as ApiError)?.status === 401) ?? errors[0];
 };
 
 /**
