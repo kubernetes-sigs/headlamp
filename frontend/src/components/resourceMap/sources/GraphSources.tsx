@@ -229,24 +229,27 @@ export function GraphSourceManager({ sources, children, relations }: GraphSource
 
   // Sources the user has turned on or off themselves. A source that arrives after the
   // manager has mounted, such as one gated on an availability probe, joins the default
-  // selection only while the user has not decided about it.
+  // selection only while the user has not decided about it, and a source inside a group
+  // the user has already turned off stays off: turning a group off is a decision about
+  // everything in it, including what is discovered later.
   const touchedSources = useRef(new Set<string>());
 
   useEffect(() => {
     const arrived: string[] = [];
 
-    const step = (source: GraphSource) => {
+    const step = (source: GraphSource, ancestorTouched: boolean) => {
       if (!(source.isEnabledByDefault ?? true)) {
         return;
       }
-      if (!touchedSources.current.has(source.id)) {
+      const touched = ancestorTouched || touchedSources.current.has(source.id);
+      if (!touched) {
         arrived.push(source.id);
       }
       if ('sources' in source) {
-        source.sources.forEach(step);
+        source.sources.forEach(child => step(child, touched));
       }
     };
-    sources.forEach(step);
+    sources.forEach(source => step(source, false));
 
     setSelectedSources(selection => {
       const missing = arrived.filter(id => !selection.has(id));
