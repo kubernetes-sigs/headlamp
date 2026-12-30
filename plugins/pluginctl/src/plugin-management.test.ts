@@ -189,6 +189,10 @@ describe('validateArchiveURL', () => {
   test('invalid GitLab URL', () => {
     expect(validateArchiveURL('https://gitlab.com/owner/repo/invalid/path')).toBe(false);
   });
+
+  test('rejects the former test plugin repository URL', () => {
+    expect(validateArchiveURL('https://github.com/yolossn/headlamp-plugins/')).toBe(false);
+  });
 });
 
 describe('normalizeChecksum', () => {
