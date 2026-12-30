@@ -224,6 +224,7 @@
   "Container command": "",
   "Container image": "কনটেইনার ইমেজ",
   "Container name": "কনটেইনার নাম",
+  "Container names must be unique": "",
   "Container port": "কনটেইনার পোর্ট",
   "Container was terminated due to OOMKilled (Out of Memory)": "",
   "Container: {{ container }}": "কনটেইনার: {{ container }}",
