@@ -30,6 +30,10 @@ const avoidCheck = [
   'logSeverityFilter',
   'CopyableCell',
   // Internal helpers shared by list/table consumers, deliberately kept out of the plugin API.
+  // Internal hook and handle shared by `DetailsDrawer` and the details activity.
+  'DrawerResizeHandle',
+  // Internal helper exported only so `ResourceTable` and its co-located
+  // tests can import it; deliberately kept out of the barrel.
   'getResourceRowId',
   'hasListSnapshot',
   'useIdentityFilteredItems',
