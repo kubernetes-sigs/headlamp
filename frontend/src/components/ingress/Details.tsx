@@ -30,11 +30,9 @@ import SimpleTable from '../common/SimpleTable';
 /**
  * Is https used in the ingress item
  */
-function isHttpsUsed(item: Ingress, url: String) {
-  const hostList = item.jsonData.spec?.tls?.map(({ ...hosts }) => `${hosts.hosts}`) ?? [];
-  const isHttps = hostList.includes(`${url}`);
-
-  return isHttps;
+function isHttpsUsed(item: Ingress, url: string) {
+  const hostList = item.jsonData.spec?.tls?.flatMap(tls => tls.hosts ?? []) ?? [];
+  return hostList.includes(url);
 }
 
 export interface LinkStringFormatProps {
@@ -189,24 +187,40 @@ export default function IngressDetails(props: {
   const storeRowsPerPageOptions = useSettings('tableRowsPerPageOptions');
 
   function getPorts(item: Ingress) {
-    const ports: string[] = [];
+    const ports = new Set<string>();
     item.getRules().forEach(rule => {
       rule.http?.paths.forEach(path => {
         if (!!path.backend.service) {
           const portNumber =
             path.backend.service.port.number ?? path.backend.service.port.name ?? '';
-          ports.push(portNumber.toString());
+          ports.add(portNumber.toString());
         } else if (!!path.backend.resource) {
-          ports.push(path.backend.resource.kind + ':' + path.backend.resource.name);
+          ports.add(path.backend.resource.kind + ':' + path.backend.resource.name);
         }
       });
     });
 
-    if (!!item.spec?.tls) {
-      ports.push('443');
+    if (item.spec?.tls?.length) {
+      ports.add('443');
     }
 
-    return ports.sort((a, b) => a.localeCompare(b));
+    const isPortNumber = (value: string) => /^\d+$/.test(value);
+
+    return Array.from(ports).sort((a, b) => {
+      const isNumA = isPortNumber(a);
+      const isNumB = isPortNumber(b);
+
+      if (isNumA && isNumB) {
+        return Number(a) - Number(b);
+      }
+      if (isNumA) {
+        return -1;
+      }
+      if (isNumB) {
+        return 1;
+      }
+      return a.localeCompare(b);
+    });
   }
 
   function getDefaultBackend(item: Ingress) {

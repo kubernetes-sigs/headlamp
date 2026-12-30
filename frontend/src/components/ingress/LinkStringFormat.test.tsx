@@ -118,4 +118,75 @@ describe('LinkStringFormat', () => {
     expect(screen.getByRole('link', { name: '/unknown' })).toBeInTheDocument();
     expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
   });
+
+  it('uses https for every host listed in a multi-host TLS entry', () => {
+    const item = makeIngress({
+      tls: [
+        {
+          secretName: 'demo-tls',
+          hosts: ['app.example.com', 'api.example.com'],
+        },
+      ],
+      rules: [
+        {
+          host: 'app.example.com',
+          http: { paths: [{ path: '/admin', pathType: 'Prefix', backend }] },
+        },
+        {
+          host: 'api.example.com',
+          http: { paths: [{ path: '/v1', pathType: 'Prefix', backend }] },
+        },
+        {
+          host: 'plain.example.com',
+          http: { paths: [{ path: '/', pathType: 'Prefix', backend }] },
+        },
+      ],
+    });
+
+    const { unmount } = render(<LinkStringFormat url="app.example.com" item={item} />);
+    expect(screen.getByRole('link', { name: 'https://app.example.com/' })).toHaveAttribute(
+      'href',
+      'https://app.example.com/'
+    );
+    unmount();
+
+    const { unmount: unmountPath } = render(
+      <LinkStringFormat url="api.example.com" item={item} urlPath="/v1" pathType="Prefix" />
+    );
+    expect(screen.getByRole('link', { name: '/v1' })).toHaveAttribute(
+      'href',
+      'https://api.example.com/v1'
+    );
+    unmountPath();
+
+    render(<LinkStringFormat url="plain.example.com" item={item} />);
+    expect(screen.getByRole('link', { name: 'http://plain.example.com/' })).toHaveAttribute(
+      'href',
+      'http://plain.example.com/'
+    );
+  });
+
+  it('does not treat a TLS entry without hosts as matching "undefined"', () => {
+    const item = makeIngress({
+      tls: [{ secretName: 'default-cert' }],
+      rules: [{ host: 'undefined', http: { paths: [{ path: '/', pathType: 'Prefix', backend }] } }],
+    });
+
+    render(<LinkStringFormat url="undefined" item={item} />);
+
+    expect(screen.getByRole('link', { name: 'http://undefined/' })).toBeInTheDocument();
+  });
+
+  it('uses http when spec.tls is an empty array', () => {
+    const item = makeIngress({
+      tls: [],
+      rules: [
+        { host: 'app.example.com', http: { paths: [{ path: '/', pathType: 'Prefix', backend }] } },
+      ],
+    });
+
+    render(<LinkStringFormat url="app.example.com" item={item} />);
+
+    expect(screen.getByRole('link', { name: 'http://app.example.com/' })).toBeInTheDocument();
+  });
 });
