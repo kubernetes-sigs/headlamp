@@ -20,9 +20,9 @@ import { supportedLanguages } from '../../i18n/config';
 import { TestContext } from '../../test';
 import CronJobList, { getCronstrueLocale } from './List';
 
-const mockListView = vi.hoisted(() => vi.fn());
+const mockListView = rs.hoisted(() => testRunner.fn());
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;
