@@ -358,6 +358,44 @@ func TestHandleServiceProxyStopsAfterTooManyRedirects(t *testing.T) {
 	assert.Contains(t, string(body), "stopped after 10 redirects")
 }
 
+func TestHandleServiceProxyStopsAtRedirectLimitWithStalledBody(t *testing.T) {
+	release := make(chan struct{})
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "/loop")
+		w.Header().Set("Content-Length", "1000")
+		w.WriteHeader(http.StatusFound)
+		_ = http.NewResponseController(w).Flush()
+
+		// Stall every redirect body, including the one that reaches the limit.
+		<-release
+	}))
+	defer upstream.Close()
+	defer close(release)
+
+	type result struct {
+		statusCode int
+		body       []byte
+		err        error
+	}
+
+	done := make(chan result, 1)
+
+	go func() {
+		statusCode, body, err := getServiceProxyTestServer(t, newServiceProxyTestServer(t, upstream))
+		done <- result{statusCode, body, err}
+	}()
+
+	select {
+	case res := <-done:
+		require.NoError(t, res.err)
+		assert.Equal(t, http.StatusInternalServerError, res.statusCode)
+		assert.Contains(t, string(res.body), "stopped after 10 redirects")
+	case <-time.After(5 * time.Second):
+		t.Fatal("a stalled redirect body at the redirect limit blocked the request")
+	}
+}
+
 func TestHandleServiceProxyTimesOutWaitingForResponseHeaders(t *testing.T) {
 	useResponseHeaderTimeout(t, 100*time.Millisecond)
 
