@@ -14,9 +14,11 @@
  * limitations under the License.
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import { render } from '@testing-library/react';
+import { assert, describe, expect, it, vi } from 'vitest';
 import type Node from '../../lib/k8s/node';
-import { filterNode } from './List';
+import ResourceListView from '../common/Resource/ResourceListView';
+import NodeList, { filterNode } from './List';
 
 vi.mock('../../lib/k8s', () => ({
   useConnectApi: vi.fn(),
@@ -42,8 +44,27 @@ vi.mock('./UpgradeVisualizationPanel', () => ({
 }));
 
 vi.mock('../common/Resource/ResourceListView', () => ({
-  default: () => null,
+  default: vi.fn(() => null),
 }));
+
+it('includes the OS family and all displayed software values in the node filter', () => {
+  render(<NodeList />);
+  const { columns } = vi.mocked(ResourceListView).mock.calls[0][0];
+  const software = columns.find(column => typeof column === 'object' && column.id === 'software');
+  assert(typeof software === 'object' && 'getValue' in software && software.getValue);
+
+  const nodeInfo = {
+    operatingSystem: 'linux',
+    osImage: 'Debian 13',
+    kernelVersion: '6.18.58.1',
+    containerRuntimeVersion: 'containerd://2.3.1',
+  };
+  const value = software.getValue({ status: { nodeInfo } } as Node);
+  for (const field of Object.values(nodeInfo)) {
+    expect(value).toContain(field);
+  }
+  expect(software.getValue({ status: {} } as Node)).toBe('');
+});
 
 describe('filterNode', () => {
   const readySchedulableNode = {
