@@ -21,7 +21,11 @@ import yaml from 'js-yaml';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KubeObjectInterface } from '../../../lib/k8s/KubeObject';
-import { countAllDifferences, stripServerFields } from './lastAppliedConfiguration';
+import {
+  countAllDifferences,
+  redactSecretDataForDiff,
+  stripServerFields,
+} from './lastAppliedConfiguration';
 import ResourceDiffView from './ResourceDiffView';
 
 export interface ResourceComparisonProps {
@@ -65,10 +69,11 @@ export default function ResourceComparison({
   const compared = useMemo(() => {
     const left = showServerFields ? leftObject : stripServerFields(leftObject);
     const right = showServerFields ? rightObject : stripServerFields(rightObject);
+    const [redactedLeft, redactedRight] = redactSecretDataForDiff(left, right);
     const dump = (obj: unknown) => yaml.dump(obj, { sortKeys: true });
     return {
-      original: dump(left),
-      modified: dump(right),
+      original: dump(redactedLeft),
+      modified: dump(redactedRight),
       differences: countAllDifferences(left, right),
     };
   }, [leftObject, rightObject, showServerFields]);

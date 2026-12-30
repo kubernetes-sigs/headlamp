@@ -127,6 +127,108 @@ export function mergeSecretStringData(applied: KubeObjectInterface): KubeObjectI
   return result as KubeObjectInterface;
 }
 
+const REDACTED_SECRET_VALUE = '<redacted>';
+const REDACTED_SECRET_CHANGED_VALUE = '<redacted (changed)>';
+const SECRET_REDACTED_FIELDS = ['data', 'stringData'] as const;
+
+/** Whether the given object is a core v1 Secret (`groupKind === '/Secret'`). */
+export function isCoreSecret(obj: unknown): obj is KubeObjectInterface {
+  return getObjectType(obj).groupKind === '/Secret';
+}
+
+function redactValue(differs: boolean, side: 'left' | 'right'): string {
+  return differs && side === 'right' ? REDACTED_SECRET_CHANGED_VALUE : REDACTED_SECRET_VALUE;
+}
+
+function redactRecordValues(
+  source: Record<string, unknown>,
+  peer: Record<string, unknown> | undefined,
+  side: 'left' | 'right'
+): Record<string, unknown> {
+  const redacted = createDict();
+  Object.entries(source).forEach(([key, value]) => {
+    const differs = !!peer && hasOwn(peer, key) && !isEqual(value, peer[key]);
+    redacted[key] = redactValue(differs, side);
+  });
+  return redacted;
+}
+
+function redactSecretSide(
+  item: KubeObjectInterface,
+  peer: KubeObjectInterface | undefined,
+  side: 'left' | 'right'
+): KubeObjectInterface {
+  let result: Record<string, unknown> | undefined;
+  const ensureClone = () => {
+    if (!result) {
+      result = { ...item };
+    }
+    return result;
+  };
+  const peerRecord = isPlainObject(peer) ? (peer as Record<string, unknown>) : undefined;
+
+  SECRET_REDACTED_FIELDS.forEach(field => {
+    const itemRecord = item as Record<string, unknown>;
+    if (!hasOwn(itemRecord, field)) {
+      return;
+    }
+    const value = itemRecord[field];
+    const peerValue = peerRecord && hasOwn(peerRecord, field) ? peerRecord[field] : undefined;
+    if (isPlainObject(value)) {
+      ensureClone()[field] = redactRecordValues(
+        value as Record<string, unknown>,
+        isPlainObject(peerValue) ? (peerValue as Record<string, unknown>) : undefined,
+        side
+      );
+    } else if (value !== null && value !== undefined) {
+      const differs = peerValue !== undefined && peerValue !== null && !isEqual(value, peerValue);
+      ensureClone()[field] = redactValue(differs, side);
+    }
+  });
+
+  const annotations = item.metadata?.annotations;
+  if (annotations && hasOwn(annotations, LAST_APPLIED_ANNOTATION)) {
+    const annotation = annotations[LAST_APPLIED_ANNOTATION];
+    if (annotation !== null && annotation !== undefined) {
+      const peerAnnotations = peer?.metadata?.annotations;
+      const peerAnnotation =
+        peerAnnotations && hasOwn(peerAnnotations, LAST_APPLIED_ANNOTATION)
+          ? peerAnnotations[LAST_APPLIED_ANNOTATION]
+          : undefined;
+      const differs = peerAnnotation !== undefined && !isEqual(annotation, peerAnnotation);
+      ensureClone().metadata = {
+        ...item.metadata,
+        annotations: {
+          ...annotations,
+          [LAST_APPLIED_ANNOTATION]: redactValue(differs, side),
+        },
+      };
+    }
+  }
+
+  return (result ?? item) as KubeObjectInterface;
+}
+
+/**
+ * Redacts core v1 Secret `data`, `stringData`, and `last-applied-configuration` annotation values
+ * for YAML diff rendering and clipboard export. Equal values share the same placeholder so
+ * unchanged keys do not show fake diffs, while differing values use distinct placeholders so
+ * changes remain visible without exposing raw base64 or plaintext values. When either side is a
+ * core Secret or `forceRedact` is true (for example, when projection stripped type metadata from a
+ * Secret), both sides are redacted. Non-Secret objects, including custom resources of a kind named
+ * Secret, are returned as is.
+ */
+export function redactSecretDataForDiff(
+  left: KubeObjectInterface,
+  right: KubeObjectInterface,
+  forceRedact = false
+): [KubeObjectInterface, KubeObjectInterface] {
+  if (!forceRedact && !isCoreSecret(left) && !isCoreSecret(right)) {
+    return [left, right];
+  }
+  return [redactSecretSide(left, right, 'left'), redactSecretSide(right, left, 'right')];
+}
+
 /**
  * Returns a copy of an applied autoscaling/v1 HorizontalPodAutoscaler in the autoscaling/v2 form
  * the live object is fetched in, converted the way the API server does: a

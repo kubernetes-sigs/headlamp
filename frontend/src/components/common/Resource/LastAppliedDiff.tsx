@@ -25,10 +25,12 @@ import SectionBox from '../SectionBox';
 import {
   convertToLiveApiVersion,
   countDifferences,
+  isCoreSecret,
   mergeSecretStringData,
   omitNullFields,
   parseLastAppliedConfiguration,
   projectOntoApplied,
+  redactSecretDataForDiff,
   stripServerFields,
 } from './lastAppliedConfiguration';
 import ResourceDiffView from './ResourceDiffView';
@@ -72,10 +74,20 @@ export default function LastAppliedDiff({ item }: LastAppliedDiffProps) {
     if (!compared || compared.versionMismatch || !showDiff) {
       return null;
     }
+    const projectedLive = projectOntoApplied(
+      compared.live,
+      compared.applied,
+      !onlyAppliedFields
+    ) as KubeObjectInterface;
+    const [redactedApplied, redactedLive] = redactSecretDataForDiff(
+      compared.applied as KubeObjectInterface,
+      projectedLive,
+      isCoreSecret(compared.live)
+    );
     const dump = (obj: unknown) => yaml.dump(obj, { sortKeys: true });
     return {
-      original: dump(compared.applied),
-      modified: dump(projectOntoApplied(compared.live, compared.applied, !onlyAppliedFields)),
+      original: dump(redactedApplied),
+      modified: dump(redactedLive),
     };
   }, [compared, showDiff, onlyAppliedFields]);
 

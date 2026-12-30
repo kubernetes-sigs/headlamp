@@ -16,7 +16,8 @@
 
 import '../../../i18n/config';
 import { ThemeProvider } from '@mui/material/styles';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, vi } from 'vitest';
 import type { KubeObjectInterface } from '../../../lib/k8s/KubeObject';
 import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';
@@ -61,7 +62,17 @@ function renderDiff(item: KubeObjectInterface) {
   );
 }
 
+const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+
 describe('LastAppliedDiff', () => {
+  afterEach(() => {
+    if (originalClipboardDescriptor) {
+      Object.defineProperty(navigator, 'clipboard', originalClipboardDescriptor);
+    } else {
+      delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+    }
+  });
+
   it('renders nothing without the annotation', () => {
     const { container } = renderDiff(makeConfigMap({ LOG_LEVEL: 'info' }, null));
     expect(container).toBeEmptyDOMElement();
@@ -162,5 +173,165 @@ describe('LastAppliedDiff', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Hide diff' }));
     expect(screen.queryByRole('table', { name: 'Resource YAML diff' })).not.toBeInTheDocument();
+  });
+
+  it('redacts Secret data and stringData in diff output and copied patch while flagging changes', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    const appliedSecret = {
+      apiVersion: 'v1',
+      kind: 'Secret',
+      metadata: { name: 'creds', namespace: 'default' },
+      data: { same: 'YWJj\nZGVm', token: 'b2xkLXRva2Vu' },
+      stringData: { password: 'old-plain-password' },
+    };
+    const liveSecret = {
+      apiVersion: 'v1',
+      kind: 'Secret',
+      metadata: {
+        name: 'creds',
+        namespace: 'default',
+        uid: 'sec-1',
+        resourceVersion: '7',
+        creationTimestamp: '2025-01-01T00:00:00Z',
+        annotations: { [LAST_APPLIED_ANNOTATION]: JSON.stringify(appliedSecret) },
+      },
+      data: {
+        same: 'YWJjZGVm',
+        token: 'b2xkLXRva2Vu',
+        password: 'bmV3LXBsYWluLXBhc3N3b3Jk',
+        extra: 'ZXh0cmEtc2VjcmV0',
+      },
+    } as KubeObjectInterface;
+
+    const { container } = renderDiff(liveSecret);
+    expect(
+      screen.getByText('1 field differs from the last applied configuration')
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show diff' }));
+    expect(container.textContent).toContain('same: <redacted>');
+    expect(container.textContent).toContain('token: <redacted>');
+    expect(container.textContent).toContain('password: <redacted>');
+    expect(container.textContent).toContain('password: <redacted (changed)>');
+    expect(screen.getByText('+1')).toBeInTheDocument();
+    expect(screen.getByText('\u22121')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Only show applied fields' }));
+    expect(container.textContent).toContain('extra: <redacted>');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy diff' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copiedPatch = writeText.mock.calls[0][0] as string;
+    expect(copiedPatch).toContain('-  password: <redacted>');
+    expect(copiedPatch).toContain('+  password: <redacted (changed)>');
+    expect(copiedPatch).toContain('+  extra: <redacted>');
+    expect(copiedPatch).toContain('   same: <redacted>');
+
+    for (const secretValue of [
+      'YWJj',
+      'ZGVm',
+      'YWJjZGVm',
+      'b2xkLXRva2Vu',
+      'old-plain-password',
+      'bmV3LXBsYWluLXBhc3N3b3Jk',
+      'ZXh0cmEtc2VjcmV0',
+    ]) {
+      expect(container.textContent).not.toContain(secretValue);
+      expect(copiedPatch).not.toContain(secretValue);
+    }
+  });
+
+  it('redacts Secret values in diff and clipboard when last-applied omits type metadata', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    const incompleteApplied = {
+      data: { token: 'b2xkLXRva2Vu' },
+      stringData: { password: 'old-plain-password' },
+    };
+    const liveSecret = {
+      apiVersion: 'v1',
+      kind: 'Secret',
+      metadata: {
+        name: 'creds',
+        namespace: 'default',
+        uid: 'sec-2',
+        resourceVersion: '8',
+        creationTimestamp: '2025-01-01T00:00:00Z',
+        annotations: { [LAST_APPLIED_ANNOTATION]: JSON.stringify(incompleteApplied) },
+      },
+      data: {
+        token: 'bmV3LXRva2Vu',
+        extra: 'ZXh0cmEtc2VjcmV0',
+      },
+    } as KubeObjectInterface;
+
+    const { container } = renderDiff(liveSecret);
+    fireEvent.click(screen.getByRole('button', { name: 'Show diff' }));
+
+    // Default onlyAppliedFields=true strips live apiVersion/kind during projection.
+    expect(container.textContent).toContain('token: <redacted>');
+    expect(container.textContent).toContain('token: <redacted (changed)>');
+    expect(container.textContent).toContain('password: <redacted>');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy diff' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copiedDefault = writeText.mock.calls[0][0] as string;
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Only show applied fields' }));
+    expect(container.textContent).toContain('extra: <redacted>');
+
+    fireEvent.click(screen.getByRole('button', { name: /Copy diff|Copied!/ }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+    const copiedAllFields = writeText.mock.calls[1][0] as string;
+
+    for (const secretValue of [
+      'b2xkLXRva2Vu',
+      'old-plain-password',
+      'bmV3LXRva2Vu',
+      'ZXh0cmEtc2VjcmV0',
+    ]) {
+      expect(container.textContent).not.toContain(secretValue);
+      expect(copiedDefault).not.toContain(secretValue);
+      expect(copiedAllFields).not.toContain(secretValue);
+    }
+  });
+
+  it('redacts Secret values when last-applied declares a different kind', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    const mismatchedApplied = {
+      apiVersion: 'v1',
+      kind: 'ConfigMap',
+      data: { token: 'b2xkLXRva2Vu' },
+    };
+    const liveSecret = {
+      apiVersion: 'v1',
+      kind: 'Secret',
+      metadata: {
+        name: 'creds',
+        namespace: 'default',
+        uid: 'sec-3',
+        creationTimestamp: '2025-01-01T00:00:00Z',
+        annotations: { [LAST_APPLIED_ANNOTATION]: JSON.stringify(mismatchedApplied) },
+      },
+      data: { token: 'bmV3LXRva2Vu' },
+    } as KubeObjectInterface;
+
+    const { container } = renderDiff(liveSecret);
+    fireEvent.click(screen.getByRole('button', { name: 'Show diff' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy diff' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copiedPatch = writeText.mock.calls[0][0] as string;
+
+    expect(container.textContent).toContain('token: <redacted>');
+    expect(container.textContent).toContain('token: <redacted (changed)>');
+    for (const secretValue of ['b2xkLXRva2Vu', 'bmV3LXRva2Vu']) {
+      expect(container.textContent).not.toContain(secretValue);
+      expect(copiedPatch).not.toContain(secretValue);
+    }
   });
 });

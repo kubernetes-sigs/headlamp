@@ -26,6 +26,7 @@ import {
   omitNullFields,
   parseLastAppliedConfiguration,
   projectOntoApplied,
+  redactSecretDataForDiff,
   stripServerFields,
 } from './lastAppliedConfiguration';
 
@@ -1252,5 +1253,162 @@ describe('countAllDifferences', () => {
     const singleLineSecret = { apiVersion: 'v1', kind: 'Secret', data: { token: 'YWJjZGVm' } };
     expect(countAllDifferences(wrappedSecret, singleLineSecret)).toBe(1);
     expect(countAllDifferences(singleLineSecret, wrappedSecret)).toBe(1);
+  });
+});
+
+describe('redactSecretDataForDiff', () => {
+  const secret = (fields: Record<string, unknown>) =>
+    ({
+      apiVersion: 'v1',
+      kind: 'Secret',
+      metadata: { name: 'creds', namespace: 'default' },
+      ...fields,
+    } as KubeObjectInterface);
+
+  it('redacts Secret data, stringData, and last-applied annotation while preserving equality', () => {
+    const left = secret({
+      metadata: {
+        name: 'creds',
+        namespace: 'default',
+        annotations: {
+          keep: 'visible',
+          [LAST_APPLIED_ANNOTATION]: JSON.stringify({ data: { pw: 'b2xk' } }),
+        },
+      },
+      data: { same: 'c2FtZQ==', changed: 'b2xk', onlyLeft: 'b25seS1s' },
+      stringData: { plain: 'c2VjcmV0' },
+    });
+    const right = secret({
+      metadata: {
+        name: 'creds',
+        namespace: 'default',
+        annotations: {
+          keep: 'visible',
+          [LAST_APPLIED_ANNOTATION]: JSON.stringify({ data: { pw: 'bmV3' } }),
+        },
+      },
+      data: { same: 'c2FtZQ==', changed: 'bmV3', onlyRight: 'b25seS1y' },
+      stringData: { plain: 'b3RoZXI=' },
+    });
+
+    const [redactedLeft, redactedRight] = redactSecretDataForDiff(left, right);
+
+    expect(redactedLeft.data).toEqual({
+      same: '<redacted>',
+      changed: '<redacted>',
+      onlyLeft: '<redacted>',
+    });
+    expect(redactedRight.data).toEqual({
+      same: '<redacted>',
+      changed: '<redacted (changed)>',
+      onlyRight: '<redacted>',
+    });
+    expect((redactedLeft as Record<string, unknown>).stringData).toEqual({ plain: '<redacted>' });
+    expect((redactedRight as Record<string, unknown>).stringData).toEqual({
+      plain: '<redacted (changed)>',
+    });
+    expect(redactedLeft.metadata.annotations).toEqual({
+      keep: 'visible',
+      [LAST_APPLIED_ANNOTATION]: '<redacted>',
+    });
+    expect(redactedRight.metadata.annotations).toEqual({
+      keep: 'visible',
+      [LAST_APPLIED_ANNOTATION]: '<redacted (changed)>',
+    });
+    // Original objects remain unmutated.
+    expect(left.data).toEqual({ same: 'c2FtZQ==', changed: 'b2xk', onlyLeft: 'b25seS1s' });
+    expect(right.data).toEqual({ same: 'c2FtZQ==', changed: 'bmV3', onlyRight: 'b25seS1y' });
+  });
+
+  it('redacts non-object Secret data and preserves __proto__ keys', () => {
+    const left = secret({
+      data: JSON.parse('{"__proto__":"b2xk","ok":"c2FtZQ=="}'),
+      stringData: 'raw-secret',
+    });
+    const right = secret({
+      data: JSON.parse('{"__proto__":"bmV3","ok":"c2FtZQ=="}'),
+      stringData: 'other-secret',
+    });
+
+    const [redactedLeft, redactedRight] = redactSecretDataForDiff(left, right);
+
+    expect(Object.getOwnPropertyDescriptor(redactedLeft.data, '__proto__')?.value).toBe(
+      '<redacted>'
+    );
+    expect(Object.getOwnPropertyDescriptor(redactedRight.data, '__proto__')?.value).toBe(
+      '<redacted (changed)>'
+    );
+    expect((redactedLeft as Record<string, unknown>).stringData).toBe('<redacted>');
+    expect((redactedRight as Record<string, unknown>).stringData).toBe('<redacted (changed)>');
+  });
+
+  it('returns non-Secret resources and custom resources named Secret untouched', () => {
+    const cmLeft = {
+      apiVersion: 'v1',
+      kind: 'ConfigMap',
+      metadata: { name: 'cm', namespace: 'default', uid: '1', creationTimestamp: '' },
+      data: { key: 'val-1' },
+    } as KubeObjectInterface;
+    const cmRight = {
+      apiVersion: 'v1',
+      kind: 'ConfigMap',
+      metadata: { name: 'cm', namespace: 'default', uid: '2', creationTimestamp: '' },
+      data: { key: 'val-2' },
+    } as KubeObjectInterface;
+    expect(redactSecretDataForDiff(cmLeft, cmRight)).toEqual([cmLeft, cmRight]);
+    expect(redactSecretDataForDiff(cmLeft, cmRight)[0]).toBe(cmLeft);
+
+    const crLeft = {
+      apiVersion: 'example.com/v1',
+      kind: 'Secret',
+      metadata: { name: 'cr', namespace: 'default', uid: '1', creationTimestamp: '' },
+      data: { token: 'YWJj' },
+    } as KubeObjectInterface;
+    const crRight = {
+      apiVersion: 'example.com/v1',
+      kind: 'Secret',
+      metadata: { name: 'cr', namespace: 'default', uid: '2', creationTimestamp: '' },
+      data: { token: 'ZGVm' },
+    } as KubeObjectInterface;
+    const [outLeft, outRight] = redactSecretDataForDiff(crLeft, crRight);
+    expect(outLeft).toBe(crLeft);
+    expect(outRight).toBe(crRight);
+  });
+
+  it('redacts both sides when one side omits type metadata or forceRedact is true', () => {
+    const partialApplied = {
+      data: { token: 'b2xkLXRva2Vu' },
+      stringData: { password: 'plain-applied-password' },
+    } as unknown as KubeObjectInterface;
+    const liveSecret = secret({
+      data: { token: 'bmV3LXRva2Vu' },
+    });
+
+    const [partialLeft, secretRight] = redactSecretDataForDiff(partialApplied, liveSecret);
+    expect(partialLeft.data).toEqual({ token: '<redacted>' });
+    expect((partialLeft as Record<string, unknown>).stringData).toEqual({
+      password: '<redacted>',
+    });
+    expect(secretRight.data).toEqual({ token: '<redacted (changed)>' });
+
+    const partialLive = {
+      data: { token: 'bmV3LXRva2Vu' },
+    } as unknown as KubeObjectInterface;
+    const [forcedLeft, forcedRight] = redactSecretDataForDiff(partialApplied, partialLive, true);
+    expect(forcedLeft.data).toEqual({ token: '<redacted>' });
+    expect((forcedLeft as Record<string, unknown>).stringData).toEqual({
+      password: '<redacted>',
+    });
+    expect(forcedRight.data).toEqual({ token: '<redacted (changed)>' });
+
+    const nonSecret = {
+      apiVersion: 'v1',
+      kind: 'ConfigMap',
+      metadata: { name: 'cm', namespace: 'default', uid: '1', creationTimestamp: '' },
+      data: { token: 'b2xkLXRva2Vu' },
+    } as KubeObjectInterface;
+    const [cmLeft, secRight] = redactSecretDataForDiff(nonSecret, liveSecret);
+    expect(cmLeft.data).toEqual({ token: '<redacted>' });
+    expect(secRight.data).toEqual({ token: '<redacted (changed)>' });
   });
 });

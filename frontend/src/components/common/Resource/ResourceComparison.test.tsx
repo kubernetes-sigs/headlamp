@@ -16,7 +16,8 @@
 
 import '../../../i18n/config';
 import { ThemeProvider } from '@mui/material/styles';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, vi } from 'vitest';
 import type { KubeObjectInterface } from '../../../lib/k8s/KubeObject';
 import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';
@@ -72,7 +73,17 @@ function renderComparison(original: KubeObjectInterface, modified: KubeObjectInt
   );
 }
 
+const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+
 describe('ResourceComparison', () => {
+  afterEach(() => {
+    if (originalClipboardDescriptor) {
+      Object.defineProperty(navigator, 'clipboard', originalClipboardDescriptor);
+    } else {
+      delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+    }
+  });
+
   it('reports objects that only differ in server-populated fields as identical', () => {
     renderComparison(
       makeConfigMap('a', { LOG_LEVEL: 'info' }),
@@ -186,5 +197,174 @@ describe('ResourceComparison', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Unified' }));
     expect(screen.getAllByTestId('diff-unified-row').length).toBeGreaterThan(0);
     expect(screen.queryAllByTestId('diff-split-row')).toHaveLength(0);
+  });
+
+  it('redacts Secret values in rendered diff, server-field annotations, swap, and Copy diff', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    const lastAppliedKey = 'kubectl.kubernetes.io/last-applied-configuration';
+    const stagingSecret = {
+      apiVersion: 'v1',
+      kind: 'Secret',
+      metadata: {
+        name: 'creds',
+        namespace: 'default',
+        uid: 'staging-uid',
+        creationTimestamp: '2026-01-01T00:00:00Z',
+        annotations: {
+          [lastAppliedKey]: JSON.stringify({ data: { token: 'c3RhZ2luZy1hbm5vdA==' } }),
+        },
+      },
+      data: {
+        shared: 'c2FtZS12YWx1ZQ==',
+        token: 'c3RhZ2luZy10b2tlbg==',
+        onlyStaging: 'c3RhZ2luZy1vbmx5',
+      },
+    } as KubeObjectInterface;
+    const prodSecret = {
+      apiVersion: 'v1',
+      kind: 'Secret',
+      metadata: {
+        name: 'creds',
+        namespace: 'default',
+        uid: 'prod-uid',
+        creationTimestamp: '2026-01-01T00:00:00Z',
+        annotations: {
+          [lastAppliedKey]: JSON.stringify({ data: { token: 'cHJvZC1hbm5vdA==' } }),
+        },
+      },
+      data: {
+        shared: 'c2FtZS12YWx1ZQ==',
+        token: 'cHJvZC10b2tlbg==',
+        onlyProd: 'cHJvZC1vbmx5',
+      },
+    } as KubeObjectInterface;
+
+    const { container } = renderComparison(stagingSecret, prodSecret);
+
+    expect(screen.getByText('3 fields differ')).toBeInTheDocument();
+    expect(container.textContent).toContain('shared: <redacted>');
+    expect(container.textContent).toContain('token: <redacted>');
+    expect(container.textContent).toContain('token: <redacted (changed)>');
+    expect(container.textContent).toContain('onlyStaging: <redacted>');
+    expect(container.textContent).toContain('onlyProd: <redacted>');
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Show server-populated fields' }));
+    expect(container.textContent).toContain(`${lastAppliedKey}: <redacted>`);
+    expect(container.textContent).toContain(`${lastAppliedKey}: <redacted (changed)>`);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Swap sides' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy diff' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copiedPatch = writeText.mock.calls[0][0] as string;
+    expect(copiedPatch).toContain('-  token: <redacted>');
+    expect(copiedPatch).toContain('+  token: <redacted (changed)>');
+    expect(copiedPatch).toContain('   shared: <redacted>');
+
+    for (const rawValue of [
+      'c2FtZS12YWx1ZQ==',
+      'c3RhZ2luZy10b2tlbg==',
+      'cHJvZC10b2tlbg==',
+      'c3RhZ2luZy1vbmx5',
+      'cHJvZC1vbmx5',
+      'c3RhZ2luZy1hbm5vdA==',
+      'cHJvZC1hbm5vdA==',
+    ]) {
+      expect(container.textContent).not.toContain(rawValue);
+      expect(copiedPatch).not.toContain(rawValue);
+    }
+  });
+
+  it('omits raw Secret values when copying identical Secrets', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    const secretA = {
+      apiVersion: 'v1',
+      kind: 'Secret',
+      metadata: {
+        name: 'creds',
+        namespace: 'default',
+        uid: 'a',
+        creationTimestamp: '2026-01-01T00:00:00Z',
+      },
+      data: { token: 'c2FtZS1zZWNyZXQ=' },
+    } as KubeObjectInterface;
+    const secretB = {
+      apiVersion: 'v1',
+      kind: 'Secret',
+      metadata: {
+        name: 'creds',
+        namespace: 'default',
+        uid: 'b',
+        creationTimestamp: '2026-01-01T00:00:00Z',
+      },
+      data: { token: 'c2FtZS1zZWNyZXQ=' },
+    } as KubeObjectInterface;
+
+    renderComparison(secretA, secretB);
+    expect(screen.getByText('The objects are identical')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy diff' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copiedYaml = writeText.mock.calls[0][0] as string;
+    expect(copiedYaml).toContain('token: <redacted>');
+    expect(copiedYaml).not.toContain('c2FtZS1zZWNyZXQ=');
+  });
+
+  it('redacts both sides when comparing a Secret against an object without type metadata', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    const lastAppliedKey = 'kubectl.kubernetes.io/last-applied-configuration';
+    const liveSecret = {
+      apiVersion: 'v1',
+      kind: 'Secret',
+      metadata: {
+        name: 'creds',
+        namespace: 'default',
+        uid: 'sec-1',
+        creationTimestamp: '2026-01-01T00:00:00Z',
+        annotations: { [lastAppliedKey]: '{"data":{"token":"c2VjLWFubm90"}}' },
+      },
+      data: { token: 'c2VjLXRva2Vu' },
+    } as KubeObjectInterface;
+    const untypedObject = {
+      metadata: {
+        name: 'creds',
+        namespace: 'default',
+        uid: 'other-1',
+        creationTimestamp: '2026-01-01T00:00:00Z',
+        annotations: { [lastAppliedKey]: '{"data":{"token":"b3RoZXItYW5ub3Q="}}' },
+      },
+      data: { token: 'b3RoZXItdG9rZW4=' },
+      stringData: { password: 'plain-untyped-password' },
+    } as unknown as KubeObjectInterface;
+
+    const { container } = renderComparison(liveSecret, untypedObject);
+    expect(container.textContent).toContain('token: <redacted>');
+    expect(container.textContent).toContain('token: <redacted (changed)>');
+    expect(container.textContent).toContain('password: <redacted>');
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Show server-populated fields' }));
+    expect(container.textContent).toContain(`${lastAppliedKey}: <redacted>`);
+    expect(container.textContent).toContain(`${lastAppliedKey}: <redacted (changed)>`);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Swap sides' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy diff' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copiedPatch = writeText.mock.calls[0][0] as string;
+
+    for (const rawValue of [
+      'c2VjLWFubm90',
+      'c2VjLXRva2Vu',
+      'b3RoZXItYW5ub3Q=',
+      'b3RoZXItdG9rZW4=',
+      'plain-untyped-password',
+    ]) {
+      expect(container.textContent).not.toContain(rawValue);
+      expect(copiedPatch).not.toContain(rawValue);
+    }
   });
 });
