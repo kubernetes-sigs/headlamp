@@ -933,6 +933,14 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
       return Promise.resolve(this.jsonData as KubeObjectInterface);
     }
 
+    // A watch can replace the live object while the editor still holds the old baseline.
+    // Check identity in the same request without rejecting changes to resourceVersion.
+    // An untouched editor follows a replacement, so prefer the UID it was showing.
+    const uid = modified.metadata.uid || original.metadata.uid;
+    if (uid) {
+      filteredOps.unshift({ op: 'test', path: '/metadata/uid', value: uid });
+    }
+
     const endpoint = this._class().apiEndpoint;
     if (this.isNamespaced) {
       return (endpoint as ApiWithNamespaceClient<KubeObjectInterface>).jsonPatch(

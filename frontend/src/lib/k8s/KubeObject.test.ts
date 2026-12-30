@@ -16,6 +16,7 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { applyPatch } from 'fast-json-patch';
 import {
   createElement,
   type ReactNode,
@@ -309,12 +310,46 @@ describe('KubeObject', () => {
       );
     });
 
-    it('sends only editable JSON patch operations to the namespaced endpoint', async () => {
+    it('guards an edit against recreation without pinning the resource version', async () => {
+      const patchUtils = await vi.importActual<typeof import('./patchUtils')>('./patchUtils');
+      vi.mocked(computePatchOperations).mockImplementation(patchUtils.computePatchOperations);
+      const replacement = { ...data, metadata: { ...data.metadata, uid: 'replacement-uid' } };
+      const widget = new Widget(replacement, 'east');
+      const original = { ...data, metadata: { ...data.metadata, resourceVersion: '1' } };
+      const modified = { ...original, spec: { replicas: 3 } };
+
+      await widget.patchUpdate(original, modified);
+
+      const [patch] = vi.mocked(endpoint.jsonPatch).mock.calls[0];
+      expect(patch[0]).toEqual({ op: 'test', path: '/metadata/uid', value: original.metadata.uid });
+      expect(() => applyPatch(replacement, patch)).toThrow(/test operation failed/i);
+      expect(replacement.spec.replicas).toBe(1);
+      const updated = { ...data, metadata: { ...data.metadata, resourceVersion: '2' } };
+      expect(applyPatch(updated, patch, true, false).newDocument.spec.replicas).toBe(3);
+    });
+
+    it('accepts an edit made after the editor switched to the replacement', async () => {
+      const patchUtils = await vi.importActual<typeof import('./patchUtils')>('./patchUtils');
+      vi.mocked(computePatchOperations).mockImplementation(patchUtils.computePatchOperations);
+      const replacement = { ...data, metadata: { ...data.metadata, uid: 'replacement-uid' } };
+      const modified = { ...replacement, spec: { replicas: 3 } };
+
+      await new Widget(data, 'east').patchUpdate(data, modified);
+
+      const [patch] = vi.mocked(endpoint.jsonPatch).mock.calls[0];
+      expect(applyPatch(replacement, patch, true, false).newDocument.spec.replicas).toBe(3);
+    });
+
+    it('keeps the editable operations unchanged when the baseline has no UID', async () => {
+      const original = { ...data, metadata: { ...data.metadata, uid: '' } };
       const operations = [{ op: 'replace' as const, path: '/spec/replicas', value: 3 }];
-      vi.mocked(computePatchOperations).mockReturnValue(operations);
+      vi.mocked(computePatchOperations).mockReturnValue([...operations]);
       vi.mocked(endpoint.jsonPatch).mockResolvedValue(data);
 
-      await expect(new Widget(data, 'east').patchUpdate(data, data)).resolves.toBe(data);
+      const modified = { ...original, spec: { replicas: 3 } };
+      await expect(new Widget(original, 'east').patchUpdate(original, modified)).resolves.toBe(
+        data
+      );
       expect(endpoint.jsonPatch).toHaveBeenCalledWith(operations, 'apps', 'sample', {}, 'east');
     });
 
@@ -374,7 +409,15 @@ describe('KubeObject', () => {
 
       await new ClusterWidget(data, 'east').patchUpdate(data, data);
 
-      expect(jsonPatch).toHaveBeenCalledWith(operations, 'sample', {}, 'east');
+      expect(jsonPatch).toHaveBeenCalledWith(
+        [
+          { op: 'test', path: '/metadata/uid', value: 'sample-uid' },
+          { op: 'replace', path: '/spec/replicas', value: 3 },
+        ],
+        'sample',
+        {},
+        'east'
+      );
     });
 
     it('retries authorization on the beta review API only for a missing stable API', async () => {
