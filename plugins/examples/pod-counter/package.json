@@ -26,8 +26,8 @@
     "format": "headlamp-plugin format",
     "lint": "headlamp-plugin lint",
     "tsc": "headlamp-plugin tsc",
-    "storybook": "headlamp-plugin storybook",
-    "storybook-build": "headlamp-plugin storybook-build",
+    "storybook": "storybook dev -p 6007 -c .storybook",
+    "storybook-build": "storybook build -c .storybook",
     "test": "headlamp-plugin test",
     "i18n": "headlamp-plugin i18n"
   },
@@ -55,12 +55,25 @@
   },
   "overrides": {
     "crypto-browserify": "npm:dry-uninstall",
+    "html-minifier-terser": "npm:dry-uninstall@^0.3.0",
     "typescript": "5.6.2",
     "vitest": "^5.0.4",
     "@vitest/coverage-istanbul": "^5.0.4",
     "webpack-dev-middleware": "^7.4.6",
     "i18next": "^26.3.4",
     "css-what": "^8.1.0",
-    "@joshwooding/vite-plugin-react-docgen-typescript": "^0.9.1"
+    "@joshwooding/vite-plugin-react-docgen-typescript": "^0.9.1",
+    "renderkid": {
+      "css-select": "^7.0.0",
+      "htmlparser2": "^12.0.0"
+    },
+    "fork-ts-checker-webpack-plugin": "~9.1.0",
+    "jsdom": {
+      "parse5": "^8.1.1"
+    },
+    "cheerio": "npm:dry-uninstall",
+    "quick-temp": {
+      "rimraf": "^6.1.6"
+    }
   }
 }

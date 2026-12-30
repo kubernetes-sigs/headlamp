@@ -130,3 +130,28 @@ describe.each(['ingress', 'egress'] as const)('%s peer grouping', direction => {
     expect(screen.queryByText('OR')).not.toBeInTheDocument();
   });
 });
+
+describe('NetworkPolicyDetails podSelector', () => {
+  it('shows "All pods in the namespace" when podSelector is empty', async () => {
+    const policy = {
+      ...NETWORK_POLICY_DETAIL,
+      spec: {
+        ...NETWORK_POLICY_DETAIL.spec,
+        podSelector: {},
+      },
+    };
+    server.use(http.get(/networkpolicies/, () => HttpResponse.json(policy)));
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider theme={createMuiTheme(lightTheme)}>
+          <TestContext>
+            <NetworkPolicyDetails name="allow-frontend-traffic" namespace="default" />
+          </TestContext>
+        </ThemeProvider>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText('All pods in the namespace')).toBeInTheDocument();
+  });
+});

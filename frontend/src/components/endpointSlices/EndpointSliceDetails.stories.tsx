@@ -116,6 +116,12 @@ Default.parameters = {
                   name: 'myport',
                   port: 8080,
                   protocol: 'TCP',
+                  appProtocol: 'kubernetes.io/h2c',
+                },
+                {
+                  name: 'metrics',
+                  port: 9090,
+                  protocol: 'TCP',
                 },
               ],
             })

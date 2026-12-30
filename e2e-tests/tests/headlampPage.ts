@@ -268,6 +268,9 @@ export class HeadlampPage {
   async checkRows() {
     // Get value of rows per page
     const rowsDisplayed1 = await this.getRowsDisplayed();
+    const firstRowLink = this.page.locator('tbody tr').first().getByRole('link').first();
+    const firstRowHref = await firstRowLink.getAttribute('href');
+    expect(firstRowHref).toBeTruthy();
 
     // Click on the next page button
     const nextPageButton = this.page.getByRole('button', {
@@ -280,6 +283,9 @@ export class HeadlampPage {
 
     // Check if the rows displayed are different
     expect(rowsDisplayed1).not.toBe(rowsDisplayed2);
+
+    // The caption alone can advance while the table keeps showing the previous page
+    await expect(firstRowLink).not.toHaveAttribute('href', firstRowHref!);
   }
 
   async getRowsDisplayed() {

@@ -266,7 +266,7 @@ Successfully tagged headlamp-k8s/headlamp:development
 $ docker run --network="host" -p 127.0.0.1:4466:4466/tcp --mount type=bind,source="/home/rene/.minikube",target=$HOME/.minikube --mount type=bind,source="$HOME/.kube",target=/root/.kube headlamp-k8s/headlamp:development /headlamp/headlamp-server -html-static-dir /headlamp/frontend -plugins-dir=/headlamp/plugins
 ```
 
-Then go to <https://localhost:4466> in your browser.
+Then go to `http://localhost:4466` in your browser.
 
 ### Minikube "in-cluster"
 

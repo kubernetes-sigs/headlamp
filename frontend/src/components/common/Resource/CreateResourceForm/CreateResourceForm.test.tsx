@@ -151,6 +151,22 @@ describe('Container port validation feedback', () => {
     expect(screen.queryByText('Please enter a valid port number (1-65535).')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
   });
+
+  it('rejects whitespace-only required text fields', () => {
+    const onValidChange = vi.fn();
+    render(
+      <CreatePodForm
+        resource={{
+          metadata: { name: '   ', namespace: 'default' },
+          spec: { containers: [{ name: 'app', image: 'nginx' }] },
+        }}
+        onChange={() => {}}
+        onValidChange={onValidChange}
+      />
+    );
+
+    expect(onValidChange).toHaveBeenLastCalledWith(false);
+  });
 });
 
 function renderContainers(value: unknown) {

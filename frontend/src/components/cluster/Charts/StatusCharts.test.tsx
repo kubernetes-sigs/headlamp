@@ -88,22 +88,24 @@ describe('StatusCharts', () => {
 
     // Test mouse click
     fireEvent.click(readySlice);
-    expect(currentUrl).toBe('/c/story-cluster/pods?podsfilter=Ready');
+    expect(currentUrl).toBe('/c/story-cluster/pods?filter=Ready');
 
+    currentUrl = '';
     // Test keyboard Enter key
     fireEvent.keyDown(readySlice, { key: 'Enter' });
-    expect(currentUrl).toBe('/c/story-cluster/pods?podsfilter=Ready');
+    expect(currentUrl).toBe('/c/story-cluster/pods?filter=Ready');
 
     const notReadySlice = screen.getByRole('button', { name: /^Not Ready/i });
     expect(notReadySlice).toHaveAttribute('tabindex', '0');
 
     // Test mouse click
     fireEvent.click(notReadySlice);
-    expect(currentUrl).toBe('/c/story-cluster/pods?podsfilter=NotReady');
+    expect(currentUrl).toBe('/c/story-cluster/pods?filter=NotReady');
 
+    currentUrl = '';
     // Test keyboard Space key
     fireEvent.keyDown(notReadySlice, { key: ' ' });
-    expect(currentUrl).toBe('/c/story-cluster/pods?podsfilter=NotReady');
+    expect(currentUrl).toBe('/c/story-cluster/pods?filter=NotReady');
   });
 
   it('renders NodesStatusCircleChart and navigates on mouse click and keyboard input (Enter/Space)', () => {
@@ -130,6 +132,7 @@ describe('StatusCharts', () => {
     fireEvent.click(readySlice);
     expect(currentUrl).toBe('/c/story-cluster/nodes?nodesfilter=Ready');
 
+    currentUrl = '';
     // Test keyboard Enter key
     fireEvent.keyDown(readySlice, { key: 'Enter' });
     expect(currentUrl).toBe('/c/story-cluster/nodes?nodesfilter=Ready');
@@ -141,6 +144,7 @@ describe('StatusCharts', () => {
     fireEvent.click(notReadySlice);
     expect(currentUrl).toBe('/c/story-cluster/nodes?nodesfilter=NotReady');
 
+    currentUrl = '';
     // Test keyboard Space key
     fireEvent.keyDown(notReadySlice, { key: ' ' });
     expect(currentUrl).toBe('/c/story-cluster/nodes?nodesfilter=NotReady');

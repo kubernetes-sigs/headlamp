@@ -17,6 +17,13 @@
 import omit from 'lodash/omit';
 import type { QueryParameters } from './queryParameters';
 
+/**
+ * Builds a URL from a string or a list of parts, and appends the query parameters.
+ *
+ * @param urlOrParts - The URL, or the parts to join with '/'. Empty parts are skipped.
+ * @param queryParams - The k8s API query parameters to append.
+ * @returns The URL, including the query string if there are query parameters.
+ */
 export function buildUrl(urlOrParts: string | string[], queryParams?: QueryParameters): string {
   const url = Array.isArray(urlOrParts) ? urlOrParts.filter(Boolean).join('/') : urlOrParts;
   return url + asQuery(queryParams);
@@ -38,6 +45,13 @@ export function combinePath(base: string, path: string): string {
   return `${base}/${path}`;
 }
 
+/**
+ * Gets the root path of a k8s API group and version.
+ *
+ * @param group - The API group, or an empty string for the core API group.
+ * @param version - The API version.
+ * @returns `/apis/{group}/{version}`, or `api/{version}` for the core API group.
+ */
 export function getApiRoot(group: string, version: string) {
   return group ? `/apis/${group}/${version}` : `api/${version}`;
 }

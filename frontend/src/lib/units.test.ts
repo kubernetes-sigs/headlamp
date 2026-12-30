@@ -191,6 +191,16 @@ describe('unparseRam', () => {
       unit: 'Bi',
     });
   });
+
+  it('moves to the next unit when the value rounds up to 1024', () => {
+    expect(unparseRam(1073741000)).toEqual({ value: 1, unit: 'Gi' });
+    expect(unparseRam(1048570)).toEqual({ value: 1, unit: 'Mi' });
+    expect(unparseRam(1023.96)).toEqual({ value: 1, unit: 'Ki' });
+  });
+
+  it('keeps the unit when the value rounds below 1024', () => {
+    expect(unparseRam(1023.94 * 1024 * 1024)).toEqual({ value: 1023.9, unit: 'Mi' });
+  });
 });
 
 describe('parseCpu', () => {

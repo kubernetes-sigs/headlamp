@@ -29,7 +29,7 @@ import {
 import { getClusterIdentityGeneration } from '../../../queryClient';
 import { notifyTokenRefreshed } from '../../../queryClient';
 import { usesDiscoveryServerContext } from '../../discoveryOrigin';
-import { ApiError } from './ApiError';
+import { ApiError, getClusterProxyErrorCode } from './ApiError';
 import { makeUrl } from './makeUrl';
 
 // @deprecated BASE_HTTP_URL is deprecated for Electron apps with custom ports.
@@ -71,10 +71,9 @@ export async function backendFetch(url: string | URL, init: RequestInit = {}) {
     response = await fetch(fullUrl, init);
   }
 
+  const { cluster } = init as RequestInit & { cluster?: string };
   if (response.headers.get('X-Headlamp-Auth-Changed') === '1') {
-    notifyTokenRefreshed(
-      (init as RequestInit & { cluster?: string }).cluster ?? clusterFromRequest(url)
-    );
+    notifyTokenRefreshed(cluster ?? clusterFromRequest(url));
   }
 
   // The backend signals through this header that it wants a reload.
@@ -121,9 +120,14 @@ export async function backendFetch(url: string | URL, init: RequestInit = {}) {
       );
     }
 
-    throw new ApiError(maybeErrorMessage ?? 'Unreachable', {
+    const error = new ApiError(maybeErrorMessage ?? 'Unreachable', {
       status: response.status,
     });
+    const code = getClusterProxyErrorCode(response, cluster);
+    if (code) {
+      error.code = code;
+    }
+    throw error;
   }
 
   return response;

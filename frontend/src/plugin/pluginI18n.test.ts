@@ -234,6 +234,12 @@ describe('pluginI18n', () => {
       });
     }
 
+    function requestedLocales(plugin: string) {
+      return localeUrls(fetchSpy)
+        .filter(url => url.includes(`/plugins/${plugin}/`))
+        .map(url => url.split('/').at(-2));
+    }
+
     beforeEach(() => setAppLanguage('en'));
 
     afterEach(() => {
@@ -926,6 +932,90 @@ describe('pluginI18n', () => {
           expect.stringContaining('/locales/pt/translation.json'),
         ])
       );
+    });
+
+    it('loads zh-Hans files for zh at startup', async () => {
+      serveTranslations({ en: { Hello: 'Hello' }, 'zh-Hans': { Hello: '你好' } });
+      setAppLanguage('zh');
+      await initializePluginI18n(
+        'zh-hans-plugin',
+        { name: 'zh-hans-plugin', headlamp: { i18n: ['en', 'zh-Hans', 'zh-Hant'] } },
+        '/plugins/zh-hans-plugin'
+      );
+
+      const t = await getPluginTranslation('zh-hans-plugin');
+
+      expect(t('Hello')).toBe('你好');
+      expect(requestedLocales('zh-hans-plugin')).toEqual(['zh-Hans', 'en']);
+    });
+
+    it('loads zh-Hant files for zh-TW and waits for its zh-Hans fallback', async () => {
+      let releaseHans: () => void = () => {};
+      const hansHeld = new Promise<void>(resolve => (releaseHans = resolve));
+      fetchSpy.mockImplementation(async (url: string) => {
+        if (String(url).includes('/locales/zh-Hans/')) {
+          await hansHeld;
+          return { ok: true, status: 200, json: async () => ({ Region: '地区' }) };
+        }
+        if (String(url).includes('/locales/zh-Hant/')) {
+          return { ok: true, status: 200, json: async () => ({ Hello: '您好' }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ Hello: 'Hello' }) };
+      });
+      await initializePluginI18n(
+        'zh-hant-plugin',
+        { name: 'zh-hant-plugin', headlamp: { i18n: ['en', 'zh-Hans', 'zh-Hant'] } },
+        '/plugins/zh-hant-plugin'
+      );
+      const { result, rerender } = renderHook(() => useTranslation('zh-hant-plugin'));
+      await waitFor(() => expect(result.current.ready).toBe(true));
+
+      setAppLanguage('zh-TW');
+      i18next.languages = ['zh-TW', 'zh', 'en'];
+      await changePluginLanguage('zh-TW');
+      rerender();
+      try {
+        expect(result.current.ready).toBe(false);
+      } finally {
+        releaseHans();
+      }
+
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      expect(result.current.t('Hello')).toBe('您好');
+      expect(result.current.t('Region')).toBe('地区');
+    });
+
+    it.each([
+      { declared: ['zh', 'zh-Hans', 'zh-Hant'], requested: ['zh-Hant', 'zh'] },
+      { declared: ['zh-TW', 'zh-Hant', 'zh-Hans'], requested: ['zh-TW', 'zh-Hans'] },
+    ])('prefers an exact match among $declared', async ({ declared, requested }) => {
+      const plugin = `exact-${requested[0]}-plugin`;
+      setAppLanguage('zh-TW');
+      i18next.languages = ['zh-TW', 'zh', 'en'];
+      await initializePluginI18n(
+        plugin,
+        { name: plugin, headlamp: { i18n: declared } },
+        `/plugins/${plugin}`
+      );
+      await getPluginTranslation(plugin);
+
+      expect(requestedLocales(plugin)).toEqual(requested);
+    });
+
+    it('matches languages other than Chinese exactly', async () => {
+      await initializePluginI18n(
+        'other-languages-plugin',
+        { name: 'other-languages-plugin', headlamp: { i18n: ['fr', 'pt', 'zh-Hans'] } },
+        '/plugins/other-languages-plugin'
+      );
+
+      for (const language of ['zh', 'fr', 'pt-BR']) {
+        setAppLanguage(language);
+        await changePluginLanguage(language);
+      }
+
+      // The plugin's regionless `pt` must not be picked up for `pt-BR`.
+      expect(requestedLocales('other-languages-plugin')).toEqual(['zh-Hans', 'fr']);
     });
 
     it('starts a translator kept from before startup in the current language', async () => {

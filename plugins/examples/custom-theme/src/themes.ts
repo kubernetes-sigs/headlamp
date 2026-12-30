@@ -68,8 +68,7 @@ export const customTheme: AppTheme = {
 // inside an otherwise light theme.
 //
 // Tip: keep `terminal.foreground` at a 4.5:1 contrast ratio against
-// `terminal.background` (WCAG 2.1 AA) so log output stays readable. See
-// `themeAccessibility.test.ts` next to this file for an example assertion.
+// `terminal.background` (WCAG 2.1 AA) so log output stays readable.
 export const customThemeWithTerminal: AppTheme = {
   name: 'my custom theme with terminal',
   base: 'light',

@@ -177,7 +177,7 @@ export const ROLE_BINDING_DUMMY_DATA: KubeRoleBinding[] = [
       {
         kind: 'ServiceAccount',
         name: 'default',
-        namespace: 'default',
+        namespace: 'ci',
       },
     ],
   },

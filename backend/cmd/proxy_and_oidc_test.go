@@ -711,6 +711,51 @@ func TestUpdateCustomContext(t *testing.T) {
 	})
 }
 
+func TestReadServiceAccountTokenBoundsAndRotation(t *testing.T) {
+	t.Run("rejects oversized, empty, and non-regular files", func(t *testing.T) {
+		m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+		dir := t.TempDir()
+
+		oversizedPath := filepath.Join(dir, "oversized-token")
+		require.NoError(t, os.WriteFile(oversizedPath, make([]byte, maxServiceAccountTokenBytes+1), 0o600))
+
+		_, err := m.readServiceAccountToken(oversizedPath)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "exceeds")
+
+		emptyPath := filepath.Join(dir, "empty-token")
+		require.NoError(t, os.WriteFile(emptyPath, []byte("   \n"), 0o600))
+
+		_, err = m.readServiceAccountToken(emptyPath)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "empty")
+
+		_, err = m.readServiceAccountToken(dir)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "not a regular file")
+	})
+
+	t.Run("refreshes when mtime advances", func(t *testing.T) {
+		m := NewMultiplexer(kubeconfig.NewContextStore(), false)
+		tokPath := filepath.Join(t.TempDir(), "token")
+
+		require.NoError(t, os.WriteFile(tokPath, []byte("tok-old"), 0o600))
+
+		got1, err := m.readServiceAccountToken(tokPath)
+		require.NoError(t, err)
+		assert.Equal(t, "tok-old", got1)
+
+		require.NoError(t, os.WriteFile(tokPath, []byte("tok-new"), 0o600))
+
+		future := time.Now().Add(2 * time.Second)
+		require.NoError(t, os.Chtimes(tokPath, future, future))
+
+		got2, err := m.readServiceAccountToken(tokPath)
+		require.NoError(t, err)
+		assert.Equal(t, "tok-new", got2)
+	})
+}
+
 func TestPluginRoutesAndCheckUniqueName(t *testing.T) {
 	t.Run("plugin list and delete routes", func(t *testing.T) {
 		c := cache.New[interface{}]()
@@ -735,7 +780,7 @@ func TestPluginRoutesAndCheckUniqueName(t *testing.T) {
 		reqDel := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/plugins/missing", nil)
 		recDel := httptest.NewRecorder()
 		h.ServeHTTP(recDel, reqDel)
-		assert.Equal(t, http.StatusInternalServerError, recDel.Code)
+		assert.Equal(t, http.StatusNotFound, recDel.Code)
 	})
 
 	t.Run("CheckUniqueName returns true when unique", func(t *testing.T) {
@@ -1007,7 +1052,7 @@ func TestDispatchHelmRoutes(t *testing.T) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 
-		return rec.Code == http.StatusAccepted && strings.Contains(rec.Body.String(), `"status":"success"`)
+		return rec.Code == http.StatusOK && strings.Contains(rec.Body.String(), `"status":"success"`)
 	}, 2*time.Second, 20*time.Millisecond)
 }
 

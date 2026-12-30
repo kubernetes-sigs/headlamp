@@ -58,6 +58,8 @@ const (
 	MaxReconnectBackoff = 10 * time.Minute
 	// HandshakeTimeout is the timeout for the handshake with the client.
 	HandshakeTimeout = 45 * time.Second
+	// maxServiceAccountTokenBytes bounds the in-cluster token file read, matching pkg/auth/helm.go.
+	maxServiceAccountTokenBytes int64 = 64 << 10
 	// CleanupRoutineInterval is the interval at which the multiplexer cleans up unused connections.
 	CleanupRoutineInterval = 5 * time.Minute
 	// SecureWebSocketScheme is the secure WebSocket scheme.
@@ -79,6 +81,9 @@ var (
 	// errMultiplexerIdentityChanged rejects work submitted on a socket whose
 	// stateless owner was invalidated by an account change.
 	errMultiplexerIdentityChanged = errors.New("multiplexer identity changed; reconnect required")
+	// errInvalidSubscriptionPath rejects a client path that contains a parent
+	// dot segment, including percent-encoded forms.
+	errInvalidSubscriptionPath = errors.New("invalid subscription path")
 )
 
 // watchExpiredEvent is the watch event the cluster sends when a resource version expires.
@@ -420,6 +425,10 @@ func (m *Multiplexer) readServiceAccountToken(path string) (string, error) {
 		return "", fmt.Errorf("stat service account token file: %w", err)
 	}
 
+	if !stat.Mode().IsRegular() {
+		return "", fmt.Errorf("service account token file is not a regular file")
+	}
+
 	m.saTokenMu.RLock()
 	entry, ok := m.saTokenCache[path]
 	m.saTokenMu.RUnlock()
@@ -428,7 +437,11 @@ func (m *Multiplexer) readServiceAccountToken(path string) (string, error) {
 		return entry.token, nil
 	}
 
-	tokenBytes, err := os.ReadFile(path) //nolint:gosec // Service account token file path from cluster config
+	tokenBytes, err := kubeconfig.ReadBoundedRegularFile(
+		path,
+		maxServiceAccountTokenBytes,
+		"service account token",
+	)
 	if err != nil {
 		return "", fmt.Errorf("reading service account token file: %w", err)
 	}
@@ -599,6 +612,7 @@ func (c *Connection) closeTransport() bool {
 
 // establishClusterConnectionContext dials the subscription using the validated
 // owner for context selection and the client routing ID for message delivery.
+// A client path containing a ".." segment is rejected before any dial.
 //
 //nolint:funlen // Context revalidation and transport setup share one dial boundary.
 func (m *Multiplexer) establishClusterConnectionContext(
@@ -607,6 +621,10 @@ func (m *Multiplexer) establishClusterConnectionContext(
 	ownerID, query, dialQuery, watchContextKey string,
 	token *string,
 ) (*Connection, error) {
+	if _, ok := prepareClientPath(key.path); !ok {
+		return nil, errInvalidSubscriptionPath
+	}
+
 	clusterContext, err := m.resolveSubscriptionContext(key.clusterID, ownerID, watchContextKey)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldClusterID: key.clusterID}, err, "getting cluster config")
@@ -1440,7 +1458,18 @@ func (m *Multiplexer) upgradeClient(w http.ResponseWriter, r *http.Request) (*we
 		}
 	}
 
-	return upgrader.Upgrade(w, r, nil)
+	clientConn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	// Without a read limit gorilla/websocket buffers a message of any size, so
+	// a single oversized frame could exhaust the backend's memory. A message
+	// over the limit makes the next read fail and closes the connection with
+	// close code 1009 (message too big).
+	clientConn.SetReadLimit(maxClientMessageBytes)
+
+	return clientConn, nil
 }
 
 func closeOverloadedMultiplexerClient(client *websocket.Conn) {
@@ -1452,6 +1481,14 @@ func closeOverloadedMultiplexerClient(client *websocket.Conn) {
 const (
 	clientRequestQueueSize = 32
 	multiplexerRequestType = "REQUEST"
+
+	// maxClientMessageBytes is the largest message the multiplexer accepts from
+	// a client WebSocket. Client messages only carry routing fields and the
+	// small request payload to forward, so 1 MiB, the same bound as other
+	// Headlamp API request bodies, leaves ample room. Keep client messages
+	// small because the frontend reconnects after a close and could otherwise
+	// resend an oversized subscription.
+	maxClientMessageBytes int64 = 1024 * 1024
 )
 
 type clientRequest struct {
@@ -2788,7 +2825,12 @@ func (m *Multiplexer) createConnectionKey(
 // It converts HTTP schemes to WebSocket schemes: https:// -> wss://, http:// -> ws://.
 // If url.Parse fails, a warning is logged and a fallback invalid WebSocket URL is returned,
 // which will cause the connection attempt to fail with a clear error.
+// "." segments in the client path are removed before the join. A ".." segment,
+// including percent-encoded and repeatedly encoded dots, is not appended, so the
+// dial target stays on the cluster server path prefix.
 func createWebSocketURL(host, path, query string) string {
+	prepared, pathOK := prepareClientPath(path)
+
 	// If host doesn't have a scheme, prepend https:// for proper parsing
 	if !strings.Contains(host, "://") {
 		host = "https://" + host
@@ -2798,8 +2840,13 @@ func createWebSocketURL(host, path, query string) string {
 	if err != nil {
 		// Log a warning but continue with best effort - the connection will fail anyway
 		logger.Log(logger.LevelWarn, nil, err, "parsing cluster host URL")
-		// Return a fallback URL that will cause a clear connection error
-		return SecureWebSocketScheme + "://invalid-url" + path
+		// Return a fallback URL that will cause a clear connection error.
+		// A client path with ".." is omitted so the fallback cannot carry it.
+		if !pathOK {
+			return SecureWebSocketScheme + "://invalid-url"
+		}
+
+		return SecureWebSocketScheme + "://invalid-url" + prepared
 	}
 
 	// Convert HTTP/HTTPS scheme to WebSocket scheme and preserve existing ws/wss schemes.
@@ -2815,7 +2862,11 @@ func createWebSocketURL(host, path, query string) string {
 		u.Scheme = SecureWebSocketScheme
 	}
 
-	u.Path = singleJoiningSlash(u.Path, path)
+	// Keep the server prefix unchanged when the client path contains "..".
+	if pathOK {
+		u.Path = singleJoiningSlash(u.Path, prepared)
+	}
+
 	u.RawQuery = query
 
 	return u.String()
@@ -2824,7 +2875,8 @@ func createWebSocketURL(host, path, query string) string {
 // singleJoiningSlash joins two URL paths with a single slash, mirroring the
 // helper used by net/http/httputil. It preserves the cluster server's path
 // prefix (e.g. when the kubeconfig points at a reverse-proxy that routes by
-// URL path such as Warpgate).
+// URL path such as Warpgate). The client path must already be free of dot
+// segments; cleaning the joined result would let ".." erase that prefix.
 func singleJoiningSlash(a, b string) string {
 	aslash := strings.HasSuffix(a, "/")
 	bslash := strings.HasPrefix(b, "/")
@@ -2837,6 +2889,93 @@ func singleJoiningSlash(a, b string) string {
 	}
 
 	return a + b
+}
+
+// prepareClientPath normalizes a client subscription path before it is joined
+// onto the cluster server prefix. "." segments are removed. ok is false when
+// the path contains a ".." segment after percent-decoding, including mixed-case
+// encodings (%2e, %2E) and repeated encoding (%252e); the path must not be joined.
+func prepareClientPath(clientPath string) (string, bool) {
+	if clientPath == "" {
+		return "", true
+	}
+
+	if pathHasParentSegment(clientPath) {
+		return "", false
+	}
+
+	return removeDotSegments(clientPath), true
+}
+
+// pathHasParentSegment reports whether clientPath contains a ".." segment once
+// percent-encoding, including repeated encoding, has been decoded.
+func pathHasParentSegment(clientPath string) bool {
+	decoded, ok := unescapePathRepeatedly(clientPath)
+	if !ok {
+		return true
+	}
+
+	for _, segment := range strings.Split(decoded, "/") {
+		if segment == ".." {
+			return true
+		}
+	}
+
+	return false
+}
+
+// maxPathUnescapePasses bounds how many times a client path is percent-decoded.
+// Each pass removes only the two extra bytes of one encoding layer ("%25" becomes
+// "%"), so decoding until the value is stable would be quadratic in the path
+// length. A small fixed limit keeps the work linear in the path length.
+const maxPathUnescapePasses = 8
+
+// unescapePathRepeatedly applies URL path unescaping until the value is stable.
+// ok is false when an escape sequence is invalid or the value is still encoded
+// after maxPathUnescapePasses decoding passes; callers reject such paths.
+func unescapePathRepeatedly(raw string) (string, bool) {
+	current := raw
+
+	for range maxPathUnescapePasses {
+		next, err := url.PathUnescape(current)
+		if err != nil {
+			return "", false
+		}
+
+		if next == current {
+			return current, true
+		}
+
+		current = next
+	}
+
+	// The pass limit is exhausted. Accept the value only if it is already
+	// fully decoded; otherwise fail closed.
+	next, err := url.PathUnescape(current)
+	if err != nil || next != current {
+		return "", false
+	}
+
+	return current, true
+}
+
+// removeDotSegments drops "." segments, including a segment whose encoding
+// decodes to ".". Other segments are preserved, so a name that merely contains
+// an encoded dot is not rewritten.
+func removeDotSegments(clientPath string) string {
+	parts := strings.Split(clientPath, "/")
+	kept := make([]string, 0, len(parts))
+
+	for _, part := range parts {
+		decoded, ok := unescapePathRepeatedly(part)
+		if ok && decoded == "." {
+			continue
+		}
+
+		kept = append(kept, part)
+	}
+
+	return strings.Join(kept, "/")
 }
 
 type clientWriteError struct {
