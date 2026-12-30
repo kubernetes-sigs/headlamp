@@ -1976,7 +1976,8 @@ export class PluginManager {
     try {
       await recoverAllPluginStaging(destinationFolder, signal);
       if (signal?.aborted) throw pluginLifecycleAbortError();
-      // @todo: should list call take progressCallback?
+      // list reports its result through a callback that ends the operation, so keep it
+      // silent here and forward only update progress to the caller.
       const installedPlugins = PluginManager.list(destinationFolder);
       if (!installedPlugins) {
         throw new Error('InstalledPlugins not found');
@@ -2132,7 +2133,8 @@ export class PluginManager {
     beforeRemove?: (folderName: string) => void
   ): void {
     try {
-      // @todo: should list call take progressCallback?
+      // list reports its result through a callback that ends the operation, so keep it
+      // silent here and forward only uninstall progress to the caller.
       const installedPlugins = PluginManager.list(folder);
       if (!installedPlugins) {
         throw new Error('InstalledPlugins not found');
@@ -2173,8 +2175,8 @@ export class PluginManager {
   /**
    * Lists all valid plugins in the specified folder.
    * @param {string} [folder=defaultUserPluginsDir()] - The folder to list plugins from.
-   * @param {function} [progressCallback=null] - Optional callback for progress updates.
-   * @returns {Array<object>} An array of objects representing valid plugins.
+   * @param {function} [progressCallback=null] - Optional callback for progress updates. When set, the result is sent to this callback and the method returns undefined.
+   * @returns {Array<object> | void} An array of objects representing valid plugins, or undefined when a progress callback is provided.
    */
   static list(
     folder = defaultUserPluginsDir(),
