@@ -57,6 +57,31 @@ func TestReadServiceAccountNamespace(t *testing.T) {
 	}
 }
 
+func TestReadServiceAccountNamespaceFileBounds(t *testing.T) {
+	dir := t.TempDir()
+	validPath := filepath.Join(dir, "namespace")
+
+	require.NoError(t, os.WriteFile(validPath, []byte("  kube-system\n"), 0o600))
+
+	ns, err := readServiceAccountNamespaceFile(validPath)
+	require.NoError(t, err)
+	assert.Equal(t, "kube-system", ns)
+
+	oversizedPath := filepath.Join(dir, "oversized")
+	require.NoError(t, os.WriteFile(oversizedPath, make([]byte, maxServiceAccountNamespaceBytes+1), 0o600))
+
+	_, err = readServiceAccountNamespaceFile(oversizedPath)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "service account namespace exceeds")
+
+	_, err = readServiceAccountNamespaceFile(dir)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "regular")
+
+	_, err = readServiceAccountNamespaceFile(filepath.Join(dir, "missing"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
 func TestGetOIDCLogoutProviderInsecureAndCustomIssuer(t *testing.T) {
 	const customIssuer = "https://custom-issuer.example.com"
 

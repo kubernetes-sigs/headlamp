@@ -158,6 +158,10 @@ var maxProxyResponseSize int64 = 100 * 1024 * 1024
 // Kubernetes payloads.
 const maxRequestBodySize int64 = 1 * 1024 * 1024
 
+// maxServiceAccountNamespaceBytes bounds the in-cluster namespace file read
+// (a DNS-1123 label is at most 63 bytes; 4 KiB leaves generous room for whitespace).
+const maxServiceAccountNamespaceBytes int64 = 4 << 10
+
 // externalProxyTimeout is the maximum time to wait for a proxy response.
 //
 //nolint:gochecknoglobals // allow test override
@@ -846,7 +850,15 @@ func addPluginListRoute(config *HeadlampConfig, r *mux.Router) {
 }
 
 func readServiceAccountNamespace() (string, error) {
-	data, err := os.ReadFile(serviceAccountNamespacePath)
+	return readServiceAccountNamespaceFile(serviceAccountNamespacePath)
+}
+
+func readServiceAccountNamespaceFile(path string) (string, error) {
+	data, err := kubeconfig.ReadBoundedRegularFile(
+		path,
+		maxServiceAccountNamespaceBytes,
+		"service account namespace",
+	)
 	if err != nil {
 		return "", fmt.Errorf("read service account namespace: %w", err)
 	}
