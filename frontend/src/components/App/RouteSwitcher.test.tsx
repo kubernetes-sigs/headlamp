@@ -391,6 +391,66 @@ describe('RouteSwitcher', () => {
       });
     }
   );
+
+  // The backend refuses the token by name, so a same-named token-only stateless entry cannot
+  // log in with one either: the token form would only fail.
+  it('routes a 401 to /login when the server refuses tokens for a same-named cluster', async () => {
+    const error: any = new Error('HTTP 401');
+    error.status = 401;
+    vi.mocked(useCluster).mockReturnValue('cluster-a');
+    vi.mocked(getCluster).mockReturnValue('cluster-a');
+    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': { auth_type: '' } as any });
+    vi.mocked(testAuthWithRetry).mockRejectedValue(error);
+    store.dispatch(
+      setConfig({
+        clusters: {
+          'cluster-a': {
+            name: 'cluster-a',
+            auth_type: 'oidc',
+            meta_data: { tokenLoginDisabled: true },
+          } as any,
+        },
+        disableTokenLogin: true,
+      })
+    );
+    store.dispatch(
+      setStatelessConfig({
+        statelessClusters: { 'cluster-a': { name: 'cluster-a', auth_type: '' } as any },
+      })
+    );
+    window.history.pushState({}, '', '/c/cluster-a/workloads');
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    try {
+      render(
+        <Provider store={store}>
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter initialEntries={['/c/cluster-a/workloads']}>
+              <CurrentPath />
+              <AuthRoute
+                path="/c/:cluster/workloads"
+                sidebar={null}
+                requiresAuth
+                requiresCluster={false}
+                requiresToken={() => true}
+              >
+                <div>Protected content</div>
+              </AuthRoute>
+            </MemoryRouter>
+          </QueryClientProvider>
+        </Provider>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('current-route')).toHaveTextContent(/\/login$/);
+      });
+    } finally {
+      store.dispatch(setConfig({ clusters: null, disableTokenLogin: false }));
+      store.dispatch(setStatelessConfig({ statelessClusters: null }));
+    }
+  });
 });
 
 describe('AuthRoute pre-open hooks', () => {

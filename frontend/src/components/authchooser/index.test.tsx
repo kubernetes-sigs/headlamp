@@ -16,7 +16,7 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import nock from 'nock';
 import { Provider } from 'react-redux';
@@ -772,5 +772,253 @@ describe('AuthChooser component', () => {
         expect(window.location.href).toBe('');
       }
     );
+  });
+
+  describe('when the login choice is shown (autologin off)', () => {
+    const renderChooser = () =>
+      render(
+        <Provider store={store}>
+          <ThemeProvider theme={theme}>
+            <QueryClientProvider client={queryClient}>
+              <MemoryRouter
+                initialEntries={[
+                  {
+                    pathname: '/auth',
+                    state: { from: { pathname: '/c/test-cluster/workloads' } },
+                  },
+                ]}
+              >
+                <Route path="/auth">
+                  <AuthChooser>
+                    <div>Children Content</div>
+                  </AuthChooser>
+                </Route>
+              </MemoryRouter>
+            </QueryClientProvider>
+          </ThemeProvider>
+        </Provider>
+      );
+
+    // tokenLoginDisabled is the mark the backend puts on the clusters it refuses a token for.
+    const configureOidcCluster = (
+      disableTokenLogin: boolean,
+      tokenLoginDisabled = disableTokenLogin
+    ) =>
+      store.dispatch(
+        setConfig({
+          clusters: {
+            'test-cluster': {
+              name: 'test-cluster',
+              auth_type: 'oidc',
+              meta_data: { auth_type: 'oidc', tokenLoginDisabled },
+            } as any,
+          },
+          oidcAutoLogin: false,
+          disableTokenLogin,
+        })
+      );
+
+    it('hides "Use A Token" for an OIDC cluster when token login is disabled', async () => {
+      configureOidcCluster(true);
+
+      renderChooser();
+
+      expect(await screen.findByText('Sign In')).toBeInTheDocument();
+      expect(screen.queryByText('Use A Token')).not.toBeInTheDocument();
+    });
+
+    it('shows "Use A Token" for an OIDC cluster when token login is not disabled', async () => {
+      configureOidcCluster(false);
+
+      renderChooser();
+
+      expect(await screen.findByText('Sign In')).toBeInTheDocument();
+      expect(screen.getByText('Use A Token')).toBeInTheDocument();
+    });
+
+    // auth_type is 'oidc' for any auth provider, such as gcp or azure. The backend only
+    // refuses the token of the clusters it marks, so the others must keep the option.
+    it('keeps "Use A Token" when the backend does not refuse the token of the cluster', async () => {
+      configureOidcCluster(true, false);
+
+      renderChooser();
+
+      expect(await screen.findByText('Sign In')).toBeInTheDocument();
+      expect(screen.getByText('Use A Token')).toBeInTheDocument();
+    });
+
+    it('shows "Use A Token" for a cluster without OIDC', () => {
+      render(
+        <Provider store={store}>
+          <ThemeProvider theme={theme}>
+            <MemoryRouter>
+              <PureAuthChooser
+                title="Authentication"
+                testingTitle="Getting auth info"
+                testingAuth={false}
+                error={null}
+                oauthUrl=""
+                clusterAuthType=""
+                clusterName="token-cluster"
+                disableTokenLogin={false}
+                handleOidcAuth={() => {}}
+                handleTokenAuth={() => {}}
+                handleTryAgain={() => {}}
+                handleBackButtonPress={() => {}}
+              />
+            </MemoryRouter>
+          </ThemeProvider>
+        </Provider>
+      );
+
+      expect(screen.getByText('Use A Token')).toBeInTheDocument();
+    });
+
+    it('does not go to the token page when a refresh marks the cluster during the auth check', async () => {
+      store.dispatch(
+        setConfig({
+          clusters: { 'test-cluster': { name: 'test-cluster' } as any },
+          oidcAutoLogin: false,
+        })
+      );
+      let failAuth: (err: any) => void = () => {};
+      vi.mocked(testAuth).mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          failAuth = reject;
+        })
+      );
+
+      renderChooser();
+      await waitFor(() => expect(vi.mocked(testAuth)).toHaveBeenCalled());
+
+      act(() => {
+        configureOidcCluster(true);
+      });
+      const err401: any = new Error('Unauthorized');
+      err401.status = 401;
+      await act(async () => {
+        failAuth(err401);
+      });
+
+      // Going to the token page would leave /auth and unmount the chooser.
+      expect(await screen.findByText('Sign In')).toBeInTheDocument();
+    });
+
+    // useToken survives config refreshes, so it can be left from before the cluster used OIDC.
+    it('does not send a cluster that refuses tokens to the token page', async () => {
+      store.dispatch(
+        setConfig({
+          clusters: {
+            'test-cluster': {
+              name: 'test-cluster',
+              auth_type: 'oidc',
+              useToken: true,
+              meta_data: { auth_type: 'oidc', tokenLoginDisabled: true },
+            } as any,
+          },
+          oidcAutoLogin: false,
+          disableTokenLogin: true,
+        })
+      );
+
+      renderChooser();
+
+      expect(await screen.findByText('Sign In')).toBeInTheDocument();
+      expect(screen.queryByText('Use A Token')).not.toBeInTheDocument();
+    });
+
+    // The backend also marks aliases such as "name;" that do not use OIDC: they can sign in
+    // neither with OIDC nor with a token, so the chooser must offer neither.
+    it('offers no login for a marked cluster without OIDC', async () => {
+      const error: any = new Error('Unauthorized');
+      error.status = 401;
+      vi.mocked(testAuth).mockRejectedValue(error);
+      store.dispatch(
+        setConfig({
+          clusters: {
+            'test-cluster': {
+              name: 'test-cluster',
+              auth_type: '',
+              meta_data: { tokenLoginDisabled: true },
+            } as any,
+          },
+          oidcAutoLogin: false,
+          disableTokenLogin: true,
+        })
+      );
+
+      renderChooser();
+
+      await waitFor(() => expect(testAuth).toHaveBeenCalled());
+      // Still on the chooser: a redirect to the token page would unmount it.
+      await waitFor(() =>
+        expect(document.getElementById('authchooser-dialog-title')).toBeInTheDocument()
+      );
+      expect(screen.queryByText('Sign In')).not.toBeInTheDocument();
+      expect(screen.queryByText('Use A Token')).not.toBeInTheDocument();
+    });
+
+    // The mocked hook is never stale, so only the real one shows this.
+    describe('with the real useClustersConf', () => {
+      const mockedUseClustersConf = vi.mocked(useClustersConf);
+      const mockedImplementation = mockedUseClustersConf.getMockImplementation();
+
+      beforeEach(async () => {
+        const actual = await vi.importActual<typeof import('../../lib/k8s')>('../../lib/k8s');
+        mockedUseClustersConf.mockImplementation(actual.useClustersConf);
+      });
+
+      afterEach(() => {
+        // Unmount first: the chooser must not render again with the other hook.
+        cleanup();
+        store.dispatch(setStatelessConfig({ statelessClusters: null }));
+        mockedUseClustersConf.mockImplementation(mockedImplementation!);
+      });
+
+      it('hides "Use A Token" when a new config disables it for the same cluster', async () => {
+        configureOidcCluster(false);
+
+        renderChooser();
+
+        expect(await screen.findByText('Use A Token')).toBeInTheDocument();
+
+        act(() => {
+          configureOidcCluster(true);
+        });
+
+        await waitFor(() => {
+          expect(screen.queryByText('Use A Token')).not.toBeInTheDocument();
+        });
+        expect(screen.getByText('Sign In')).toBeInTheDocument();
+      });
+
+      it.each([
+        ['an OIDC', 'oidc'],
+        ['a token', ''],
+      ])(
+        'offers only "Sign In" when %s stateless cluster has the same name',
+        async (_, authType) => {
+          vi.mocked(testAuth).mockReturnValue(new Promise(() => {}));
+          configureOidcCluster(true);
+          store.dispatch(
+            setStatelessConfig({
+              statelessClusters: {
+                'test-cluster': {
+                  name: 'test-cluster',
+                  auth_type: authType,
+                  meta_data: { auth_type: authType },
+                } as any,
+              },
+            })
+          );
+
+          renderChooser();
+
+          expect(await screen.findByText('Sign In')).toBeInTheDocument();
+          expect(screen.queryByText('Use A Token')).not.toBeInTheDocument();
+          expect(testAuth).not.toHaveBeenCalled();
+        }
+      );
+    });
   });
 });

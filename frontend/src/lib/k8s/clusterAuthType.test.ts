@@ -36,7 +36,27 @@ import {
   canLogoutFromProvider,
   getClusterAuthQueryState,
   getClusterAuthType,
+  isTokenLoginDisabled,
 } from './clusterAuthType';
+
+describe('isTokenLoginDisabled', () => {
+  const marked = { sample: { name: 'sample', meta_data: { tokenLoginDisabled: true } } } as any;
+
+  it.each(['clusters', 'statelessClusters', 'allClusters'] as const)(
+    'reads the mark from %s',
+    key => {
+      const config = { ...store.getState().config, disableTokenLogin: true, [key]: marked };
+      expect(isTokenLoginDisabled(config, 'sample')).toBe(true);
+      expect(isTokenLoginDisabled(config, 'other')).toBe(false);
+    }
+  );
+
+  // A cluster entry can keep its mark after the server stops refusing tokens.
+  it('ignores a mark once the server allows token login', () => {
+    const config = { ...store.getState().config, disableTokenLogin: false, clusters: marked };
+    expect(isTokenLoginDisabled(config, 'sample')).toBe(false);
+  });
+});
 
 describe('getClusterAuthType', () => {
   it.each(['clusters', 'statelessClusters', 'allClusters'] as const)(

@@ -195,6 +195,7 @@ type clientConfig struct {
 	IsDynamicClusterEnabled   bool                          `json:"isDynamicClusterEnabled"`
 	NamespaceDiscoveryEnabled bool                          `json:"namespaceDiscoveryEnabled"`
 	AllowKubeconfigChanges    bool                          `json:"allowKubeconfigChanges"`
+	DisableTokenLogin         bool                          `json:"disableTokenLogin"`
 	DefaultPodDebugImage      string                        `json:"defaultPodDebugImage"`
 	DefaultNodeShellImage     string                        `json:"defaultNodeShellImage"`
 	DefaultNodeShellNamespace string                        `json:"defaultNodeShellNamespace"`
@@ -3248,6 +3249,7 @@ func (c *HeadlampConfig) getConfig(w http.ResponseWriter, r *http.Request) {
 		IsDynamicClusterEnabled:   c.EnableDynamicClusters,
 		NamespaceDiscoveryEnabled: c.EnableNamespaceDiscovery,
 		AllowKubeconfigChanges:    c.AllowKubeconfigChanges && !c.UseInCluster,
+		DisableTokenLogin:         c.DisableTokenLogin,
 		DefaultPodDebugImage:      c.PodDebugImage,
 		DefaultNodeShellImage:     c.NodeShellImage,
 		DefaultNodeShellNamespace: c.NodeShellNamespace,
@@ -3257,6 +3259,8 @@ func (c *HeadlampConfig) getConfig(w http.ResponseWriter, r *http.Request) {
 		OidcAutoLogin:             c.OidcAutoLogin,
 		BackstageOrigin:           c.BackstageOrigin,
 	}
+
+	c.markTokenLoginDisabled(cc.Clusters)
 
 	if c.AdminSettings != nil {
 		cc.AdminSettings = c.AdminSettings
@@ -5689,6 +5693,127 @@ func (c *HeadlampConfig) handleMultiplexerAuth(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// isTokenLoginDisabled reports whether a pasted token must be refused for the cluster: it is,
+// when the browser would send the token's cookie with the requests of an OIDC cluster and the
+// backend would read it there. That covers aliases such as "name;", since net/http drops ';'
+// from the cookie path, but not a distinct cluster whose name only sanitizes to the same cookie
+// name, such as "prodeu" next to "prod.eu": their cookie paths differ.
+func (c *HeadlampConfig) isTokenLoginDisabled(cluster string) bool {
+	if !c.DisableTokenLogin {
+		return false
+	}
+
+	contexts, err := c.KubeConfigStore.GetContexts()
+	if err != nil {
+		return true
+	}
+
+	return tokenCookieReachesAny(cluster, oidcClusterNames(contexts))
+}
+
+// oidcClusterNames returns the names of the clusters that users sign in to with OIDC.
+// Internal contexts are left out: they belong to a single user and are stored under a key
+// that also holds the user ID, so their name is not the name of a cluster's cookie and must
+// not decide what other users can do.
+func oidcClusterNames(contexts []*kubeconfig.Context) []string {
+	var names []string
+
+	for _, kContext := range contexts {
+		if kContext.Internal || !isOIDCContext(kContext) {
+			continue
+		}
+
+		names = append(names, kContext.Name)
+	}
+
+	return names
+}
+
+// tokenCookieReachesAny reports whether the token cookie stored for cluster is read for any of
+// the targets: the backend reads it by its sanitized name, and the browser only sends it to the
+// request paths its Path matches.
+func tokenCookieReachesAny(cluster string, targets []string) bool {
+	name := auth.SanitizeClusterName(cluster)
+	cookiePath := storedCookiePath(cluster)
+
+	for _, target := range targets {
+		// The stored path of the cluster itself can differ from its request path, e.g. "name;".
+		if target == cluster {
+			return true
+		}
+
+		if auth.SanitizeClusterName(target) == name &&
+			cookiePathMatches(cookiePath, auth.GetCookiePath("", target)+"/") {
+			return true
+		}
+	}
+
+	return false
+}
+
+// storedCookiePath returns the Path a cluster's token cookie is stored with: net/http drops
+// the bytes a cookie path cannot hold, such as ';'.
+func storedCookiePath(cluster string) string {
+	cookie := (&http.Cookie{
+		Name: "c", Path: auth.GetCookiePath("", cluster),
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	}).String()
+	_, path, _ := strings.Cut(cookie, "; Path=")
+	path, _, _ = strings.Cut(path, ";")
+
+	return path
+}
+
+// cookiePathMatches implements the path-match of RFC 6265, section 5.1.4.
+func cookiePathMatches(cookiePath, requestPath string) bool {
+	if !strings.HasPrefix(requestPath, cookiePath) {
+		return false
+	}
+
+	return len(requestPath) == len(cookiePath) ||
+		strings.HasSuffix(cookiePath, "/") ||
+		requestPath[len(cookiePath)] == '/'
+}
+
+// isOIDCContext reports whether users sign in to the context with OIDC. AuthType() cannot
+// tell: it is "oidc" for any auth provider, such as gcp or azure.
+func isOIDCContext(kContext *kubeconfig.Context) bool {
+	if kContext.OidcConf != nil {
+		return true
+	}
+
+	authInfo := kContext.AuthInfo
+
+	return authInfo != nil && authInfo.AuthProvider != nil && authInfo.AuthProvider.Name == "oidc"
+}
+
+// markTokenLoginDisabled tells the frontend which clusters refuse a pasted token, so that it
+// only hides the option for them. The auth_type of a cluster is not enough for that, since it
+// is "oidc" for any auth provider.
+func (c *HeadlampConfig) markTokenLoginDisabled(clusters []Cluster) {
+	if !c.DisableTokenLogin {
+		return
+	}
+
+	contexts, err := c.KubeConfigStore.GetContexts()
+	if err != nil {
+		return
+	}
+
+	names := oidcClusterNames(contexts)
+
+	for _, cluster := range clusters {
+		// A cluster that failed to load has no metadata, and cannot be logged in to anyway.
+		if cluster.Metadata == nil {
+			continue
+		}
+
+		if tokenCookieReachesAny(cluster.Name, names) {
+			cluster.Metadata["tokenLoginDisabled"] = true
+		}
+	}
+}
+
 // handleSetToken sets the authentication token in a cookie.
 // If the token is an empty string, the cookie is cleared.
 func (c *HeadlampConfig) handleSetToken(w http.ResponseWriter, r *http.Request) {
@@ -5706,6 +5831,11 @@ func (c *HeadlampConfig) handleSetToken(w http.ResponseWriter, r *http.Request) 
 	// Validate cluster name is provided
 	if cluster == "" {
 		http.Error(w, "Cluster name is required", http.StatusBadRequest)
+		return
+	}
+
+	if req.Token != "" && c.isTokenLoginDisabled(cluster) {
+		http.Error(w, "Token login is disabled for this cluster", http.StatusForbidden)
 		return
 	}
 

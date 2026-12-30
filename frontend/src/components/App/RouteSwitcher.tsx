@@ -22,7 +22,7 @@ import { Redirect, Route, RouteProps, Switch, useHistory } from 'react-router-do
 import { getProductName } from '../../helpers/getProductInfo';
 import { getCluster, getSelectedClusters } from '../../lib/cluster';
 import { useCluster, useClustersConf } from '../../lib/k8s';
-import { getClusterAuthQueryState } from '../../lib/k8s/clusterAuthType';
+import { getClusterAuthQueryState, isTokenLoginDisabled } from '../../lib/k8s/clusterAuthType';
 import { createRouteURL } from '../../lib/router/createRouteURL';
 import { getDefaultRoutes } from '../../lib/router/getDefaultRoutes';
 import { getRoutePath } from '../../lib/router/getRoutePath';
@@ -153,12 +153,13 @@ export function getAuthRedirectRoute(
   currentCluster: string | null,
   clusterConf: { auth_type?: string; uses_service_account_token?: boolean } | null,
   isError: boolean,
-  isExplicitAuthError: boolean
+  isExplicitAuthError: boolean,
+  tokenLoginDisabled = false
 ) {
   if (!currentCluster) {
     return 'chooser';
   }
-  if (clusterConf?.auth_type === 'oidc') {
+  if (clusterConf?.auth_type === 'oidc' || tokenLoginDisabled) {
     return 'login';
   }
   if (isError && isExplicitAuthError && !clusterConf?.uses_service_account_token) {
@@ -220,7 +221,8 @@ export function AuthRoute(props: AuthRouteProps) {
     currentCluster,
     clusterConf ?? null,
     query.isError,
-    isExplicitAuthError
+    isExplicitAuthError,
+    isTokenLoginDisabled(config, cluster)
   );
 
   function getRenderer({ location }: RouteProps) {

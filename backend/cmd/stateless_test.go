@@ -281,6 +281,39 @@ func TestParseKubeConfigValidClusterReturnedWhenBatchContainsInvalidEntry(t *tes
 	assert.Greater(t, len(config.Clusters), 0, "expected valid clusters to be returned despite the invalid entry")
 }
 
+// A browser-imported cluster whose token cookie the server's OIDC cluster would read must not
+// offer "Use A Token", since set-token refuses it.
+func TestParseKubeConfigMarksTokenLoginDisabled(t *testing.T) {
+	kubeConfigByte, err := os.ReadFile("./headlamp_testdata/kubeconfig")
+	require.NoError(t, err)
+
+	oidc := oidcContext()
+	oidc.Name = "minikube"
+	c := newSetTokenConfig(t, true, oidc)
+	c.EnableDynamicClusters = true
+	c.KubeConfigDir = t.TempDir()
+	handler := createHeadlampHandler(newTestHandlerCtx(t), c)
+
+	body := map[string]interface{}{
+		"kubeconfigs": []string{base64.StdEncoding.EncodeToString(kubeConfigByte)},
+	}
+
+	resp, err := getResponseFromRestrictedEndpoint(handler, "POST", "/parseKubeConfig", body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.Code)
+
+	var config clientConfig
+
+	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &config))
+
+	marked := map[string]bool{}
+	for _, cluster := range config.Clusters {
+		marked[cluster.Name] = cluster.Metadata["tokenLoginDisabled"] == true
+	}
+
+	assert.Equal(t, map[string]bool{"minikube": true, "docker-desktop": false}, marked)
+}
+
 func TestParseKubeConfigAllowsLocalCredentialsOnlyOnDesktop(t *testing.T) {
 	data, err := clientcmd.Write(api.Config{
 		Clusters: map[string]*api.Cluster{"api": {
