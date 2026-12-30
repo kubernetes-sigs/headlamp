@@ -32,7 +32,7 @@ import { request } from './clusterRequests';
  *  will check both locations in priority order.
  *
  * @returns Resolves to the parsed response body if present; otherwise `undefined`.
- * @throws {error} — If the response status is not ok.
+ * @throws {Error} - If the response status is not ok.
  *
  * @example
  * // Call to delete a plugin named 'examplePlugin' from user-plugins
