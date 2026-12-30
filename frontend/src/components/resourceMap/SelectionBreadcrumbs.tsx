@@ -100,7 +100,9 @@ export function SelectionBreadcrumbs({
         ) : null;
 
         const subtitle = it.subtitle ?? it?.kubeObject?.kind;
-        const subtitleElement = subtitle ? <Box sx={{ opacity: 0.7 }}>{subtitle}</Box> : null;
+        const subtitleElement = subtitle ? (
+          <Box sx={{ color: 'text.secondary' }}>{subtitle}</Box>
+        ) : null;
         const label = getLabel(it);
         // Include the subtitle so the tooltip (and the aria-label the tooltip
         // sets on its child) announces both the subtitle and the label, rather
