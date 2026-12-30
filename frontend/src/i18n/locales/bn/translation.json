@@ -546,6 +546,7 @@
   "Image": "ইমেজ",
   "Image pull policy": "ইমেজ পুল পলিসি",
   "Images": "ইমেজ",
+  "Immutable": "",
   "In use by {{count}}_one": "",
   "In use by {{count}}_other": "",
   "In-cluster": "Cluster",

@@ -546,6 +546,7 @@
   "Image": "",
   "Image pull policy": "Görüntü çekme ilkesi",
   "Images": "Görüntüler",
+  "Immutable": "",
   "In use by {{count}}_one": "",
   "In use by {{count}}_other": "",
   "In-cluster": "Küme içi",

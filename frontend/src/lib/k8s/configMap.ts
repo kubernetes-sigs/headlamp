@@ -20,6 +20,8 @@ import { KubeObject, type KubeObjectInterface } from './KubeObject';
 export interface KubeConfigMap extends KubeObjectInterface {
   binaryData?: StringDict;
   data?: StringDict;
+  /** When true, data and binaryData can't be changed, only the whole ConfigMap deleted. */
+  immutable?: boolean;
 }
 
 class ConfigMap extends KubeObject<KubeConfigMap> {
@@ -34,6 +36,11 @@ class ConfigMap extends KubeObject<KubeConfigMap> {
 
   get data() {
     return this.jsonData.data;
+  }
+
+  /** Whether the data can't be changed (only the whole ConfigMap can be deleted). */
+  get immutable() {
+    return !!this.jsonData.immutable;
   }
 }
 

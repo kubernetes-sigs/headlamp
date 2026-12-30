@@ -546,6 +546,7 @@
   "Image": "이미지",
   "Image pull policy": "이미지 풀 정책",
   "Images": "이미지",
+  "Immutable": "",
   "In use by {{count}}_other": "",
   "In-cluster": "클러스터 내부",
   "Incidents": "인시던트",
