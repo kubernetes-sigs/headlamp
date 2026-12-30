@@ -347,6 +347,7 @@ describe('getDisplayMode and isSettingClusterDefined for cluster-scoped settings
     );
 
     expect(getDisplayMode(admin, 'clusters.*.allowedNamespaces', 'prod')).toBe('normal');
+    expect(getDisplayMode(admin, 'clusters.prod.allowedNamespaces', 'prod')).toBe('normal');
     expect(getDisplayMode(admin, 'clusters.*.allowedNamespaces', 'staging')).toBe('disabled');
     expect(
       resolveSettingValue('clusters.*.allowedNamespaces', ['user-ns'], undefined, admin, 'prod')
@@ -378,6 +379,20 @@ describe('getDisplayMode and isSettingClusterDefined for cluster-scoped settings
       )
     ).toEqual({ value: 'ops', source: 'hidden' });
   });
+
+  it.each(['disabled', 'hidden'] as const)(
+    'inherits the wildcard %s lock on a named cluster path',
+    mode => {
+      const admin = makeAdminSettings({
+        defaults: { clusters: { '*': { allowedNamespaces: ['admin'] } } },
+        display: { 'clusters.*.allowedNamespaces': mode },
+      });
+
+      expect(
+        resolveSettingValue('clusters.prod.allowedNamespaces', ['user'], [], admin, 'prod')
+      ).toEqual({ value: ['admin'], source: mode });
+    }
+  );
 
   it('checks isSettingClusterDefined matching wildcard and cluster-scoped paths', () => {
     const admin = makeAdminSettings({

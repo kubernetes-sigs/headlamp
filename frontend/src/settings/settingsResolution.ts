@@ -141,6 +141,9 @@ export function getDisplayMode(
     return undefined;
   }
   const parts = splitSettingsPath(path);
+  if (clusterName && parts[0] === 'clusters' && parts[1] === clusterName) {
+    parts[1] = '*';
+  }
   let effective: DisplayMode | undefined;
   for (let i = 1; i <= parts.length; i++) {
     const prefix = parts.slice(0, i);
