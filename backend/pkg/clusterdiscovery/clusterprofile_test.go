@@ -1048,6 +1048,105 @@ func TestClusterProfileRecreationReplacesProviderConnections(t *testing.T) {
 	}, clusterInventoryTestEventuallyTimeout, clusterInventoryTestEventuallyTick)
 }
 
+func TestClusterProfileDisplayName(t *testing.T) {
+	tests := []struct {
+		name        string
+		displayName string
+		want        string
+	}{
+		{name: "explicit", displayName: "Spoke A", want: "Spoke A"},
+		{name: "trimmed", displayName: "  Spoke A  ", want: "Spoke A"},
+		{name: "empty falls back to profile name", displayName: "", want: "spoke"},
+		{name: "whitespace falls back to profile name", displayName: "   \t\n ", want: "spoke"},
+		{name: "unicode", displayName: "Tokyo 本番", want: "Tokyo 本番"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := newTestRunner(t, Options{})
+			profile := clusterProfile("spoke", "direct", "https://direct.example.com")
+			profile.Spec.DisplayName = tc.displayName
+			profile.Status.AccessProviders = append(profile.Status.AccessProviders,
+				apisv1alpha1.AccessProvider{
+					Name:    "gateway",
+					Cluster: clientcmdv1.Cluster{Server: "https://gateway.example.com"},
+				},
+			)
+
+			key := "in-cluster/default/spoke"
+			contexts := runner.contextsFromClusterProfile(key, profile)
+			require.Len(t, contexts, 2)
+			require.NotEqual(t, contexts[0].Name, contexts[1].Name)
+			require.NotEqual(t, contexts[0].ClusterID, contexts[1].ClusterID)
+
+			for _, wantProvider := range []string{"direct", "gateway"} {
+				var matched *kubeconfig.Context
+
+				for _, conn := range contexts {
+					if conn.PublicPresentation().Fields["provider"] == wantProvider {
+						matched = conn
+
+						break
+					}
+				}
+
+				require.NotNil(t, matched)
+				require.Equal(t, contextNameFromProfileKey(key, wantProvider), matched.Name)
+				require.Equal(t, &kubeconfig.ConnectionPresentation{
+					DisplayName: tc.want,
+					Fields: map[string]string{
+						"provider":  wantProvider,
+						"namespace": "default",
+						"root":      "in-cluster",
+					},
+				}, matched.PublicPresentation())
+			}
+		})
+	}
+}
+
+func TestInformerUpdatesClusterProfileDisplayName(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+	runner := newTestRunner(t, Options{Store: store, HubConfig: &rest.Config{Host: "https://hub.example.com"}})
+	profile := clusterProfile("spoke", "direct", "https://direct.example.com")
+	profile.Spec.DisplayName = "Spoke A"
+	client := ciafake.NewSimpleClientset(profile)
+	runner.source.(*clusterProfileSource).clientForConfig = func(*rest.Config) (ciaclient.Interface, error) {
+		return client, nil
+	}
+
+	ctx := testRunnerContext(t, runner)
+	reconcileAndWaitForRoot(t, ctx, runner, inClusterRootID)
+
+	key := "in-cluster/default/spoke"
+	contextName := contextNameFromProfileKey(key, "direct")
+	initial := requireProfileContextEventually(t, store, key)
+	require.Equal(t, contextName, initial.Name)
+	require.Equal(t, "Spoke A", initial.PublicPresentation().DisplayName)
+
+	profile.Spec.DisplayName = "Spoke One"
+	_, err := client.ApisV1alpha1().ClusterProfiles("default").Update(ctx, profile, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		current, err := store.GetContext(contextName)
+
+		return err == nil &&
+			current.ClusterID == initial.ClusterID &&
+			current.PublicPresentation().DisplayName == "Spoke One"
+	}, clusterInventoryTestEventuallyTimeout, clusterInventoryTestEventuallyTick)
+
+	profile.Spec.DisplayName = ""
+	_, err = client.ApisV1alpha1().ClusterProfiles("default").Update(ctx, profile, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		current, err := store.GetContext(contextName)
+
+		return err == nil &&
+			current.ClusterID == initial.ClusterID &&
+			current.PublicPresentation().DisplayName == "spoke"
+	}, clusterInventoryTestEventuallyTimeout, clusterInventoryTestEventuallyTick)
+}
+
 func TestInformerDoesNotDiscoverClusterProfilesFromDiscoveredClusters(t *testing.T) {
 	store := kubeconfig.NewContextStore()
 	runner := newTestRunner(t, Options{
