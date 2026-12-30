@@ -81,3 +81,35 @@ describe('EndpointSliceDetails ports', () => {
     expect(screen.queryByRole('columnheader', { name: 'App Protocol' })).not.toBeInTheDocument();
   });
 });
+
+describe('EndpointSliceDetails endpoints', () => {
+  it('hides Terminating badge for non-terminating endpoints and shows warning when terminating', () => {
+    fakeSlice.spec = {
+      addressType: 'IPv4',
+      endpoints: [
+        {
+          addresses: ['10.0.0.1'],
+          conditions: { ready: true, serving: true, terminating: false },
+        },
+        {
+          addresses: ['10.0.0.2'],
+          conditions: { ready: false, serving: false, terminating: true },
+        },
+      ],
+      ports: [],
+    };
+
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'my-slice' }}>
+        <ThemeProvider theme={theme}>
+          <EndpointSliceDetails name="my-slice" namespace="default" />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(screen.getAllByText('Ready')).toHaveLength(2);
+    expect(screen.getAllByText('Serving')).toHaveLength(2);
+    // Only the terminating endpoint should render the Terminating badge.
+    expect(screen.getAllByText('Terminating')).toHaveLength(1);
+  });
+});
