@@ -732,7 +732,11 @@ type InstallRequest struct {
 
 func (req *InstallRequest) Validate() error {
 	validate := validator.New()
-	return validate.Struct(req)
+	if err := validate.Struct(req); err != nil {
+		return err
+	}
+
+	return validateActionStatusNamespace(req.Namespace)
 }
 
 func handleError(w http.ResponseWriter, releaseName string, err error, message string, status int) {

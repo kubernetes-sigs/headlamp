@@ -273,14 +273,15 @@ func TestActionStatusAliasPrunesAndBoundsNamespaceCandidates(t *testing.T) { //n
 
 	t.Run("rejects oversized namespace", func(t *testing.T) {
 		h := &Handler{Cache: newTestCache(), actionStatusScope: "alice-cluster"}
-		err := h.setReleaseStatusForNamespace(
-			"install",
-			strings.Repeat("x", maxActionStatusNamespaceLength+1),
-			"release",
-			success,
-			nil,
-		)
+
+		t.Cleanup(func() { _ = h.Cache.Close() })
+
+		namespace := strings.Repeat("x", maxActionStatusNamespaceLength+1)
+		err := h.setReleaseStatusForNamespace("install", namespace, "release", success, nil)
 		assert.ErrorContains(t, err, "namespace is longer")
+
+		_, err = h.getReleaseStatusForNamespace("install", namespace, "release")
+		assert.ErrorIs(t, err, cache.ErrNotFound)
 	})
 }
 
