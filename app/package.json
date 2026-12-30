@@ -237,7 +237,7 @@
     "istanbul-lib-source-maps": "^5.0.6",
     "istanbul-reports": "^3.2.0",
     "nock": "^14.0.5",
-    "tar": "^8.0.4",
+    "tar": "^8.1.12",
     "typescript": "5.5.4",
     "vite": "^7.3.6",
     "vitest": "^4.1.12",
@@ -262,7 +262,7 @@
     "minimatch@9 - 11": "^11.0.20",
     "app-builder-lib": {
       "semver@7": "^7.8.6",
-      "tar": "8.0.4",
+      "tar": "$tar",
       "node-gyp": "^13.2.0"
     }
   },
