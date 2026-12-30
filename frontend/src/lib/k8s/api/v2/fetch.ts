@@ -26,10 +26,13 @@ import {
   rememberClusterConnectionCapability,
   resolveClusterRequestKubeconfig,
 } from '../../../preparedClusterConnection';
-import { getClusterIdentityGeneration } from '../../../queryClient';
-import { notifyTokenRefreshed } from '../../../queryClient';
+import {
+  getClusterIdentityGeneration,
+  notifyExecAuthError,
+  notifyTokenRefreshed,
+} from '../../../queryClient';
 import { usesDiscoveryServerContext } from '../../discoveryOrigin';
-import { ApiError, getClusterProxyErrorCode } from './ApiError';
+import { ApiError, getClusterProxyErrorCode, isClusterExecAuthError } from './ApiError';
 import { makeUrl } from './makeUrl';
 
 // @deprecated BASE_HTTP_URL is deprecated for Electron apps with custom ports.
@@ -122,6 +125,7 @@ export async function backendFetch(url: string | URL, init: RequestInit = {}) {
 
     const error = new ApiError(maybeErrorMessage ?? 'Unreachable', {
       status: response.status,
+      isExecAuthError: isClusterExecAuthError(response),
     });
     const code = getClusterProxyErrorCode(response, cluster);
     if (code) {
@@ -178,6 +182,9 @@ export async function clusterFetch(url: string | URL, init: RequestInit & { clus
   } catch (e) {
     if (e instanceof ApiError) {
       e.cluster = init.cluster;
+      if (e.isExecAuthError && init.cluster) {
+        notifyExecAuthError(init.cluster);
+      }
     }
     throw e;
   }

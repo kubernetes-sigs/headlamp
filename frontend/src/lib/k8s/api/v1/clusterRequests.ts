@@ -33,11 +33,14 @@ import {
   rememberClusterConnectionCapability,
   resolveClusterRequestKubeconfig,
 } from '../../../preparedClusterConnection';
-import { getClusterIdentityGeneration } from '../../../queryClient';
-import { notifyTokenRefreshed } from '../../../queryClient';
+import {
+  getClusterIdentityGeneration,
+  notifyExecAuthError,
+  notifyTokenRefreshed,
+} from '../../../queryClient';
 import { usesDiscoveryServerContext } from '../../discoveryOrigin';
 import type { KubeObjectInterface } from '../../KubeObject';
-import { type ApiError, getClusterProxyErrorCode } from '../v2/ApiError';
+import { type ApiError, getClusterProxyErrorCode, isClusterExecAuthError } from '../v2/ApiError';
 import { CLUSTERS_PREFIX, DEFAULT_TIMEOUT, JSON_HEADERS } from './constants';
 import { asQuery, combinePath } from './formatUrl';
 import type { QueryParameters } from './queryParameters';
@@ -56,6 +59,8 @@ export interface RequestParams extends RequestInit {
   cluster?: string | null;
   /** Whether to automatically log out the user if there is an authentication error. */
   autoLogoutOnAuthError?: boolean;
+  /** Skip triggering an auth-route re-evaluation on X-Headlamp-Exec-Auth-Error responses. */
+  skipExecAuthInvalidation?: boolean;
 }
 
 export interface ClusterRequest {
@@ -202,6 +207,7 @@ export async function clusterRequest(
     timeout = DEFAULT_TIMEOUT,
     cluster: paramsCluster,
     autoLogoutOnAuthError = true,
+    skipExecAuthInvalidation = false,
     isJSON = true,
     ...otherParams
   } = params;
@@ -391,6 +397,12 @@ export async function clusterRequest(
     const code = getClusterProxyErrorCode(response, cluster);
     if (code) {
       error.code = code;
+    }
+    if (isClusterExecAuthError(response)) {
+      error.isExecAuthError = true;
+      if (cluster && !skipExecAuthInvalidation) {
+        notifyExecAuthError(cluster);
+      }
     }
     return Promise.reject(error);
   }

@@ -81,6 +81,8 @@ export interface Cluster {
     presentation?: ConnectionPresentation;
     /** The resource a discovered connection was created from, and the connection to its cluster. */
     discoveryOrigin?: ClusterDiscoveryOrigin;
+    /** Whether authentication is backed by a kubeconfig exec credential plugin. */
+    hasExecAuth?: boolean;
     [key: string]: any;
   };
   useToken?: boolean;

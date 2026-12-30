@@ -91,4 +91,23 @@ describe('testAuthWithRetry', () => {
     await expect(testAuthWithRetry('my-cluster')).rejects.toBeInstanceOf(Error);
     expect(testAuthMock).toHaveBeenCalledTimes(1);
   });
+
+  it('does not retry exec auth failures even when status is transient', async () => {
+    const err = apiError(502);
+    err.isExecAuthError = true;
+    testAuthMock.mockRejectedValueOnce(err);
+
+    await expect(testAuthWithRetry('my-cluster')).rejects.toBe(err);
+    expect(testAuthMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards retryExec option to testAuth when specified', async () => {
+    testAuthMock.mockResolvedValueOnce({});
+
+    await testAuthWithRetry('my-cluster', { retryExec: true });
+
+    expect(testAuthMock).toHaveBeenCalledWith('my-cluster', undefined, undefined, {
+      retryExec: true,
+    });
+  });
 });

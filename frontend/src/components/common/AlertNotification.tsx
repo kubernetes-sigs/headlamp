@@ -24,8 +24,10 @@ import Typography from '@mui/material/Typography';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { matchPath, useLocation } from 'react-router-dom';
-import { getCluster, getClusterPathParam } from '../../lib/cluster';
+import { getCluster, getClusterPathParam, getSelectedClusters } from '../../lib/cluster';
+import { useClustersConf } from '../../lib/k8s';
 import { testClusterHealth } from '../../lib/k8s/api/v1/clusterApi';
+import { resetAccessibleNamespaces } from '../../lib/queryClient';
 import { getRoute } from '../../lib/router/getRoute';
 import { getRoutePath } from '../../lib/router/getRoutePath';
 import Link from './Link';
@@ -54,11 +56,12 @@ function formatErrorDetail(error: null | string | boolean): string {
 
 export interface PureAlertNotificationProps {
   checkerFunction(): Promise<any>;
+  onRetry?(options?: { isExecAuthError?: boolean }): Promise<any>;
 }
 
 const ROUTES_WITHOUT_ALERT = ['login', 'token', 'settingsCluster'];
 
-export function PureAlertNotification({ checkerFunction }: PureAlertNotificationProps) {
+export function PureAlertNotification({ checkerFunction, onRetry }: PureAlertNotificationProps) {
   const [networkStatusCheckTimeFactor, setNetworkStatusCheckTimeFactor] = React.useState(0);
   const [error, setError] = React.useState<null | string | boolean>(null);
   const [dismissed, setDismissed] = React.useState(false);
@@ -66,6 +69,7 @@ export function PureAlertNotification({ checkerFunction }: PureAlertNotification
   const { t } = useTranslation();
   const { pathname } = useLocation();
   const selectedClusterIdentity = getClusterPathParam(pathname);
+  const isExecAuthErrorRef = React.useRef(false);
 
   function registerSetInterval(isStale: () => boolean): NodeJS.Timeout {
     return setInterval(() => {
@@ -87,6 +91,7 @@ export function PureAlertNotification({ checkerFunction }: PureAlertNotification
             return;
           }
           setError(false);
+          isExecAuthErrorRef.current = false;
           // Reset the backoff so polling returns to the normal cadence once the
           // cluster recovers; otherwise the interval stays elevated for the rest
           // of the session and the banner lingers after connectivity is restored.
@@ -97,6 +102,9 @@ export function PureAlertNotification({ checkerFunction }: PureAlertNotification
             return;
           }
           const message = err instanceof Error ? err.message : String(err);
+          isExecAuthErrorRef.current = Boolean(
+            (err as { isExecAuthError?: boolean } | null)?.isExecAuthError
+          );
           setError(message);
           setNetworkStatusCheckTimeFactor(
             (networkStatusCheckTimeFactor: number) => networkStatusCheckTimeFactor + 1
@@ -105,10 +113,66 @@ export function PureAlertNotification({ checkerFunction }: PureAlertNotification
     }, (networkStatusCheckTimeFactor + 1) * NETWORK_STATUS_CHECK_TIME);
   }
 
+  const retryRef = React.useRef(false);
+  const clusterGenerationRef = React.useRef(0);
+
+  const handleTryAgain = React.useCallback(() => {
+    if (retryRef.current || !getCluster()) {
+      setNetworkStatusCheckTimeFactor(0);
+      return;
+    }
+
+    retryRef.current = true;
+    const generation = clusterGenerationRef.current;
+    const isExecAuthError = isExecAuthErrorRef.current;
+    const retryCheck = onRetry ? () => onRetry({ isExecAuthError }) : checkerFunction;
+    Promise.resolve(retryCheck())
+      .then(() => {
+        if (generation !== clusterGenerationRef.current) {
+          return;
+        }
+        isExecAuthErrorRef.current = false;
+        setError(false);
+        setNetworkStatusCheckTimeFactor(0);
+      })
+      .catch(err => {
+        if (generation !== clusterGenerationRef.current) {
+          return;
+        }
+        isExecAuthErrorRef.current = Boolean(
+          (err as { isExecAuthError?: boolean } | null)?.isExecAuthError
+        );
+        const message = err instanceof Error ? err.message : String(err);
+        setError(message);
+        setNetworkStatusCheckTimeFactor(0);
+      })
+      .finally(() => {
+        if (generation === clusterGenerationRef.current) {
+          retryRef.current = false;
+        }
+      });
+  }, [checkerFunction, onRetry]);
   React.useEffect(() => {
+    clusterGenerationRef.current += 1;
+    retryRef.current = false;
+    isExecAuthErrorRef.current = false;
     setError(null);
     setNetworkStatusCheckTimeFactor(0);
   }, [selectedClusterIdentity]);
+
+  React.useEffect(() => {
+    const onCredentialsChanged = (event: Event) => {
+      const cluster = (event as CustomEvent<{ cluster?: string }>).detail?.cluster;
+      if (!cluster || cluster === getCluster()) {
+        isExecAuthErrorRef.current = false;
+        setError(false);
+        setNetworkStatusCheckTimeFactor(0);
+      }
+    };
+
+    window.addEventListener('headlamp-credentials-changed', onCredentialsChanged);
+    return () => window.removeEventListener('headlamp-credentials-changed', onCredentialsChanged);
+  }, []);
 
   // Show the bar again whenever the error changes, even if it was dismissed before.
   React.useEffect(() => {
@@ -186,7 +250,7 @@ export function PureAlertNotification({ checkerFunction }: PureAlertNotification
                 background: theme.palette.error.dark,
               },
             })}
-            onClick={() => setNetworkStatusCheckTimeFactor(0)}
+            onClick={handleTryAgain}
             size="small"
           >
             {t('translation|Try Again')}
@@ -239,5 +303,25 @@ export function PureAlertNotification({ checkerFunction }: PureAlertNotification
 }
 
 export default function AlertNotification() {
-  return <PureAlertNotification checkerFunction={testClusterHealth} />;
+  const clusters = useClustersConf();
+
+  return (
+    <PureAlertNotification
+      checkerFunction={testClusterHealth}
+      onRetry={options => {
+        const targetClusters = getSelectedClusters();
+        const isExecRetry =
+          Boolean(options?.isExecAuthError) ||
+          targetClusters.some(name => Boolean(clusters?.[name]?.meta_data?.hasExecAuth));
+        if (!isExecRetry) {
+          return testClusterHealth(undefined);
+        }
+
+        return testClusterHealth(undefined, { retryExec: true }).then(result => {
+          resetAccessibleNamespaces();
+          return result;
+        });
+      }}
+    />
+  );
 }

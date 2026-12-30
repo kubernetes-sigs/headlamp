@@ -422,4 +422,33 @@ describe('clusterFetch', () => {
       store.dispatch(setStatelessConfig({ statelessClusters: previous.statelessClusters }));
     }
   });
+
+  it.each([
+    { name: 'direct 401 with marker', expected: true },
+    { name: 'non-401 response', status: 502, expected: false },
+    { name: 'unknown marker', marker: 'false', expected: false },
+    { name: 'redirected response', redirected: true, expected: false },
+  ])('only marks isExecAuthError for trusted 401 responses: $name', async testCase => {
+    const { status = 401, marker = 'true', redirected = false, expected } = testCase;
+    const path = `/clusters/${clusterName}${testUrl}`;
+    const destination = redirected ? `${path}/redirected` : path;
+    if (redirected) {
+      nock(BASE_HTTP_URL).get(path).reply(302, undefined, { Location: destination });
+    }
+    nock(BASE_HTTP_URL)
+      .get(destination)
+      .reply(
+        status,
+        { message: 'exec plugin failed' },
+        marker ? { 'X-Headlamp-Exec-Auth-Error': marker } : {}
+      );
+
+    const error = await clusterFetch(testUrl, { cluster: clusterName }).catch(err => err);
+    expect(error).toMatchObject({ status });
+    if (expected) {
+      expect(error.isExecAuthError).toBe(true);
+    } else {
+      expect(error.isExecAuthError).toBeFalsy();
+    }
+  });
 });
