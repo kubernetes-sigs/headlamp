@@ -163,7 +163,20 @@ func TestPluginsWatchAndCatalogHelpers(t *testing.T) {
 			cancel()
 		}()
 
-		periodicallyWatchSubfolders(ctx, w, notify, rootDir, time.Hour, ready)
+		periodicallyWatchSubfolders(ctx, w, notify, rootDir, time.Hour, nil, ready)
 		assert.NotEmpty(t, notify)
 	})
+}
+
+// Only new folders need a scan. Scanning for every new file would keep the
+// scans running back to back while a plugin's files are copied.
+func TestIsNewFolder(t *testing.T) {
+	folder := t.TempDir()
+	file := filepath.Join(folder, "main.js")
+	require.NoError(t, os.WriteFile(file, []byte("1"), 0o600))
+
+	assert.True(t, isNewFolder(fsnotify.Event{Name: folder, Op: fsnotify.Create}))
+	assert.False(t, isNewFolder(fsnotify.Event{Name: folder, Op: fsnotify.Chmod}))
+	assert.False(t, isNewFolder(fsnotify.Event{Name: file, Op: fsnotify.Create}))
+	assert.False(t, isNewFolder(fsnotify.Event{Name: filepath.Join(folder, "gone"), Op: fsnotify.Create}))
 }
