@@ -26,8 +26,8 @@
     "format": "headlamp-plugin format",
     "lint": "headlamp-plugin lint",
     "tsc": "headlamp-plugin tsc",
-    "storybook": "headlamp-plugin storybook",
-    "storybook-build": "headlamp-plugin storybook-build",
+    "storybook": "storybook dev -p 6007 -c .storybook",
+    "storybook-build": "storybook build -c .storybook",
     "test": "headlamp-plugin test",
     "i18n": "headlamp-plugin i18n"
   },
@@ -55,6 +55,7 @@
   },
   "overrides": {
     "crypto-browserify": "npm:dry-uninstall",
+    "html-minifier-terser": "npm:dry-uninstall@^0.3.0",
     "typescript": "5.6.2",
     "vitest": "^5.0.4",
     "@vitest/coverage-istanbul": "^5.0.4",
