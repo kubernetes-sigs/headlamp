@@ -570,7 +570,7 @@ func HandlePluginReload(cache cache.Cache[interface{}], w http.ResponseWriter) {
 		logger.Log(logger.LevelInfo, nil, nil, "Sending reload plugins signal to frontend")
 
 		// Allow JavaScript access to X-Reload header. Because denied by default.
-		w.Header().Set("Access-Control-Expose-Headers", "X-Reload")
+		w.Header().Add("Access-Control-Expose-Headers", "X-Reload")
 		w.Header().Set("X-Reload", "reload")
 
 		// set the plugin refresh key to false

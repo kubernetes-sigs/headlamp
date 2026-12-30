@@ -537,9 +537,11 @@ func TestHandlePluginReload(t *testing.T) {
 	err = ch.Set(context.Background(), plugins.PluginCanSendRefreshKey, true)
 	require.NoError(t, err)
 
-	// check if the header X-RELOAD is set to true
+	// Reload responses must preserve the headers already exposed by CORS middleware.
+	w.Header().Set("Access-Control-Expose-Headers", "X-Headlamp-Proxy-Error")
 	plugins.HandlePluginReload(ch, w)
 	assert.Equal(t, "reload", w.Header().Get("X-RELOAD"))
+	assert.Equal(t, []string{"X-Headlamp-Proxy-Error", "X-Reload"}, w.Header().Values("Access-Control-Expose-Headers"))
 
 	// create new recorder
 	w = httptest.NewRecorder()

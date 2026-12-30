@@ -2021,6 +2021,7 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 				"X-Headlamp-Auth-Changed",
 				"X-Headlamp-Identity-Unchanged",
 				"X-Headlamp-Connection-Capability",
+				kubeconfig.ProxyErrorHeader,
 				dynamicOwnerSessionHeader,
 				dynamicOwnerSessionExpiresHeader,
 			}),
