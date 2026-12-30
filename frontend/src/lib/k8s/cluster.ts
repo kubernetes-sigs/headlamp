@@ -591,7 +591,7 @@ export interface KubeContainerProbe {
   httpGet?: {
     path?: string;
     port: number;
-    scheme: string;
+    scheme?: string;
     host?: string;
   };
   exec?: {

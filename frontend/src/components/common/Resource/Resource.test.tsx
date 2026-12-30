@@ -1156,6 +1156,22 @@ describe('LivenessProbes', () => {
     expect(screen.getByText('period = 10s')).toBeInTheDocument();
   });
 
+  it('defaults empty httpGet path and scheme strings', () => {
+    render(
+      <TestContext>
+        <ThemedContext>
+          <LivenessProbes
+            liveness={{
+              httpGet: { path: '', port: 8080, scheme: '' },
+            }}
+          />
+        </ThemedContext>
+      </TestContext>
+    );
+
+    expect(screen.getByText('http-get, path: /, port: 8080, scheme: HTTP')).toBeInTheDocument();
+  });
+
   it('renders explicit httpGet fields and exec command without undefined', () => {
     render(
       <TestContext>

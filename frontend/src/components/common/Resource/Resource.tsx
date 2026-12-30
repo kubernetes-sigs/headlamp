@@ -1442,8 +1442,8 @@ export function LivenessProbes(props: { liveness: KubeContainer['livenessProbe']
     <Box display="flex" flexDirection="column">
       <LivenessProbeItem>
         {liveness?.httpGet &&
-          `http-get, path: ${liveness.httpGet.path ?? '/'}, port: ${liveness.httpGet.port},
-    scheme: ${liveness.httpGet.scheme ?? 'HTTP'}`}
+          `http-get, path: ${liveness.httpGet.path || '/'}, port: ${liveness.httpGet.port},
+    scheme: ${liveness.httpGet.scheme || 'HTTP'}`}
       </LivenessProbeItem>
 
       <LivenessProbeItem>
