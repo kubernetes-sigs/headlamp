@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"os"
 	"unicode/utf16"
-	"unicode/utf8"
 
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
@@ -69,7 +68,7 @@ func DecodeKubeConfigData(data []byte) ([]byte, error) {
 		return nil, err
 	}
 
-	if utf8.Valid(decoded) && !bytes.Contains(decoded, []byte{0x00}) {
+	if bytes.IndexByte(decoded, 0) == -1 {
 		return decoded, nil
 	}
 
@@ -151,19 +150,16 @@ func LoadFromFile(path string) (*api.Config, error) {
 		return nil, err
 	}
 
-	for key, obj := range config.AuthInfos {
+	for _, obj := range config.AuthInfos {
 		obj.LocationOfOrigin = path
-		config.AuthInfos[key] = obj
 	}
 
-	for key, obj := range config.Clusters {
+	for _, obj := range config.Clusters {
 		obj.LocationOfOrigin = path
-		config.Clusters[key] = obj
 	}
 
-	for key, obj := range config.Contexts {
+	for _, obj := range config.Contexts {
 		obj.LocationOfOrigin = path
-		config.Contexts[key] = obj
 	}
 
 	if config.AuthInfos == nil {

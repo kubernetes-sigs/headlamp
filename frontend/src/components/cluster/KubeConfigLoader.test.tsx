@@ -695,6 +695,21 @@ describe('KubeConfigLoader', () => {
     expect(submittedConfig()).toMatchObject(expected);
   });
 
+  it('rejects malformed UTF-8 without changing kubeconfig values', async () => {
+    const { input } = renderLoader();
+    const content = yaml.dump(config('encoded-cluster'));
+    const offset = content.indexOf('encoded-cluster-token');
+    const bytes = new TextEncoder().encode(content);
+    bytes[offset] = 0xff;
+    const malformed = new File([bytes], 'malformed.yaml', { type: 'application/yaml' });
+
+    await importFiles(input, [malformed, file('valid.yaml', config('valid'))]);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('malformed.yaml:');
+    expect(screen.queryByRole('checkbox', { name: 'encoded-cluster' })).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'valid' })).toBeChecked();
+  });
+
   it.each([
     { label: 'UTF-16 LE without BOM', comment: '#日本語', littleEndian: true },
     { label: 'UTF-16 BE without BOM', comment: '#日本語', littleEndian: false },

@@ -153,7 +153,7 @@ function decodeTextBuffer(buffer: ArrayBuffer): string {
       }
     }
   }
-  return new TextDecoder('utf-8').decode(bytes);
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
 function readFileAsText(file: File): Promise<string> {
