@@ -35,11 +35,14 @@ import (
 	"github.com/stretchr/testify/require"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/kubernetes/scheme"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -260,9 +263,65 @@ func TestAccessibleNamespacesErrorStatus(t *testing.T) {
 		accessibleNamespacesErrorStatus(&nsdiscovery.ListError{Err: errors.New("forbidden")}))
 	assert.Equal(t, http.StatusGatewayTimeout, accessibleNamespacesErrorStatus(context.DeadlineExceeded))
 	assert.Equal(t, http.StatusBadGateway, accessibleNamespacesErrorStatus(errors.New("boom")))
+	assert.Equal(t, http.StatusForbidden, accessibleNamespacesErrorStatus(apierrors.NewForbidden(
+		schema.GroupResource{Resource: "selfsubjectaccessreviews"}, "", errors.New("denied"))))
 	assert.True(t, isRateLimiterDeadline(errors.New(
 		"client rate limiter Wait returned an error: rate: Wait(n=1) would exceed context deadline")))
 	assert.False(t, isRateLimiterDeadline(errors.New("boom")))
+}
+
+// TestAccessibleNamespacesRetriesServiceAccount checks that a service account that is not
+// available yet only fails the current request, and that a working client is reused.
+func TestAccessibleNamespacesRetriesServiceAccount(t *testing.T) {
+	var sawOtherToken atomic.Bool
+
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+
+	outsidePod := newServiceAccountClient
+	server := fakeSSARServer(t, &sawOtherToken)
+	router := setupAccessibleNamespacesTest(t, true, kubeconfig.InCluster, server.URL)
+	insidePod, created := newServiceAccountClient, 0
+
+	newServiceAccountClient = outsidePod
+	rr := getAccessibleNamespaces(router, accessibleNamespacesUserToken)
+	require.Equal(t, http.StatusInternalServerError, rr.Code)
+	assert.Equal(t, "namespace discovery is not available\n", rr.Body.String())
+
+	newServiceAccountClient = func() (kubernetes.Interface, error) {
+		created++
+
+		return insidePod()
+	}
+
+	for range 2 {
+		rr = getAccessibleNamespaces(router, accessibleNamespacesUserToken)
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		assert.Contains(t, rr.Body.String(), `"team-a"`)
+	}
+
+	assert.Equal(t, 1, created)
+}
+
+// TestAccessibleNamespacesServiceAccountWithoutPermission checks that the user is not
+// blamed for a service account that may not list the namespaces.
+func TestAccessibleNamespacesServiceAccountWithoutPermission(t *testing.T) {
+	var sawOtherToken atomic.Bool
+
+	server := fakeSSARServer(t, &sawOtherToken)
+	router := setupAccessibleNamespacesTest(t, true, kubeconfig.InCluster, server.URL)
+	newServiceAccountClient = func() (kubernetes.Interface, error) {
+		client := fake.NewClientset()
+		client.PrependReactor("list", "namespaces", func(k8stesting.Action) (bool, k8sruntime.Object, error) {
+			return true, nil, apierrors.NewForbidden(
+				schema.GroupResource{Resource: "namespaces"}, "", errors.New("denied to the service account"))
+		})
+
+		return client, nil
+	}
+
+	rr := getAccessibleNamespaces(router, accessibleNamespacesUserToken)
+	assert.Equal(t, http.StatusInternalServerError, rr.Code)
+	assert.Equal(t, "Internal Server Error\n", rr.Body.String())
 }
 
 // TestAccessibleNamespacesManyNamespacesIsNotRateLimited guards against the

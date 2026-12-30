@@ -281,6 +281,47 @@ func TestParseKubeConfigValidClusterReturnedWhenBatchContainsInvalidEntry(t *tes
 	assert.Greater(t, len(config.Clusters), 0, "expected valid clusters to be returned despite the invalid entry")
 }
 
+// TestParseKubeConfigReturnsUsableClusters checks that broken entries of a kubeconfig do
+// not hide the clusters next to them, on the desktop and in-cluster.
+func TestParseKubeConfigReturnsUsableClusters(t *testing.T) {
+	config := api.NewConfig()
+	config.Clusters["cluster"] = &api.Cluster{Server: "https://api.example.com"}
+	config.AuthInfos["user"] = &api.AuthInfo{Token: "test-token"}
+	config.Contexts["usable"] = &api.Context{Cluster: "cluster", AuthInfo: "user"}
+	config.Contexts["no-cluster"] = &api.Context{Cluster: "missing", AuthInfo: "user"}
+	config.Contexts["unreadable-name"] = &api.Context{
+		Cluster: "cluster", AuthInfo: "user", Extensions: map[string]runtime.Object{
+			"headlamp_info": &runtime.Unknown{Raw: []byte(`{"customName":123}`)},
+		},
+	}
+
+	data, err := clientcmd.Write(*config)
+	require.NoError(t, err)
+
+	for _, inCluster := range []bool{false, true} {
+		t.Run(fmt.Sprintf("in-cluster=%t", inCluster), func(t *testing.T) {
+			c := HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+				HeadlampCFG: &headlampconfig.HeadlampCFG{UseInCluster: inCluster},
+			}}
+
+			req, err := makeJSONReq(http.MethodPost, "/parseKubeConfig",
+				KubeconfigRequest{Kubeconfigs: []string{base64.StdEncoding.EncodeToString(data)}})
+			require.NoError(t, err)
+
+			rr := httptest.NewRecorder()
+			c.parseKubeConfig(rr, req)
+			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+			var got clientConfig
+
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &got))
+			require.Len(t, got.Clusters, 1)
+			assert.Equal(t, "usable", got.Clusters[0].Name)
+			assert.Equal(t, "https://api.example.com", got.Clusters[0].Server)
+		})
+	}
+}
+
 func TestParseKubeConfigAllowsLocalCredentialsOnlyOnDesktop(t *testing.T) {
 	data, err := clientcmd.Write(api.Config{
 		Clusters: map[string]*api.Cluster{"api": {
