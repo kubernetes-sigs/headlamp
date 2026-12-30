@@ -189,4 +189,33 @@ describe('buildEnvironmentVariables', () => {
       ['VISIBLE', 'present', 'manifest'],
     ]);
   });
+
+  it('keeps env vars that are read from a file, without a value', () => {
+    const container: KubeContainer = {
+      ...dummyContainer,
+      env: [
+        { name: 'VISIBLE', value: 'present' },
+        {
+          name: 'DB_HOST',
+          valueFrom: { fileKeyRef: { volumeName: 'config', path: 'db/app.env', key: 'HOST' } },
+        },
+      ],
+    };
+
+    const variables = buildEnvironmentVariables(
+      extractEnvVarReferences(container),
+      new Map(),
+      new Map(),
+      dummyPod,
+      container,
+      '2025-01-01T00:00:00Z'
+    );
+
+    expect(variables.map(v => [v.key, v.value, v.from])).toEqual([
+      // The file only exists inside the pod, so its value is not known here.
+      ['DB_HOST', '', 'fileKeyRef: config/db/app.env (HOST)'],
+      ['VISIBLE', 'present', 'manifest'],
+    ]);
+    expect(variables[0].isError).toBe(false);
+  });
 });

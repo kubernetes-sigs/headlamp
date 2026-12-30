@@ -320,6 +320,17 @@ export interface KubeContainer {
         /** Path of the field to select in the specified API version. */
         fieldPath: string;
       };
+      /** Selects a key of an env file in one of the pod's volumes. */
+      fileKeyRef?: {
+        /** The key within the env file. */
+        key: string;
+        /** Path of the env file within the volume. */
+        path: string;
+        /** Name of the volume that contains the env file. */
+        volumeName: string;
+        /** Specify whether the file or its key must be defined */
+        optional?: boolean;
+      };
       /**
        * Selects a resource of the container: only resources limits and requests
        * (limits.cpu, limits.memory, limits.ephemeral-storage, requests.cpu, requests.memory
