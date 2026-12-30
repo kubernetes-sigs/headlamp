@@ -135,6 +135,30 @@ test('Storybook webpack setup preserves existing plugins and configures TSX, env
   });
 });
 
+test('Storybook webpack setup turns off HTML minification and keeps the other options and plugins', async () => {
+  class HtmlWebpackPlugin {
+    constructor(options) {
+      this.userOptions = options;
+    }
+  }
+  const Plugin = class {};
+  const other = { userOptions: { minify: true } };
+  const config = load('config/.storybook/main.mjs', {
+    mocks: { webpack: { DefinePlugin: Plugin, ProvidePlugin: Plugin } },
+  }).default;
+  const { plugins } = await config.webpackFinal({
+    plugins: [
+      new HtmlWebpackPlugin({ template: 'page.ejs', minify: { removeComments: true } }),
+      other,
+    ],
+    module: { rules: [] },
+    resolve: {},
+  });
+  assert.ok(plugins[0] instanceof HtmlWebpackPlugin);
+  assert.deepEqual({ ...plugins[0].userOptions }, { template: 'page.ejs', minify: false });
+  assert.equal(plugins[1], other);
+});
+
 test('Storybook preview selects themes and provides query and mock contexts', () => {
   const initialize = [];
   const makeTheme = [];

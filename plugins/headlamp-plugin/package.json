@@ -152,6 +152,7 @@
     "axe-core": "npm:dry-uninstall",
     "domain-browser": "npm:dry-uninstall",
     "crypto-browserify": "npm:dry-uninstall",
+    "html-minifier-terser": "npm:dry-uninstall@^0.3.0",
     "typescript": "5.6.2",
     "rollup": "^4.59.0",
     "webpack-dev-middleware": "^7.4.6",

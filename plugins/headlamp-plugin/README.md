@@ -235,6 +235,11 @@ files, lint configuration, and overrides, including Vitest/coverage and the
 overrides when it is installed as a dependency. Review any separately declared
 tooling dependencies and custom Storybook configuration for compatibility.
 
+The overrides also replace `html-minifier-terser` with an empty package, and the
+shared Storybook configuration turns off HTML minification to match. A custom
+configuration that doesn't call the shared `webpackFinal` must set
+`minify: false` on `HtmlWebpackPlugin` itself, or Storybook fails to build.
+
 ### Keep the dependencies in sync with the frontend/
 
 Run `npm run update-dependencies` so the packages are kept up to date with there.
