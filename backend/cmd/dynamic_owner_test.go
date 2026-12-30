@@ -1390,3 +1390,259 @@ func TestWebSocketUpgradeHeaderCaseInsensitiveCapabilityConsumption(t *testing.T
 		assert.Empty(t, req.Header.Get("Sec-WebSocket-Protocol"))
 	})
 }
+
+// ownerReviewSTSServer fakes an STS that exchanges alice-token for
+// exchangedToken when asked for audience, and rejects any other request as
+// invalid_grant. It records the audiences it was asked for.
+func ownerReviewSTSServer(t *testing.T, audience, exchangedToken string) (*httptest.Server, *[]string) {
+	t.Helper()
+
+	var audiences []string
+
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			_, _ = fmt.Fprintf(w, `{"token_endpoint": "http://%s/token"}`, r.Host) //nolint:gosec // The test server's own host.
+
+			return
+		}
+
+		require.NoError(t, r.ParseForm())
+		audiences = append(audiences, r.Form.Get("audience"))
+
+		if r.Form.Get("subject_token") != "alice-token" || r.Form.Get("audience") != audience {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprint(w, `{"error": "invalid_grant"}`)
+
+			return
+		}
+
+		_, _ = fmt.Fprintf(w, `{"access_token": %q}`, exchangedToken)
+	}))
+	t.Cleanup(sts.Close)
+
+	auth.ResetSTSCache()
+	t.Cleanup(auth.ResetSTSCache)
+
+	return sts, &audiences
+}
+
+// enableOwnerReviewSTS turns on STS in c with sts as its issuer and audienceMap
+// as its audience map.
+func enableOwnerReviewSTS(c *HeadlampConfig, sts *httptest.Server, audienceMap string) {
+	c.OidcStsEnabled = true
+	c.OidcStsIssuerURL = sts.URL
+	c.OidcStsClientID = "sts-client"
+	c.OidcStsClientSecret = "sts-secret"
+	c.OidcStsAudienceMap = audienceMap
+}
+
+// useFreshOwnerReviews gives the test an empty ownerReviews cache, so each of
+// its reviews reaches the trusted cluster.
+func useFreshOwnerReviews(t *testing.T) {
+	t.Helper()
+
+	previousReviews := ownerReviews
+	ownerReviews = newBoundedTTLCache[ownerReviewResult](ownerReviewCacheMaxEntries)
+
+	t.Cleanup(func() { ownerReviews = previousReviews })
+}
+
+// TestOwnerReviewExchangesTokenForTrustedContext checks that with STS, the
+// SelfSubjectReview that identifies the owner of shared dynamic state sends
+// the login exchanged for the trusted context's audience, as that cluster
+// rejects the login itself, for owner sessions, stateless requests and
+// multiplexer handshakes alike.
+//
+//nolint:funlen // One fake cluster and STS shared by every owner check.
+func TestOwnerReviewExchangesTokenForTrustedContext(t *testing.T) {
+	var reviewed []string
+
+	review := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reviewed = append(reviewed, r.Header.Get("Authorization"))
+
+		w.Header().Set("Content-Type", "application/json")
+
+		if r.Header.Get("Authorization") != "Bearer alice-main-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Unauthorized","code":401}`))
+
+			return
+		}
+
+		_, _ = w.Write([]byte(`{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview",` +
+			`"status":{"userInfo":{"username":"alice","uid":"alice-id"}}}`))
+	}))
+	t.Cleanup(review.Close)
+
+	sts, audiences := ownerReviewSTSServer(t, "main-audience", "alice-main-token")
+	c := dynamicOwnerConfig(t, review.URL)
+	enableOwnerReviewSTS(c, sts, "main=main-audience")
+
+	// The requests name a dynamic cluster, so main validates their owner.
+	for name, check := range map[string]func(t *testing.T){
+		"owner": func(t *testing.T) {
+			ownerID, err := c.dynamicOwnerID(dynamicRequest(t, "alice-token", ""), "shared")
+			require.NoError(t, err)
+			assert.True(t, strings.HasPrefix(ownerID, "auth-"))
+		},
+		"stateless request": func(t *testing.T) {
+			_, err := c.handleStatelessReq(dynamicRequest(t, "alice-token", ""), dynamicKubeconfig())
+			require.NoError(t, err)
+		},
+		"owner session": func(t *testing.T) {
+			establishOwnerSession(t, c, "alice-token")
+		},
+		"multiplexer handshake": func(t *testing.T) {
+			_, err := c.multiplexerHandshakeOwner(dynamicRequest(t, "alice-token", ""), "shared", "auth-owner", true)
+			require.ErrorContains(t, err, "identify different users")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			useFreshOwnerReviews(t)
+			auth.ResetSTSCache()
+
+			reviewed, *audiences = nil, nil
+
+			check(t)
+			assert.Equal(t, []string{"Bearer alice-main-token"}, reviewed, "the review didn't get the exchanged login")
+			assert.Equal(t, []string{"main-audience"}, *audiences)
+		})
+	}
+
+	t.Run("rejected by the STS", func(t *testing.T) {
+		// The STS rejecting the login is an authentication failure, as the
+		// cluster rejecting it would be.
+		useFreshOwnerReviews(t)
+
+		reviewed = nil
+
+		_, err := c.dynamicOwnerID(dynamicRequest(t, "mallory-token", ""), "shared")
+		require.ErrorIs(t, err, errDynamicOwnerAuthentication)
+		assert.Empty(t, reviewed, "a login the STS rejected was reviewed")
+	})
+
+	t.Run("not exchangeable", func(t *testing.T) {
+		// A login that can't be exchanged, here for a cluster with no audience,
+		// couldn't be checked, so it isn't an authentication failure.
+		useFreshOwnerReviews(t)
+
+		reviewed = nil
+		unmapped := dynamicOwnerConfig(t, review.URL)
+		enableOwnerReviewSTS(unmapped, sts, "other=other-audience")
+
+		_, err := unmapped.dynamicOwnerID(dynamicRequest(t, "alice-token", ""), "shared")
+		require.ErrorIs(t, err, errDynamicOwnerUnavailable)
+		assert.Empty(t, reviewed, "a login that wasn't exchanged was reviewed")
+	})
+}
+
+// TestOwnerReviewExchangesForTrustedContextsStoreName checks that the login is
+// exchanged for the audience of the name the trusted context is stored, and
+// routed, under, not for its kubeconfig context name, which can name another
+// cluster.
+func TestOwnerReviewExchangesForTrustedContextsStoreName(t *testing.T) {
+	var reviewed []string
+
+	review := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reviewed = append(reviewed, r.Header.Get("Authorization"))
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview",` +
+			`"status":{"userInfo":{"username":"alice","uid":"alice-id"}}}`))
+	}))
+	t.Cleanup(review.Close)
+
+	sts, audiences := ownerReviewSTSServer(t, "custom-audience", "alice-custom-token")
+	c := dynamicOwnerConfig(t, review.URL)
+	enableOwnerReviewSTS(c, sts, "main=main-audience,custom=custom-audience")
+
+	store := kubeconfig.NewContextStore()
+	require.NoError(t, store.AddContextWithKeyAndTTL(&kubeconfig.Context{
+		Name:        "main",
+		Source:      kubeconfig.KubeConfig,
+		Cluster:     &api.Cluster{Server: review.URL},
+		KubeContext: &api.Context{Cluster: "main"},
+		AuthInfo:    &api.AuthInfo{},
+	}, "custom", 0))
+	c.KubeConfigStore = store
+
+	for _, clusterName := range []string{"custom", "shared"} {
+		_, err := c.dynamicOwnerID(dynamicRequest(t, "alice-token", ""), clusterName)
+		require.NoError(t, err, clusterName)
+	}
+
+	assert.Equal(t, []string{"custom-audience"}, *audiences, "the cached exchange should be reused")
+	assert.Equal(t, []string{"Bearer alice-custom-token"}, reviewed, "the cached review should be reused")
+}
+
+// TestStatelessOwnerReviewExchangesButDestinationDoesNot checks that with STS,
+// a shared-mode request to a dynamic cluster has its owner validated with the
+// login exchanged for the trusted context, while the dynamic destination,
+// which matches the trusted server, still gets the login unexchanged, as it
+// would without STS.
+//
+//nolint:funlen // End-to-end owner review, STS and destination proxying.
+func TestStatelessOwnerReviewExchangesButDestinationDoesNot(t *testing.T) {
+	var reviewed, proxied []string
+
+	apiServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/apis/authentication.k8s.io/v1/selfsubjectreviews" {
+			reviewed = append(reviewed, r.Header.Get("Authorization"))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview",` +
+				`"status":{"userInfo":{"username":"alice","uid":"alice-id"}}}`))
+
+			return
+		}
+
+		proxied = append(proxied, r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(`{"kind":"APIVersions","apiVersion":"v1","versions":[]}`))
+	}))
+	t.Cleanup(apiServer.Close)
+
+	sts, audiences := ownerReviewSTSServer(t, "shared-audience", "alice-shared-token")
+
+	c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+		HeadlampCFG: &headlampconfig.HeadlampCFG{
+			UseInCluster:                  true,
+			EnableDynamicClusters:         true,
+			KubeConfigStore:               kubeconfig.NewContextStore(),
+			DynamicClusterAllowedNetworks: "127.0.0.0/8",
+			DynamicClusterAllowedPorts:    "1-65535",
+		},
+		Cache:            cache.New[interface{}](),
+		TelemetryHandler: &telemetry.RequestHandler{},
+	}}
+	enableOwnerReviewSTS(c, sts, "shared=shared-audience")
+	require.NoError(t, c.KubeConfigStore.AddContext(&kubeconfig.Context{
+		Name:        "shared",
+		Source:      kubeconfig.KubeConfig,
+		Cluster:     &api.Cluster{Server: apiServer.URL, InsecureSkipTLSVerify: true},
+		KubeContext: &api.Context{Cluster: "shared", AuthInfo: "shared"},
+		AuthInfo:    &api.AuthInfo{},
+	}))
+
+	config, err := clientcmd.Write(api.Config{
+		Clusters: map[string]*api.Cluster{
+			"shared": {Server: apiServer.URL, InsecureSkipTLSVerify: true},
+		},
+		Contexts:       map[string]*api.Context{"shared": {Cluster: "shared"}},
+		CurrentContext: "shared",
+	})
+	require.NoError(t, err)
+
+	router := mux.NewRouter()
+	handleClusterAPI(c, router)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/shared/version", nil)
+	req.Header.Set("KUBECONFIG", base64.StdEncoding.EncodeToString(config))
+	req.Header.Set("Authorization", "Bearer alice-token")
+
+	resp := httptest.NewRecorder()
+	router.ServeHTTP(resp, req)
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+
+	assert.Equal(t, []string{"Bearer alice-shared-token"}, reviewed, "the owner review didn't get the exchanged login")
+	assert.Equal(t, []string{"shared-audience"}, *audiences)
+	assert.Equal(t, []string{"Bearer alice-token"}, proxied, "the dynamic destination didn't get the login unexchanged")
+}

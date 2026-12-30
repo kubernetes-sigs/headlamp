@@ -87,9 +87,11 @@ func (c *HeadlampConfig) dynamicOwnerIDAt(
 }
 
 // validatedLoginOwnerID confirms the request's Headlamp login with a
-// SelfSubjectReview against the trusted hosting cluster.
+// SelfSubjectReview against the trusted hosting cluster. With STS, the review
+// sends the login exchanged for that cluster's audience, as the cluster's own
+// requests do.
 func (c *HeadlampConfig) validatedLoginOwnerID(r *http.Request, clusterName string) (string, error) {
-	authContext, err := c.trustedAuthenticationContext(clusterName)
+	authContext, authKey, err := trustedAuthenticationContextAndKey(c.KubeConfigStore, clusterName)
 	if err != nil {
 		if !dynamicOwnerHeaderCredential(r, c) {
 			return "", fmt.Errorf("%w: %v", errDynamicOwnerTokenRequired, err)
@@ -103,12 +105,12 @@ func (c *HeadlampConfig) validatedLoginOwnerID(r *http.Request, clusterName stri
 		return "", err
 	}
 
-	key := ownerReviewKey(authContext, token)
+	key := ownerReviewKey(authContext, authKey, token)
 	if cached, ok := ownerReviews.get(key, time.Now()); ok {
 		return cached.ownerID, cached.err
 	}
 
-	ownerID, err := reviewDynamicOwner(r.Context(), authContext, token)
+	ownerID, err := c.reviewDynamicOwnerLogin(r.Context(), authContext, authKey, token)
 
 	switch {
 	case err == nil:
@@ -118,6 +120,26 @@ func (c *HeadlampConfig) validatedLoginOwnerID(r *http.Request, clusterName stri
 	}
 
 	return ownerID, err
+}
+
+// reviewDynamicOwnerLogin asks authContext, stored under authKey, who the
+// login token belongs to. With STS, it sends the token exchanged for
+// authKey's audience, and only to authContext. The STS rejecting the token is
+// an authentication failure, as the cluster rejecting it would be; any other
+// failed exchange means the login couldn't be checked.
+func (c *HeadlampConfig) reviewDynamicOwnerLogin(
+	ctx context.Context, authContext *kubeconfig.Context, authKey, token string,
+) (string, error) {
+	reviewToken, err := c.exchangeSTSToken(ctx, authContext, authKey, authKey, token)
+	if err != nil {
+		if auth.GetSTSErrorStatusCode(err) == http.StatusUnauthorized {
+			return "", fmt.Errorf("%w: %v", errDynamicOwnerAuthentication, err)
+		}
+
+		return "", fmt.Errorf("%w: %v", errDynamicOwnerUnavailable, err)
+	}
+
+	return reviewDynamicOwner(ctx, authContext, reviewToken)
 }
 
 // reviewDynamicOwner asks the trusted cluster who the token belongs to.
@@ -185,15 +207,16 @@ type ownerReviewResult struct {
 var ownerReviews = newBoundedTTLCache[ownerReviewResult](ownerReviewCacheMaxEntries)
 
 // ownerReviewKey returns the ownerReviews key for token validated against
-// authContext. It is a SHA-256 digest of the context name, server URL and
-// token, so the cache never holds the raw token.
-func ownerReviewKey(authContext *kubeconfig.Context, token string) string {
+// authContext, stored under authKey. It is a SHA-256 digest of the context
+// name, store key, server URL and token, so the cache never holds the raw
+// token, and a review isn't reused for a store key whose STS audience differs.
+func ownerReviewKey(authContext *kubeconfig.Context, authKey, token string) string {
 	server := ""
 	if authContext.Cluster != nil {
 		server = authContext.Cluster.Server
 	}
 
-	digest := sha256.Sum256([]byte(authContext.Name + "\x00" + server + "\x00" + token))
+	digest := sha256.Sum256([]byte(authContext.Name + "\x00" + authKey + "\x00" + server + "\x00" + token))
 
 	return hex.EncodeToString(digest[:])
 }
@@ -421,15 +444,36 @@ func trustedAuthenticationContextFromStore(
 	store kubeconfig.ContextStore,
 	clusterName string,
 ) (*kubeconfig.Context, error) {
-	contexts, err := store.GetContexts()
+	context, _, err := trustedAuthenticationContextAndKey(store, clusterName)
+
+	return context, err
+}
+
+// trustedAuthenticationContextAndKey is trustedAuthenticationContextFromStore
+// that also returns the name the context is stored under. Routes and the STS
+// audience map name a cluster by that name, which can differ from the
+// context's own.
+func trustedAuthenticationContextAndKey(
+	store kubeconfig.ContextStore,
+	clusterName string,
+) (*kubeconfig.Context, string, error) {
+	keys, err := store.GetContextKeys()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	if clusterName != "" {
 		if selected, err := store.GetContext(clusterName); err == nil &&
 			isTrustedDynamicAuthenticationSource(selected) {
-			return selected.Copy(), nil
+			return selected.Copy(), clusterName, nil
+		}
+	}
+
+	contexts := make(map[string]*kubeconfig.Context, len(keys))
+
+	for _, key := range keys {
+		if context, err := store.GetContext(key); err == nil {
+			contexts[key] = context
 		}
 	}
 
@@ -437,14 +481,15 @@ func trustedAuthenticationContextFromStore(
 		kubeconfig.InCluster,
 		kubeconfig.KubeConfig,
 	} {
-		for _, context := range contexts {
-			if context.Source == source && isTrustedDynamicAuthenticationSource(context) {
-				return context.Copy(), nil
+		for _, key := range keys {
+			context := contexts[key]
+			if context != nil && context.Source == source && isTrustedDynamicAuthenticationSource(context) {
+				return context.Copy(), key, nil
 			}
 		}
 	}
 
-	return nil, errors.New("no trusted authentication connection")
+	return nil, "", errors.New("no trusted authentication connection")
 }
 
 // isTrustedDynamicAuthenticationSource reports whether context was configured
