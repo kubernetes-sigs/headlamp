@@ -397,21 +397,8 @@ func addUnusedMalformedEntries(t *testing.T, path string) []byte {
 	return before
 }
 
-func TestUpdateClusterTagsSplitReferences(t *testing.T) {
-	dir := t.TempDir()
-	path, other := filepath.Join(dir, "context"), filepath.Join(dir, "connection")
-	config := api.NewConfig()
-	config.Contexts["split"] = &api.Context{Cluster: "cluster", AuthInfo: "user"}
-	require.NoError(t, clientcmd.WriteToFile(*config, path))
-
-	connection := api.NewConfig()
-	connection.Clusters["cluster"] = &api.Cluster{Server: "https://original.example"}
-	connection.AuthInfos["user"] = &api.AuthInfo{AuthProvider: &api.AuthProviderConfig{
-		Name:   "oidc",
-		Config: map[string]string{"idp-issuer-url": "https://issuer.example.test", "client-id": "test"},
-	}}
-	connection.Contexts["external"] = &api.Context{Cluster: "cluster", AuthInfo: "user"}
-	require.NoError(t, clientcmd.WriteToFile(*connection, other))
+func loadMixedExternalContexts(t *testing.T, other, paths string) ([]byte, kubeconfig.ContextStore) {
+	t.Helper()
 
 	before := addUnusedMalformedEntries(t, other)
 
@@ -428,13 +415,36 @@ func TestUpdateClusterTagsSplitReferences(t *testing.T) {
 	before = []byte(withMalformed)
 	require.NoError(t, os.WriteFile(other, before, 0o600))
 
-	paths := path + string(os.PathListSeparator) + other
 	store := kubeconfig.NewContextStore()
 	require.ErrorContains(t, kubeconfig.LoadAndStoreKubeConfigs(
 		store, paths, kubeconfig.KubeConfig, nil,
 	), "invalid-context")
+
 	_, err := store.GetContext("invalid-context")
 	require.Error(t, err)
+
+	return before, store
+}
+
+func TestUpdateClusterTagsSplitReferences(t *testing.T) {
+	dir := t.TempDir()
+	path, other := filepath.Join(dir, "context"), filepath.Join(dir, "connection")
+	config := api.NewConfig()
+	config.Contexts["split"] = &api.Context{Cluster: "cluster", AuthInfo: "user"}
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+
+	connection := api.NewConfig()
+	connection.Clusters["cluster"] = &api.Cluster{Server: "https://original.example"}
+	connection.AuthInfos["user"] = &api.AuthInfo{AuthProvider: &api.AuthProviderConfig{
+		Name:   "oidc",
+		Config: map[string]string{"idp-issuer-url": "https://issuer.example.test", "client-id": "test"},
+	}}
+	connection.Contexts["external"] = &api.Context{Cluster: "cluster", AuthInfo: "user"}
+	require.NoError(t, clientcmd.WriteToFile(*connection, other))
+
+	paths := path + string(os.PathListSeparator) + other
+	before, store := loadMixedExternalContexts(t, other, paths)
+
 	cfg := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
 		HeadlampCFG: &headlampconfig.HeadlampCFG{KubeConfigStore: store, KubeConfigPath: paths},
 	}}
