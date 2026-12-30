@@ -98,6 +98,12 @@ describe('isElectron', () => {
     expect(isElectron()).toBe(false);
   });
 
+  it('returns false without throwing when globalThis.process is null', () => {
+    clearElectronSignals();
+    Object.defineProperty(globalThis, 'process', { value: null, configurable: true });
+    expect(isElectron()).toBe(false);
+  });
+
   it('returns false without throwing when process.versions is null', () => {
     clearElectronSignals();
     Object.defineProperty(globalThis, 'process', {
