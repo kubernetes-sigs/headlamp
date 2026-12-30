@@ -113,6 +113,11 @@ function unsavedEdits(
       if (!saved || saved.draft !== edit.draft) {
         return [[key, edit]];
       }
+      // This save's draft was not edited again. The save succeeded, so the draft is
+      // finished even if the Secret has moved on, unless another save will replace it.
+      if (edit.value === saved.value && !willBeReplaced(pending, key, edit.value)) {
+        return [];
+      }
       // A value typed after Save was clicked now builds on the saved one.
       return [[key, { ...edit, base: saved.value }]];
     })
