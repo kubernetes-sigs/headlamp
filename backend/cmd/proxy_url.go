@@ -1705,6 +1705,7 @@ func (c *HeadlampConfig) proxyURLAllowed(proxyURL string) (bool, error) {
 	for _, m := range compiledProxyURLs {
 		hostname := requestHostname
 		matchHost := requestHost
+
 		if m.hostCaseInsensitive {
 			hostname = strings.ToLower(hostname)
 			matchHost = strings.ToLower(matchHost)
