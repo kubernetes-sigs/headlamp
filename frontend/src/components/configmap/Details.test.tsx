@@ -27,31 +27,42 @@ const theme = createMuiTheme({ name: 'light', base: 'light' });
 
 let mockCurrentConfigMap: ConfigMap | null = null;
 
-vi.mock('../common/Resource', () => ({
-  DetailsGrid: ({ extraSections }: { extraSections: (item: ConfigMap | null) => any }) => {
-    const sections = extraSections(mockCurrentConfigMap) || [];
-    return (
-      <>
-        {sections.map((section: any) => {
-          if (typeof section.section === 'function') {
-            const SectionComponent = section.section;
-            return <SectionComponent key={section.id} resource={mockCurrentConfigMap} />;
-          }
-          return <React.Fragment key={section.id}>{section.section}</React.Fragment>;
-        })}
-      </>
-    );
-  },
-  DataField: ({
-    label,
+vi.mock('@monaco-editor/react', () => ({
+  default: ({
     value,
     onChange,
   }: {
-    label: string;
-    value: string;
-    onChange: (value: string) => void;
-  }) => <input aria-label={label} value={value} onChange={e => onChange(e.target.value)} />,
+    value?: string;
+    onChange?: (value: string | undefined) => void;
+  }) => (
+    <textarea
+      data-testid="monaco-editor"
+      value={value ?? ''}
+      onChange={e => onChange?.(e.target.value)}
+    />
+  ),
 }));
+
+vi.mock('../common/Resource', async importOriginal => {
+  const actual = await importOriginal<typeof import('../common/Resource')>();
+  return {
+    ...actual,
+    DetailsGrid: ({ extraSections }: { extraSections: (item: ConfigMap | null) => any }) => {
+      const sections = extraSections(mockCurrentConfigMap) || [];
+      return (
+        <>
+          {sections.map((section: any) => {
+            if (typeof section.section === 'function') {
+              const SectionComponent = section.section;
+              return <SectionComponent key={section.id} resource={mockCurrentConfigMap} />;
+            }
+            return <React.Fragment key={section.id}>{section.section}</React.Fragment>;
+          })}
+        </>
+      );
+    },
+  };
+});
 
 function makeConfigMap(
   name: string,
@@ -84,10 +95,13 @@ describe('ConfigDetails', () => {
       </ThemeProvider>
     );
 
-    fireEvent.change(screen.getByLabelText('key1'), { target: { value: 'edited-a' } });
-    fireEvent.change(screen.getByLabelText('bin1'), { target: { value: 'ZWRpdGVk' } });
-    expect((screen.getByLabelText('key1') as HTMLInputElement).value).toBe('edited-a');
-    expect((screen.getByLabelText('bin1') as HTMLInputElement).value).toBe('ZWRpdGVk');
+    const [dataEditorA, binaryEditorA] = screen.getAllByTestId(
+      'monaco-editor'
+    ) as HTMLTextAreaElement[];
+    fireEvent.change(dataEditorA, { target: { value: 'edited-a' } });
+    fireEvent.change(binaryEditorA, { target: { value: 'ZWRpdGVk' } });
+    expect(dataEditorA.value).toBe('edited-a');
+    expect(binaryEditorA.value).toBe('ZWRpdGVk');
 
     mockCurrentConfigMap = makeConfigMap('cm-b', 'uid-b', { key1: 'val-b' }, { bin1: 'YmI=' });
     rerender(
@@ -98,8 +112,11 @@ describe('ConfigDetails', () => {
       </ThemeProvider>
     );
 
-    expect((screen.getByLabelText('key1') as HTMLInputElement).value).toBe('val-b');
-    expect((screen.getByLabelText('bin1') as HTMLInputElement).value).toBe('YmI=');
+    const [dataEditorB, binaryEditorB] = screen.getAllByTestId(
+      'monaco-editor'
+    ) as HTMLTextAreaElement[];
+    expect(dataEditorB.value).toBe('val-b');
+    expect(binaryEditorB.value).toBe('YmI=');
   });
 
   it('preserves unsaved edits across updates to the same ConfigMap', () => {
@@ -112,8 +129,9 @@ describe('ConfigDetails', () => {
       </ThemeProvider>
     );
 
-    fireEvent.change(screen.getByLabelText('key1'), { target: { value: 'edited-a' } });
-    expect((screen.getByLabelText('key1') as HTMLInputElement).value).toBe('edited-a');
+    const dataEditor = screen.getByTestId('monaco-editor') as HTMLTextAreaElement;
+    fireEvent.change(dataEditor, { target: { value: 'edited-a' } });
+    expect(dataEditor.value).toBe('edited-a');
 
     mockCurrentConfigMap = makeConfigMap('cm-a', 'uid-a', { key1: 'server-updated' });
     rerender(
@@ -124,6 +142,43 @@ describe('ConfigDetails', () => {
       </ThemeProvider>
     );
 
-    expect((screen.getByLabelText('key1') as HTMLInputElement).value).toBe('edited-a');
+    expect((screen.getByTestId('monaco-editor') as HTMLTextAreaElement).value).toBe('edited-a');
+  });
+
+  it('updates DataField values on clean polling refresh of the same ConfigMap', () => {
+    mockCurrentConfigMap = makeConfigMap('cm-a', 'uid-a', { key1: 'val-a' }, { bin1: 'YWE=' });
+    const { rerender } = render(
+      <ThemeProvider theme={theme}>
+        <TestContext>
+          <ConfigDetails name="cm-a" namespace="default" />
+        </TestContext>
+      </ThemeProvider>
+    );
+
+    const [initialDataEditor, initialBinaryEditor] = screen.getAllByTestId(
+      'monaco-editor'
+    ) as HTMLTextAreaElement[];
+    expect(initialDataEditor.value).toBe('val-a');
+    expect(initialBinaryEditor.value).toBe('YWE=');
+
+    mockCurrentConfigMap = makeConfigMap(
+      'cm-a',
+      'uid-a',
+      { key1: 'val-a-updated' },
+      { bin1: 'YmI=' }
+    );
+    rerender(
+      <ThemeProvider theme={theme}>
+        <TestContext>
+          <ConfigDetails name="cm-a" namespace="default" />
+        </TestContext>
+      </ThemeProvider>
+    );
+
+    const [updatedDataEditor, updatedBinaryEditor] = screen.getAllByTestId(
+      'monaco-editor'
+    ) as HTMLTextAreaElement[];
+    expect(updatedDataEditor.value).toBe('val-a-updated');
+    expect(updatedBinaryEditor.value).toBe('YmI=');
   });
 });
