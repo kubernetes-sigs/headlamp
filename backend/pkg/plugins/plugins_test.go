@@ -471,17 +471,13 @@ func TestHandlePluginEvents(t *testing.T) {
 	// send event
 	events <- "test"
 
-	// wait for the plugin list and refresh keys to be set
-	for {
-		_, err = ch.Get(context.Background(), plugins.PluginListKey)
-		if err == nil {
-			break
-		}
-	}
+	// wait for the plugin list and refresh keys to be set. The refresh key is
+	// published after the plugin list, so wait for it rather than the list.
+	require.Eventually(t, func() bool {
+		pluginRefresh, err = ch.Get(context.Background(), plugins.PluginRefreshKey)
+		return err == nil
+	}, 5*time.Second, 5*time.Millisecond)
 
-	// check if the plugin refresh key is set
-	pluginRefresh, err = ch.Get(context.Background(), plugins.PluginRefreshKey)
-	require.NoError(t, err)
 	require.NotNil(t, pluginRefresh)
 
 	// Refresh should be set to false as we cannot send the refresh request
@@ -502,16 +498,12 @@ func TestHandlePluginEvents(t *testing.T) {
 	// send event
 	events <- "test"
 
-	// wait for the plugin list and refresh keys to be set
-	for {
-		_, err = ch.Get(context.Background(), plugins.PluginListKey)
-		if err == nil {
-			break
-		}
-	}
-
-	pluginRefresh, err = ch.Get(context.Background(), plugins.PluginRefreshKey)
-	require.NoError(t, err)
+	// wait for the plugin list and refresh keys to be set. The refresh key is
+	// published after the plugin list, so wait until it becomes true.
+	require.Eventually(t, func() bool {
+		pluginRefresh, err = ch.Get(context.Background(), plugins.PluginRefreshKey)
+		return err == nil && pluginRefresh == true
+	}, 5*time.Second, 5*time.Millisecond)
 
 	// Refresh should be set to true now that we can send the refresh request
 	pluginRefreshBool, ok = pluginRefresh.(bool)
