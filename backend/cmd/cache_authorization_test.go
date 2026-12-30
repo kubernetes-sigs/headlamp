@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -27,11 +28,17 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	"k8s.io/client-go/kubernetes/scheme"
 )
@@ -326,4 +333,103 @@ func TestCacheFallsBackWhenAuthorizationOrWatchIsUnavailable(t *testing.T) {
 	}
 
 	require.Equal(t, before+3, a.gets.Load())
+}
+
+func cacheMetrics(t *testing.T) (*telemetry.RequestHandler, func() map[string]int64) {
+	t.Helper()
+
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	previous := otel.GetMeterProvider()
+
+	otel.SetMeterProvider(provider)
+	t.Cleanup(func() {
+		otel.SetMeterProvider(previous)
+
+		_ = provider.Shutdown(context.Background())
+	})
+
+	metrics, err := telemetry.NewMetrics()
+	require.NoError(t, err)
+
+	counts := func() map[string]int64 {
+		var data metricdata.ResourceMetrics
+		require.NoError(t, reader.Collect(t.Context(), &data))
+
+		result := map[string]int64{}
+
+		for _, scope := range data.ScopeMetrics {
+			for _, m := range scope.Metrics {
+				if !strings.HasPrefix(m.Name, "headlamp.cache.") {
+					continue
+				}
+
+				sum, ok := m.Data.(metricdata.Sum[int64])
+				require.True(t, ok)
+				require.Len(t, sum.DataPoints, 1)
+				require.Zero(t, sum.DataPoints[0].Attributes.Len())
+				result[m.Name] = sum.DataPoints[0].Value
+			}
+		}
+
+		return result
+	}
+
+	return telemetry.NewRequestHandler(nil, metrics), counts
+}
+
+func TestCacheMetricsExcludeAuthorizationBypasses(t *testing.T) {
+	handler, counts := cacheMetrics(t)
+	a := newCacheAuthorizationAPI(t)
+	cfg, router := cacheConnectionRouter(t, cacheConnectionContext(t, a.server, kubeconfig.ClusterInventory))
+	cfg.TelemetryHandler = handler
+
+	// Wait for the shared watch, then request a new representation on the same scope.
+	const path = "/api/v1/namespaces/team/pods/shared"
+	requireCachedResource(t, router, path, "admin", "")
+
+	before := counts()
+
+	const table = "application/json;as=Table;g=meta.k8s.io;v=v1"
+
+	miss := cacheResourceRequest(t, router, path, "admin", "", table)
+	require.Equal(t, http.StatusOK, miss.Code)
+	require.Empty(t, miss.Header().Get("X-HEADLAMP-CACHE"))
+
+	hit := cacheResourceRequest(t, router, path, "admin", "", table)
+	require.Equal(t, "true", hit.Header().Get("X-HEADLAMP-CACHE"))
+
+	denied := cacheResourceRequest(t, router, path, "denied", "", table)
+	require.Equal(t, http.StatusForbidden, denied.Code)
+
+	a.reviewError.Store(true)
+	cfg.ClientsetCache.ExpireSSARForTesting()
+
+	bypass := cacheResourceRequest(t, router, path, "reader", "", table)
+	require.Equal(t, http.StatusOK, bypass.Code)
+	require.Empty(t, bypass.Header().Get("X-HEADLAMP-CACHE"))
+
+	after := counts()
+
+	for _, name := range []string{"headlamp.cache.miss_count", "headlamp.cache.store_count", "headlamp.cache.hit_count"} {
+		require.Equal(t, int64(1), after[name]-before[name], name)
+	}
+}
+
+func TestCacheEvictionsCountOnlyExpiredResponses(t *testing.T) {
+	handler, counts := cacheMetrics(t)
+	synctest.Test(t, func(t *testing.T) {
+		c := cache.New[string]()
+		defer func() { _ = c.Close() }()
+
+		observeCacheEvictions(c, handler)
+		require.NoError(t, c.SetWithTTL(t.Context(), "expired", "body", time.Second))
+		require.NoError(t, c.Set(t.Context(), "deleted", "body"))
+		require.NoError(t, c.Delete(t.Context(), "deleted"))
+		// Advance virtual time past the cache cleanup tick.
+		time.Sleep(time.Minute)
+		synctest.Wait()
+	})
+
+	require.Equal(t, int64(1), counts()["headlamp.cache.eviction_count"])
 }

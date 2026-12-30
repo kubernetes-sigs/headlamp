@@ -53,11 +53,19 @@ type resourceScope struct {
 	Namespace, Labels, Fields string
 }
 
+// CacheObserver receives successful writes and watch-driven invalidations.
+// It must be safe for concurrent use by the shared watch and request handlers.
+type CacheObserver interface {
+	RecordCacheStore(context.Context)
+	RecordCacheInvalidation(context.Context)
+}
+
 // resourceWatcher is the shared watch of one scope. It invalidates the cached responses
 // of the scope when an object changes or the watch is interrupted.
 type resourceWatcher struct {
 	scope         resourceScope
 	cache         cache.Cache[string]
+	observer      CacheObserver
 	cancel        context.CancelFunc
 	done          chan struct{}
 	generation    uint64
@@ -125,6 +133,14 @@ func BeginCacheRead(
 	token string,
 	authCache *ClientsetCache,
 ) *CacheRead {
+	return BeginCacheReadWithObserver(c, key, k, token, authCache, nil)
+}
+
+// BeginCacheReadWithObserver attaches an observer when creating a shared watch.
+func BeginCacheReadWithObserver(
+	c cache.Cache[string], key string, k *kubeconfig.Context, token string, authCache *ClientsetCache,
+	observer CacheObserver,
+) *CacheRead {
 	if authCache == nil {
 		return nil
 	}
@@ -158,7 +174,7 @@ func BeginCacheRead(
 	if current == nil {
 		ctx, cancel := context.WithCancel(context.Background())
 		current = &resourceWatcher{
-			scope: scope, cache: c, cancel: cancel, done: make(chan struct{}),
+			scope: scope, cache: c, observer: observer, cancel: cancel, done: make(chan struct{}),
 			lastUsed: time.Now(), credential: credential,
 		}
 
@@ -260,13 +276,20 @@ func (r *CacheRead) Store(response *ResponseCapture) error {
 	}
 
 	watcherMu.Lock()
-	defer watcherMu.Unlock()
-
 	if !r.validLocked() {
+		watcherMu.Unlock()
 		return nil
 	}
 
-	return r.watcher.cache.SetWithTTL(context.Background(), r.key, encoded, responseTTL)
+	ctx := context.Background()
+	err = r.watcher.cache.SetWithTTL(ctx, r.key, encoded, responseTTL)
+	watcherMu.Unlock()
+
+	if err == nil && r.watcher.observer != nil {
+		r.watcher.observer.RecordCacheStore(ctx)
+	}
+
+	return err
 }
 
 // run keeps the watch going until ctx is cancelled or the watcher is replaced, retrying
@@ -391,9 +414,12 @@ func (w *resourceWatcher) consume(ctx context.Context, stream watch.Interface) e
 					return err
 				}
 
-				invalidateCacheKeysForResourceEvent(
+				matched := invalidateCacheKeysForResourceEvent(
 					w.scope.Resource, object.GetNamespace(), object.GetName(), w.scope.Context, w.cache,
 				)
+				if matched && w.observer != nil {
+					w.observer.RecordCacheInvalidation(ctx)
+				}
 			case watch.Error:
 				return errors.New("resource watch failed")
 			default:
@@ -445,25 +471,32 @@ func invalidateWatchLocked(w *resourceWatcher) {
 	}
 }
 
-// purgeMatching deletes the cached entries whose keys satisfy matches.
-func purgeMatching(c cache.Cache[string], matches func(string) bool) {
+// purgeMatching reports whether Delete succeeded for a key in the live snapshot.
+// Concurrent events can match the same key before either calls Delete.
+func purgeMatching(c cache.Cache[string], matches func(string) bool) bool {
 	if c == nil {
-		return
+		return false
 	}
 
 	entries, err := c.GetAll(context.Background(), matches)
 	if err != nil {
-		return
+		return false
 	}
 
+	matched := false
+
 	for key := range entries {
-		_ = c.Delete(context.Background(), key)
+		if err := c.Delete(context.Background(), key); err == nil {
+			matched = true
+		}
 	}
+
+	return matched
 }
 
 func invalidateCacheKeysForResourceEvent(
 	gvr schema.GroupVersionResource, namespace, name, contextKey string, c cache.Cache[string],
-) {
+) bool {
 	watcherMu.Lock()
 
 	for scope, w := range resourceWatchers {
@@ -477,7 +510,7 @@ func invalidateCacheKeysForResourceEvent(
 
 	// Fenced entries are already unreachable (Load rejects other generations), so
 	// the key scan only reclaims memory and does not need to block other requests.
-	purgeMatching(c, func(key string) bool {
+	return purgeMatching(c, func(key string) bool {
 		parsed, ok := parseCacheKey(key)
 		if !ok || parsed.Context != contextKey {
 			return false
