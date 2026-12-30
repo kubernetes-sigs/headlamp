@@ -3730,25 +3730,70 @@ describe('archive download and extraction security limits', () => {
     }
   });
 
-  test('handles 204 null-body pinned responses and TLS errors on pinned HTTPS hops', async () => {
-    const server = http.createServer((_req: unknown, res: any) => {
-      res.writeHead(204, { 'X-Empty': 'yes' });
-      res.end();
+  test.each([204, 205])(
+    'handles %i null-body pinned responses cleanly without unhandled exceptions',
+    async status => {
+      const server = http.createServer((_req: unknown, res: any) => {
+        res.writeHead(status, { 'Content-Length': '0' });
+        res.end();
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+
+      try {
+        const address = server.address() as { port: number };
+        const noBody = await pluginManagement.fetchPinnedArchiveWithRetry(
+          `http://rebind-test.example:${address.port}/empty`,
+          [{ address: '127.0.0.1', family: 4 }]
+        );
+        expect(noBody.status).toBe(status);
+        expect(noBody.body).toBeNull();
+      } finally {
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    }
+  );
+
+  test('destroys redirect response streams instead of draining unbounded bodies', async () => {
+    let connectionClosed = false;
+    let closeTimer: ReturnType<typeof setInterval> | undefined;
+    const server = http.createServer((req: any, res: any) => {
+      res.writeHead(302, { Location: 'https://objects.githubusercontent.com/plugin.tar.gz' });
+      res.write('redirect-payload-chunk-1\n');
+      closeTimer = setInterval(() => {
+        if (!res.destroyed) {
+          res.write('x'.repeat(1024));
+        }
+      }, 10);
+      req.on('close', () => {
+        connectionClosed = true;
+        if (closeTimer) clearInterval(closeTimer);
+      });
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
 
     try {
       const address = server.address() as { port: number };
-      const noBody = await pluginManagement.fetchPinnedArchiveWithRetry(
-        `http://rebind-test.example:${address.port}/empty`,
-        [{ address: '127.0.0.1', family: 4 }]
+      const redirectResp = await pluginManagement.fetchPinnedArchiveWithRetry(
+        `http://rebind-test.example:${address.port}/redirect`,
+        [{ address: '127.0.0.1', family: 4 }],
+        null,
+        0
       );
-      expect(noBody.status).toBe(204);
-      expect(noBody.body).toBeNull();
+      expect(redirectResp.status).toBe(302);
+      expect(redirectResp.body).toBeNull();
+      expect(redirectResp.headers.get('location')).toBe(
+        'https://objects.githubusercontent.com/plugin.tar.gz'
+      );
+      await new Promise<void>(resolve => setTimeout(resolve, 50));
+      expect(connectionClosed).toBe(true);
     } finally {
+      if (closeTimer) clearInterval(closeTimer);
+      server.closeAllConnections?.();
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
+  });
 
+  test('handles pinned Set-Cookie headers and TLS errors on pinned HTTPS hops', async () => {
     const cookieServer = http.createServer((_req: unknown, res: any) => {
       res.writeHead(200, { 'Set-Cookie': ['a=1', 'b=2'] });
       res.end('ok');

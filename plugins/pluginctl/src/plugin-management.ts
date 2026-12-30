@@ -2901,14 +2901,20 @@ async function performPinnedFetch(
             headers.set(key, value);
           }
         }
-        const isNullBody = status === 204 || status === 304 || (status >= 300 && status < 400);
+        const isNullBody = status === 204 || status === 205 || (status >= 300 && status < 400);
         if (isNullBody) {
-          res.resume();
+          // Destroy unused redirect/null-body streams instead of draining unbounded payloads.
+          res.destroy();
         }
-        const body = isNullBody
-          ? null
-          : (Readable.toWeb(res) as unknown as ConstructorParameters<typeof Response>[0]);
-        resolve(new Response(body, { status, headers }));
+        try {
+          const body = isNullBody
+            ? null
+            : (Readable.toWeb(res) as unknown as ConstructorParameters<typeof Response>[0]);
+          resolve(new Response(body, { status, headers }));
+        } catch (error) {
+          res.destroy();
+          reject(error);
+        }
       }
     );
     req.on('error', reject);
