@@ -45,8 +45,6 @@
     "AdvancedSearch/ResourceSearch/Default": ["aria-progressbar-name"],
     "cluster/KubeConfigLoader/File Upload": ["label"],
     "cluster/KubeConfigLoader/Invalid YAML Error": ["label"],
-    "Resource/CreateResourceForm/Namespace Autocomplete": ["label"],
-    "Resource/CreateResourceForm/Multiple Sections": ["label"],
     "Resource/DownloadButton/Menu Style": ["aria-required-parent"],
     "Resource/ResourceTableColumnChooser/Default": ["label", "list", "nested-interactive"],
     "Resource/ResourceTableColumnChooser/All Columns Visible": [
