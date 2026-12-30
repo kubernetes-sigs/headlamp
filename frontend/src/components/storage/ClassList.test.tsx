@@ -93,7 +93,7 @@ describe('ClassList (StorageClass)', () => {
     expect(defaultCol.render({ isDefault: false } as any)).toBeNull();
   });
 
-  it('renders the volume expansion column content only when the field value is explicitly specified', () => {
+  it('shows No for omitted volume expansion to match the filter value and kubectl', () => {
     render(
       <TestContext>
         <ClassList />
@@ -108,6 +108,6 @@ describe('ClassList (StorageClass)', () => {
     expect(allowVolumeExpansionCol.getValue({ allowVolumeExpansion: undefined } as any)).toBe(
       'false'
     );
-    expect(allowVolumeExpansionCol.render({ allowVolumeExpansion: undefined } as any)).toBeNull();
+    expect(allowVolumeExpansionCol.render({ allowVolumeExpansion: undefined } as any)).toBe('No');
   });
 });
