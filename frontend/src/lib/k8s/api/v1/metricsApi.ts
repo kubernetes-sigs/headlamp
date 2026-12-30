@@ -39,12 +39,24 @@ export async function metrics(
   const handle = setInterval(getMetrics, 10000);
 
   const clusterName = cluster || getCluster();
+  let nextPoll = 0;
+  let lastCompleted = 0;
 
   async function getMetrics() {
+    // Keep showing completed polls while a newer request is still pending.
+    const poll = ++nextPoll;
     try {
       const metric = await clusterRequest(url, { cluster: clusterName });
+      if (poll < lastCompleted) {
+        return;
+      }
+      lastCompleted = poll;
       onMetrics(metric.items || metric);
     } catch (err) {
+      if (poll < lastCompleted) {
+        return;
+      }
+      lastCompleted = poll;
       if (isDebugVerbose('k8s/apiProxy@metrics')) {
         console.debug('k8s/apiProxy@metrics', { err, url });
       }
