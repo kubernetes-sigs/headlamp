@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import PersistentVolumeClaim from '../../../lib/k8s/persistentVolumeClaim';
 import Pod from '../../../lib/k8s/pod';
 import { getGraphNodeStatus, getStatus } from './KubeObjectStatus';
 
@@ -41,5 +42,23 @@ describe('KubeObjectStatus', () => {
 
   it('treats a succeeded pod without conditions as healthy', () => {
     expect(getStatus(makePod({ phase: 'Succeeded' }))).toBe('success');
+  });
+
+  it.each([
+    ['Bound', 'success'],
+    ['Pending', 'warning'],
+    ['Lost', 'error'],
+    [undefined, 'success'],
+  ])('reports a PersistentVolumeClaim in phase %s as %s', (phase, expected) => {
+    const claim = new PersistentVolumeClaim({
+      apiVersion: 'v1',
+      kind: 'PersistentVolumeClaim',
+      metadata: { name: 'data', namespace: 'default', uid: '2' },
+      spec: {},
+      ...(phase && { status: { phase } }),
+    } as any);
+
+    expect(getStatus(claim)).toBe(expected);
+    expect(getGraphNodeStatus({ kubeObject: claim })).toBe(expected);
   });
 });
