@@ -27,7 +27,9 @@
         10
       </span>
       <span
-        class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+        aria-label="the HPA controller was unable to get the target's current scale: deployments/scale.apps "my-deployment" not found"
+        class="MuiTypography-root MuiTypography-body1 css-1dablfr-MuiTypography-root"
+        data-mui-internal-clone-element="true"
       >
         AbleToScale
       </span>

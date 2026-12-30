@@ -17,7 +17,16 @@
 import { Box } from '@mui/system';
 import { useTranslation } from 'react-i18next';
 import HPA from '../../../lib/k8s/hpa';
-import { StatusLabel } from '../../common/Label';
+import { StatusLabel, StatusLabelProps } from '../../common/Label';
+
+type HPACondition = NonNullable<HPA['status']['conditions']>[number];
+
+/** Returns the label status to show for an HPA condition. */
+function getConditionStatus({ type, status }: HPACondition): StatusLabelProps['status'] {
+  // ScalingLimited is True when the min or max replicas hold the HPA back.
+  const healthyStatus = type === 'ScalingLimited' ? 'False' : 'True';
+  return status === healthyStatus ? 'success' : 'warning';
+}
 
 export function HorizontalPodAutoscalerGlance({ hpa }: { hpa: HPA }) {
   const { t } = useTranslation();
@@ -38,7 +47,11 @@ export function HorizontalPodAutoscalerGlance({ hpa }: { hpa: HPA }) {
         {`${t('glossary|Min')}/${t('glossary|Max')}`}: {minReplicas}/{maxReplicas}
       </StatusLabel>
       {hpa.status?.conditions?.map((condition, index) => (
-        <StatusLabel status="" key={`${condition.type}-${index}`}>
+        <StatusLabel
+          status={getConditionStatus(condition)}
+          title={condition.message}
+          key={`${condition.type}-${index}`}
+        >
           {condition.type}
         </StatusLabel>
       ))}
