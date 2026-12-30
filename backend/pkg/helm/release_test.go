@@ -79,7 +79,6 @@ func getStatus(t *testing.T, h *helm.Handler, action, releaseName string) (strin
 
 	recorder := httptest.NewRecorder()
 	h.GetActionStatus(nil, recorder, request)
-	require.Equal(t, http.StatusAccepted, recorder.Code)
 
 	var status struct {
 		Status  string
@@ -88,6 +87,15 @@ func getStatus(t *testing.T, h *helm.Handler, action, releaseName string) (strin
 
 	err = json.Unmarshal(recorder.Body.Bytes(), &status)
 	require.NoError(t, err)
+
+	switch status.Status {
+	case "processing":
+		require.Equal(t, http.StatusAccepted, recorder.Code)
+	case "success", "failed":
+		require.Equal(t, http.StatusOK, recorder.Code)
+	default:
+		t.Fatalf("unexpected action status %q with code %d", status.Status, recorder.Code)
+	}
 
 	if status.Status == "failed" {
 		return status.Status, &status.Message
