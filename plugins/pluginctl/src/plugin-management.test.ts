@@ -3249,6 +3249,80 @@ describe('installation receipts', () => {
     }
   });
 
+  test('restores a valid committed update backup when the live bundle has core files but lacks isManagedByHeadlampPlugin', async () => {
+    const targetDir = path.join(destination, 'committed-unmanaged');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'main.js'), '// restored 1.0.0');
+    fs.writeFileSync(
+      path.join(targetDir, 'package.json'),
+      JSON.stringify({
+        name: 'committed-unmanaged',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    const backupDir = path.join(updateRoot, 'committed-unmanaged.update-backup-u1');
+    fs.mkdirSync(updateRoot, { recursive: true });
+
+    pluginManagement.setPluginDataPath(path.dirname(receiptFile));
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(targetDir, {
+        repository: 'example',
+        package: 'committed-unmanaged',
+        packageId,
+        repositoryId,
+      });
+      fs.renameSync(targetDir, backupDir);
+      fs.writeFileSync(
+        path.join(updateRoot, 'committed-unmanaged.update-commit-u1'),
+        JSON.stringify({ pid: process.pid })
+      );
+
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.writeFileSync(path.join(targetDir, 'main.js'), '// invalid live 2.0.0');
+      fs.writeFileSync(
+        path.join(targetDir, 'package.json'),
+        JSON.stringify({
+          name: 'committed-unmanaged',
+          version: '2.0.0',
+        })
+      );
+
+      const beforeRemoveCalls: string[] = [];
+      const progressEvents: unknown[] = [];
+      PluginManager.uninstall(
+        'committed-unmanaged',
+        destination,
+        event => progressEvents.push(event),
+        folderName => {
+          beforeRemoveCalls.push(folderName);
+          expect(fs.readFileSync(path.join(targetDir, 'main.js'), 'utf8')).toBe('// restored 1.0.0');
+          expect(
+            JSON.parse(fs.readFileSync(path.join(targetDir, 'package.json'), 'utf8'))
+              .isManagedByHeadlampPlugin
+          ).toBe(true);
+        }
+      );
+
+      expect(beforeRemoveCalls).toEqual(['committed-unmanaged']);
+      expect(progressEvents).toContainEqual({
+        type: 'success',
+        message: 'Plugin Uninstalled',
+      });
+      expect(fs.existsSync(targetDir)).toBe(false);
+      expect(fs.existsSync(updateRoot)).toBe(false);
+      const receipts = JSON.parse(
+        fs.readFileSync(pluginManagement.pluginInstallationReceiptsPath(), 'utf8')
+      ).receipts;
+      expect(receipts.some(r => r.bundleName === 'committed-unmanaged')).toBe(false);
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+    }
+  });
+
   test('propagates unrelated filesystem errors when listing or uninstalling', () => {
     const brokenDir = path.join(destination, 'eisdir-plugin');
     fs.mkdirSync(brokenDir, { recursive: true });

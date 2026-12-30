@@ -1188,7 +1188,8 @@ function recoverPluginStaging(
   operation: 'install' | 'update',
   signal: AbortSignal | null = null,
   removeReceiptMarkers = true,
-  preserveRestoredBundle = false
+  preserveRestoredBundle = false,
+  isLiveBundleValid: (bundlePath: string) => boolean = hasCorePluginFiles
 ): boolean {
   if (signal?.aborted) throw pluginLifecycleAbortError();
   const rawEntries = readStagingEntries(stagingRoot);
@@ -1219,7 +1220,7 @@ function recoverPluginStaging(
     !backups.some(entry => entry.token === latestBegin.token) &&
     !commits.some(entry => entry.token === latestBegin.token);
   const shouldRestoreBackup =
-    latestBackup !== undefined && (!latestCommit || !hasCorePluginFiles(bundlePath));
+    latestBackup !== undefined && (!latestCommit || !isLiveBundleValid(bundlePath));
 
   let restoredBackup = false;
   if (!preserveRestoredBundle && (shouldRestoreBackup || uncommittedFirstInstall)) {
@@ -2256,12 +2257,15 @@ export class PluginManager {
           if (!hasStagedPluginEntries(folder, folderName)) {
             throw new Error('Invalid plugin folder');
           }
+          const isManagedLiveBundle = (dir: string): boolean => checkValidPluginFolder(dir, true);
           const restoredFromUpdate = recoverPluginStaging(
             pluginDir,
             path.join(folder, '.headlamp-plugin-updates'),
             'update',
             null,
-            false
+            false,
+            false,
+            isManagedLiveBundle
           );
           recoverPluginStaging(
             pluginDir,
@@ -2269,7 +2273,8 @@ export class PluginManager {
             'install',
             null,
             false,
-            restoredFromUpdate
+            restoredFromUpdate,
+            isManagedLiveBundle
           );
           if (fs.existsSync(pluginDir) && !checkValidPluginFolder(pluginDir)) {
             throw new Error('Invalid plugin folder');
