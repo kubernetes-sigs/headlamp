@@ -270,6 +270,9 @@ export function getPercentStr(value: number, total: number) {
     return null;
   }
   const percentage = (value / total) * 100;
+  if (!Number.isFinite(percentage)) {
+    return null;
+  }
   // Round to a single decimal, then strip a trailing ".0" so whole-number
   // percentages render without it. Rounding first avoids floating-point dust
   // (e.g. 29/100 -> 28.999999999999996) being treated as a fractional value.

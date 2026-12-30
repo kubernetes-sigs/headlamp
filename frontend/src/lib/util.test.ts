@@ -101,6 +101,8 @@ describe('getPercentStr', () => {
     expect(getPercentStr(-Infinity, 100)).toBeNull();
     expect(getPercentStr(10, -100)).toBeNull();
     expect(getPercentStr(-10, 100)).toBeNull();
+    expect(getPercentStr(Number.MAX_VALUE, 1)).toBeNull();
+    expect(getPercentStr(1e308, 0.5)).toBeNull();
   });
 });
 

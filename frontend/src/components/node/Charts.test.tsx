@@ -78,4 +78,34 @@ describe('UsageBarChart', () => {
     expect(tooltip.textContent).toBe('0m of 0m');
     expect(tooltip.textContent).not.toContain('(');
   });
+
+  it('uses a placeholder for malformed usage while preserving valid capacity', () => {
+    const metrics = [
+      { metadata: { name: 'node-1' }, usage: { cpu: 'invalid', memory: '2Gi' } },
+    ] as unknown as KubeMetrics[];
+
+    render(
+      <TestContext>
+        <UsageBarChart node={makeNode('4')} nodeMetrics={metrics} resourceType="cpu" />
+      </TestContext>
+    );
+
+    const tooltip = screen.getByTestId('chart-tooltip');
+    expect(tooltip.textContent).toBe('- of 4000m');
+  });
+
+  it('uses a placeholder for malformed capacity while preserving valid usage', () => {
+    const metrics = [
+      { metadata: { name: 'node-1' }, usage: { cpu: '1', memory: '2Gi' } },
+    ] as unknown as KubeMetrics[];
+
+    render(
+      <TestContext>
+        <UsageBarChart node={makeNode('invalid')} nodeMetrics={metrics} resourceType="cpu" />
+      </TestContext>
+    );
+
+    const tooltip = screen.getByTestId('chart-tooltip');
+    expect(tooltip.textContent).toBe('1000m of -');
+  });
 });
