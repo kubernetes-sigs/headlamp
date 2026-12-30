@@ -32,6 +32,7 @@ export default {
   docs: {},
 
   typescript: {
+    check: false,
     reactDocgen: 'react-docgen-typescript',
   },
 } satisfies StorybookConfig;

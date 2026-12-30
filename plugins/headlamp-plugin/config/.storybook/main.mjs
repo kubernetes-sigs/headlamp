@@ -35,6 +35,9 @@ export default {
     name: 'storybook-react-rsbuild',
     options: {},
   },
+  typescript: {
+    check: false,
+  },
 
   rsbuildFinal: async config => {
     config.source ??= {};
