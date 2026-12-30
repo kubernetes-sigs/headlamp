@@ -75,6 +75,14 @@ export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void
   let stopped = false;
   const pendingLookups = new Map<string, Promise<string | null>>();
   const reentrantHandledStack: Array<Set<string>> = [];
+  const reentrantNotifiedStack: Array<Set<string>> = [];
+
+  function notify(name: string) {
+    for (let i = 0; i < reentrantNotifiedStack.length - 1; i++) {
+      reentrantNotifiedStack[i].add(name);
+    }
+    onChange(name);
+  }
 
   function canUseBrowserRoute(name: string, config: ConfigState) {
     return config.isDynamicClusterEnabled && !selectDiscoveryServerNames(config).has(name);
@@ -87,7 +95,7 @@ export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void
   ) {
     pendingLookups.delete(name);
     if (has(unpinnedConfig.statelessClusters, [name])) {
-      onChange(name);
+      notify(name);
       return;
     }
 
@@ -103,7 +111,7 @@ export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void
         has(selectVisibleClusters(currentConfig), [name]) &&
         canUseBrowserAfter === canUseBrowserRoute(name, currentConfig)
       ) {
-        onChange(name);
+        notify(name);
       }
     };
     void lookup.then(
@@ -129,14 +137,20 @@ export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void
     // Changing dynamic mode can switch ordinary browser connections as well as discovery origins.
     const names = modeChanged ? Object.keys(previousClusters) : new Set([...before, ...after]);
     const handledByNested = new Set<string>();
+    const notifiedByNested = new Set<string>();
     reentrantHandledStack.push(handledByNested);
+    reentrantNotifiedStack.push(notifiedByNested);
     try {
       for (const name of names) {
         if (stopped) return;
-        if (handledByNested.has(name) || !has(previousClusters, [name])) continue;
+        if (!has(previousClusters, [name])) continue;
         const wasBrowserEligible = canUseBrowserRoute(name, previousConfig);
         const isBrowserEligible = canUseBrowserRoute(name, config);
         if (wasBrowserEligible === isBrowserEligible) continue;
+        const wasKnownBrowser = wasBrowserEligible && has(previousConfig.statelessClusters, [name]);
+        if (wasKnownBrowser ? notifiedByNested.has(name) : handledByNested.has(name)) {
+          continue;
+        }
         for (let i = 0; i < reentrantHandledStack.length - 1; i++) {
           reentrantHandledStack[i].add(name);
         }
@@ -144,7 +158,7 @@ export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void
         if (
           currentConfig !== config &&
           (!has(selectVisibleClusters(currentConfig), [name]) ||
-            isBrowserEligible !== canUseBrowserRoute(name, currentConfig))
+            (!wasKnownBrowser && isBrowserEligible !== canUseBrowserRoute(name, currentConfig)))
         ) {
           continue;
         }
@@ -156,6 +170,7 @@ export function observeDiscoveryRouteChanges(onChange: (cluster: string) => void
       }
     } finally {
       reentrantHandledStack.pop();
+      reentrantNotifiedStack.pop();
     }
   });
   return () => {

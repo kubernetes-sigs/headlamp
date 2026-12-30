@@ -430,6 +430,48 @@ describe('discoveryOrigin', () => {
       expect(onChange.mock.calls).toEqual([['c1'], ['c2'], ['c2']]);
     });
 
+    it('still invalidates a known browser cluster when a nested dispatch removes its discovery pin and its lookup returns null', async () => {
+      vi.spyOn(findKubeconfigModule, 'findKubeconfigByClusterName').mockResolvedValue(null);
+      store.dispatch(
+        setConfig({
+          clusters: {
+            c1: makeCluster('c1', 'mgmt'),
+            c2: makeCluster('c2', 'mgmt'),
+          },
+          isDynamicClusterEnabled: true,
+        })
+      );
+      store.dispatch(
+        setStatelessConfig({
+          statelessClusters: {
+            c1: makeCluster('c1'),
+            c2: makeCluster('c2'),
+          },
+        })
+      );
+
+      const onChange = vi.fn((name: string) => {
+        if (name === 'c1') {
+          // Remove c2's discovery pin while both browser overrides are being cleared.
+          store.dispatch(
+            setConfig({
+              clusters: {
+                c1: makeCluster('c1', 'mgmt'),
+                c2: makeCluster('c2'),
+              },
+              isDynamicClusterEnabled: true,
+            })
+          );
+        }
+      });
+      trackStop(observeDiscoveryRouteChanges(onChange));
+
+      store.dispatch(setStatelessConfig({ statelessClusters: {} }));
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      expect(onChange.mock.calls).toEqual([['c1'], ['c2']]);
+    });
+
     it('stops notifying remaining clusters when onChange calls stop()', () => {
       store.dispatch(
         setConfig({
