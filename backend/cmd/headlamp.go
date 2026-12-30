@@ -72,7 +72,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
-	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -5021,14 +5020,29 @@ func (c *HeadlampConfig) authorizeDrainStatusCaller(
 	reviewCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	if _, err = auth.VerifyUserWithClient(reviewCtx, clientset); err != nil {
+	result := auth.VerifyDrainStatusAccess(reviewCtx, clientset, nodeName)
+	if result.IdentityError != nil {
 		c.handleError(w, ctx, nil, errors.New("user authentication is required"),
-			"invalid drain status credentials", drainReviewErrorStatus(err))
+			"invalid drain status credentials", drainReviewErrorStatus(result.IdentityError))
 
 		return false
 	}
 
-	return c.authorizeDrainStatusNodeAccess(w, reviewCtx, clientset, nodeName)
+	if result.AccessError != nil {
+		c.handleError(w, reviewCtx, nil, errors.New("user authentication is required"),
+			"checking drain status access", drainReviewErrorStatus(result.AccessError))
+
+		return false
+	}
+
+	if !result.Allowed {
+		c.handleError(w, reviewCtx, nil, errors.New("user is not allowed to read drain status"),
+			"drain status access denied", http.StatusForbidden)
+
+		return false
+	}
+
+	return true
 }
 
 // drainReviewErrorStatus maps a Kubernetes review failure to an HTTP status.
@@ -5042,43 +5056,6 @@ func drainReviewErrorStatus(err error) int {
 	default:
 		return http.StatusServiceUnavailable
 	}
-}
-
-// authorizeDrainStatusNodeAccess checks with a SelfSubjectAccessReview that the
-// caller may get the node whose drain status is requested.
-func (c *HeadlampConfig) authorizeDrainStatusNodeAccess(
-	w http.ResponseWriter,
-	ctx context.Context,
-	clientset kubernetes.Interface,
-	nodeName string,
-) bool {
-	review := &authorizationv1.SelfSubjectAccessReview{
-		Spec: authorizationv1.SelfSubjectAccessReviewSpec{
-			ResourceAttributes: &authorizationv1.ResourceAttributes{
-				Verb:     "get",
-				Resource: "nodes",
-				Name:     nodeName,
-			},
-		},
-	}
-
-	result, err := clientset.AuthorizationV1().SelfSubjectAccessReviews().Create(
-		ctx, review, v1.CreateOptions{})
-	if err != nil {
-		c.handleError(w, ctx, nil, errors.New("user authentication is required"),
-			"checking drain status access", drainReviewErrorStatus(err))
-
-		return false
-	}
-
-	if result == nil || !result.Status.Allowed {
-		c.handleError(w, ctx, nil, errors.New("user is not allowed to read drain status"),
-			"drain status access denied", http.StatusForbidden)
-
-		return false
-	}
-
-	return true
 }
 
 // drainCacheKey is the cache key under which the status of draining a node is kept.
