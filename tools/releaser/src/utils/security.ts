@@ -19,6 +19,10 @@ import { existsSync, readFileSync } from 'fs';
 import path from 'path';
 import { getRepoRoot } from './git.js';
 
+export const DEFAULT_GOVULNCHECK_MODULE = 'golang.org/x/vuln/cmd/govulncheck@v1.10.0';
+export const DEFAULT_HADOLINT_IMAGE =
+  'hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d';
+
 export interface SecurityCheckResult {
   name: string;
   passed: boolean;
@@ -27,8 +31,12 @@ export interface SecurityCheckResult {
   output?: string;
 }
 
-function isCommandAvailable(command: string, versionArgs: string[] = ['--version']): boolean {
-  const result = spawnSync(command, versionArgs, { encoding: 'utf-8' });
+function isCommandAvailable(
+  command: string,
+  versionArgs: string[] = ['--version'],
+  run: typeof spawnSync = spawnSync
+): boolean {
+  const result = run(command, versionArgs, { encoding: 'utf-8' });
   return !result.error && result.status === 0;
 }
 
@@ -36,7 +44,9 @@ function isCommandAvailable(command: string, versionArgs: string[] = ['--version
  * Runs govulncheck against the Go backend module to catch known vulnerabilities
  * in the backend and its dependencies before a release.
  */
-export function checkBackendVulnerabilities(): SecurityCheckResult {
+export function checkBackendVulnerabilities(
+  run: typeof spawnSync = spawnSync
+): SecurityCheckResult {
   const name = 'Backend vulnerabilities (govulncheck)';
   const repoRoot = getRepoRoot();
   const backendDir = path.join(repoRoot, 'backend');
@@ -50,7 +60,7 @@ export function checkBackendVulnerabilities(): SecurityCheckResult {
     };
   }
 
-  if (!isCommandAvailable('go', ['version'])) {
+  if (!isCommandAvailable('go', ['version'], run)) {
     return {
       name,
       passed: false,
@@ -59,10 +69,9 @@ export function checkBackendVulnerabilities(): SecurityCheckResult {
     };
   }
 
-  const govulncheckModule =
-    process.env.GOVULNCHECK_MODULE || 'golang.org/x/vuln/cmd/govulncheck@latest';
+  const govulncheckModule = process.env.GOVULNCHECK_MODULE || DEFAULT_GOVULNCHECK_MODULE;
 
-  const result = spawnSync('go', ['run', govulncheckModule, './...'], {
+  const result = run('go', ['run', govulncheckModule, './...'], {
     cwd: backendDir,
     encoding: 'utf-8',
   });
@@ -78,10 +87,13 @@ export function checkBackendVulnerabilities(): SecurityCheckResult {
 
   const output = `${result.stdout || ''}${result.stderr || ''}`;
 
-  // govulncheck exits 0 when clean and 3 when vulnerabilities are found. Any
-  // other non-zero status indicates the scan itself failed (e.g. network or
-  // module resolution issues) rather than an actual vulnerability finding.
-  if (result.status !== 0 && result.status !== 3) {
+  // govulncheck exits 3 when vulnerabilities are found, but go run returns 1
+  // and prints the program's exit status on the final stderr line. Only that
+  // exact diagnostic indicates findings; build and scan errors remain skipped.
+  const foundVulnerabilities =
+    result.status === 3 ||
+    (result.status === 1 && /(?:^|\r?\n)exit status 3\r?\n?$/.test(result.stderr || ''));
+  if (result.status !== 0 && !foundVulnerabilities) {
     return {
       name,
       passed: false,
@@ -108,7 +120,8 @@ export function checkBackendVulnerabilities(): SecurityCheckResult {
  * (running as root, unpinned base images, use of ADD over COPY, etc).
  */
 export function checkDockerfileSecurity(
-  dockerfileRelativePath = 'Dockerfile'
+  dockerfileRelativePath = 'Dockerfile',
+  run: typeof spawnSync = spawnSync
 ): SecurityCheckResult {
   const name = `Dockerfile security (hadolint: ${dockerfileRelativePath})`;
   const repoRoot = getRepoRoot();
@@ -123,7 +136,7 @@ export function checkDockerfileSecurity(
     };
   }
 
-  if (!isCommandAvailable('docker')) {
+  if (!isCommandAvailable('docker', ['--version'], run)) {
     return {
       name,
       passed: false,
@@ -133,9 +146,9 @@ export function checkDockerfileSecurity(
   }
 
   const dockerfileContents = readFileSync(dockerfilePath, 'utf-8');
-  const hadolintImage = process.env.HADOLINT_IMAGE || 'hadolint/hadolint';
+  const hadolintImage = process.env.HADOLINT_IMAGE || DEFAULT_HADOLINT_IMAGE;
 
-  const result = spawnSync(
+  const result = run(
     'docker',
     ['run', '--rm', '-i', hadolintImage, 'hadolint', '--failure-threshold', 'error', '-'],
     { input: dockerfileContents, encoding: 'utf-8' }
