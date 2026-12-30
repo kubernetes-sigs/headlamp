@@ -95,14 +95,17 @@ const SidebarItemBase = memo((props: SidebarItemProps & { clusters?: string[] })
   } = props;
 
   const dispatch = useAppDispatch();
+  const visibleChildren = subList.filter(item => !item.hide);
+  const hasChildren = visibleChildren.length > 0;
+  const isDisclosure = fullWidth && hasChildren;
   const manuallyExpanded = useTypedSelector(state => state.sidebar?.expandedItems?.[name]);
-  const isExpanded = manuallyExpanded !== undefined ? manuallyExpanded : isSelected;
+  const isExpanded = manuallyExpanded ?? isSelected;
 
   useEffect(() => {
-    if (isSelected && subList.length > 0 && manuallyExpanded === undefined) {
+    if (isSelected && hasChildren && manuallyExpanded === undefined) {
       dispatch(toggleSidebarItemExpanded({ name, expanded: true }));
     }
-  }, [isSelected, subList.length, manuallyExpanded, name, dispatch]);
+  }, [isSelected, hasChildren, manuallyExpanded, name, dispatch]);
 
   if (hide) {
     return null;
@@ -149,7 +152,7 @@ const SidebarItemBase = memo((props: SidebarItemProps & { clusters?: string[] })
         <ListSubheader disableSticky sx={subheaderSx}>
           {label}
         </ListSubheader>
-        {subList.length > 0 && (
+        {hasChildren && (
           <ListItem
             sx={{
               display: 'block',
@@ -170,7 +173,7 @@ const SidebarItemBase = memo((props: SidebarItemProps & { clusters?: string[] })
                 },
               }}
             >
-              {subList.map((item: SidebarItemProps) => (
+              {visibleChildren.map((item: SidebarItemProps) => (
                 <SidebarItem
                   key={item.name}
                   isSelected={item.isSelected}
@@ -196,11 +199,11 @@ const SidebarItemBase = memo((props: SidebarItemProps & { clusters?: string[] })
   }
 
   if (!fullURL) {
-    fullURL = getFullURLOnRoute(name, isCR, subList);
+    fullURL = getFullURLOnRoute(name, isCR, visibleChildren);
   }
 
   const handleItemClick = (event: React.MouseEvent) => {
-    if (fullWidth && subList.length > 0) {
+    if (isDisclosure) {
       event.preventDefault();
       event.stopPropagation();
       dispatch(toggleSidebarItemExpanded({ name, expanded: !isExpanded }));
@@ -209,7 +212,7 @@ const SidebarItemBase = memo((props: SidebarItemProps & { clusters?: string[] })
   };
 
   const handleItemKeyDown = (event: React.KeyboardEvent) => {
-    if (fullWidth && subList.length > 0 && (event.key === 'Enter' || event.key === ' ')) {
+    if (isDisclosure && (event.key === 'Enter' || event.key === ' ')) {
       event.stopPropagation();
       if (event.key === ' ') {
         event.preventDefault();
@@ -236,13 +239,13 @@ const SidebarItemBase = memo((props: SidebarItemProps & { clusters?: string[] })
         hasParent={hasParent}
         level={level}
         fullWidth={fullWidth}
-        isExpandable={subList.length > 0}
+        isExpandable={hasChildren}
         isExpanded={Boolean(fullWidth && isExpanded)}
         onClick={handleItemClick}
         onKeyDown={handleItemKeyDown}
         {...other}
       />
-      {subList.length > 0 && (
+      {hasChildren && (
         <Collapse component="li" in={fullWidth && isExpanded} sx={{ width: '100%' }} unmountOnExit>
           <List
             component="ul"
@@ -255,7 +258,7 @@ const SidebarItemBase = memo((props: SidebarItemProps & { clusters?: string[] })
               },
             }}
           >
-            {subList.map((item: SidebarItemProps) => (
+            {visibleChildren.map((item: SidebarItemProps) => (
               <SidebarItem
                 key={item.name}
                 isSelected={item.isSelected}

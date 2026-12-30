@@ -228,6 +228,27 @@ describe('SidebarItem', () => {
     expect(screen.queryByRole('button', { name: /pods collapsed/i })).not.toBeInTheDocument();
   });
 
+  it('follows the parent route when every submenu item is hidden', () => {
+    const history = createMemoryHistory();
+    renderWithProviders(
+      <Router history={history}>
+        <List>
+          <SidebarItem
+            name="settings"
+            label="Settings"
+            url="/settings/general"
+            subList={[{ name: 'plugins', label: 'Plugins', url: '/settings/plugins', hide: true }]}
+          />
+        </List>
+      </Router>
+    );
+
+    const settings = screen.getByRole('button', { name: 'Settings' });
+    expect(settings).not.toHaveAttribute('aria-expanded');
+    fireEvent.click(settings);
+    expect(history.location.pathname).toBe('/settings/general');
+  });
+
   it('toggles expandable submenus on click for external URLs', async () => {
     renderSidebarItem({
       name: 'external-parent',
