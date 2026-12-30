@@ -15,17 +15,16 @@
  */
 
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import MutatingAdmissionPolicyBindingList from './List';
 
-const mockListView = vi.fn();
+const mockListView = testRunner.fn();
 
-vi.mock('../../lib/k8s/mutatingAdmissionPolicyBinding', () => ({
+rs.mock('../../lib/k8s/mutatingAdmissionPolicyBinding', () => ({
   default: { kind: 'MutatingAdmissionPolicyBinding' },
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => (mockListView(props), null),
 }));
 

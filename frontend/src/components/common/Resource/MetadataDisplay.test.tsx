@@ -17,14 +17,13 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
 import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';
 import { MetadataDisplay } from './MetadataDisplay';
 
-// Use vi.hoisted to ensure the mock data is available before the vi.mock call
-const { mockResourceClasses } = vi.hoisted(() => {
+// Use rs.hoisted to ensure the mock data is available before the rs.mock call
+const { mockResourceClasses } = rs.hoisted(() => {
   return {
     mockResourceClasses: {
       Job: {
@@ -39,9 +38,9 @@ const { mockResourceClasses } = vi.hoisted(() => {
   };
 });
 
-vi.mock('../../../lib/k8s', () => ({
+rs.mock('../../../lib/k8s', () => ({
   ResourceClasses: mockResourceClasses,
-  useSelectedClusters: vi.fn(() => ['test-cluster']),
+  useSelectedClusters: testRunner.fn(() => ['test-cluster']),
   getResourceClass: (kind: string, apiVersion?: string) => {
     const cls = (mockResourceClasses as Record<string, any>)[kind];
     if (!cls) {
@@ -61,7 +60,7 @@ const theme = createMuiTheme({ base: 'light', name: 'light' });
 
 describe('MetadataDisplay', () => {
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
     // Reset any mutations to mockResourceClasses
     mockResourceClasses.Job.detailsRoute = 'job';
   });
@@ -211,7 +210,7 @@ describe('MetadataDisplay', () => {
   });
 
   it('correctly interpolates kind in console.error when detailsRoute lookup fails', () => {
-    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     // Mocking the failure by making detailsRoute throw
     const originalRoute = mockResourceClasses.Job.detailsRoute;

@@ -19,7 +19,6 @@ import '../../lib/router';
 import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
 import { render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import defaultAppThemes, { lightTheme } from '../App/defaultAppThemes';
@@ -31,7 +30,7 @@ const TEMPORARY_QUERY = '(max-width:599px)';
 const NARROW_ONLY_QUERY = '(max-width:960px) and (min-width:600px)';
 let matchingQueries = new Set<string>();
 
-vi.mock('@mui/material/useMediaQuery', () => ({
+rs.mock('@mui/material/useMediaQuery', () => ({
   default: (query: string) => matchingQueries.has(query),
 }));
 

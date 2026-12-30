@@ -15,7 +15,6 @@
  */
 
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { storeClusterSettings } from '../../../helpers/clusterSettings';
 import { CLUSTER_TAGS_CHANGED_EVENT, storeClusterTags } from '../../../helpers/clusterTags';
 import { useClusterTags } from './useClusterTags';
@@ -36,7 +35,7 @@ function dispatchStorageEvent(key: string | null) {
 describe('useClusterTags', () => {
   afterEach(() => {
     localStorage.clear();
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('loads the tags of the given clusters', () => {
@@ -86,8 +85,8 @@ describe('useClusterTags', () => {
   });
 
   it('removes its listeners when unmounted', () => {
-    const addListener = vi.spyOn(window, 'addEventListener');
-    const removeListener = vi.spyOn(window, 'removeEventListener');
+    const addListener = testRunner.spyOn(window, 'addEventListener');
+    const removeListener = testRunner.spyOn(window, 'removeEventListener');
     const { unmount } = renderHook(() => useClusterTags(CLUSTER_NAMES));
 
     const added = addListener.mock.calls.filter(([type]) =>

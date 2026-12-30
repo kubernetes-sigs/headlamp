@@ -17,20 +17,20 @@
 import { render } from '@testing-library/react';
 import { JobsListRenderer } from './List';
 
-const { MockJobSuspendButton, mockResourceListView } = vi.hoisted(() => ({
-  MockJobSuspendButton: vi.fn(() => null),
-  mockResourceListView: vi.fn(),
+const { MockJobSuspendButton, mockResourceListView } = rs.hoisted(() => ({
+  MockJobSuspendButton: testRunner.fn(() => null),
+  mockResourceListView: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/job', () => ({
+rs.mock('../../lib/k8s/job', () => ({
   default: { kind: 'Job' },
 }));
 
-vi.mock('./JobSuspendButton', () => ({
+rs.mock('./JobSuspendButton', () => ({
   default: MockJobSuspendButton,
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockResourceListView(props);
     return null;
@@ -64,7 +64,7 @@ describe('JobsListRenderer', () => {
 
     const props = mockResourceListView.mock.calls[0][0];
     const suspendAction = props.actions.find((action: any) => action.id === 'suspend');
-    const closeMenu = vi.fn();
+    const closeMenu = testRunner.fn();
     const button = suspendAction.action({ item: fakeJob, closeMenu });
 
     expect(button.type).toBe(MockJobSuspendButton);

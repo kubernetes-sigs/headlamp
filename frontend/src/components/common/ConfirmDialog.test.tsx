@@ -16,11 +16,10 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import ConfirmDialog, { ConfirmDialogProps } from './ConfirmDialog';
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.split('|')[1] || key,
   }),
@@ -31,8 +30,8 @@ function renderComponent(props: Partial<ConfirmDialogProps> = {}) {
     open: true,
     title: 'Delete Resource',
     description: 'Are you sure you want to proceed?',
-    onConfirm: vi.fn(),
-    handleClose: vi.fn(),
+    onConfirm: testRunner.fn(),
+    handleClose: testRunner.fn(),
     ...props,
   };
 
@@ -124,9 +123,9 @@ describe('ConfirmDialog', () => {
 
   describe('Async Lifecycle', () => {
     it('fires handleClose synchronously without awaiting async onConfirm', () => {
-      const handleClose = vi.fn();
+      const handleClose = testRunner.fn();
       let resolveAction: () => void;
-      const asyncConfirm = vi.fn(
+      const asyncConfirm = testRunner.fn(
         () =>
           new Promise<void>(resolve => {
             resolveAction = resolve;

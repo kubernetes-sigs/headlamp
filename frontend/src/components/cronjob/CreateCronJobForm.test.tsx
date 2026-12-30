@@ -17,10 +17,9 @@
 import '../../i18n/config';
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
 
 // See CreateResourceForm.test.tsx: avoid the lib/k8s barrel cycle.
-vi.mock('../../lib/k8s/namespace', () => ({
+rs.mock('../../lib/k8s/namespace', () => ({
   default: { useList: () => [[], null] },
 }));
 

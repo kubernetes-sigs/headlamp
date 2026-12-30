@@ -15,7 +15,6 @@
  */
 
 import { renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   darkTheme as builtInDarkTheme,
   lightTheme as builtInLightTheme,
@@ -117,26 +116,26 @@ describe('themes.ts', () => {
 
   describe('getThemeName', () => {
     it('should return light theme by default', () => {
-      vi.stubGlobal('localStorage', {
+      testRunner.stubGlobal('localStorage', {
         headlampThemePreference: null,
-        getItem: vi.fn(() => null),
-        clear: vi.fn(),
+        getItem: testRunner.fn(() => null),
+        clear: testRunner.fn(),
       });
-      vi.stubGlobal('window', {
-        matchMedia: vi.fn().mockReturnValue({ matches: false }),
+      testRunner.stubGlobal('window', {
+        matchMedia: testRunner.fn().mockReturnValue({ matches: false }),
       });
 
       expect(getThemeName()).toBe(builtInLightTheme.name);
     });
 
     it('should return dark theme if user prefers dark mode', () => {
-      vi.stubGlobal('localStorage', {
+      testRunner.stubGlobal('localStorage', {
         headlampThemePreference: null,
-        getItem: vi.fn(() => null),
-        clear: vi.fn(),
+        getItem: testRunner.fn(() => null),
+        clear: testRunner.fn(),
       });
-      vi.stubGlobal('window', {
-        matchMedia: vi.fn(query => ({
+      testRunner.stubGlobal('window', {
+        matchMedia: testRunner.fn(query => ({
           matches: query === '(prefers-color-scheme: dark)',
         })),
       });
@@ -145,9 +144,9 @@ describe('themes.ts', () => {
     });
 
     it('should return the theme stored in localStorage', () => {
-      vi.stubGlobal('localStorage', {
+      testRunner.stubGlobal('localStorage', {
         headlampThemePreference: 'dark',
-        clear: vi.fn(),
+        clear: testRunner.fn(),
       });
       expect(getThemeName()).toBe('dark');
     });
@@ -155,8 +154,8 @@ describe('themes.ts', () => {
 
   describe('setTheme', () => {
     it('should set the theme in localStorage', () => {
-      const mockLocalStorage = { headlampThemePreference: null, clear: vi.fn() };
-      vi.stubGlobal('localStorage', mockLocalStorage);
+      const mockLocalStorage = { headlampThemePreference: null, clear: testRunner.fn() };
+      testRunner.stubGlobal('localStorage', mockLocalStorage);
 
       setTheme('dark');
       expect(mockLocalStorage.headlampThemePreference).toBe('dark');
@@ -167,12 +166,12 @@ describe('themes.ts', () => {
     let originalMatchMedia: typeof window.matchMedia;
 
     beforeEach(() => {
-      vi.unstubAllGlobals();
+      testRunner.unstubAllGlobals();
       originalMatchMedia = window.matchMedia;
     });
 
     afterEach(() => {
-      vi.unstubAllGlobals();
+      testRunner.unstubAllGlobals();
       Object.defineProperty(window, 'matchMedia', {
         value: originalMatchMedia,
         writable: true,
@@ -192,10 +191,10 @@ describe('themes.ts', () => {
 
     it('should return light when system prefers light', () => {
       Object.defineProperty(window, 'matchMedia', {
-        value: vi.fn().mockReturnValue({
+        value: testRunner.fn().mockReturnValue({
           matches: false,
-          addEventListener: vi.fn(),
-          removeEventListener: vi.fn(),
+          addEventListener: testRunner.fn(),
+          removeEventListener: testRunner.fn(),
         }),
         writable: true,
         configurable: true,
@@ -206,10 +205,10 @@ describe('themes.ts', () => {
 
     it('should return dark when system prefers dark', () => {
       Object.defineProperty(window, 'matchMedia', {
-        value: vi.fn().mockReturnValue({
+        value: testRunner.fn().mockReturnValue({
           matches: true,
-          addEventListener: vi.fn(),
-          removeEventListener: vi.fn(),
+          addEventListener: testRunner.fn(),
+          removeEventListener: testRunner.fn(),
         }),
         writable: true,
         configurable: true,
@@ -219,10 +218,12 @@ describe('themes.ts', () => {
     });
 
     it('should register and clean up the media query listener', () => {
-      const addEventListener = vi.fn();
-      const removeEventListener = vi.fn();
+      const addEventListener = testRunner.fn();
+      const removeEventListener = testRunner.fn();
       Object.defineProperty(window, 'matchMedia', {
-        value: vi.fn().mockReturnValue({ matches: false, addEventListener, removeEventListener }),
+        value: testRunner
+          .fn()
+          .mockReturnValue({ matches: false, addEventListener, removeEventListener }),
         writable: true,
         configurable: true,
       });
@@ -240,10 +241,10 @@ describe('themes.ts', () => {
     });
 
     it('should register and clean up the media query listener using fallback methods when addEventListener is not defined', () => {
-      const addListener = vi.fn();
-      const removeListener = vi.fn();
+      const addListener = testRunner.fn();
+      const removeListener = testRunner.fn();
       Object.defineProperty(window, 'matchMedia', {
-        value: vi.fn().mockReturnValue({ matches: false, addListener, removeListener }),
+        value: testRunner.fn().mockReturnValue({ matches: false, addListener, removeListener }),
         writable: true,
         configurable: true,
       });
@@ -263,9 +264,9 @@ describe('themes.ts', () => {
 
   describe('getThemeName with backend configuration', () => {
     it('should use force theme when provided', () => {
-      vi.stubGlobal('localStorage', {
+      testRunner.stubGlobal('localStorage', {
         headlampThemePreference: 'light',
-        clear: vi.fn(),
+        clear: testRunner.fn(),
       });
 
       const backendConfig = {
@@ -276,12 +277,12 @@ describe('themes.ts', () => {
     });
 
     it('should prefer localStorage over backend defaults', () => {
-      vi.stubGlobal('localStorage', {
+      testRunner.stubGlobal('localStorage', {
         headlampThemePreference: 'dark',
-        clear: vi.fn(),
+        clear: testRunner.fn(),
       });
-      vi.stubGlobal('window', {
-        matchMedia: vi.fn(query => ({
+      testRunner.stubGlobal('window', {
+        matchMedia: testRunner.fn(query => ({
           matches: query === '(prefers-color-scheme: light)',
         })),
       });
@@ -294,13 +295,13 @@ describe('themes.ts', () => {
     });
 
     it('should use backend default light theme when OS prefers light', () => {
-      vi.stubGlobal('localStorage', {
+      testRunner.stubGlobal('localStorage', {
         headlampThemePreference: null,
-        getItem: vi.fn(() => null),
-        clear: vi.fn(),
+        getItem: testRunner.fn(() => null),
+        clear: testRunner.fn(),
       });
-      vi.stubGlobal('window', {
-        matchMedia: vi.fn(query => ({
+      testRunner.stubGlobal('window', {
+        matchMedia: testRunner.fn(query => ({
           matches: query === '(prefers-color-scheme: light)',
         })),
       });
@@ -313,13 +314,13 @@ describe('themes.ts', () => {
     });
 
     it('should use backend default dark theme when OS prefers dark', () => {
-      vi.stubGlobal('localStorage', {
+      testRunner.stubGlobal('localStorage', {
         headlampThemePreference: null,
-        getItem: vi.fn(() => null),
-        clear: vi.fn(),
+        getItem: testRunner.fn(() => null),
+        clear: testRunner.fn(),
       });
-      vi.stubGlobal('window', {
-        matchMedia: vi.fn(query => ({
+      testRunner.stubGlobal('window', {
+        matchMedia: testRunner.fn(query => ({
           matches: query === '(prefers-color-scheme: dark)',
         })),
       });
@@ -332,13 +333,13 @@ describe('themes.ts', () => {
     });
 
     it('should fall back to OS preference when no backend default matches', () => {
-      vi.stubGlobal('localStorage', {
+      testRunner.stubGlobal('localStorage', {
         headlampThemePreference: null,
-        getItem: vi.fn(() => null),
-        clear: vi.fn(),
+        getItem: testRunner.fn(() => null),
+        clear: testRunner.fn(),
       });
-      vi.stubGlobal('window', {
-        matchMedia: vi.fn(query => ({
+      testRunner.stubGlobal('window', {
+        matchMedia: testRunner.fn(query => ({
           matches: query === '(prefers-color-scheme: dark)',
         })),
       });
@@ -351,13 +352,13 @@ describe('themes.ts', () => {
     });
 
     it('should handle both default themes with OS preference selection', () => {
-      vi.stubGlobal('localStorage', {
+      testRunner.stubGlobal('localStorage', {
         headlampThemePreference: null,
-        getItem: vi.fn(() => null),
-        clear: vi.fn(),
+        getItem: testRunner.fn(() => null),
+        clear: testRunner.fn(),
       });
-      vi.stubGlobal('window', {
-        matchMedia: vi.fn(query => ({
+      testRunner.stubGlobal('window', {
+        matchMedia: testRunner.fn(query => ({
           matches: query === '(prefers-color-scheme: light)',
         })),
       });
@@ -371,10 +372,10 @@ describe('themes.ts', () => {
     });
 
     it('should use force theme even with other defaults set', () => {
-      vi.stubGlobal('localStorage', {
+      testRunner.stubGlobal('localStorage', {
         headlampThemePreference: null,
-        getItem: vi.fn(() => null),
-        clear: vi.fn(),
+        getItem: testRunner.fn(() => null),
+        clear: testRunner.fn(),
       });
 
       const backendConfig = {
@@ -387,13 +388,13 @@ describe('themes.ts', () => {
     });
 
     it('should work with plugin-provided theme names', () => {
-      vi.stubGlobal('localStorage', {
+      testRunner.stubGlobal('localStorage', {
         headlampThemePreference: null,
-        getItem: vi.fn(() => null),
-        clear: vi.fn(),
+        getItem: testRunner.fn(() => null),
+        clear: testRunner.fn(),
       });
-      vi.stubGlobal('window', {
-        matchMedia: vi.fn(query => ({
+      testRunner.stubGlobal('window', {
+        matchMedia: testRunner.fn(query => ({
           matches: query === '(prefers-color-scheme: light)',
         })),
       });
@@ -413,16 +414,16 @@ describe('themes.ts', () => {
     };
 
     function stubStorage(items: Record<string, string>, themePreference: string | null = null) {
-      vi.stubGlobal('localStorage', {
+      testRunner.stubGlobal('localStorage', {
         headlampThemePreference: themePreference,
-        getItem: vi.fn((key: string) => items[key] ?? null),
-        clear: vi.fn(),
+        getItem: testRunner.fn((key: string) => items[key] ?? null),
+        clear: testRunner.fn(),
       });
     }
 
     function stubOsScheme(scheme: 'light' | 'dark' | 'none') {
-      vi.stubGlobal('window', {
-        matchMedia: vi.fn(query => ({
+      testRunner.stubGlobal('window', {
+        matchMedia: testRunner.fn(query => ({
           matches: query === `(prefers-color-scheme: ${scheme})`,
         })),
       });
@@ -434,7 +435,7 @@ describe('themes.ts', () => {
     };
 
     afterEach(() => {
-      vi.unstubAllGlobals();
+      testRunner.unstubAllGlobals();
     });
 
     it('uses the saved dark theme over the backend default when the OS prefers dark', () => {
@@ -474,12 +475,12 @@ describe('themes.ts', () => {
     });
 
     it('keeps a theme applied by following the system over the saved quick swap theme', () => {
-      vi.stubGlobal('localStorage', {
+      testRunner.stubGlobal('localStorage', {
         headlampThemePreference: 'followed',
         [AUTOMATIC_THEME_PREFERENCE_KEY]: 'followed',
         [SYSTEM_THEME_PREFERENCE_KEY]: 'followed',
-        getItem: vi.fn((key: string) => (saved as Record<string, string>)[key] ?? null),
-        clear: vi.fn(),
+        getItem: testRunner.fn((key: string) => (saved as Record<string, string>)[key] ?? null),
+        clear: testRunner.fn(),
       });
       stubOsScheme('light');
       expect(getThemeName(backendConfig)).toBe('followed');
@@ -487,11 +488,11 @@ describe('themes.ts', () => {
     });
 
     it('does not keep other automatically applied themes over the saved quick swap theme', () => {
-      vi.stubGlobal('localStorage', {
+      testRunner.stubGlobal('localStorage', {
         headlampThemePreference: 'plugin-default',
         [AUTOMATIC_THEME_PREFERENCE_KEY]: 'plugin-default',
-        getItem: vi.fn((key: string) => (saved as Record<string, string>)[key] ?? null),
-        clear: vi.fn(),
+        getItem: testRunner.fn((key: string) => (saved as Record<string, string>)[key] ?? null),
+        clear: testRunner.fn(),
       });
       stubOsScheme('light');
       expect(getThemeName(backendConfig)).toBe('my-light');

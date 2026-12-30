@@ -27,21 +27,20 @@
 import DialogContent from '@mui/material/DialogContent';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dialog } from './Dialog';
 
 // ---------------------------------------------------------------------------
 // Mock useMediaQuery so tests control the "is mobile" signal without needing a
 // real browser viewport.
 // ---------------------------------------------------------------------------
-const mockUseMediaQuery = vi.fn<() => boolean>();
-vi.mock('@mui/material/useMediaQuery', () => ({
+const mockUseMediaQuery = testRunner.fn<() => boolean>();
+rs.mock('@mui/material/useMediaQuery', () => ({
   default: () => mockUseMediaQuery(),
 }));
 
 afterEach(() => {
   cleanup();
-  vi.clearAllMocks();
+  testRunner.clearAllMocks();
 });
 
 // Helper: returns true if MUI rendered the dialog in fullscreen mode.

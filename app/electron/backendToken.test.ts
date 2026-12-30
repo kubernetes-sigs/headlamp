@@ -15,7 +15,6 @@
  */
 
 import { PassThrough } from 'node:stream';
-import { describe, expect, it, vi } from 'vitest';
 import {
   INTERNAL_BACKEND_READY_MESSAGE,
   observeInternalBackendReady,
@@ -26,7 +25,7 @@ import {
 describe('observeInternalBackendReady', () => {
   it('reports a post-bind marker split across output chunks once', () => {
     const output = new PassThrough();
-    const onReady = vi.fn();
+    const onReady = testRunner.fn();
 
     observeInternalBackendReady(output, onReady);
     output.write('startup output\nHEADLAMP_BACK');
@@ -39,7 +38,7 @@ describe('observeInternalBackendReady', () => {
 
   it('stops observing before readiness when requested', () => {
     const output = new PassThrough();
-    const onReady = vi.fn();
+    const onReady = testRunner.fn();
     const stopObserving = observeInternalBackendReady(output, onReady);
 
     stopObserving();
@@ -56,7 +55,7 @@ describe('observeInternalBackendReady', () => {
     ['incomplete', INTERNAL_BACKEND_READY_MESSAGE],
   ])('ignores a %s marker', (_name, data) => {
     const output = new PassThrough();
-    const onReady = vi.fn();
+    const onReady = testRunner.fn();
 
     observeInternalBackendReady(output, onReady);
     output.write(data);
@@ -67,7 +66,7 @@ describe('observeInternalBackendReady', () => {
 
 describe('resolveBackendToken', () => {
   it('uses a configured token for an external development server', () => {
-    const generateToken = vi.fn(() => 'generated-token');
+    const generateToken = testRunner.fn(() => 'generated-token');
 
     expect(resolveBackendToken(true, true, 'external-token', generateToken)).toBe('external-token');
     expect(generateToken).not.toHaveBeenCalled();
@@ -80,7 +79,7 @@ describe('resolveBackendToken', () => {
   ])(
     'generates a fresh token for %s',
     (_name, isDevelopment, useExternalServer, configuredToken) => {
-      const generateToken = vi.fn(() => 'generated-token');
+      const generateToken = testRunner.fn(() => 'generated-token');
 
       expect(
         resolveBackendToken(isDevelopment, useExternalServer, configuredToken, generateToken)
@@ -92,12 +91,12 @@ describe('resolveBackendToken', () => {
 
 describe('waitForExternalBackend', () => {
   it('retries connection failures until the external backend is ready', async () => {
-    const fetchFn = vi
+    const fetchFn = rs
       .fn()
       .mockRejectedValueOnce(new Error('connection refused'))
       .mockRejectedValueOnce(new Error('connection refused'))
       .mockResolvedValueOnce({ ok: true } as Response);
-    const delayFn = vi.fn(async () => {});
+    const delayFn = testRunner.fn(async () => {});
 
     await expect(
       waitForExternalBackend(4466, 'development-token', {
@@ -117,12 +116,12 @@ describe('waitForExternalBackend', () => {
   });
 
   it('fails immediately when a reachable backend rejects the token', async () => {
-    const fetchFn = vi.fn(async () => ({
+    const fetchFn = testRunner.fn(async () => ({
       ok: false,
       status: 403,
       statusText: 'Forbidden',
     })) as unknown as typeof fetch;
-    const delayFn = vi.fn(async () => {});
+    const delayFn = testRunner.fn(async () => {});
 
     await expect(waitForExternalBackend(4466, 'wrong-token', { fetchFn, delayFn })).rejects.toThrow(
       'External backend readiness failed: 403 Forbidden'
@@ -132,7 +131,7 @@ describe('waitForExternalBackend', () => {
   });
 
   it('fails after the bounded connection retry window', async () => {
-    const fetchFn = vi.fn(async () => {
+    const fetchFn = testRunner.fn(async () => {
       throw new Error('connection refused');
     }) as unknown as typeof fetch;
 
@@ -148,7 +147,7 @@ describe('waitForExternalBackend', () => {
   });
 
   it('aborts a readiness request that does not respond', async () => {
-    const fetchFn = vi.fn(
+    const fetchFn = testRunner.fn(
       (_url: string | URL | Request, init?: RequestInit) =>
         new Promise<Response>((_resolve, reject) => {
           init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));

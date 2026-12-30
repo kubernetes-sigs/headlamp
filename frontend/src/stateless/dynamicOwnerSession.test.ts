@@ -15,7 +15,6 @@
  */
 
 import nock from 'nock';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getAppUrl } from '../helpers/getAppUrl';
 import { establishDynamicOwnerSession, requiresDynamicOwnerSession } from './dynamicOwnerSession';
 
@@ -35,8 +34,8 @@ describe('dynamicOwnerSession', () => {
   });
 
   it('tries server clusters in order and shares one attempt between callers', async () => {
-    const credentialChange = vi.fn();
-    const ownerChange = vi.fn();
+    const credentialChange = testRunner.fn();
+    const ownerChange = testRunner.fn();
     window.addEventListener('headlamp-credentials-changed', credentialChange);
     window.addEventListener('headlamp-dynamic-owner-changed', ownerChange);
     const scope = nock(baseURL)

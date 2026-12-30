@@ -24,9 +24,9 @@ import {
   useResourceCategoriesList,
 } from './ProjectResourcesTab';
 
-const { mockActivityLaunch } = vi.hoisted(() => ({ mockActivityLaunch: vi.fn() }));
+const { mockActivityLaunch } = rs.hoisted(() => ({ mockActivityLaunch: testRunner.fn() }));
 const categories = new Map<string, { label: string; description: string; icon: string }>();
-const mockGetKubeObjectCategory = vi.fn((resource: KubeObject) => {
+const mockGetKubeObjectCategory = testRunner.fn((resource: KubeObject) => {
   const categoryName = (resource as KubeObject & { category?: string }).category ?? resource.kind;
   if (!categories.has(categoryName)) {
     categories.set(categoryName, {
@@ -37,37 +37,37 @@ const mockGetKubeObjectCategory = vi.fn((resource: KubeObject) => {
   }
   return categories.get(categoryName)!;
 });
-const mockGetResourcesHealth = vi.fn((resources: KubeObject[]) => {
+const mockGetResourcesHealth = testRunner.fn((resources: KubeObject[]) => {
   void resources;
   return { success: 1, warning: 0, error: 0 };
 });
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (text: string) => text }),
 }));
 
-vi.mock('../../lib/k8s/ResourceCategory', () => ({
+rs.mock('../../lib/k8s/ResourceCategory', () => ({
   getKubeObjectCategory: (resource: KubeObject) => mockGetKubeObjectCategory(resource),
 }));
 
-vi.mock('./projectUtils', () => ({
+rs.mock('./projectUtils', () => ({
   getResourcesHealth: (resources: KubeObject[]) => mockGetResourcesHealth(resources),
 }));
 
-vi.mock('../common', () => ({
+rs.mock('../common', () => ({
   StatusLabel: ({ children }: { children: React.ReactNode }) => children,
 }));
 
-vi.mock('../resourceMap/nodes/KubeObjectStatus', () => ({
+rs.mock('../resourceMap/nodes/KubeObjectStatus', () => ({
   getStatus: (resource: KubeObject & { healthStatus?: string }) =>
     resource.healthStatus ?? 'success',
 }));
 
-vi.mock('../activity/Activity', () => ({
-  Activity: { launch: mockActivityLaunch, close: vi.fn() },
+rs.mock('../activity/Activity', () => ({
+  Activity: { launch: mockActivityLaunch, close: testRunner.fn() },
 }));
 
-vi.mock('./ResourceCategoriesList', () => ({
+rs.mock('./ResourceCategoriesList', () => ({
   ResourceCategoriesList: ({
     categoryList,
     onCategoryClick,
@@ -85,7 +85,7 @@ vi.mock('./ResourceCategoriesList', () => ({
   ),
 }));
 
-vi.mock('../common/Table', () => ({
+rs.mock('../common/Table', () => ({
   default: ({
     columns,
     data,
@@ -116,21 +116,21 @@ vi.mock('../common/Table', () => ({
   ),
 }));
 
-vi.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: ({ children }: { children: React.ReactNode }) => children,
 }));
-vi.mock('../common/Resource/AuthVisible', () => ({
+rs.mock('../common/Resource/AuthVisible', () => ({
   default: ({ children }: { children: React.ReactNode }) => children,
 }));
-vi.mock('../common/Resource/DeleteButton', () => ({ default: () => null }));
-vi.mock('../common/Resource/ScaleButton', () => ({ default: () => null }));
-vi.mock('../common/ActionButton/ActionButton', () => ({
+rs.mock('../common/Resource/DeleteButton', () => ({ default: () => null }));
+rs.mock('../common/Resource/ScaleButton', () => ({ default: () => null }));
+rs.mock('../common/ActionButton/ActionButton', () => ({
   default: ({ description, onClick }: { description: string; onClick: () => void }) => (
     <button onClick={onClick}>{description}</button>
   ),
 }));
-vi.mock('../common/Terminal', () => ({ default: () => null }));
-vi.mock('../pod/Details', () => ({ PodLogViewer: () => null }));
+rs.mock('../common/Terminal', () => ({ default: () => null }));
+rs.mock('../pod/Details', () => ({ PodLogViewer: () => null }));
 
 function resource(kind: string, name: string, overrides: Record<string, unknown> = {}): KubeObject {
   const metadata = {
@@ -153,7 +153,7 @@ function resource(kind: string, name: string, overrides: Record<string, unknown>
 
 describe('useResourceCategoriesList', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     categories.clear();
   });
 
@@ -190,7 +190,7 @@ describe('ProjectResourcesTab', () => {
   });
 
   it('asks the parent to select a resource category', () => {
-    const setSelectedCategoryName = vi.fn();
+    const setSelectedCategoryName = testRunner.fn();
 
     render(
       <ProjectResourcesTab

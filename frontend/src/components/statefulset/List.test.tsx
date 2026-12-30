@@ -15,23 +15,22 @@
  */
 
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import StatefulSet from '../../lib/k8s/statefulSet';
 import StatefulSetList from './List';
 
-const { mockResourceListView } = vi.hoisted(() => ({
-  mockResourceListView: vi.fn(),
+const { mockResourceListView } = rs.hoisted(() => ({
+  mockResourceListView: testRunner.fn(),
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockResourceListView(props);
     return null;
   },
 }));
 
-vi.mock('react-i18next', async importOriginal => ({
-  ...(await importOriginal<typeof import('react-i18next')>()),
+rs.mock('react-i18next', () => ({
+  ...rs.requireActual<typeof import('react-i18next')>('react-i18next'),
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 

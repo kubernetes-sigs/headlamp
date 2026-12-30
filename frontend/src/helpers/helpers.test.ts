@@ -20,29 +20,29 @@ import * as isElectron from './isElectron';
 
 describe('getAppUrl', () => {
   afterEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
   });
-  const windowSpy = vi.spyOn<any, any>(window, 'window', 'get');
+  const windowSpy = testRunner.spyOn<any, any>(window, 'window', 'get');
 
   test('dev mode', () => {
-    vi.spyOn(isDevMode, 'isDevMode').mockImplementation(() => true);
-    vi.spyOn(isElectron, 'isElectron').mockImplementation(() => false);
+    testRunner.spyOn(isDevMode, 'isDevMode').mockImplementation(() => true);
+    testRunner.spyOn(isElectron, 'isElectron').mockImplementation(() => false);
     expect(getAppUrl.getAppUrl()).toBe('http://localhost:4466/');
   });
   test('dev mode and isElectron', () => {
-    vi.spyOn(isDevMode, 'isDevMode').mockImplementation(() => true);
-    vi.spyOn(isElectron, 'isElectron').mockImplementation(() => true);
+    testRunner.spyOn(isDevMode, 'isDevMode').mockImplementation(() => true);
+    testRunner.spyOn(isElectron, 'isElectron').mockImplementation(() => true);
     expect(getAppUrl.getAppUrl()).toBe('/');
   });
   test('isElectron, not dev mode', () => {
-    vi.spyOn(isDevMode, 'isDevMode').mockImplementation(() => false);
-    vi.spyOn(isElectron, 'isElectron').mockImplementation(() => true);
+    testRunner.spyOn(isDevMode, 'isDevMode').mockImplementation(() => false);
+    testRunner.spyOn(isElectron, 'isElectron').mockImplementation(() => true);
     expect(getAppUrl.getAppUrl()).toBe('/');
   });
 
   test('isElectron uses the confirmed IPv4 backend endpoint', () => {
-    vi.spyOn(isDevMode, 'isDevMode').mockImplementation(() => false);
-    vi.spyOn(isElectron, 'isElectron').mockImplementation(() => true);
+    testRunner.spyOn(isDevMode, 'isDevMode').mockImplementation(() => false);
+    testRunner.spyOn(isElectron, 'isElectron').mockImplementation(() => true);
     windowSpy.mockImplementation(() => ({
       headlampBackendPort: 4467,
     }));
@@ -51,8 +51,8 @@ describe('getAppUrl', () => {
   });
 
   test('base-url is set through headlampBaseUrl variable', () => {
-    vi.spyOn(isDevMode, 'isDevMode').mockImplementation(() => true);
-    vi.spyOn(isElectron, 'isElectron').mockImplementation(() => false);
+    testRunner.spyOn(isDevMode, 'isDevMode').mockImplementation(() => true);
+    testRunner.spyOn(isElectron, 'isElectron').mockImplementation(() => false);
 
     windowSpy.mockImplementation(() => ({
       headlampBaseUrl: '/headlamp',
@@ -61,8 +61,8 @@ describe('getAppUrl', () => {
   });
 
   test('isElectron does not use a base-url set', () => {
-    vi.spyOn(isDevMode, 'isDevMode').mockImplementation(() => false);
-    vi.spyOn(isElectron, 'isElectron').mockImplementation(() => true);
+    testRunner.spyOn(isDevMode, 'isDevMode').mockImplementation(() => false);
+    testRunner.spyOn(isElectron, 'isElectron').mockImplementation(() => true);
 
     windowSpy.mockImplementation(() => ({
       headlampBaseUrl: '/headlamp',
@@ -71,8 +71,8 @@ describe('getAppUrl', () => {
   });
 
   test('base-url is used without dev mode and without isElectron, uses window.location.origin', () => {
-    vi.spyOn(isDevMode, 'isDevMode').mockImplementation(() => false);
-    vi.spyOn(isElectron, 'isElectron').mockImplementation(() => false);
+    testRunner.spyOn(isDevMode, 'isDevMode').mockImplementation(() => false);
+    testRunner.spyOn(isElectron, 'isElectron').mockImplementation(() => false);
 
     windowSpy.mockImplementation(() => ({
       headlampBaseUrl: '/headlamp',
@@ -85,8 +85,8 @@ describe('getAppUrl', () => {
 
   test('When headlampBaseUrl is set to "." it uses no base-url', () => {
     // This can happen with the Create React App build process which optimizes the "./" to "."
-    vi.spyOn(isDevMode, 'isDevMode').mockImplementation(() => false);
-    vi.spyOn(isElectron, 'isElectron').mockImplementation(() => false);
+    testRunner.spyOn(isDevMode, 'isDevMode').mockImplementation(() => false);
+    testRunner.spyOn(isElectron, 'isElectron').mockImplementation(() => false);
 
     windowSpy.mockImplementation(() => ({
       headlampBaseUrl: '.',
@@ -114,8 +114,8 @@ describe('getAppUrl', () => {
       ['/team/headlamp/', '/team/headlamp/'],
       ['///headlamp///', '/headlamp/'],
     ])('joins base path %j to the backend origin', (baseUrl, path) => {
-      vi.spyOn(isDevMode, 'isDevMode').mockReturnValue(dev);
-      vi.spyOn(isElectron, 'isElectron').mockReturnValue(false);
+      testRunner.spyOn(isDevMode, 'isDevMode').mockReturnValue(dev);
+      testRunner.spyOn(isElectron, 'isElectron').mockReturnValue(false);
       windowSpy.mockImplementation(() => ({
         headlampBaseUrl: baseUrl,
         location: { origin: 'https://headlamp.example.com' },
@@ -130,8 +130,8 @@ describe('getAppUrl', () => {
   });
 
   test('Electron ignores the base path when its backend port is confirmed', () => {
-    vi.spyOn(isDevMode, 'isDevMode').mockReturnValue(false);
-    vi.spyOn(isElectron, 'isElectron').mockReturnValue(true);
+    testRunner.spyOn(isDevMode, 'isDevMode').mockReturnValue(false);
+    testRunner.spyOn(isElectron, 'isElectron').mockReturnValue(true);
     windowSpy.mockImplementation(() => ({
       headlampBaseUrl: '/headlamp/',
       headlampBackendPort: 4467,

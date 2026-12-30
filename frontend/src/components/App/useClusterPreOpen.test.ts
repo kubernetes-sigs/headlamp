@@ -35,8 +35,8 @@ import { fetchStatelessClusterKubeConfigs } from '../../stateless';
 import { findKubeconfigByClusterName } from '../../stateless/findKubeconfigByClusterName';
 import { useClusterPreOpen } from './useClusterPreOpen';
 
-const { dispatch, config, plugins } = vi.hoisted(() => ({
-  dispatch: vi.fn(),
+const { dispatch, config, plugins } = rs.hoisted(() => ({
+  dispatch: testRunner.fn(),
   plugins: {
     loaded: true,
     loadError: null as string | null,
@@ -58,23 +58,23 @@ const { dispatch, config, plugins } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('react-redux', () => ({ useDispatch: () => dispatch }));
-vi.mock('../../helpers/isElectron', () => ({ isElectron: vi.fn(() => true) }));
-vi.mock('../../lib/k8s', () => ({
-  useCluster: vi.fn(() => 'cluster-a'),
-  useClustersConf: vi.fn(() => ({ 'cluster-a': {} })),
-  useSelectedClusters: vi.fn(() => ['cluster-a']),
+rs.mock('react-redux', () => ({ useDispatch: () => dispatch }));
+rs.mock('../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => true) }));
+rs.mock('../../lib/k8s', () => ({
+  useCluster: testRunner.fn(() => 'cluster-a'),
+  useClustersConf: testRunner.fn(() => ({ 'cluster-a': {} })),
+  useSelectedClusters: testRunner.fn(() => ['cluster-a']),
 }));
-vi.mock('../../plugin/clusterPreOpen', () => ({
-  getClusterPreOpenFailurePlugin: vi.fn(() => undefined),
-  hasClusterPreOpenHooks: vi.fn(() => true),
-  runClusterPreOpenHooks: vi.fn(),
+rs.mock('../../plugin/clusterPreOpen', () => ({
+  getClusterPreOpenFailurePlugin: testRunner.fn(() => undefined),
+  hasClusterPreOpenHooks: testRunner.fn(() => true),
+  runClusterPreOpenHooks: testRunner.fn(),
 }));
-vi.mock('../../stateless', () => ({ fetchStatelessClusterKubeConfigs: vi.fn() }));
-vi.mock('../../stateless/findKubeconfigByClusterName', () => ({
-  findKubeconfigByClusterName: vi.fn(),
+rs.mock('../../stateless', () => ({ fetchStatelessClusterKubeConfigs: testRunner.fn() }));
+rs.mock('../../stateless/findKubeconfigByClusterName', () => ({
+  findKubeconfigByClusterName: testRunner.fn(),
 }));
-vi.mock('../../redux/hooks', () => ({
+rs.mock('../../redux/hooks', () => ({
   useTypedSelector: (selector: (state: unknown) => unknown) =>
     selector({
       clusterProvider: { preOpenHooksRevision: 1, preparing: {} },
@@ -109,7 +109,7 @@ users:
     createElement(QueryClientProvider, { client }, children);
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     config.isDynamicClusterEnabled = false;
     config.statelessClusters = null;
     config.statelessConfigError = null;
@@ -118,18 +118,18 @@ users:
     plugins.loadError = null;
     plugins.failedPlugin = undefined;
     plugins.pluginSettings = [];
-    vi.mocked(isElectron).mockReturnValue(true);
-    vi.mocked(getClusterPreOpenFailurePlugin).mockReturnValue(undefined);
-    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
-    vi.mocked(useCluster).mockReturnValue('cluster-a');
-    vi.mocked(useSelectedClusters).mockReturnValue(['cluster-a']);
-    vi.mocked(useClustersConf).mockReturnValue({
+    testRunner.mocked(isElectron).mockReturnValue(true);
+    testRunner.mocked(getClusterPreOpenFailurePlugin).mockReturnValue(undefined);
+    testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
+    testRunner.mocked(useCluster).mockReturnValue('cluster-a');
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['cluster-a']);
+    testRunner.mocked(useClustersConf).mockReturnValue({
       'cluster-a': clusterConf,
     });
-    vi.mocked(runClusterPreOpenHooks).mockResolvedValue(undefined);
+    testRunner.mocked(runClusterPreOpenHooks).mockResolvedValue(undefined);
     resetPreparedClusterConnections();
     rememberAcceptedStoredKubeconfigs(0, [acceptedKubeconfig]);
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue(acceptedKubeconfig);
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(acceptedKubeconfig);
     client = new QueryClient();
   });
 
@@ -151,7 +151,7 @@ users:
   it.each(['constructor', 'toString'])(
     'passes null for unresolved prototype-named target %s',
     async cluster => {
-      vi.mocked(useClustersConf).mockReturnValue({});
+      testRunner.mocked(useClustersConf).mockReturnValue({});
 
       const { result } = renderHook(() => useClusterPreOpen([cluster]), { wrapper });
 
@@ -166,7 +166,7 @@ users:
   it.each([false, true])(
     'keeps known backend targets gated after unresolved stored overrides fail (hooks: %s)',
     async hasHooks => {
-      vi.mocked(hasClusterPreOpenHooks).mockReturnValue(hasHooks);
+      testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(hasHooks);
       config.isDynamicClusterEnabled = true;
       const { result, rerender } = renderHook(({ destination }) => useClusterPreOpen(destination), {
         wrapper,
@@ -197,7 +197,7 @@ users:
   it.each([false, true])(
     'requires a safe reload after plugin initialization fails, including zero hooks (hooks: %s)',
     hasHooks => {
-      vi.mocked(hasClusterPreOpenHooks).mockReturnValue(hasHooks);
+      testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(hasHooks);
       plugins.loadError = 'provider module failed';
       const { result, rerender } = renderHook(
         ({ destination }: { destination: string[] | undefined }) => useClusterPreOpen(destination),
@@ -220,10 +220,10 @@ users:
   it.each([false, true])(
     'gates entry and Retry until plugin initialization, without blocking config discovery (hooks: %s)',
     async hasHooks => {
-      vi.mocked(hasClusterPreOpenHooks).mockReturnValue(hasHooks);
+      testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(hasHooks);
       plugins.loaded = false;
-      const loadConfig = vi.fn(async () => ({}));
-      vi.mocked(runClusterPreOpenHooks).mockImplementation(async () => {
+      const loadConfig = testRunner.fn(async () => ({}));
+      testRunner.mocked(runClusterPreOpenHooks).mockImplementation(async () => {
         if (!plugins.loaded) throw new Error('plugin not initialized');
       });
       const { result, rerender } = renderHook(
@@ -248,10 +248,10 @@ users:
   );
 
   it('surfaces initial configuration failure and retries the configuration request', async () => {
-    const loadConfig = vi.fn<() => Promise<object>>(async () => {
+    const loadConfig = testRunner.fn<() => Promise<object>>(async () => {
       throw new Error('configuration unavailable');
     });
-    vi.mocked(useClustersConf).mockReturnValue(null);
+    testRunner.mocked(useClustersConf).mockReturnValue(null);
     const { result } = renderHook(
       () => {
         useQuery({ queryKey: ['cluster-fetch'], queryFn: loadConfig, retry: false });
@@ -264,7 +264,7 @@ users:
     expect(runClusterPreOpenHooks).not.toHaveBeenCalled();
 
     loadConfig.mockImplementation(async () => {
-      vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': clusterConf });
+      testRunner.mocked(useClustersConf).mockReturnValue({ 'cluster-a': clusterConf });
       return {};
     });
     act(() => result.current.retry());
@@ -276,7 +276,7 @@ users:
   it('retries stored configuration without running a null-config preparation', async () => {
     config.isDynamicClusterEnabled = true;
     config.statelessConfigError = 'parse unavailable';
-    vi.mocked(useClustersConf).mockReturnValue({});
+    testRunner.mocked(useClustersConf).mockReturnValue({});
     const { result, rerender } = renderHook(() => useClusterPreOpen(['cluster-a']), { wrapper });
     expect(result.current.isError).toBe(true);
     expect(result.current.isSuccess).toBe(false);
@@ -287,7 +287,7 @@ users:
 
     config.statelessClusters = { 'cluster-a': clusterConf };
     config.statelessConfigError = null;
-    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': clusterConf });
+    testRunner.mocked(useClustersConf).mockReturnValue({ 'cluster-a': clusterConf });
     rerender();
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(runClusterPreOpenHooks).toHaveBeenLastCalledWith(
@@ -298,10 +298,10 @@ users:
 
   it('does not prepare an abandoned destination when configuration retry succeeds later', async () => {
     let resolveConfig!: (config: object) => void;
-    const loadConfig = vi.fn<() => Promise<object>>(async () => {
+    const loadConfig = testRunner.fn<() => Promise<object>>(async () => {
       throw new Error('configuration unavailable');
     });
-    vi.mocked(useClustersConf).mockReturnValue(null);
+    testRunner.mocked(useClustersConf).mockReturnValue(null);
     const { result, rerender } = renderHook(
       ({ destination }) => {
         useQuery({ queryKey: ['cluster-fetch'], queryFn: loadConfig, retry: false });
@@ -319,7 +319,7 @@ users:
     act(() => result.current.retry());
     await waitFor(() => expect(loadConfig).toHaveBeenCalledTimes(2));
     rerender({ destination: [] });
-    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': clusterConf });
+    testRunner.mocked(useClustersConf).mockReturnValue({ 'cluster-a': clusterConf });
     await act(async () => resolveConfig({}));
     expect(result.current.enabled).toBe(false);
     expect(runClusterPreOpenHooks).not.toHaveBeenCalled();
@@ -329,7 +329,7 @@ users:
     config.isDynamicClusterEnabled = true;
     // An actually empty store may later receive a destination kubeconfig.
     config.statelessClusters = {};
-    vi.mocked(useClustersConf).mockReturnValue({});
+    testRunner.mocked(useClustersConf).mockReturnValue({});
     const { result, rerender } = renderHook(() => useClusterPreOpen(), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(runClusterPreOpenHooks).toHaveBeenLastCalledWith(
@@ -339,7 +339,7 @@ users:
       expect.any(Function)
     );
 
-    vi.mocked(useClustersConf).mockReturnValue({
+    testRunner.mocked(useClustersConf).mockReturnValue({
       'cluster-a': clusterConf,
     });
     rerender();
@@ -353,7 +353,7 @@ users:
     );
 
     // Polling replaces config objects without reopening the cluster.
-    vi.mocked(useClustersConf).mockReturnValue({
+    testRunner.mocked(useClustersConf).mockReturnValue({
       'cluster-a': { ...clusterConf },
     });
     rerender();
@@ -389,12 +389,12 @@ users:
       ...clusterConf,
       meta_data: { provider: { connection: 'backend', region: 'west' } },
     };
-    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': backend });
+    testRunner.mocked(useClustersConf).mockReturnValue({ 'cluster-a': backend });
     const { result, rerender } = renderHook(() => useClusterPreOpen(), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(runClusterPreOpenHooks).toHaveBeenCalledOnce();
 
-    vi.mocked(useClustersConf).mockReturnValue({
+    testRunner.mocked(useClustersConf).mockReturnValue({
       'cluster-a': {
         auth_type: '',
         meta_data: { provider: { region: 'west', connection: 'backend' } },
@@ -416,8 +416,8 @@ users:
     config.statelessConfigRevision = 1;
     const changedKubeconfig = kubeconfig('replacement', 'https://changed.example');
     rememberAcceptedStoredKubeconfigs(1, [changedKubeconfig]);
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue(changedKubeconfig);
-    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': changed });
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(changedKubeconfig);
+    testRunner.mocked(useClustersConf).mockReturnValue({ 'cluster-a': changed });
     rerender();
     expect(result.current.isSuccess).toBe(false);
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -426,7 +426,7 @@ users:
       expect.objectContaining({ clusterConf: changed }),
       expect.any(Function)
     );
-    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': structuredClone(changed) });
+    testRunner.mocked(useClustersConf).mockReturnValue({ 'cluster-a': structuredClone(changed) });
     rerender();
     expect(result.current.isSuccess).toBe(true);
     expect(runClusterPreOpenHooks).toHaveBeenCalledTimes(3);
@@ -434,7 +434,7 @@ users:
 
   it('re-prepares a stored connection when its input revision changes', async () => {
     config.statelessClusters = { 'cluster-a': clusterConf };
-    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': clusterConf });
+    testRunner.mocked(useClustersConf).mockReturnValue({ 'cluster-a': clusterConf });
     const { result, rerender } = renderHook(() => useClusterPreOpen(), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(runClusterPreOpenHooks).toHaveBeenCalledOnce();
@@ -448,7 +448,7 @@ users:
     config.statelessConfigRevision = 2;
     const changedKubeconfig = kubeconfig('replacement', 'https://changed.example');
     rememberAcceptedStoredKubeconfigs(2, [changedKubeconfig]);
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue(changedKubeconfig);
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(changedKubeconfig);
     rerender();
     expect(result.current.isSuccess).toBe(false);
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -457,10 +457,10 @@ users:
 
   it('rejects a stored snapshot changed during preparation and restarts on the next revision', async () => {
     config.statelessClusters = { 'cluster-a': clusterConf };
-    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': clusterConf });
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue(
-      kubeconfig('replacement', 'https://replacement.example')
-    );
+    testRunner.mocked(useClustersConf).mockReturnValue({ 'cluster-a': clusterConf });
+    testRunner
+      .mocked(findKubeconfigByClusterName)
+      .mockResolvedValue(kubeconfig('replacement', 'https://replacement.example'));
     const { result, rerender } = renderHook(() => useClusterPreOpen(), { wrapper });
 
     await waitFor(() =>
@@ -481,9 +481,9 @@ users:
 
   it('accepts a credential-only refresh performed by the hook', async () => {
     config.statelessClusters = { 'cluster-a': clusterConf };
-    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': clusterConf });
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue(replacementKubeconfig);
-    vi.mocked(runClusterPreOpenHooks).mockImplementationOnce(async () => {
+    testRunner.mocked(useClustersConf).mockReturnValue({ 'cluster-a': clusterConf });
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(replacementKubeconfig);
+    testRunner.mocked(runClusterPreOpenHooks).mockImplementationOnce(async () => {
       completeClusterConnectionPreparation('cluster-a', {
         stored: true,
         kubeconfig: replacementKubeconfig,
@@ -498,9 +498,9 @@ users:
 
   it('does not re-prepare after a published credential-only config is polled', async () => {
     config.statelessClusters = { 'cluster-a': clusterConf };
-    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': clusterConf });
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue(replacementKubeconfig);
-    vi.mocked(runClusterPreOpenHooks).mockImplementationOnce(async () => {
+    testRunner.mocked(useClustersConf).mockReturnValue({ 'cluster-a': clusterConf });
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(replacementKubeconfig);
+    testRunner.mocked(runClusterPreOpenHooks).mockImplementationOnce(async () => {
       completeClusterConnectionPreparation('cluster-a', {
         stored: true,
         kubeconfig: replacementKubeconfig,
@@ -511,7 +511,7 @@ users:
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(runClusterPreOpenHooks).toHaveBeenCalledOnce();
 
-    vi.mocked(useClustersConf).mockReturnValue({
+    testRunner.mocked(useClustersConf).mockReturnValue({
       'cluster-a': { ...clusterConf, refreshedCredential: 'new-value' } as any,
     });
     rerender();
@@ -522,8 +522,8 @@ users:
 
   it('rejects an unpublished credential-only replacement during preparation', async () => {
     config.statelessClusters = { 'cluster-a': clusterConf };
-    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': clusterConf });
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue(replacementKubeconfig);
+    testRunner.mocked(useClustersConf).mockReturnValue({ 'cluster-a': clusterConf });
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(replacementKubeconfig);
     const { result } = renderHook(() => useClusterPreOpen(), { wrapper });
 
     await waitFor(() =>
@@ -539,8 +539,8 @@ users:
       { name: 'cluster-provider', description: '', homepage: '', isEnabled: true },
       { name: 'other-plugin', description: '', homepage: '', isEnabled: true },
     ];
-    vi.mocked(getClusterPreOpenFailurePlugin).mockReturnValue('cluster-provider');
-    vi.mocked(runClusterPreOpenHooks).mockRejectedValue(new Error('provider failed'));
+    testRunner.mocked(getClusterPreOpenFailurePlugin).mockReturnValue('cluster-provider');
+    testRunner.mocked(runClusterPreOpenHooks).mockRejectedValue(new Error('provider failed'));
     const { result } = renderHook(() => useClusterPreOpen(), { wrapper });
     await waitFor(() => expect(result.current.isError).toBe(true));
 
@@ -559,7 +559,7 @@ users:
   it.each([false, true])(
     'prefers the exact installed package name over a folder match (folder first: %s)',
     async folderFirst => {
-      vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+      testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
       const folderMatch = {
         name: 'other-package',
         folderName: 'installed-package',
@@ -595,7 +595,7 @@ users:
   );
 
   it('falls back to a unique folder and dispatches only that package as disabled', () => {
-    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+    testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
     const other = { name: 'other-package', description: '', homepage: '', isEnabled: true };
     const folderMatch = {
       name: 'installed-package',
@@ -618,7 +618,7 @@ users:
   });
 
   it('does not fall back to an ambiguous folder, even when only one match is enabled', () => {
-    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+    testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
     plugins.pluginSettings = [
       {
         name: 'disabled-package',
@@ -644,7 +644,7 @@ users:
   });
 
   it('does not disable a folder match when the exact package is already disabled', () => {
-    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+    testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
     plugins.pluginSettings = [
       {
         name: 'other-package',
@@ -664,12 +664,12 @@ users:
   });
 
   it('does not offer plugin disabling in web mode', async () => {
-    vi.mocked(isElectron).mockReturnValue(false);
+    testRunner.mocked(isElectron).mockReturnValue(false);
     plugins.pluginSettings = [
       { name: 'cluster-provider', description: '', homepage: '', isEnabled: true },
     ];
-    vi.mocked(getClusterPreOpenFailurePlugin).mockReturnValue('cluster-provider');
-    vi.mocked(runClusterPreOpenHooks).mockRejectedValue(new Error('provider failed'));
+    testRunner.mocked(getClusterPreOpenFailurePlugin).mockReturnValue('cluster-provider');
+    testRunner.mocked(runClusterPreOpenHooks).mockRejectedValue(new Error('provider failed'));
 
     const { result } = renderHook(() => useClusterPreOpen(), { wrapper });
     await waitFor(() => expect(result.current.isError).toBe(true));
@@ -679,7 +679,7 @@ users:
   });
 
   it('offers recovery when a plugin fails to load before registering any hooks', async () => {
-    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+    testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
     plugins.loadError = 'initialization failed';
     plugins.failedPlugin = 'broken-provider';
     plugins.pluginSettings = [
@@ -703,21 +703,21 @@ users:
   });
 
   it('aborts pending preparation on leaving and starts a fresh run on return', async () => {
-    vi.mocked(runClusterPreOpenHooks).mockImplementation(() => new Promise(() => {}));
+    testRunner.mocked(runClusterPreOpenHooks).mockImplementation(() => new Promise(() => {}));
     const { rerender, unmount } = renderHook(() => useClusterPreOpen(), { wrapper });
     await waitFor(() => expect(runClusterPreOpenHooks).toHaveBeenCalledOnce());
-    const firstSignal = vi.mocked(runClusterPreOpenHooks).mock.calls[0][0].signal!;
+    const firstSignal = testRunner.mocked(runClusterPreOpenHooks).mock.calls[0][0].signal!;
 
-    vi.mocked(useCluster).mockReturnValue(null);
-    vi.mocked(useSelectedClusters).mockReturnValue([]);
+    testRunner.mocked(useCluster).mockReturnValue(null);
+    testRunner.mocked(useSelectedClusters).mockReturnValue([]);
     rerender();
     expect(firstSignal.aborted).toBe(true);
 
-    vi.mocked(useCluster).mockReturnValue('cluster-a');
-    vi.mocked(useSelectedClusters).mockReturnValue(['cluster-a']);
+    testRunner.mocked(useCluster).mockReturnValue('cluster-a');
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['cluster-a']);
     rerender();
     await waitFor(() => expect(runClusterPreOpenHooks).toHaveBeenCalledTimes(2));
-    const secondSignal = vi.mocked(runClusterPreOpenHooks).mock.calls[1][0].signal!;
+    const secondSignal = testRunner.mocked(runClusterPreOpenHooks).mock.calls[1][0].signal!;
     expect(secondSignal).not.toBe(firstSignal);
     expect(secondSignal.aborted).toBe(false);
     act(() => unmount());
@@ -725,13 +725,13 @@ users:
   });
 
   it('aborts a stateless no-op run when config appears before it settles', async () => {
-    vi.mocked(useClustersConf).mockReturnValue({});
-    vi.mocked(runClusterPreOpenHooks).mockImplementationOnce(() => new Promise(() => {}));
+    testRunner.mocked(useClustersConf).mockReturnValue({});
+    testRunner.mocked(runClusterPreOpenHooks).mockImplementationOnce(() => new Promise(() => {}));
     const { result, rerender } = renderHook(() => useClusterPreOpen(), { wrapper });
     await waitFor(() => expect(runClusterPreOpenHooks).toHaveBeenCalledOnce());
-    const firstSignal = vi.mocked(runClusterPreOpenHooks).mock.calls[0][0].signal!;
+    const firstSignal = testRunner.mocked(runClusterPreOpenHooks).mock.calls[0][0].signal!;
 
-    vi.mocked(useClustersConf).mockReturnValue({
+    testRunner.mocked(useClustersConf).mockReturnValue({
       'cluster-a': clusterConf,
     });
     rerender();
@@ -742,10 +742,10 @@ users:
   });
 
   it('cancels a pending backend preparation when a same-name stored connection replaces it', async () => {
-    vi.mocked(runClusterPreOpenHooks).mockImplementationOnce(() => new Promise(() => {}));
+    testRunner.mocked(runClusterPreOpenHooks).mockImplementationOnce(() => new Promise(() => {}));
     const { result, rerender } = renderHook(() => useClusterPreOpen(), { wrapper });
     await waitFor(() => expect(runClusterPreOpenHooks).toHaveBeenCalledOnce());
-    const backendSignal = vi.mocked(runClusterPreOpenHooks).mock.calls[0][0].signal!;
+    const backendSignal = testRunner.mocked(runClusterPreOpenHooks).mock.calls[0][0].signal!;
 
     config.statelessClusters = { 'cluster-a': clusterConf };
     rerender();

@@ -15,27 +15,26 @@
  */
 
 import Swagger from '@apidevtools/swagger-parser';
-import { beforeEach, describe, expect, it, Mock, vi } from 'vitest';
+import getDocDefinitions, { resetDocsPromise } from './docs';
 import { request } from './k8s/api/v1/clusterRequests';
 
-vi.mock('./k8s/api/v1/clusterRequests', () => ({
-  request: vi.fn(),
+rs.mock('./k8s/api/v1/clusterRequests', () => ({
+  request: testRunner.fn(),
 }));
 
-vi.mock('@apidevtools/swagger-parser', () => ({
+rs.mock('@apidevtools/swagger-parser', () => ({
   default: {
-    dereference: vi.fn(),
+    dereference: testRunner.fn(),
   },
 }));
 
 describe('getDocDefinitions', () => {
   beforeEach(async () => {
-    vi.resetModules();
-    vi.clearAllMocks();
+    resetDocsPromise();
+    testRunner.clearAllMocks();
   });
 
   it('should return the correct definition for given apiVersion and kind', async () => {
-    const getDocDefinitions = (await import('./docs')).default;
     const mockDocs = {
       definitions: {
         'io.k8s.api.apps.v1.Deployment': {
@@ -47,15 +46,14 @@ describe('getDocDefinitions', () => {
         },
       },
     };
-    (request as Mock).mockResolvedValue(mockDocs);
-    (Swagger.dereference as Mock).mockResolvedValue(mockDocs);
+    (request as TestMock).mockResolvedValue(mockDocs);
+    (Swagger.dereference as TestMock).mockResolvedValue(mockDocs);
 
     const result = await getDocDefinitions('apps/v1', 'Deployment');
     expect(result).toEqual(mockDocs.definitions['io.k8s.api.apps.v1.Deployment']);
   });
 
   it('should correctly parse apiVersion when group is missing', async () => {
-    const getDocDefinitions = (await import('./docs')).default;
     const mockDocs = {
       definitions: {
         'io.k8s.api.core.v1.Pod': {
@@ -67,15 +65,14 @@ describe('getDocDefinitions', () => {
         },
       },
     };
-    (request as Mock).mockResolvedValue(mockDocs);
-    (Swagger.dereference as Mock).mockResolvedValue(mockDocs);
+    (request as TestMock).mockResolvedValue(mockDocs);
+    (Swagger.dereference as TestMock).mockResolvedValue(mockDocs);
 
     const result = await getDocDefinitions('v1', 'Pod');
     expect(result).toEqual(mockDocs.definitions['io.k8s.api.core.v1.Pod']);
   });
 
   it("should return undefined for definitions without 'x-kubernetes-group-version-kind' metadata", async () => {
-    const getDocDefinitions = (await import('./docs')).default;
     const mockDocs = {
       definitions: {
         'io.k8s.api.apps.v1.Deployment': {
@@ -86,15 +83,14 @@ describe('getDocDefinitions', () => {
         },
       },
     };
-    (request as Mock).mockResolvedValue(mockDocs);
-    (Swagger.dereference as Mock).mockResolvedValue(mockDocs);
+    (request as TestMock).mockResolvedValue(mockDocs);
+    (Swagger.dereference as TestMock).mockResolvedValue(mockDocs);
 
     const result = await getDocDefinitions('apps/v1', 'Deployment');
     expect(result).toBeUndefined();
   });
 
   it('should return undefined for non-existent resources', async () => {
-    const getDocDefinitions = (await import('./docs')).default;
     const mockDocs = {
       definitions: {
         'io.k8s.api.apps.v1.Deployment': {
@@ -102,15 +98,14 @@ describe('getDocDefinitions', () => {
         },
       },
     };
-    (request as Mock).mockResolvedValue(mockDocs);
-    (Swagger.dereference as Mock).mockResolvedValue(mockDocs);
+    (request as TestMock).mockResolvedValue(mockDocs);
+    (Swagger.dereference as TestMock).mockResolvedValue(mockDocs);
 
     const result = await getDocDefinitions('fake/v1', 'NonExistent');
     expect(result).toBeUndefined();
   });
 
   it('should cache the docs and not make multiple requests', async () => {
-    const getDocDefinitions = (await import('./docs')).default;
     const mockDocs = {
       definitions: {
         'io.k8s.api.apps.v1.Deployment': {
@@ -118,8 +113,8 @@ describe('getDocDefinitions', () => {
         },
       },
     };
-    (request as Mock).mockResolvedValue(mockDocs);
-    (Swagger.dereference as Mock).mockResolvedValue(mockDocs);
+    (request as TestMock).mockResolvedValue(mockDocs);
+    (Swagger.dereference as TestMock).mockResolvedValue(mockDocs);
 
     await getDocDefinitions('apps/v1', 'Deployment');
     await getDocDefinitions('apps/v1', 'Deployment');
@@ -129,8 +124,7 @@ describe('getDocDefinitions', () => {
   });
 
   it('should handle errors from the request', async () => {
-    const getDocDefinitions = (await import('./docs')).default;
-    (request as Mock).mockRejectedValue(new Error('API Request Failed'));
+    (request as TestMock).mockRejectedValue(new Error('API Request Failed'));
 
     await expect(getDocDefinitions('apps/v1', 'Deployment')).rejects.toThrow('API Request Failed');
   });

@@ -15,11 +15,10 @@
  */
 
 import { Base64 } from 'js-base64';
-import { describe, expect, it, vi } from 'vitest';
 import { KubeContainer } from '../../../lib/k8s/cluster';
 import { KubePod } from '../../../lib/k8s/pod';
 
-const { MockKubeObject } = vi.hoisted(() => {
+const { MockKubeObject } = rs.hoisted(() => {
   class MockKubeObject {
     jsonData: any;
     static kind = '';
@@ -30,13 +29,13 @@ const { MockKubeObject } = vi.hoisted(() => {
   return { MockKubeObject };
 });
 
-vi.mock('../../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
-vi.mock('../../../lib/k8s/deployment', () => ({ default: class extends MockKubeObject {} }));
-vi.mock('../../../lib/k8s/replicaSet', () => ({ default: class extends MockKubeObject {} }));
-vi.mock('../../../lib/k8s/statefulSet', () => ({ default: class extends MockKubeObject {} }));
-vi.mock('../../../lib/k8s/daemonSet', () => ({ default: class extends MockKubeObject {} }));
-vi.mock('../../../lib/k8s/job', () => ({ default: class extends MockKubeObject {} }));
-vi.mock('../../../lib/k8s/pod', () => ({ default: class extends MockKubeObject {} }));
+rs.mock('../../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
+rs.mock('../../../lib/k8s/deployment', () => ({ default: class extends MockKubeObject {} }));
+rs.mock('../../../lib/k8s/replicaSet', () => ({ default: class extends MockKubeObject {} }));
+rs.mock('../../../lib/k8s/statefulSet', () => ({ default: class extends MockKubeObject {} }));
+rs.mock('../../../lib/k8s/daemonSet', () => ({ default: class extends MockKubeObject {} }));
+rs.mock('../../../lib/k8s/job', () => ({ default: class extends MockKubeObject {} }));
+rs.mock('../../../lib/k8s/pod', () => ({ default: class extends MockKubeObject {} }));
 
 import { buildEnvironmentVariables, extractEnvVarReferences } from './Resource';
 

@@ -20,19 +20,19 @@ import { clusterFetch } from '../../lib/k8s/api/v2/fetch';
 import { TestContext } from '../../test';
 import { NamespacesAutocomplete } from './NamespacesAutocomplete';
 
-vi.mock('../../lib/k8s', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../lib/k8s')>()),
+rs.mock('../../lib/k8s', () => ({
+  ...rs.requireActual<typeof import('../../lib/k8s')>('../../lib/k8s'),
   useCluster: () => 'test',
   useClustersConf: () => ({}),
 }));
-vi.mock('../../lib/k8s/api/v1/hooks', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../lib/k8s/api/v1/hooks')>()),
+rs.mock('../../lib/k8s/api/v1/hooks', () => ({
+  ...rs.requireActual<typeof import('../../lib/k8s/api/v1/hooks')>('../../lib/k8s/api/v1/hooks'),
   useSelectedClusters: () => ['test'],
   useCluster: () => 'test',
 }));
-vi.mock('../../lib/k8s/api/v2/fetch', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../lib/k8s/api/v2/fetch')>()),
-  clusterFetch: vi.fn(async (url: string) => ({
+rs.mock('../../lib/k8s/api/v2/fetch', () => ({
+  ...rs.requireActual<typeof import('../../lib/k8s/api/v2/fetch')>('../../lib/k8s/api/v2/fetch'),
+  clusterFetch: testRunner.fn(async (url: string) => ({
     json: async () => ({ metadata: { name: String(url).split('/').pop() } }),
   })),
 }));
@@ -52,11 +52,11 @@ it('loads namespaces configured in the settings individually', async () => {
     </TestContext>
   );
   await waitFor(() => {
-    const urls = vi.mocked(clusterFetch).mock.calls.map(c => String(c[0]));
+    const urls = testRunner.mocked(clusterFetch).mock.calls.map(c => String(c[0]));
     expect(urls).toEqual(
       expect.arrayContaining(['api/v1/namespaces/team-a', 'api/v1/namespaces/team-b'])
     );
   });
-  const urls = vi.mocked(clusterFetch).mock.calls.map(c => String(c[0]));
+  const urls = testRunner.mocked(clusterFetch).mock.calls.map(c => String(c[0]));
   expect(urls).not.toContain('api/v1/namespaces');
 });

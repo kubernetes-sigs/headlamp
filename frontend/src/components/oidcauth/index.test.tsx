@@ -21,8 +21,8 @@ import { setConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
 import OIDCAuth, { resetHandledAuthUrls } from './index';
 
-vi.mock('react-i18next', async importOriginal => {
-  const actual: any = await importOriginal();
+rs.mock('react-i18next', () => {
+  const actual: any = rs.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({ t: (key: string) => key }),
@@ -178,13 +178,13 @@ describe('OIDCAuth component', () => {
   });
 
   it('renders an error and halts navigation when sessionStorage throws in full-page mode', async () => {
-    const storage = vi.spyOn(window, 'sessionStorage', 'get').mockReturnValue({
+    const storage = testRunner.spyOn(window, 'sessionStorage', 'get').mockReturnValue({
       length: 0,
-      clear: vi.fn(),
-      getItem: vi.fn(),
-      key: vi.fn(),
-      removeItem: vi.fn(),
-      setItem: vi.fn(() => {
+      clear: testRunner.fn(),
+      getItem: testRunner.fn(),
+      key: testRunner.fn(),
+      removeItem: testRunner.fn(),
+      setItem: testRunner.fn(() => {
         throw new Error('QuotaExceededError or SecurityError');
       }),
     });

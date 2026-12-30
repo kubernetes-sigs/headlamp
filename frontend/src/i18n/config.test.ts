@@ -42,7 +42,7 @@ describe('browser language detection', () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   afterAll(async () => {
@@ -53,8 +53,8 @@ describe('browser language detection', () => {
   });
 
   async function detect(browserLanguages: string[]) {
-    vi.spyOn(window.navigator, 'languages', 'get').mockReturnValue(browserLanguages);
-    vi.spyOn(window.navigator, 'language', 'get').mockReturnValue(browserLanguages[0]);
+    testRunner.spyOn(window.navigator, 'languages', 'get').mockReturnValue(browserLanguages);
+    testRunner.spyOn(window.navigator, 'language', 'get').mockReturnValue(browserLanguages[0]);
     // Runs the detector again on the shared instance.
     await i18next.changeLanguage();
     return i18next.language;

@@ -53,8 +53,8 @@ describe('loadHideHelm/storeHideHelm', () => {
   });
 
   it('falls back to the default and warns when localStorage.getItem throws', () => {
-    const spyWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const spyGetItem = vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+    const spyWarn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
+    const spyGetItem = testRunner.spyOn(localStorage, 'getItem').mockImplementation(() => {
       throw new Error('Storage disabled');
     });
 
@@ -71,8 +71,8 @@ describe('loadHideHelm/storeHideHelm', () => {
   });
 
   it('does not throw and warns when localStorage.setItem throws', () => {
-    const spyWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const spySetItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+    const spyWarn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
+    const spySetItem = testRunner.spyOn(localStorage, 'setItem').mockImplementation(() => {
       throw new Error('Storage disabled');
     });
 

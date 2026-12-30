@@ -14,11 +14,9 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('react-hotkeys-hook', async () => {
-  const actual = await vi.importActual<typeof import('react-hotkeys-hook')>('react-hotkeys-hook');
-  return { ...actual, useHotkeys: vi.fn() };
+rs.mock('react-hotkeys-hook', () => {
+  const actual = rs.requireActual<typeof import('react-hotkeys-hook')>('react-hotkeys-hook');
+  return { ...actual, useHotkeys: testRunner.fn() };
 });
 
 import { configureStore } from '@reduxjs/toolkit';
@@ -50,12 +48,12 @@ function makeWrapper() {
 
 describe('useShortcut', () => {
   beforeEach(() => {
-    vi.mocked(useHotkeys).mockReset();
+    testRunner.mocked(useHotkeys).mockReset();
   });
 
   it('calls event.preventDefault() when the shortcut fires', () => {
     let hotkeyCallback: ((e: KeyboardEvent) => void) | undefined;
-    vi.mocked(useHotkeys).mockImplementation((_key: any, cb: any) => {
+    testRunner.mocked(useHotkeys).mockImplementation((_key: any, cb: any) => {
       hotkeyCallback = cb;
       return undefined as any;
     });
@@ -64,7 +62,7 @@ describe('useShortcut', () => {
       wrapper: makeWrapper(),
     });
 
-    const event = { preventDefault: vi.fn() } as unknown as KeyboardEvent;
+    const event = { preventDefault: testRunner.fn() } as unknown as KeyboardEvent;
     hotkeyCallback!(event);
     expect(event.preventDefault).toHaveBeenCalled();
   });
@@ -74,7 +72,7 @@ describe('useShortcut', () => {
       wrapper: makeWrapper(),
     });
 
-    const [, , opts] = vi.mocked(useHotkeys).mock.calls[0] as any[];
+    const [, , opts] = testRunner.mocked(useHotkeys).mock.calls[0] as any[];
     expect(opts).toEqual({ enabled: true });
   });
 
@@ -84,7 +82,7 @@ describe('useShortcut', () => {
       wrapper: makeWrapper(),
     });
 
-    const [, , opts] = vi.mocked(useHotkeys).mock.calls[0] as any[];
+    const [, , opts] = testRunner.mocked(useHotkeys).mock.calls[0] as any[];
     expect(opts).not.toHaveProperty('preventDefault');
   });
 });

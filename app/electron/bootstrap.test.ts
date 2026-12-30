@@ -15,16 +15,15 @@
  */
 
 import fs from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
 
-const initializationOrder = vi.hoisted(() => [] as string[]);
+const initializationOrder = rs.hoisted(() => [] as string[]);
 
-vi.mock('./runtimeProductIdentity', () => {
+rs.mock('./runtimeProductIdentity', () => {
   initializationOrder.push('runtimeProductIdentity');
   return {};
 });
 
-vi.mock('./main', () => {
+rs.mock('./main', () => {
   initializationOrder.push('main');
   return {};
 });

@@ -17,7 +17,6 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
 import Pod from '../../lib/k8s/pod';
 import ResourceClaim, { type KubeResourceClaim } from '../../lib/k8s/resourceClaim';
@@ -47,7 +46,7 @@ const [pendingClaim, sharedClaim, fallbackClaim, trainerClaim] = RESOURCE_CLAIM_
 
 /** Serves the given Pods by name, keeps loading when null, and fails for any other Pod. */
 const mockPods = (pods: Pod[] | null, isError = false) =>
-  vi.spyOn(Pod, 'useGet').mockImplementation(((name: string) => {
+  testRunner.spyOn(Pod, 'useGet').mockImplementation(((name: string) => {
     if (isError) {
       return [null, { status: 403, message: 'forbidden' }];
     }
@@ -67,7 +66,7 @@ describe('ResourceClaimAllocatedDevices', () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('lists each granted device with its pool and driver', () => {
@@ -117,7 +116,7 @@ describe('ResourceClaimAllocatedDevices', () => {
 
   it('fetches only the Pods the claim is reserved for', () => {
     const useGet = mockPods([new Pod(DEVICE_HEALTH_POD)]);
-    const useList = vi.spyOn(Pod, 'useList');
+    const useList = testRunner.spyOn(Pod, 'useList');
 
     renderInContext(<ResourceClaimAllocatedDevices claim={trainerClaim} />);
 

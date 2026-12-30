@@ -16,7 +16,6 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eventAction, HeadlampEventType } from '../../../redux/headlampEventSlice';
 import store from '../../../redux/stores/store';
 import ErrorBoundary from './ErrorBoundary';
@@ -27,13 +26,13 @@ describe('ErrorBoundary', () => {
   };
 
   beforeEach(() => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
     window.addEventListener('error', errorHandler);
   });
 
   afterEach(() => {
     window.removeEventListener('error', errorHandler);
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   function ThrowingComponent({
@@ -64,7 +63,7 @@ describe('ErrorBoundary', () => {
   }
 
   it('renders child components as expected when no error is thrown', () => {
-    const dispatchSpy = vi.spyOn(store, 'dispatch');
+    const dispatchSpy = testRunner.spyOn(store, 'dispatch');
 
     render(
       <ErrorBoundary>
@@ -118,7 +117,7 @@ describe('ErrorBoundary', () => {
 
   describe('Redux event dispatching', () => {
     it('dispatches ERROR_BOUNDARY event to store when an error is caught on state update', () => {
-      const dispatchSpy = vi.spyOn(store, 'dispatch');
+      const dispatchSpy = testRunner.spyOn(store, 'dispatch');
       const testError = new Error('Dispatched Error Test');
 
       render(
@@ -142,7 +141,7 @@ describe('ErrorBoundary', () => {
     });
 
     it('does not dispatch duplicate events on subsequent re-renders while the error remains unchanged', () => {
-      const dispatchSpy = vi.spyOn(store, 'dispatch');
+      const dispatchSpy = testRunner.spyOn(store, 'dispatch');
       const testError = new Error('Static Error');
 
       const child = <ProblematicChild error={testError} />;
@@ -173,7 +172,7 @@ describe('ErrorBoundary', () => {
 
   describe('Error recovery', () => {
     it('clears error state and renders new children when children prop changes', () => {
-      const dispatchSpy = vi.spyOn(store, 'dispatch');
+      const dispatchSpy = testRunner.spyOn(store, 'dispatch');
       const testError = new Error('Recoverable Error');
 
       const { rerender } = render(

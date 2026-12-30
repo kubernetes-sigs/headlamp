@@ -29,16 +29,16 @@ import {
   withApiVersion,
 } from './schedulingApis';
 
-const { mockRequest } = vi.hoisted(() => ({ mockRequest: vi.fn() }));
+const { mockRequest } = rs.hoisted(() => ({ mockRequest: testRunner.fn() }));
 
-vi.mock('./api/v1/clusterRequests', async importOriginal => ({
-  ...(await importOriginal<typeof import('./api/v1/clusterRequests')>()),
+rs.mock('./api/v1/clusterRequests', () => ({
+  ...rs.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
   request: mockRequest,
 }));
 
-vi.mock('./api/v1/hooks', async importOriginal => ({
-  ...(await importOriginal<typeof import('./api/v1/hooks')>()),
-  useSelectedClusters: vi.fn(),
+rs.mock('./api/v1/hooks', () => ({
+  ...rs.requireActual<typeof import('./api/v1/hooks')>('./api/v1/hooks'),
+  useSelectedClusters: testRunner.fn(),
 }));
 
 // cyclic imports fix
@@ -72,11 +72,13 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 beforeEach(() => {
   mockRequest.mockReset();
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  testRunner.restoreAllMocks();
+});
 
 describe('usePodGroupClustersByVersion', () => {
   it('groups the serving clusters by the newest version each serves', async () => {
-    vi.mocked(useSelectedClusters).mockReturnValue(['legacy', 'beta', 'both', 'older']);
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['legacy', 'beta', 'both', 'older']);
     serve({ beta: [V1BETA1], both: [V1BETA1, V1ALPHA3], older: [V1ALPHA2] });
 
     const { result } = renderHook(() => usePodGroupClustersByVersion(), { wrapper });
@@ -87,7 +89,7 @@ describe('usePodGroupClustersByVersion', () => {
   });
 
   it('is empty while nothing is selected, without probing', () => {
-    vi.mocked(useSelectedClusters).mockReturnValue([]);
+    testRunner.mocked(useSelectedClusters).mockReturnValue([]);
 
     const { result } = renderHook(() => usePodGroupClustersByVersion(), { wrapper });
 
@@ -98,7 +100,7 @@ describe('usePodGroupClustersByVersion', () => {
 
 describe('useSchedulingApiClusters', () => {
   it('keeps the selected clusters that serve the APIs in any version', async () => {
-    vi.mocked(useSelectedClusters).mockReturnValue(['legacy', 'beta', 'older']);
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['legacy', 'beta', 'older']);
     serve({ beta: [V1BETA1], older: [V1ALPHA2] });
 
     const { result } = renderHook(() => useSchedulingApiClusters(), { wrapper });
@@ -107,7 +109,7 @@ describe('useSchedulingApiClusters', () => {
   });
 
   it('is empty when no selected cluster serves the APIs', async () => {
-    vi.mocked(useSelectedClusters).mockReturnValue(['legacy']);
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['legacy']);
     serve({});
 
     const { result } = renderHook(() => useSchedulingApiClusters(), { wrapper });
@@ -119,7 +121,7 @@ describe('useSchedulingApiClusters', () => {
 
 describe('useCompositePodGroupClusters', () => {
   it('keeps only the selected clusters that serve CompositePodGroup', async () => {
-    vi.mocked(useSelectedClusters).mockReturnValue(['flat', 'composite']);
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['flat', 'composite']);
     serve({ flat: [V1BETA1], composite: [V1ALPHA3] });
 
     const { result } = renderHook(() => useCompositePodGroupClusters(), { wrapper });
@@ -130,7 +132,7 @@ describe('useCompositePodGroupClusters', () => {
 
 describe('useSchedulingApisEnabled', () => {
   it('is true once any selected cluster serves the APIs', async () => {
-    vi.mocked(useSelectedClusters).mockReturnValue(['legacy', 'gang']);
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['legacy', 'gang']);
     serve({ gang: [V1ALPHA2] });
 
     const { result } = renderHook(() => useSchedulingApisEnabled(), { wrapper });
@@ -165,7 +167,7 @@ describe('withApiVersion', () => {
 
 describe('useListPerVersion', () => {
   it('asks each cluster only for the version it serves', () => {
-    const useList = vi.spyOn(PodGroup, 'useList').mockReturnValue([[]] as any);
+    const useList = testRunner.spyOn(PodGroup, 'useList').mockReturnValue([[]] as any);
 
     renderHook(() =>
       useListPerVersion(PodGroup, { [V1BETA1]: ['beta'], [V1ALPHA2]: ['older'] }, ['default'])
@@ -186,11 +188,13 @@ describe('useListPerVersion', () => {
     const beta = { metadata: { uid: 'beta' } };
     const older = { metadata: { uid: 'older' } };
     let olderItems: unknown[] | null = null;
-    vi.spyOn(PodGroup, 'useList').mockImplementation(function (this: { apiVersion: string }) {
-      if (this.apiVersion === V1BETA1) return [[beta]] as any;
-      if (this.apiVersion === V1ALPHA2) return [olderItems] as any;
-      return [null] as any;
-    });
+    testRunner
+      .spyOn(PodGroup, 'useList')
+      .mockImplementation(function (this: { apiVersion: string }) {
+        if (this.apiVersion === V1BETA1) return [[beta]] as any;
+        if (this.apiVersion === V1ALPHA2) return [olderItems] as any;
+        return [null] as any;
+      });
     const clustersByVersion = { [V1BETA1]: ['beta'], [V1ALPHA2]: ['older'] };
 
     const { result, rerender } = renderHook(() => useListPerVersion(PodGroup, clustersByVersion));

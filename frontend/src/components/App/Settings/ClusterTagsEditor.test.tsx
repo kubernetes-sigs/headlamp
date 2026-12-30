@@ -19,7 +19,6 @@ import { ThemeProvider } from '@mui/material/styles';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { storeClusterSettings } from '../../../helpers/clusterSettings';
 import type { Cluster } from '../../../lib/k8s/cluster';
 import { createMuiTheme } from '../../../lib/themes';
@@ -28,7 +27,7 @@ import * as tagStorage from './useClusterTagStorage';
 
 // Like CreateResourceForm.test.tsx: the tags editor comes from CreateResourceForm, which
 // imports Namespace, and that is enough to pull in the lib/k8s barrel and its import cycle.
-vi.mock('../../../lib/k8s/namespace', () => ({
+rs.mock('../../../lib/k8s/namespace', () => ({
   default: { useList: () => [[], null] },
 }));
 
@@ -38,7 +37,7 @@ const { default: ClusterTagsDialog, getClusterTagRowProblems } = await import(
 
 const theme = createMuiTheme({ base: 'light', name: 'light' });
 
-function renderDialog(onClose = vi.fn()) {
+function renderDialog(onClose = testRunner.fn()) {
   render(
     <TestContext>
       <ThemeProvider theme={theme}>
@@ -110,7 +109,7 @@ describe('ClusterTagsDialog', () => {
   });
 
   it('saves valid tags', async () => {
-    const onClose = vi.fn();
+    const onClose = testRunner.fn();
     const dialog = renderDialog(onClose);
 
     await userEvent.click(dialog.getByRole('button', { name: 'Add tag' }));
@@ -126,7 +125,7 @@ describe('ClusterTagsDialog', () => {
   it('locks key, value, add and remove controls until a delayed save settles', async () => {
     let finish!: (success: boolean) => void;
     const pending = new Promise<boolean>(resolve => (finish = resolve));
-    const storage = vi.spyOn(tagStorage, 'useClusterTagStorage').mockImplementation(() => {
+    const storage = testRunner.spyOn(tagStorage, 'useClusterTagStorage').mockImplementation(() => {
       const [saving, setSaving] = useState(false);
       return {
         saving,
@@ -175,7 +174,7 @@ describe('ClusterTagsDialog', () => {
             open={open}
             cluster="my-cluster"
             clusterInfo={info}
-            onClose={vi.fn()}
+            onClose={testRunner.fn()}
           />
         </ThemeProvider>
       </TestContext>
@@ -207,7 +206,12 @@ describe('ClusterTagsDialog', () => {
     render(
       <TestContext>
         <ThemeProvider theme={theme}>
-          <ClusterTagsDialog open cluster="my-cluster" clusterInfo={info} onClose={vi.fn()} />
+          <ClusterTagsDialog
+            open
+            cluster="my-cluster"
+            clusterInfo={info}
+            onClose={testRunner.fn()}
+          />
         </ThemeProvider>
       </TestContext>
     );
@@ -241,7 +245,7 @@ describe('ClusterTagsDialog', () => {
               open
               cluster="my-cluster"
               clusterInfo={clusterInfo}
-              onClose={vi.fn()}
+              onClose={testRunner.fn()}
             />
           </ThemeProvider>
         </TestContext>
@@ -275,7 +279,12 @@ describe('ClusterTagsDialog', () => {
     const dialog = (info: Cluster) => (
       <TestContext>
         <ThemeProvider theme={theme}>
-          <ClusterTagsDialog open cluster="my-cluster" clusterInfo={info} onClose={vi.fn()} />
+          <ClusterTagsDialog
+            open
+            cluster="my-cluster"
+            clusterInfo={info}
+            onClose={testRunner.fn()}
+          />
         </ThemeProvider>
       </TestContext>
     );

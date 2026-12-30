@@ -17,7 +17,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
 import type {
   KubeResourcePoolStatusRequest,
@@ -30,14 +29,14 @@ import ResourcePoolStatusRequest, {
   usePoolStatusRequest,
 } from './resourcePoolStatusRequest';
 
-const { mockPost, mockRemove, mockRequest } = vi.hoisted(() => ({
-  mockPost: vi.fn(),
-  mockRemove: vi.fn(),
-  mockRequest: vi.fn(),
+const { mockPost, mockRemove, mockRequest } = rs.hoisted(() => ({
+  mockPost: testRunner.fn(),
+  mockRemove: testRunner.fn(),
+  mockRequest: testRunner.fn(),
 }));
 
-vi.mock('./api/v1/clusterRequests', async importOriginal => ({
-  ...(await importOriginal<typeof import('./api/v1/clusterRequests')>()),
+rs.mock('./api/v1/clusterRequests', () => ({
+  ...rs.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
   post: mockPost,
   remove: mockRemove,
   request: mockRequest,
@@ -195,7 +194,7 @@ describe('requestPoolStatus', () => {
   const spec = { driver: 'gpu.example.com' };
 
   beforeEach(() => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     mockPost.mockReset();
     mockRequest.mockReset();
     mockRemove.mockReset();
@@ -203,7 +202,7 @@ describe('requestPoolStatus', () => {
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    testRunner.useRealTimers();
   });
 
   it('creates a request with a generated name and removes it once answered', async () => {
@@ -233,7 +232,7 @@ describe('requestPoolStatus', () => {
     mockRequest.mockResolvedValueOnce(makeRequest()).mockResolvedValueOnce(complete);
 
     const result = requestPoolStatus(spec, cluster);
-    await vi.advanceTimersByTimeAsync(2_000);
+    await testRunner.advanceTimersByTimeAsync(2_000);
 
     expect((await result).isComplete).toBe(true);
     expect(mockRequest).toHaveBeenCalledTimes(2);
@@ -249,10 +248,10 @@ describe('requestPoolStatus', () => {
     });
     mockPost.mockResolvedValue(makeRequest());
     mockRequest.mockResolvedValueOnce(waiting).mockResolvedValueOnce(complete);
-    const onProgress = vi.fn();
+    const onProgress = testRunner.fn();
 
     const result = requestPoolStatus(spec, cluster, { onProgress });
-    await vi.advanceTimersByTimeAsync(2_000);
+    await testRunner.advanceTimersByTimeAsync(2_000);
 
     expect((await result).isComplete).toBe(true);
     expect(onProgress.mock.calls.map(([current]) => current.isWaitingForPools)).toEqual([
@@ -279,7 +278,7 @@ describe('requestPoolStatus', () => {
         answerPost = resolve;
       })
     );
-    const onProgress = vi.fn();
+    const onProgress = testRunner.fn();
 
     const result = requestPoolStatus(spec, cluster, { onProgress, signal: controller.signal });
     const rejection = expect(result).rejects.toMatchObject({ name: 'AbortError' });
@@ -299,12 +298,12 @@ describe('requestPoolStatus', () => {
 
     const result = requestPoolStatus(spec, cluster, { signal: controller.signal });
     const rejection = expect(result).rejects.toMatchObject({ name: 'AbortError' });
-    await vi.advanceTimersByTimeAsync(1_500);
+    await testRunner.advanceTimersByTimeAsync(1_500);
     controller.abort();
 
     await rejection;
     expect(mockRemove).toHaveBeenCalledWith(`${url}/${name}`, { cluster });
-    await vi.advanceTimersByTimeAsync(30_000);
+    await testRunner.advanceTimersByTimeAsync(30_000);
     expect(mockRequest).toHaveBeenCalledTimes(1);
   });
 
@@ -315,7 +314,7 @@ describe('requestPoolStatus', () => {
 
     const result = requestPoolStatus(spec, cluster, { signal: controller.signal });
     const rejection = expect(result).rejects.toMatchObject({ name: 'AbortError' });
-    await vi.advanceTimersByTimeAsync(1_000);
+    await testRunner.advanceTimersByTimeAsync(1_000);
     expect(mockRequest).toHaveBeenCalledTimes(1);
     controller.abort();
 
@@ -340,7 +339,7 @@ describe('requestPoolStatus', () => {
 
     const result = requestPoolStatus(spec, cluster);
     const rejection = expect(result).rejects.toBeInstanceOf(PoolStatusRequestTimeoutError);
-    await vi.advanceTimersByTimeAsync(30_000);
+    await testRunner.advanceTimersByTimeAsync(30_000);
 
     await rejection;
     expect(mockRemove).toHaveBeenCalledWith(`${url}/${name}`, { cluster });
@@ -360,7 +359,7 @@ describe('requestPoolStatus', () => {
 
     const result = requestPoolStatus(spec, cluster);
     const rejection = expect(result).rejects.toBeInstanceOf(PoolStatusRequestTimeoutError);
-    await vi.advanceTimersByTimeAsync(30_000);
+    await testRunner.advanceTimersByTimeAsync(30_000);
 
     await rejection;
     expect(mockRequest).toHaveBeenCalledTimes(1);
@@ -382,7 +381,7 @@ describe('requestPoolStatus', () => {
 
     const result = requestPoolStatus(spec, cluster);
     const rejection = expect(result).rejects.toBeInstanceOf(PoolStatusRequestTimeoutError);
-    await vi.advanceTimersByTimeAsync(30_000);
+    await testRunner.advanceTimersByTimeAsync(30_000);
 
     await rejection;
     expect(mockRemove).toHaveBeenCalledTimes(1);
@@ -405,7 +404,7 @@ describe('requestPoolStatus', () => {
 
     const result = requestPoolStatus(spec, cluster);
     const rejection = expect(result).rejects.toBeInstanceOf(PoolStatusRequestTimeoutError);
-    await vi.advanceTimersByTimeAsync(30_000);
+    await testRunner.advanceTimersByTimeAsync(30_000);
 
     await rejection;
   });
@@ -416,7 +415,7 @@ describe('requestPoolStatus', () => {
 
     const result = requestPoolStatus(spec, cluster);
     const rejection = expect(result).rejects.toThrow('Bad gateway');
-    await vi.advanceTimersByTimeAsync(1_000);
+    await testRunner.advanceTimersByTimeAsync(1_000);
 
     await rejection;
     expect(mockRemove).toHaveBeenCalledTimes(1);
@@ -460,7 +459,7 @@ describe('usePoolStatusRequest', () => {
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    testRunner.useRealTimers();
   });
 
   it('asks nothing without a spec', () => {
@@ -511,7 +510,7 @@ describe('usePoolStatusRequest', () => {
   });
 
   it('cancels the request for another driver and ignores its progress', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    testRunner.useFakeTimers({ shouldAdvanceTime: true });
     const first = waiting('a.example.com', 'request-a');
     const second = { ...waiting('b.example.com', 'request-b'), status: undefined };
     mockPost.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
@@ -529,7 +528,7 @@ describe('usePoolStatusRequest', () => {
       { wrapper: makeWrapper(), initialProps: { driver: 'a.example.com' } }
     );
     await waitFor(() => expect(result.current.isWaitingForPools).toBe(true));
-    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    await act(() => testRunner.advanceTimersByTimeAsync(1_000));
 
     rerender({ driver: 'b.example.com' });
     expect(result.current.isWaitingForPools).toBe(false);
@@ -537,7 +536,7 @@ describe('usePoolStatusRequest', () => {
 
     await act(async () => {
       answerRead(first);
-      await vi.advanceTimersByTimeAsync(3_000);
+      await testRunner.advanceTimersByTimeAsync(3_000);
     });
 
     expect(result.current.isPending).toBe(true);
@@ -571,7 +570,7 @@ describe('usePoolStatusRequest', () => {
   });
 
   it('removes the request when unmounted, and stops reading it', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    testRunner.useFakeTimers({ shouldAdvanceTime: true });
     mockPost.mockResolvedValue(makeRequest());
     mockRequest.mockResolvedValue(makeRequest());
     const { unmount } = renderHook(
@@ -584,7 +583,7 @@ describe('usePoolStatusRequest', () => {
 
     await waitFor(() => expect(mockRemove).toHaveBeenCalledWith(`${url}/${name}`, { cluster }));
     const reads = mockRequest.mock.calls.length;
-    await vi.advanceTimersByTimeAsync(5_000);
+    await testRunner.advanceTimersByTimeAsync(5_000);
     expect(mockRequest).toHaveBeenCalledTimes(reads);
   });
 });

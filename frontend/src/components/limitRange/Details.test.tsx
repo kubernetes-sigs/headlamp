@@ -15,13 +15,12 @@
  */
 
 import { render, screen } from '@testing-library/react';
-import { vi } from 'vitest';
 
-const { mockDetailsGrid } = vi.hoisted(() => ({
-  mockDetailsGrid: vi.fn(),
+const { mockDetailsGrid } = rs.hoisted(() => ({
+  mockDetailsGrid: testRunner.fn(),
 }));
 
-vi.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;
@@ -29,13 +28,13 @@ vi.mock('../common/Resource', () => ({
   MetadataDictGrid: () => null,
 }));
 
-vi.mock('../../lib/k8s/limitRange', () => ({
+rs.mock('../../lib/k8s/limitRange', () => ({
   LimitRange: {
     kind: 'LimitRange',
   },
 }));
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.replace(/^translation\|/, ''),
   }),

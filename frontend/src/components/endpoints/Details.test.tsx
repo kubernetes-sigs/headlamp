@@ -28,15 +28,15 @@ const _dont_delete_me = App;
 
 const theme = createMuiTheme({ base: 'light', name: 'light' });
 
-const { mockDetailsGrid } = vi.hoisted(() => ({
-  mockDetailsGrid: vi.fn(),
+const { mockDetailsGrid } = rs.hoisted(() => ({
+  mockDetailsGrid: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/endpoints', () => ({
+rs.mock('../../lib/k8s/endpoints', () => ({
   default: { kind: 'Endpoints', apiVersion: 'v1', detailsRoute: 'endpoint' },
 }));
 
-vi.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     const { extraSections } = props;

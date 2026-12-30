@@ -16,40 +16,39 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import { vi } from 'vitest';
 
-const { mockUseTypedSelector } = vi.hoisted(() => ({
-  mockUseTypedSelector: vi.fn(),
+const { mockUseTypedSelector } = rs.hoisted(() => ({
+  mockUseTypedSelector: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/KubeObject', () => ({
+rs.mock('../../lib/k8s/KubeObject', () => ({
   KubeObject: class MockKubeObject {},
 }));
-vi.mock('../../lib/k8s/namespace', () => ({
+rs.mock('../../lib/k8s/namespace', () => ({
   __esModule: true,
-  default: { useList: vi.fn().mockReturnValue({ items: [] }) },
+  default: { useList: testRunner.fn().mockReturnValue({ items: [] }) },
 }));
-vi.mock('../../lib/k8s/api/v1/apply', () => ({ apply: vi.fn() }));
-vi.mock('../../lib/k8s', () => ({ useClustersConf: vi.fn().mockReturnValue({}) }));
-vi.mock('react-router', async () => {
-  const actual = await vi.importActual('react-router');
+rs.mock('../../lib/k8s/api/v1/apply', () => ({ apply: testRunner.fn() }));
+rs.mock('../../lib/k8s', () => ({ useClustersConf: testRunner.fn().mockReturnValue({}) }));
+rs.mock('react-router', () => {
+  const actual = rs.requireActual<typeof import('react-router')>('react-router');
   return {
     ...(actual as object),
-    useHistory: () => ({ push: vi.fn() }),
+    useHistory: () => ({ push: testRunner.fn() }),
   };
 });
-vi.mock('react-i18next', async () => {
-  const actual = await vi.importActual('react-i18next');
+rs.mock('react-i18next', () => {
+  const actual = rs.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...(actual as object),
     useTranslation: () => ({ t: (key: string) => key }),
     Trans: ({ children }: { children: React.ReactNode }) => children,
   };
 });
-vi.mock('../../redux/hooks', () => ({
+rs.mock('../../redux/hooks', () => ({
   useTypedSelector: mockUseTypedSelector,
 }));
-vi.mock('@iconify/react', () => ({
+rs.mock('@iconify/react', () => ({
   Icon: () => <span />,
 }));
 
@@ -75,7 +74,7 @@ describe('NewProjectPopup replacements', () => {
 
     render(
       <TestContext>
-        <NewProjectPopup open onClose={vi.fn()} />
+        <NewProjectPopup open onClose={testRunner.fn()} />
       </TestContext>
     );
 

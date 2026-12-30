@@ -15,19 +15,18 @@
  */
 
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import VolumeClaimDetails from './ClaimDetails';
 
-const { mockDetailsGrid } = vi.hoisted(() => ({
-  mockDetailsGrid: vi.fn(),
+const { mockDetailsGrid } = rs.hoisted(() => ({
+  mockDetailsGrid: testRunner.fn(),
 }));
 
-vi.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: ({ children }: any) => children,
 }));
 
-vi.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;

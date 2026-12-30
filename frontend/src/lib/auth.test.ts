@@ -15,7 +15,6 @@
  */
 
 import { Base64 } from 'js-base64';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   registerClusterPreOpenHook,
   resetClusterPreOpenHooksForTests,
@@ -29,33 +28,33 @@ import { encodeClusterPath } from './oidcLogout';
 import { queryClient, resetAccessibleNamespaces } from './queryClient';
 
 // Mock the dependencies
-vi.mock('./k8s/api/v2/fetch');
-vi.mock('../helpers/getHeadlampAPIHeaders');
-vi.mock('../redux/stores/store', () => ({
+rs.mock('./k8s/api/v2/fetch');
+rs.mock('../helpers/getHeadlampAPIHeaders');
+rs.mock('../redux/stores/store', () => ({
   default: {
-    getState: vi.fn(),
+    getState: testRunner.fn(),
   },
 }));
-vi.mock('./k8s/clusterAuthType');
-vi.mock('./queryClient', () => ({
+rs.mock('./k8s/clusterAuthType');
+rs.mock('./queryClient', () => ({
   queryClient: {
-    removeQueries: vi.fn(),
-    invalidateQueries: vi.fn(),
-    resetQueries: vi.fn(),
-    cancelQueries: vi.fn(),
+    removeQueries: testRunner.fn(),
+    invalidateQueries: testRunner.fn(),
+    resetQueries: testRunner.fn(),
+    cancelQueries: testRunner.fn(),
   },
-  resetAccessibleNamespaces: vi.fn(),
+  resetAccessibleNamespaces: testRunner.fn(),
 }));
 
-const mockBackendFetch = vi.mocked(backendFetch);
-const mockStore = vi.mocked(store);
-const mockProviderLogout = vi.mocked(canLogoutFromProvider);
-const mockQueryClient = vi.mocked(queryClient);
+const mockBackendFetch = testRunner.mocked(backendFetch);
+const mockStore = testRunner.mocked(store);
+const mockProviderLogout = testRunner.mocked(canLogoutFromProvider);
+const mockQueryClient = testRunner.mocked(queryClient);
 
 describe('auth', () => {
   beforeEach(() => {
-    vi.restoreAllMocks();
-    vi.clearAllMocks();
+    testRunner.restoreAllMocks();
+    testRunner.clearAllMocks();
     resetClusterPreOpenHooksForTests();
     mockStore.getState.mockReturnValue({
       ui: { functionsToOverride: {} },
@@ -70,7 +69,7 @@ describe('auth', () => {
       const mockResponse: Partial<Response> = {
         ok: true,
         status: 200,
-        json: vi.fn().mockResolvedValue({}),
+        json: testRunner.fn().mockResolvedValue({}),
       };
       mockBackendFetch.mockResolvedValue(mockResponse as Response);
       registerClusterPreOpenHook(async () => {
@@ -90,7 +89,7 @@ describe('auth', () => {
       const mockResponse: Partial<Response> = {
         ok: true,
         status: 200,
-        json: vi.fn().mockResolvedValue({}),
+        json: testRunner.fn().mockResolvedValue({}),
       };
       mockBackendFetch.mockResolvedValue(mockResponse as Response);
       const result = await setToken(cluster, token);
@@ -131,7 +130,7 @@ describe('auth', () => {
       const mockResponse: Partial<Response> = {
         ok: true,
         status: 200,
-        json: vi.fn().mockResolvedValue({}),
+        json: testRunner.fn().mockResolvedValue({}),
       };
       mockBackendFetch.mockResolvedValue(mockResponse as Response);
 
@@ -157,7 +156,7 @@ describe('auth', () => {
       const mockResponse: Partial<Response> = {
         ok: false,
         status: 500,
-        json: vi.fn().mockResolvedValue({}),
+        json: testRunner.fn().mockResolvedValue({}),
       };
       mockBackendFetch.mockResolvedValue(mockResponse as Response);
 
@@ -201,7 +200,7 @@ describe('auth', () => {
         },
       } as any);
 
-      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const spy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
       expect(getUserInfo('test-cluster')).toBeNull();
       expect(spy).toHaveBeenCalled();
@@ -220,7 +219,7 @@ describe('auth', () => {
         },
       } as any);
 
-      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const spy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
       expect(getUserInfo('test-cluster')).toBeNull();
       expect(spy).toHaveBeenCalled();
@@ -233,11 +232,11 @@ describe('auth', () => {
     it.each([false, true])(
       'keeps stateless OIDC logout local-only (same-named global context=%s)',
       async sameName => {
-        const actual = await vi.importActual<typeof import('./k8s/clusterAuthType')>(
+        const actual = await rs.importActual<typeof import('./k8s/clusterAuthType')>(
           './k8s/clusterAuthType'
         );
         mockProviderLogout.mockImplementation(actual.canLogoutFromProvider);
-        const realStore = await vi.importActual<typeof import('../redux/stores/store')>(
+        const realStore = await rs.importActual<typeof import('../redux/stores/store')>(
           '../redux/stores/store'
         );
         const state = realStore.default.getState();
@@ -267,12 +266,12 @@ describe('auth', () => {
       const mockResponse: Partial<Response> = {
         ok: true,
         status: 200,
-        json: vi.fn().mockResolvedValue({ redirectURL: 'https://idp.example/logout' }),
+        json: testRunner.fn().mockResolvedValue({ redirectURL: 'https://idp.example/logout' }),
       };
       mockBackendFetch.mockResolvedValue(mockResponse as Response);
 
       const mockLocation = { href: '' };
-      vi.stubGlobal('location', mockLocation);
+      testRunner.stubGlobal('location', mockLocation);
 
       const result = await logout(cluster);
 
@@ -311,12 +310,12 @@ describe('auth', () => {
       const mockResponse: Partial<Response> = {
         ok: true,
         status: 200,
-        json: vi.fn().mockResolvedValue({}),
+        json: testRunner.fn().mockResolvedValue({}),
       };
       mockBackendFetch.mockResolvedValue(mockResponse as Response);
 
       const mockLocation = { href: '' };
-      vi.stubGlobal('location', mockLocation);
+      testRunner.stubGlobal('location', mockLocation);
 
       const result = await logout(cluster, true);
 
@@ -362,14 +361,14 @@ describe('auth', () => {
       const logoutResponse: Partial<Response> = {
         ok: true,
         status: 200,
-        json: vi.fn().mockResolvedValue({ redirectURL: 'https://idp.example/logout' }),
+        json: testRunner.fn().mockResolvedValue({ redirectURL: 'https://idp.example/logout' }),
       };
       mockBackendFetch
         .mockResolvedValueOnce(failedSetTokenResponse as Response)
         .mockResolvedValueOnce(logoutResponse as Response);
 
       const mockLocation = { href: '' };
-      vi.stubGlobal('location', mockLocation);
+      testRunner.stubGlobal('location', mockLocation);
 
       const result = await logout(cluster);
 
@@ -392,12 +391,12 @@ describe('auth', () => {
       const mockResponse: Partial<Response> = {
         ok: true,
         status: 200,
-        json: vi.fn().mockResolvedValue({}),
+        json: testRunner.fn().mockResolvedValue({}),
       };
       mockBackendFetch.mockResolvedValue(mockResponse as Response);
 
       const mockLocation = { href: '' };
-      vi.stubGlobal('location', mockLocation);
+      testRunner.stubGlobal('location', mockLocation);
 
       const result = await logout(cluster);
 
@@ -439,12 +438,12 @@ describe('auth', () => {
       const mockResponse: Partial<Response> = {
         ok: true,
         status: 200,
-        json: vi.fn().mockResolvedValue({ redirectURL: 'https://idp.example/logout' }),
+        json: testRunner.fn().mockResolvedValue({ redirectURL: 'https://idp.example/logout' }),
       };
       mockBackendFetch.mockResolvedValue(mockResponse as Response);
 
       const mockLocation = { href: '' };
-      vi.stubGlobal('location', mockLocation);
+      testRunner.stubGlobal('location', mockLocation);
 
       expect(await deleteTokens()).toEqual([undefined]);
 
@@ -486,14 +485,14 @@ describe('auth', () => {
       const logoutResponse: Partial<Response> = {
         ok: true,
         status: 200,
-        json: vi.fn().mockResolvedValue({ redirectURL: 'https://idp.example/logout' }),
+        json: testRunner.fn().mockResolvedValue({ redirectURL: 'https://idp.example/logout' }),
       };
       mockBackendFetch
         .mockResolvedValueOnce(failedClearResponse as Response)
         .mockResolvedValueOnce(logoutResponse as Response);
 
       const mockLocation = { href: '' };
-      vi.stubGlobal('location', mockLocation);
+      testRunner.stubGlobal('location', mockLocation);
 
       await expect(deleteTokens()).resolves.toEqual([undefined]);
 
@@ -519,12 +518,12 @@ describe('auth', () => {
       const mockResponse: Partial<Response> = {
         ok: true,
         status: 200,
-        json: vi.fn().mockResolvedValue({ redirectURL: 'https://idp.example/logout' }),
+        json: testRunner.fn().mockResolvedValue({ redirectURL: 'https://idp.example/logout' }),
       };
       mockBackendFetch.mockResolvedValue(mockResponse as Response);
 
       const mockLocation = { href: '' };
-      vi.stubGlobal('location', mockLocation);
+      testRunner.stubGlobal('location', mockLocation);
 
       expect(await deleteTokens()).toEqual([undefined, undefined, undefined]);
 
@@ -564,12 +563,12 @@ describe('auth', () => {
       const mockResponse: Partial<Response> = {
         ok: true,
         status: 200,
-        json: vi.fn().mockResolvedValue({}),
+        json: testRunner.fn().mockResolvedValue({}),
       };
       mockBackendFetch.mockResolvedValue(mockResponse as Response);
 
       const mockLocation = { href: '' };
-      vi.stubGlobal('location', mockLocation);
+      testRunner.stubGlobal('location', mockLocation);
 
       await deleteTokens();
 

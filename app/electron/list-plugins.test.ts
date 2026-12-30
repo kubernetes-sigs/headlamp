@@ -15,19 +15,18 @@
  */
 
 import path from 'path';
-import { describe, expect, it, vi } from 'vitest';
 import { runListPluginsCommand } from './list-plugins';
 
-const execFileSync = vi.hoisted(() => vi.fn());
+const execFileSync = rs.hoisted(() => testRunner.fn());
 
-vi.mock('child_process', () => ({ execFileSync }));
+rs.mock('child_process', () => ({ execFileSync }));
 
 describe('runListPluginsCommand', () => {
   it('writes the plugin list and succeeds', () => {
     const output = Buffer.from('plugin-one\nplugin-two\n');
-    const execute = vi.fn(() => output);
-    const writeOutput = vi.fn();
-    const reportError = vi.fn();
+    const execute = testRunner.fn(() => output);
+    const writeOutput = testRunner.fn();
+    const reportError = testRunner.fn();
     const resourcesPath = path.join('resources with spaces');
 
     const exitCode = runListPluginsCommand(resourcesPath, execute, writeOutput, reportError);
@@ -42,11 +41,11 @@ describe('runListPluginsCommand', () => {
 
   it('reports execution errors and fails', () => {
     const error = new Error('backend failed');
-    const execute = vi.fn(() => {
+    const execute = testRunner.fn(() => {
       throw error;
     });
-    const writeOutput = vi.fn();
-    const reportError = vi.fn();
+    const writeOutput = testRunner.fn();
+    const reportError = testRunner.fn();
 
     const exitCode = runListPluginsCommand('resources', execute, writeOutput, reportError);
 
@@ -58,7 +57,7 @@ describe('runListPluginsCommand', () => {
   it('uses the process streams by default', () => {
     const output = Buffer.from('plugin-one\n');
     execFileSync.mockReturnValue(output);
-    const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const write = testRunner.spyOn(process.stdout, 'write').mockImplementation(() => true);
 
     const exitCode = runListPluginsCommand('resources');
 
@@ -75,7 +74,7 @@ describe('runListPluginsCommand', () => {
     execFileSync.mockImplementation(() => {
       throw error;
     });
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     const exitCode = runListPluginsCommand('resources');
 

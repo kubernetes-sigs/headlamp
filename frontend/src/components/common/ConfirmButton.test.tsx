@@ -16,11 +16,10 @@
 
 import Button, { ButtonProps } from '@mui/material/Button';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import ConfirmButton, { ConfirmButtonProps } from './ConfirmButton';
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.split('|')[1] || key,
   }),
@@ -30,7 +29,7 @@ const renderComponent = (props: Partial<ConfirmButtonProps> = {}) => {
   const defaultProps = {
     confirmTitle: 'Confirm Action',
     confirmDescription: 'Are you sure you want to proceed?',
-    onConfirm: vi.fn(),
+    onConfirm: testRunner.fn(),
   };
 
   return render(
@@ -61,7 +60,7 @@ describe('ConfirmButton', () => {
   });
 
   it('calls onConfirm when confirm button is clicked', async () => {
-    const onConfirm = vi.fn();
+    const onConfirm = testRunner.fn();
     renderComponent({ onConfirm });
     fireEvent.click(screen.getByRole('button', { name: /delete/i }));
     fireEvent.click(screen.getByTestId('confirm-button'));
@@ -84,7 +83,7 @@ describe('ConfirmButton', () => {
   });
 
   it('does not call onConfirm when cancel button is clicked', () => {
-    const onConfirm = vi.fn();
+    const onConfirm = testRunner.fn();
     renderComponent({ onConfirm });
     fireEvent.click(screen.getByRole('button', { name: /delete/i }));
     fireEvent.click(screen.getByTestId('cancel-button'));

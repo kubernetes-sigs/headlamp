@@ -17,110 +17,112 @@
 import { render, screen } from '@testing-library/react';
 import { canRenderDetails, KubeObjectDetails } from './KubeNodeDetails';
 
-const makeDetails = vi.hoisted(
+const makeDetails = rs.hoisted(
   () =>
     (label: string) =>
     ({ name, namespace, cluster }: { name?: string; namespace?: string; cluster?: string }) =>
       `${label}:${name ?? ''}:${namespace ?? ''}:${cluster ?? ''}`
 );
 
-vi.mock('../../../lib/k8s/deployment', () => ({ default: class Deployment {} }));
-vi.mock('../../../lib/k8s/jobSet', () => ({ default: class JobSet {} }));
-vi.mock('../../../lib/k8s/leaderWorkerSet', () => ({ default: class LeaderWorkerSet {} }));
-vi.mock('../../../lib/k8s/replicaSet', () => ({ default: class ReplicaSet {} }));
-vi.mock('../../certificatesigningrequest/Details', () => ({
+rs.mock('../../../lib/k8s/deployment', () => ({ default: class Deployment {} }));
+rs.mock('../../../lib/k8s/jobSet', () => ({ default: class JobSet {} }));
+rs.mock('../../../lib/k8s/leaderWorkerSet', () => ({ default: class LeaderWorkerSet {} }));
+rs.mock('../../../lib/k8s/replicaSet', () => ({ default: class ReplicaSet {} }));
+rs.mock('../../certificatesigningrequest/Details', () => ({
   default: makeDetails('CertificateSigningRequest'),
 }));
-vi.mock('../../compositePodGroup/Details', () => ({
+rs.mock('../../compositePodGroup/Details', () => ({
   default: makeDetails('CompositePodGroup'),
 }));
-vi.mock('../../clustertrustbundle/Details', () => ({
+rs.mock('../../clustertrustbundle/Details', () => ({
   default: makeDetails('ClusterTrustBundle'),
 }));
-vi.mock('../../configmap/Details', () => ({ default: makeDetails('ConfigMap') }));
-vi.mock('../../crd/CustomResourceDetails', () => ({
+rs.mock('../../configmap/Details', () => ({ default: makeDetails('ConfigMap') }));
+rs.mock('../../crd/CustomResourceDetails', () => ({
   CustomResourceDetails: ({ crName, crd, namespace, cluster }: any) =>
     `CustomResource:${crName}:${crd}:${namespace ?? ''}:${cluster ?? ''}`,
 }));
-vi.mock('../../crd/Details', () => ({ default: makeDetails('CustomResourceDefinition') }));
-vi.mock('../../cronjob/Details', () => ({ default: makeDetails('CronJob') }));
-vi.mock('../../daemonset/Details', () => ({ default: makeDetails('DaemonSet') }));
-vi.mock('../../endpoints/Details', () => ({ default: makeDetails('Endpoints') }));
-vi.mock('../../endpointSlices/Details', () => ({ default: makeDetails('EndpointSlice') }));
-vi.mock('../../gateway/BackendTLSPolicyDetails', () => ({
+rs.mock('../../crd/Details', () => ({ default: makeDetails('CustomResourceDefinition') }));
+rs.mock('../../cronjob/Details', () => ({ default: makeDetails('CronJob') }));
+rs.mock('../../daemonset/Details', () => ({ default: makeDetails('DaemonSet') }));
+rs.mock('../../endpoints/Details', () => ({ default: makeDetails('Endpoints') }));
+rs.mock('../../endpointSlices/Details', () => ({ default: makeDetails('EndpointSlice') }));
+rs.mock('../../gateway/BackendTLSPolicyDetails', () => ({
   default: makeDetails('BackendTLSPolicy'),
 }));
-vi.mock('../../gateway/ClassDetails', () => ({ default: makeDetails('GatewayClass') }));
-vi.mock('../../gateway/GatewayDetails', () => ({ default: makeDetails('Gateway') }));
-vi.mock('../../gateway/GRPCRouteDetails', () => ({ default: makeDetails('GRPCRoute') }));
-vi.mock('../../gateway/HTTPRouteDetails', () => ({ default: makeDetails('HTTPRoute') }));
-vi.mock('../../gateway/ReferenceGrantDetails', () => ({
+rs.mock('../../gateway/ClassDetails', () => ({ default: makeDetails('GatewayClass') }));
+rs.mock('../../gateway/GatewayDetails', () => ({ default: makeDetails('Gateway') }));
+rs.mock('../../gateway/GRPCRouteDetails', () => ({ default: makeDetails('GRPCRoute') }));
+rs.mock('../../gateway/HTTPRouteDetails', () => ({ default: makeDetails('HTTPRoute') }));
+rs.mock('../../gateway/ReferenceGrantDetails', () => ({
   default: makeDetails('ReferenceGrant'),
 }));
-vi.mock('../../gateway/TCPRouteDetails', () => ({ default: makeDetails('TCPRoute') }));
-vi.mock('../../gateway/UDPRouteDetails', () => ({ default: makeDetails('UDPRoute') }));
-vi.mock('../../horizontalPodAutoscaler/Details', () => ({
+rs.mock('../../gateway/TCPRouteDetails', () => ({ default: makeDetails('TCPRoute') }));
+rs.mock('../../gateway/UDPRouteDetails', () => ({ default: makeDetails('UDPRoute') }));
+rs.mock('../../horizontalPodAutoscaler/Details', () => ({
   default: makeDetails('HorizontalPodAutoscaler'),
 }));
-vi.mock('../../ingress/ClassDetails', () => ({ default: makeDetails('IngressClass') }));
-vi.mock('../../ingress/Details', () => ({ default: makeDetails('Ingress') }));
-vi.mock('../../job/Details', () => ({ default: makeDetails('Job') }));
-vi.mock('../../lease/Details', () => ({ LeaseDetails: makeDetails('Lease') }));
-vi.mock('../../limitRange/Details', () => ({ LimitRangeDetails: makeDetails('LimitRange') }));
-vi.mock('../../mutatingAdmissionPolicy/Details', () => ({
+rs.mock('../../ingress/ClassDetails', () => ({ default: makeDetails('IngressClass') }));
+rs.mock('../../ingress/Details', () => ({ default: makeDetails('Ingress') }));
+rs.mock('../../job/Details', () => ({ default: makeDetails('Job') }));
+rs.mock('../../lease/Details', () => ({ LeaseDetails: makeDetails('Lease') }));
+rs.mock('../../limitRange/Details', () => ({ LimitRangeDetails: makeDetails('LimitRange') }));
+rs.mock('../../mutatingAdmissionPolicy/Details', () => ({
   default: makeDetails('MutatingAdmissionPolicy'),
 }));
-vi.mock('../../mutatingAdmissionPolicyBinding/Details', () => ({
+rs.mock('../../mutatingAdmissionPolicyBinding/Details', () => ({
   default: makeDetails('MutatingAdmissionPolicyBinding'),
 }));
-vi.mock('../../namespace/Details', () => ({ default: makeDetails('Namespace') }));
-vi.mock('../../networkpolicy/Details', () => ({
+rs.mock('../../namespace/Details', () => ({ default: makeDetails('Namespace') }));
+rs.mock('../../networkpolicy/Details', () => ({
   NetworkPolicyDetails: makeDetails('NetworkPolicy'),
 }));
-vi.mock('../../node/Details', () => ({ default: makeDetails('Node') }));
-vi.mock('../../pod/Details', () => ({ default: makeDetails('Pod') }));
-vi.mock('../../podDisruptionBudget/Details', () => ({
+rs.mock('../../node/Details', () => ({ default: makeDetails('Node') }));
+rs.mock('../../pod/Details', () => ({ default: makeDetails('Pod') }));
+rs.mock('../../podDisruptionBudget/Details', () => ({
   default: makeDetails('PodDisruptionBudget'),
 }));
-vi.mock('../../podGroup/Details', () => ({ default: makeDetails('PodGroup') }));
-vi.mock('../../priorityClass/Details', () => ({ default: makeDetails('PriorityClass') }));
-vi.mock('../../device/DeviceClassDetails', () => ({ default: makeDetails('DeviceClass') }));
-vi.mock('../../device/ResourceClaimDetails', () => ({ default: makeDetails('ResourceClaim') }));
-vi.mock('../../device/ResourceClaimTemplateDetails', () => ({
+rs.mock('../../podGroup/Details', () => ({ default: makeDetails('PodGroup') }));
+rs.mock('../../priorityClass/Details', () => ({ default: makeDetails('PriorityClass') }));
+rs.mock('../../device/DeviceClassDetails', () => ({ default: makeDetails('DeviceClass') }));
+rs.mock('../../device/ResourceClaimDetails', () => ({ default: makeDetails('ResourceClaim') }));
+rs.mock('../../device/ResourceClaimTemplateDetails', () => ({
   default: makeDetails('ResourceClaimTemplate'),
 }));
-vi.mock('../../device/ResourceSliceDetails', () => ({
+rs.mock('../../device/ResourceSliceDetails', () => ({
   default: makeDetails('ResourceSlice'),
 }));
-vi.mock('../../resourceQuota/Details', () => ({ default: makeDetails('ResourceQuota') }));
-vi.mock('../../role/BindingDetails', () => ({ default: makeDetails('RoleBinding') }));
-vi.mock('../../role/Details', () => ({ default: makeDetails('Role') }));
-vi.mock('../../runtimeClass/Details', () => ({
+rs.mock('../../resourceQuota/Details', () => ({ default: makeDetails('ResourceQuota') }));
+rs.mock('../../role/BindingDetails', () => ({ default: makeDetails('RoleBinding') }));
+rs.mock('../../role/Details', () => ({ default: makeDetails('Role') }));
+rs.mock('../../runtimeClass/Details', () => ({
   RuntimeClassDetails: makeDetails('RuntimeClass'),
 }));
-vi.mock('../../schedulingWorkload/Details', () => ({
+rs.mock('../../schedulingWorkload/Details', () => ({
   default: makeDetails('SchedulingWorkload'),
 }));
-vi.mock('../../secret/Details', () => ({ default: makeDetails('Secret') }));
-vi.mock('../../service/Details', () => ({ default: makeDetails('Service') }));
-vi.mock('../../serviceaccount/Details', () => ({ default: makeDetails('ServiceAccount') }));
-vi.mock('../../statefulset/Details', () => ({ default: makeDetails('StatefulSet') }));
-vi.mock('../../storage/ClaimDetails', () => ({ default: makeDetails('PersistentVolumeClaim') }));
-vi.mock('../../storage/ClassDetails', () => ({ default: makeDetails('StorageClass') }));
-vi.mock('../../storage/VolumeAttributesClassDetails', () => ({
+rs.mock('../../secret/Details', () => ({ default: makeDetails('Secret') }));
+rs.mock('../../service/Details', () => ({ default: makeDetails('Service') }));
+rs.mock('../../serviceaccount/Details', () => ({ default: makeDetails('ServiceAccount') }));
+rs.mock('../../statefulset/Details', () => ({ default: makeDetails('StatefulSet') }));
+rs.mock('../../storage/ClaimDetails', () => ({
+  default: makeDetails('PersistentVolumeClaim'),
+}));
+rs.mock('../../storage/ClassDetails', () => ({ default: makeDetails('StorageClass') }));
+rs.mock('../../storage/VolumeAttributesClassDetails', () => ({
   default: makeDetails('VolumeAttributesClass'),
 }));
-vi.mock('../../storage/VolumeDetails', () => ({ default: makeDetails('PersistentVolume') }));
-vi.mock('../../verticalPodAutoscaler/Details', () => ({
+rs.mock('../../storage/VolumeDetails', () => ({ default: makeDetails('PersistentVolume') }));
+rs.mock('../../verticalPodAutoscaler/Details', () => ({
   default: makeDetails('VerticalPodAutoscaler'),
 }));
-vi.mock('../../webhookconfiguration/MutatingWebhookConfigDetails', () => ({
+rs.mock('../../webhookconfiguration/MutatingWebhookConfigDetails', () => ({
   default: makeDetails('MutatingWebhookConfiguration'),
 }));
-vi.mock('../../webhookconfiguration/ValidatingWebhookConfigDetails', () => ({
+rs.mock('../../webhookconfiguration/ValidatingWebhookConfigDetails', () => ({
   default: makeDetails('ValidatingWebhookConfiguration'),
 }));
-vi.mock('../../workload/Details', () => ({ default: makeDetails('Workload') }));
+rs.mock('../../workload/Details', () => ({ default: makeDetails('Workload') }));
 
 const dispatchCases = [
   ['Pod', 'Pod'],
@@ -186,7 +188,8 @@ const dispatchCases = [
 ] as const;
 
 describe('canRenderDetails', () => {
-  it.each(dispatchCases)('supports %s', kind => {
+  it.each(dispatchCases)('supports %s', (kind, dispatchTarget) => {
+    void dispatchTarget;
     expect(canRenderDetails(kind)).toBe(true);
   });
 
@@ -199,10 +202,10 @@ describe('canRenderDetails', () => {
 });
 
 describe('KubeObjectDetails', () => {
-  let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
+  let consoleErrorSpy: ReturnType<typeof testRunner.spyOn>;
 
   beforeEach(() => {
-    consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    consoleErrorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
   });
 
   afterEach(() => {

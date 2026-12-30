@@ -146,7 +146,7 @@ npm run test:coverage
 argument validation, listing, and removal. Fixtures use temporary directories and
 do not require network access, a global npm link, or an installed Headlamp app.
 
-`test:coverage` combines the existing Vitest unit suite, those CLI tests, and the
+`test:coverage` combines the existing Rstest unit suite, those CLI tests, and the
 compiled `dist/src/plugin-management.e2e.js` install/update/uninstall workflow. The unit
 suite and that existing workflow **require access to Artifact Hub and its plugin
 archive host**; this is not an offline or deterministic-network test command.
@@ -158,7 +158,7 @@ The report covers the compiled package entrypoint (`dist/index.js`), CLI
 (`dist/bin/**/*.js`), and implementation (`dist/src/**/*.js`), excluding
 compiled test and E2E files.
 All four production files remain in the denominator, even if unexecuted.
-Istanbul coverage from Vitest and
+Istanbul coverage from Rstest and
 instrumented CLI subprocesses is merged by source location, not by averaging
 percentages. Production code and existing test behavior are not excluded to
 improve the score.
@@ -169,7 +169,7 @@ runners. The deterministic unit suite exercises malformed metadata, stale
 receipts, cancellation, cleanup, archive, platform, and filesystem failure
 paths alongside the real-process CLI suite. Lifecycle replacement coverage
 includes interrupted install/update swaps, commit markers, stale process
-recovery, and cross-process lock contention. Electron retains focused Vitest
+recovery, and cross-process lock contention. Electron retains focused Rstest
 coverage for desktop command and path policy. Do not lower this gate.
 
 Reports are written to `coverage/index.html`, `coverage/coverage-final.json`, and

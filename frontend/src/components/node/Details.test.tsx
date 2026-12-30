@@ -17,7 +17,6 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KubeContainer } from '../../lib/k8s/cluster';
 import { createMuiTheme } from '../../lib/themes';
 import store from '../../redux/stores/store';
@@ -36,19 +35,19 @@ const {
   conditionsTableRef,
   renderModeRef,
   node,
-} = vi.hoisted(() => {
+} = rs.hoisted(() => {
   const sharedSpec = { podCIDR: '10.244.0.0/24', unschedulable: false, taints: [] };
   return {
-    useList: vi.fn(),
-    useGet: vi.fn(),
-    useMetrics: vi.fn(() => [null, null]),
-    useNodeSummaryStats: vi.fn(() => [null, null]),
-    mockApply: vi.fn(),
-    mockDrainNode: vi.fn(),
-    mockDrainNodeStatus: vi.fn(),
-    mockEnqueueSnackbar: vi.fn(),
+    useList: testRunner.fn(),
+    useGet: testRunner.fn(),
+    useMetrics: testRunner.fn(() => [null, null]),
+    useNodeSummaryStats: testRunner.fn(() => [null, null]),
+    mockApply: testRunner.fn(),
+    mockDrainNode: testRunner.fn(),
+    mockDrainNodeStatus: testRunner.fn(),
+    mockEnqueueSnackbar: testRunner.fn(),
     // A stable ref callback is only called on mount and unmount, so it detects remounts.
-    conditionsTableRef: vi.fn(),
+    conditionsTableRef: testRunner.fn(),
     renderModeRef: { full: false },
     node: {
       metadata: { name: 'worker' },
@@ -81,54 +80,56 @@ const {
   };
 });
 
-vi.mock('notistack', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rs.mock('notistack', () => {
+  const actual = rs.requireActual<typeof import('notistack')>('notistack') as Record<string, any>;
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
   };
 });
 
-vi.mock('../../lib/k8s/api/v1/apply', () => ({
+rs.mock('../../lib/k8s/api/v1/apply', () => ({
   apply: (...args: any[]) => mockApply(...args),
 }));
 
-vi.mock('../../lib/k8s/api/v1/drainNode', () => ({
+rs.mock('../../lib/k8s/api/v1/drainNode', () => ({
   drainNode: (...args: any[]) => mockDrainNode(...args),
   drainNodeStatus: (...args: any[]) => mockDrainNodeStatus(...args),
 }));
 
-vi.mock('../../redux/clusterActionSlice', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rs.mock('../../redux/clusterActionSlice', () => {
+  const actual = rs.requireActual<typeof import('../../redux/clusterActionSlice')>(
+    '../../redux/clusterActionSlice'
+  ) as Record<string, any>;
   return {
     ...actual,
     clusterAction: (fn: () => Promise<void>, opts: any) => ({ type: 'CLUSTER_ACTION', fn, opts }),
   };
 });
 
-vi.mock('../cluster/Charts', () => ({
+rs.mock('../cluster/Charts', () => ({
   CpuCircularChart: () => <div data-testid="cpu-chart" />,
   MemoryCircularChart: () => <div data-testid="memory-chart" />,
   PodCapacityCircularChart: () => <div data-testid="pod-chart" />,
   EphemeralStorageCircularChart: () => <div data-testid="storage-chart" />,
 }));
 
-vi.mock('./NodeShellAction', () => ({
+rs.mock('./NodeShellAction', () => ({
   NodeShellAction: () => <div data-testid="node-shell-action" />,
 }));
 
-vi.mock('../../lib/k8s/node', () => ({
+rs.mock('../../lib/k8s/node', () => ({
   default: {
     useGet: (...args: any[]) => useGet(...args),
     useMetrics: () => useMetrics(),
     useNodeSummaryStats: () => useNodeSummaryStats(),
   },
 }));
-vi.mock('../../lib/k8s/pod', () => ({ default: { useList } }));
+rs.mock('../../lib/k8s/pod', () => ({ default: { useList } }));
 
 // Keep the real allocation section and its table. Other node details and
 // actions do not participate in resource accounting.
-vi.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   ConditionsTable: () => <div data-testid="conditions-table" ref={conditionsTableRef} />,
   OwnedPodsSection: () => <div data-testid="owned-pods-section" />,
   MetadataDictGrid: ({ dict }: any) => (
@@ -176,7 +177,7 @@ vi.mock('../common/Resource', () => ({
   },
 }));
 
-vi.mock('../common/Resource/AuthVisible', () => ({
+rs.mock('../common/Resource/AuthVisible', () => ({
   default: ({ children }: any) => <>{children}</>,
 }));
 
@@ -234,7 +235,7 @@ function expectRow(name: string, value: string, percent: string) {
 
 describe('Node resource allocation: pod overhead', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     renderModeRef.full = false;
     useGet.mockReturnValue([node, null]);
   });
@@ -329,17 +330,17 @@ describe('Node resource allocation: pod overhead', () => {
 });
 
 describe('NodeDetails sections and actions', () => {
-  let dispatchSpy: ReturnType<typeof vi.spyOn>;
+  let dispatchSpy: ReturnType<typeof testRunner.spyOn>;
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     renderModeRef.full = true;
     useGet.mockReturnValue([node, null]);
     useList.mockReturnValue({ items: [], isSuccess: true });
     mockApply.mockResolvedValue({});
     mockDrainNode.mockResolvedValue({});
     mockDrainNodeStatus.mockResolvedValue({ id: 'success' });
-    dispatchSpy = vi.spyOn(store, 'dispatch').mockImplementation((action: any) => action);
+    dispatchSpy = testRunner.spyOn(store, 'dispatch').mockImplementation((action: any) => action);
   });
 
   afterEach(() => {
@@ -550,7 +551,7 @@ describe('NodeDetails sections and actions', () => {
     // Click Cordon
     fireEvent.click(screen.getByRole('button', { name: 'Cordon' }));
     expect(dispatchSpy).toHaveBeenCalledTimes(1);
-    await dispatchSpy.mock.calls[0][0].fn();
+    await (dispatchSpy.mock.calls[0][0] as any).fn();
     expect(mockApply).toHaveBeenCalledWith(
       expect.objectContaining({
         metadata: { name: 'worker' },
@@ -569,7 +570,7 @@ describe('NodeDetails sections and actions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
 
     expect(dispatchSpy).toHaveBeenCalledTimes(2);
-    await dispatchSpy.mock.calls[1][0].fn();
+    await (dispatchSpy.mock.calls[1][0] as any).fn();
     expect(mockDrainNode).toHaveBeenCalledWith('cluster-a', 'worker');
     await waitFor(() => {
       expect(mockDrainNodeStatus).toHaveBeenCalledWith('cluster-a', 'worker');
@@ -597,7 +598,7 @@ describe('NodeDetails sections and actions', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Drain' }));
     fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
-    await dispatchSpy.mock.calls[0][0].fn();
+    await (dispatchSpy.mock.calls[0][0] as any).fn();
 
     await waitFor(() => {
       expect(mockEnqueueSnackbar).toHaveBeenCalledWith('error: failed to evict', {
@@ -608,7 +609,7 @@ describe('NodeDetails sections and actions', () => {
     mockEnqueueSnackbar.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Drain' }));
     fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
-    await dispatchSpy.mock.calls[1][0].fn();
+    await (dispatchSpy.mock.calls[1][0] as any).fn();
 
     await waitFor(() => {
       expect(mockEnqueueSnackbar).toHaveBeenCalledWith('network error', {

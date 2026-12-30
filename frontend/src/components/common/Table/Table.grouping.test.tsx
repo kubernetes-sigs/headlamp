@@ -22,28 +22,30 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useEffect, useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
 import { createMuiTheme } from '../../../lib/themes';
 import Table, { TableColumn, TableProps } from './Table';
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key,
     i18n: { language: 'en' },
   }),
 }));
 
-vi.mock('../../../lib/useShortcut', () => ({ useShortcut: vi.fn() }));
-vi.mock('../../../lib/util', () => ({
-  useURLState: (_key: string, options: { defaultValue: number }) => [options.defaultValue, vi.fn()],
+rs.mock('../../../lib/useShortcut', () => ({ useShortcut: testRunner.fn() }));
+rs.mock('../../../lib/util', () => ({
+  useURLState: (_key: string, options: { defaultValue: number }) => [
+    options.defaultValue,
+    testRunner.fn(),
+  ],
 }));
-vi.mock('../../../helpers/tablesRowsPerPage', () => ({
+rs.mock('../../../helpers/tablesRowsPerPage', () => ({
   getTablesRowsPerPage: () => 10,
-  setTablesRowsPerPage: vi.fn(),
+  setTablesRowsPerPage: testRunner.fn(),
 }));
-vi.mock('../../App/Settings/hook', () => ({ useSettings: () => [10] }));
-vi.mock('../../resourceMap/useQueryParamsState', () => ({
-  useQueryParamsState: (_key: string, initialValue: unknown) => [initialValue, vi.fn()],
+rs.mock('../../App/Settings/hook', () => ({ useSettings: () => [10] }));
+rs.mock('../../resourceMap/useQueryParamsState', () => ({
+  useQueryParamsState: (_key: string, initialValue: unknown) => [initialValue, testRunner.fn()],
 }));
 
 const theme = createMuiTheme({ base: 'light', name: 'light' });

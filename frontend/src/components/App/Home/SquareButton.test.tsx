@@ -18,7 +18,6 @@ import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
 import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import { createRef, type Ref } from 'react';
-import { describe, expect, it, vi } from 'vitest';
 import { createMuiTheme } from '../../../lib/themes';
 import SquareButton, { SquareButtonProps } from './SquareButton';
 
@@ -42,7 +41,7 @@ describe('SquareButton', () => {
 
   it('calls onClick when clicked', async () => {
     const user = userEvent.setup();
-    const onClick = vi.fn();
+    const onClick = testRunner.fn();
 
     renderSquareButton({ onClick });
 
@@ -54,7 +53,7 @@ describe('SquareButton', () => {
   it('does not call onClick when disabled', async () => {
     // Skip the pointer-events CSS check because disabled ButtonBase sets pointer-events to none.
     const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
-    const onClick = vi.fn();
+    const onClick = testRunner.fn();
 
     renderSquareButton({ disabled: true, onClick });
 

@@ -52,14 +52,14 @@ import ClusterLayout from './ClusterLayout';
 import ClusterRouter from './ClusterRouter';
 import Home from './Home';
 
-vi.mock('../../stateless/findKubeconfigByClusterName', () => ({
-  findKubeconfigByClusterName: vi.fn(async () => null),
+rs.mock('../../stateless/findKubeconfigByClusterName', () => ({
+  findKubeconfigByClusterName: testRunner.fn(async () => null),
 }));
-vi.mock('../../stateless/getUserIdFromLocalStorage', () => ({
+rs.mock('../../stateless/getUserIdFromLocalStorage', () => ({
   getUserIdFromLocalStorage: () => 'router-test',
 }));
-vi.mock('../../lib/auth', () => ({ logout: vi.fn() }));
-vi.mock('../../helpers/isElectron', () => ({ isElectron: vi.fn(() => false) }));
+rs.mock('../../lib/auth', () => ({ logout: testRunner.fn() }));
+rs.mock('../../helpers/isElectron', () => ({ isElectron: testRunner.fn(() => false) }));
 
 function deferred() {
   let resolve!: () => void;
@@ -81,11 +81,11 @@ function DelayedGate({ delay, children }: { delay?: GateDelay; children: ReactNo
   return <>{children}</>;
 }
 
-const panelMounted = vi.fn();
-const panelDisposed = vi.fn();
-const sessionOpened = vi.fn();
-const sessionClosed = vi.fn();
-const timerSelection = vi.fn();
+const panelMounted = testRunner.fn();
+const panelDisposed = testRunner.fn();
+const sessionOpened = testRunner.fn();
+const sessionClosed = testRunner.fn();
+const timerSelection = testRunner.fn();
 
 function StatefulPanel() {
   const [count, setCount] = useState(0);
@@ -171,30 +171,30 @@ describe('prepared cluster navigation', () => {
   let requests: string[];
   let previousPath: string;
   let previousBaseUrl: string | undefined;
-  let hook: ReturnType<typeof vi.fn<(context: ClusterPreOpenContext) => Promise<void>>>;
+  let hook: ReturnType<typeof testRunner.fn<(context: ClusterPreOpenContext) => Promise<void>>>;
 
   beforeEach(() => {
-    vi.clearAllMocks();
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    testRunner.clearAllMocks();
+    testRunner.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     resetClusterPreOpenHooksForTests();
     previousPath = window.location.pathname + window.location.search + window.location.hash;
     previousBaseUrl = window.headlampBaseUrl;
-    vi.mocked(isElectron).mockReturnValue(false);
+    testRunner.mocked(isElectron).mockReturnValue(false);
     window.history.replaceState({}, '', '/c/cluster-a/pods');
     store.dispatch(setConfig({ clusters, isDynamicClusterEnabled: false }));
     store.dispatch(setStatelessConfig({ statelessClusters: null }));
     store.dispatch(setStatelessConfigError(null));
     resetPreparedClusterConnections();
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
     store.dispatch(pluginsLoaded());
     Activity.reset();
-    hook = vi.fn(async () => {});
+    hook = testRunner.fn(async () => {});
     registerClusterPreOpenHook(hook);
     store.dispatch(clusterPreOpenHooksChanged());
     requests = [];
-    vi.stubGlobal(
+    testRunner.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) => {
+      testRunner.fn(async (url: string) => {
         requests.push(String(url));
         return new Response('{}', { status: 200 });
       })
@@ -209,10 +209,10 @@ describe('prepared cluster navigation', () => {
     Activity.reset();
     resetClusterPreOpenHooksForTests();
     resetPreparedClusterConnections();
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
+    testRunner.useRealTimers();
+    testRunner.unstubAllGlobals();
     window.headlampBaseUrl = previousBaseUrl;
-    vi.mocked(isElectron).mockReturnValue(false);
+    testRunner.mocked(isElectron).mockReturnValue(false);
     window.history.replaceState({}, '', previousPath);
   });
 
@@ -346,7 +346,7 @@ describe('prepared cluster navigation', () => {
   ] as const)(
     'initializes cold %s cluster hooks from the decoded path %s',
     async (mode, encoded, cluster) => {
-      vi.mocked(isElectron).mockReturnValue(mode === 'hash');
+      testRunner.mocked(isElectron).mockReturnValue(mode === 'hash');
       window.history.replaceState({}, '', `${mode === 'hash' ? '/#' : ''}/c/${encoded}/pods`);
       store.dispatch(setConfig({ clusters: { [cluster]: { name: cluster, auth_type: '' } } }));
       mount(mode === 'hash' ? createHashHistory() : createBrowserHistory());
@@ -362,7 +362,7 @@ describe('prepared cluster navigation', () => {
   );
 
   async function pollOnlyA() {
-    await act(async () => await vi.advanceTimersByTimeAsync(5000));
+    await act(async () => await testRunner.advanceTimersByTimeAsync(5000));
     expect(timerSelection).toHaveBeenLastCalledWith('cluster-a', ['cluster-a']);
     expect(requests.some(url => url.includes('/clusters/cluster-b/'))).toBe(false);
     expect(panelDisposed).not.toHaveBeenCalled();
@@ -461,7 +461,7 @@ describe('prepared cluster navigation', () => {
     act(() => appHistory.push('/c/cluster-b/pods'));
     await screen.findByRole('dialog');
     const context = hook.mock.calls.at(-1)![0];
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       act(() => context.reportProgress?.({ secret: 'private' } as unknown as string));
       expect(screen.getByRole('status')).toHaveTextContent('Preparing cluster…');
@@ -483,7 +483,7 @@ describe('prepared cluster navigation', () => {
   it.each(['browser', 'hash'])(
     'keeps committed helpers safe during real %s back/forward POP without reversing the browser stack',
     async mode => {
-      vi.mocked(isElectron).mockReturnValue(mode === 'hash');
+      testRunner.mocked(isElectron).mockReturnValue(mode === 'hash');
       window.headlampBaseUrl = mode === 'browser' ? '/base' : '';
       window.history.replaceState(
         {},
@@ -537,7 +537,7 @@ describe('prepared cluster navigation', () => {
         '/c/cluster-a/pods'
       );
       expect(getCluster()).toBe('cluster-b');
-      await act(async () => await vi.advanceTimersByTimeAsync(1000));
+      await act(async () => await testRunner.advanceTimersByTimeAsync(1000));
       expect(timerSelection).toHaveBeenLastCalledWith('cluster-b', ['cluster-b']);
       await act(async () => forward.resolve());
       await ready();
@@ -820,7 +820,7 @@ describe('prepared cluster navigation', () => {
   it.each(['browser', 'hash'])(
     'retains the %s cold-link gate and waits for configuration',
     async mode => {
-      vi.mocked(isElectron).mockReturnValue(mode === 'hash');
+      testRunner.mocked(isElectron).mockReturnValue(mode === 'hash');
       window.history.replaceState(
         {},
         '',
@@ -848,7 +848,7 @@ describe('prepared cluster navigation', () => {
   it.each([false, true])(
     'does not commit a stored destination before parsing succeeds, including retry cancellation (%s)',
     async cancel => {
-      vi.stubGlobal('indexedDB', new IDBFactory());
+      testRunner.stubGlobal('indexedDB', new IDBFactory());
       const storedKubeconfig = btoa(`apiVersion: v1
 kind: Config
 contexts:
@@ -862,7 +862,7 @@ users:
     token: token
 `);
       await storeStatelessClusterKubeconfig(storedKubeconfig);
-      vi.mocked(findKubeconfigByClusterName).mockResolvedValue(storedKubeconfig);
+      testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(storedKubeconfig);
       window.history.replaceState({}, '', '/');
       store.dispatch(
         setConfig({
@@ -874,7 +874,7 @@ users:
       store.dispatch(setStatelessConfigError('stored configuration unavailable'));
       const parsing = deferred();
       let resolveParse!: (response: Response) => void;
-      vi.mocked(fetch).mockImplementation(async url => {
+      testRunner.mocked(fetch).mockImplementation(async url => {
         if (String(url).includes('/parseKubeConfig')) {
           return new Promise<Response>(resolve => {
             resolveParse = resolve;

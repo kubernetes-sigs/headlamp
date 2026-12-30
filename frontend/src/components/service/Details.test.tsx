@@ -15,36 +15,35 @@
  */
 
 import { render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import ServiceDetails from './Details';
 
-const { mockDetailsGrid, mockPortForward } = vi.hoisted(() => ({
-  mockDetailsGrid: vi.fn(),
-  mockPortForward: vi.fn(),
+const { mockDetailsGrid, mockPortForward } = rs.hoisted(() => ({
+  mockDetailsGrid: testRunner.fn(),
+  mockPortForward: testRunner.fn(),
 }));
 
-vi.mock('@iconify/react', () => ({
+rs.mock('@iconify/react', () => ({
   InlineIcon: () => null,
 }));
 
-vi.mock('../../lib/k8s/service', () => ({
+rs.mock('../../lib/k8s/service', () => ({
   default: { kind: 'Service' },
 }));
 
-vi.mock('../../lib/k8s/endpoints', () => ({
+rs.mock('../../lib/k8s/endpoints', () => ({
   default: { useList: () => [[], null] },
 }));
 
-vi.mock('../../lib/k8s/endpointSlices', () => ({
+rs.mock('../../lib/k8s/endpointSlices', () => ({
   default: { useList: () => [[], null] },
 }));
 
-vi.mock('../../lib/k8s/pod', () => ({
+rs.mock('../../lib/k8s/pod', () => ({
   default: { useList: () => [[], null] },
 }));
 
-vi.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;
@@ -52,18 +51,18 @@ vi.mock('../common/Resource', () => ({
   MetadataDictGrid: () => null,
 }));
 
-vi.mock('../common/Resource/PortForward', () => ({
+rs.mock('../common/Resource/PortForward', () => ({
   default: (props: any) => {
     mockPortForward(props);
     return null;
   },
 }));
 
-vi.mock('../common/SectionBox', () => ({
+rs.mock('../common/SectionBox', () => ({
   SectionBox: ({ children }: any) => <div>{children}</div>,
 }));
 
-vi.mock('../common/SimpleTable', () => ({
+rs.mock('../common/SimpleTable', () => ({
   default: ({ data, columns, reflectInURL }: any) => (
     <div data-reflect-in-url={reflectInURL}>
       {data.map((row: any, i: number) => (

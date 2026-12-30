@@ -17,21 +17,20 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
 import { useSelectedClusters } from './api/v1/hooks';
 import { isResourceServed, useClustersServing, useIsResourceServed } from './resourceAvailability';
 
-const { mockRequest } = vi.hoisted(() => ({ mockRequest: vi.fn() }));
+const { mockRequest } = rs.hoisted(() => ({ mockRequest: testRunner.fn() }));
 
-vi.mock('./api/v1/clusterRequests', async importOriginal => ({
-  ...(await importOriginal<typeof import('./api/v1/clusterRequests')>()),
+rs.mock('./api/v1/clusterRequests', () => ({
+  ...rs.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
   request: mockRequest,
 }));
 
-vi.mock('./api/v1/hooks', async importOriginal => ({
-  ...(await importOriginal<typeof import('./api/v1/hooks')>()),
-  useSelectedClusters: vi.fn(),
+rs.mock('./api/v1/hooks', () => ({
+  ...rs.requireActual<typeof import('./api/v1/hooks')>('./api/v1/hooks'),
+  useSelectedClusters: testRunner.fn(),
 }));
 
 // cyclic imports fix
@@ -101,14 +100,16 @@ describe('isResourceServed', () => {
 const deviceClasses = {
   apiVersion: 'resource.k8s.io/v1',
   apiName: 'deviceclasses',
-  isEnabled: vi.fn<(cluster: string) => Promise<boolean>>(),
+  isEnabled: testRunner.fn<(cluster: string) => Promise<boolean>>(),
 };
 
 describe('useClustersServing', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    testRunner.restoreAllMocks();
+  });
 
   it('keeps only the selected clusters that serve the resource', async () => {
-    vi.mocked(useSelectedClusters).mockReturnValue(['legacy', 'dra', 'other-dra']);
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['legacy', 'dra', 'other-dra']);
     deviceClasses.isEnabled.mockImplementation(async cluster => cluster !== 'legacy');
 
     const { result } = renderHook(() => useClustersServing(deviceClasses), { wrapper });
@@ -117,7 +118,7 @@ describe('useClustersServing', () => {
   });
 
   it('is unknown while nothing is selected, without probing', () => {
-    vi.mocked(useSelectedClusters).mockReturnValue([]);
+    testRunner.mocked(useSelectedClusters).mockReturnValue([]);
     deviceClasses.isEnabled.mockClear();
 
     const { result } = renderHook(() => useClustersServing(deviceClasses), { wrapper });
@@ -127,7 +128,7 @@ describe('useClustersServing', () => {
   });
 
   it('is unknown until the selected clusters have answered', () => {
-    vi.mocked(useSelectedClusters).mockReturnValue(['dra']);
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['dra']);
     deviceClasses.isEnabled.mockClear().mockReturnValue(new Promise(() => {}));
 
     const { result } = renderHook(() => useClustersServing(deviceClasses), { wrapper });
@@ -136,7 +137,7 @@ describe('useClustersServing', () => {
   });
 
   it('is empty once no selected cluster serves the resource', async () => {
-    vi.mocked(useSelectedClusters).mockReturnValue(['legacy']);
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['legacy']);
     deviceClasses.isEnabled.mockClear().mockResolvedValue(false);
 
     const { result } = renderHook(() => useClustersServing(deviceClasses), { wrapper });
@@ -145,7 +146,7 @@ describe('useClustersServing', () => {
   });
 
   it('keeps resources of the same name in different groups apart', async () => {
-    vi.mocked(useSelectedClusters).mockReturnValue(['cluster']);
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['cluster']);
     const pods = { apiVersion: 'v1', apiName: 'pods', isEnabled: async () => true };
     const podMetrics = {
       apiVersion: 'metrics.k8s.io/v1beta1',
@@ -163,10 +164,12 @@ describe('useClustersServing', () => {
 });
 
 describe('useIsResourceServed', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    testRunner.restoreAllMocks();
+  });
 
   it('is true once any selected cluster serves the resource', async () => {
-    vi.mocked(useSelectedClusters).mockReturnValue(['legacy', 'dra']);
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['legacy', 'dra']);
     deviceClasses.isEnabled.mockImplementation(async cluster => cluster === 'dra');
 
     const { result } = renderHook(() => useIsResourceServed(deviceClasses), { wrapper });
@@ -175,7 +178,7 @@ describe('useIsResourceServed', () => {
   });
 
   it('is false while nothing serves the resource', () => {
-    vi.mocked(useSelectedClusters).mockReturnValue([]);
+    testRunner.mocked(useSelectedClusters).mockReturnValue([]);
 
     const { result } = renderHook(() => useIsResourceServed(deviceClasses), { wrapper });
 

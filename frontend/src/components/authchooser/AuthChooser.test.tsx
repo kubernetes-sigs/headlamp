@@ -21,44 +21,43 @@ import { SnackbarProvider } from 'notistack';
 import React from 'react';
 import { Provider } from 'react-redux';
 import { MemoryRouter, Route, useLocation } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMuiTheme } from '../../lib/themes';
 import store from '../../redux/stores/store';
 import Home from '../App/Home';
 import AuthChooser from '.';
 
-const { clusters, testAuthMock } = vi.hoisted(() => ({
+const { clusters, testAuthMock } = rs.hoisted(() => ({
   clusters: {} as { [name: string]: any },
-  testAuthMock: vi.fn(),
+  testAuthMock: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s', () => ({
+rs.mock('../../lib/k8s', () => ({
   useClustersConf: () => clusters,
   useClustersVersion: () => [{}, {}],
 }));
 
-vi.mock('../../lib/k8s/event', () => ({
+rs.mock('../../lib/k8s/event', () => ({
   default: class Event {},
   useEventWarningList: () => ({}),
 }));
 
-vi.mock('../App/Home/ClusterTable', () => ({
+rs.mock('../App/Home/ClusterTable', () => ({
   default: () => <div data-testid="home" />,
 }));
-vi.mock('../App/Home/RecentClusters', () => ({ default: () => null }));
-vi.mock('../project/ProjectList', () => ({ default: () => null }));
-vi.mock('../common/SectionBox', () => ({
+rs.mock('../App/Home/RecentClusters', () => ({ default: () => null }));
+rs.mock('../project/ProjectList', () => ({ default: () => null }));
+rs.mock('../common/SectionBox', () => ({
   default: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
 }));
 
 // getCluster() reads the browser URL rather than the router, which MemoryRouter
 // does not touch.
-vi.mock('../../lib/cluster', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../lib/cluster')>()),
+rs.mock('../../lib/cluster', () => ({
+  ...rs.requireActual<typeof import('../../lib/cluster')>('../../lib/cluster'),
   getCluster: () => 'main',
 }));
 
-vi.mock('../../lib/k8s/api/v1/clusterApi', () => ({
+rs.mock('../../lib/k8s/api/v1/clusterApi', () => ({
   testAuth: testAuthMock,
 }));
 

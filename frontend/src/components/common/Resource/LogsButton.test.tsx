@@ -34,7 +34,7 @@ const {
   mockActivityLaunch,
   mockXTermWrite,
   mockXTermClear,
-} = vi.hoisted(() => {
+} = rs.hoisted(() => {
   class MockKubeObject {
     jsonData: any;
     _clusterName: string;
@@ -74,24 +74,24 @@ const {
   }
   return {
     MockKubeObject,
-    mockClusterFetch: vi.fn(),
-    mockEnqueueSnackbar: vi.fn(),
-    mockActivityLaunch: vi.fn(),
-    mockXTermWrite: vi.fn(),
-    mockXTermClear: vi.fn(),
+    mockClusterFetch: testRunner.fn(),
+    mockEnqueueSnackbar: testRunner.fn(),
+    mockActivityLaunch: testRunner.fn(),
+    mockXTermWrite: testRunner.fn(),
+    mockXTermClear: testRunner.fn(),
   };
 });
 
-vi.mock('../../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
+rs.mock('../../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
 
-vi.mock('../../../lib/k8s/deployment', () => {
+rs.mock('../../../lib/k8s/deployment', () => {
   class Deployment extends MockKubeObject {
     static kind = 'Deployment';
   }
   return { default: Deployment, __esModule: true };
 });
 
-vi.mock('../../../lib/k8s/pod', () => {
+rs.mock('../../../lib/k8s/pod', () => {
   class Pod extends MockKubeObject {
     static kind = 'Pod';
     getLogs() {
@@ -101,42 +101,42 @@ vi.mock('../../../lib/k8s/pod', () => {
   return { default: Pod, __esModule: true };
 });
 
-vi.mock('../../../lib/k8s/daemonSet', () => {
+rs.mock('../../../lib/k8s/daemonSet', () => {
   class DaemonSet extends MockKubeObject {
     static kind = 'DaemonSet';
   }
   return { default: DaemonSet, __esModule: true };
 });
 
-vi.mock('../../../lib/k8s/replicaSet', () => {
+rs.mock('../../../lib/k8s/replicaSet', () => {
   class ReplicaSet extends MockKubeObject {
     static kind = 'ReplicaSet';
   }
   return { default: ReplicaSet, __esModule: true };
 });
 
-vi.mock('../../../lib/k8s/statefulSet', () => {
+rs.mock('../../../lib/k8s/statefulSet', () => {
   class StatefulSet extends MockKubeObject {
     static kind = 'StatefulSet';
   }
   return { default: StatefulSet, __esModule: true };
 });
 
-vi.mock('../../../lib/k8s/job', () => {
+rs.mock('../../../lib/k8s/job', () => {
   class Job extends MockKubeObject {
     static kind = 'Job';
   }
   return { default: Job, __esModule: true };
 });
 
-vi.mock('../../../lib/k8s/jobSet', () => {
+rs.mock('../../../lib/k8s/jobSet', () => {
   class JobSet extends MockKubeObject {
     static kind = 'JobSet';
   }
   return { default: JobSet, __esModule: true };
 });
 
-vi.mock('../../../lib/k8s/leaderWorkerSet', () => {
+rs.mock('../../../lib/k8s/leaderWorkerSet', () => {
   class LeaderWorkerSet extends MockKubeObject {
     static kind = 'LeaderWorkerSet';
   }
@@ -152,8 +152,8 @@ vi.mock('../../../lib/k8s/leaderWorkerSet', () => {
 // returns undefined instead of the interpolated string. Keep everything else
 // from the real module intact (other code, e.g. the redux store, calls
 // i18next.t() too) and only patch t() to do simple key interpolation.
-vi.mock('i18next', async importOriginal => {
-  const actual = await importOriginal<typeof import('i18next')>();
+rs.mock('i18next', () => {
+  const actual = rs.requireActual<typeof import('i18next')>('i18next');
   const fakeT = (key: string, options?: { itemName?: string }) => {
     // Keep existing tests stable by defaulting to returning the key unchanged.
     if (key !== 'glossary|Logs: {{ itemName }}') {
@@ -174,23 +174,23 @@ vi.mock('i18next', async importOriginal => {
     default: defaultExport,
   };
 });
-vi.mock('../../../lib/k8s', () => ({ labelSelectorToQuery: vi.fn(() => 'app=test') }));
-vi.mock('../../../lib/k8s/api/v2/fetch', () => ({
+rs.mock('../../../lib/k8s', () => ({ labelSelectorToQuery: testRunner.fn(() => 'app=test') }));
+rs.mock('../../../lib/k8s/api/v2/fetch', () => ({
   clusterFetch: (...args: any[]) => mockClusterFetch(...args),
 }));
-vi.mock('notistack', () => ({
+rs.mock('notistack', () => ({
   useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
   SnackbarProvider: ({ children }: any) => children,
 }));
-vi.mock('../../activity/Activity', () => ({
+rs.mock('../../activity/Activity', () => ({
   Activity: {
     launch: (...args: any[]) => mockActivityLaunch(...args),
-    close: vi.fn(),
+    close: testRunner.fn(),
   },
   ActivitiesRenderer: () => null,
 }));
 let terminalLoading: Promise<void> | undefined;
-vi.mock('../LogViewer', () => ({
+rs.mock('../LogViewer', () => ({
   LogViewer: (props: any) => {
     const { xtermRef, onTerminalReady } = props;
     const onReadyRef = React.useRef(onTerminalReady);
@@ -226,12 +226,12 @@ vi.mock('../LogViewer', () => ({
 }));
 
 // Mock Icon to avoid undefined component error
-vi.mock('@iconify/react', () => ({
+rs.mock('@iconify/react', () => ({
   Icon: () => <span data-testid="icon" />,
 }));
 
 // Mock Tooltip components
-vi.mock('../Tooltip', () => ({
+rs.mock('../Tooltip', () => ({
   LightTooltip: ({ children }: any) => <div>{children}</div>,
 }));
 
@@ -291,8 +291,8 @@ describe('LogsButton', () => {
 
   beforeEach(() => {
     originalGetLogs = Pod.prototype.getLogs;
-    vi.clearAllMocks();
-    vi.useRealTimers();
+    testRunner.clearAllMocks();
+    testRunner.useRealTimers();
   });
 
   afterEach(() => {
@@ -364,7 +364,7 @@ describe('LogsButton', () => {
       ).toBe(true);
     });
 
-    expect(vi.mocked(labelSelectorToQuery)).toHaveBeenCalledWith(jobData.spec.selector);
+    expect(testRunner.mocked(labelSelectorToQuery)).toHaveBeenCalledWith(jobData.spec.selector);
   });
 
   it('falls back to batch.kubernetes.io/job-name label when Job has no spec.selector', async () => {
@@ -407,7 +407,7 @@ describe('LogsButton', () => {
       ).toBe(true);
     });
 
-    expect(vi.mocked(labelSelectorToQuery)).not.toHaveBeenCalled();
+    expect(testRunner.mocked(labelSelectorToQuery)).not.toHaveBeenCalled();
   });
 
   // Neither kind has a pod selector, so their pods are found by the label their
@@ -441,7 +441,7 @@ describe('LogsButton', () => {
         expect.anything()
       );
     });
-    expect(vi.mocked(labelSelectorToQuery)).not.toHaveBeenCalled();
+    expect(testRunner.mocked(labelSelectorToQuery)).not.toHaveBeenCalled();
   });
 
   describe('with pods that run different containers', () => {
@@ -464,7 +464,7 @@ describe('LogsButton', () => {
       mockClusterFetch.mockResolvedValue({ json: async () => ({ items: pods }) });
       streams = [];
       previousStreams = [];
-      Pod.prototype.getLogs = vi.fn(function (
+      Pod.prototype.getLogs = testRunner.fn(function (
         this: Pod,
         container: string,
         _onLogs: unknown,
@@ -568,7 +568,7 @@ describe('LogsButton', () => {
   });
 
   it('shows an error when the workload has no label selector', async () => {
-    vi.mocked(labelSelectorToQuery).mockReturnValueOnce('');
+    testRunner.mocked(labelSelectorToQuery).mockReturnValueOnce('');
 
     render(
       <TestContext>
@@ -675,7 +675,7 @@ describe('LogsButton', () => {
       json: async () => ({ items: [mockPodData] }),
     });
 
-    Pod.prototype.getLogs = vi.fn(function (this: Pod, ...args: any[]) {
+    Pod.prototype.getLogs = testRunner.fn(function (this: Pod, ...args: any[]) {
       streamedClusters.push(this.cluster);
       const onLogs = args.find(arg => typeof arg === 'function');
       onLogs({ logs: ['log line 1\n'] });
@@ -702,7 +702,7 @@ describe('LogsButton', () => {
     terminalLoading = loading.promise;
     localStorage.setItem('headlamp.logs.severityFilter', '["error"]');
     mockClusterFetch.mockResolvedValue({ json: async () => ({ items: [mockPodData] }) });
-    const getLogs = vi.fn<Pod['getLogs']>(() => () => {});
+    const getLogs = testRunner.fn<Pod['getLogs']>(() => () => {});
     Pod.prototype.getLogs = getLogs;
 
     render(
@@ -729,7 +729,7 @@ describe('LogsButton', () => {
     const loading = Promise.withResolvers<void>();
     terminalLoading = loading.promise;
     mockClusterFetch.mockResolvedValue({ json: async () => ({ items: [mockPodData] }) });
-    const getLogs = vi.fn<Pod['getLogs']>(() => () => {});
+    const getLogs = testRunner.fn<Pod['getLogs']>(() => () => {});
     Pod.prototype.getLogs = getLogs;
 
     render(
@@ -740,10 +740,10 @@ describe('LogsButton', () => {
     await waitFor(() => expect(getLogs).toHaveBeenCalledTimes(1));
     const onLogs = getLogs.mock.calls[0][1];
     if (typeof onLogs !== 'function') throw new Error('Expected the log callback');
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     act(() => onLogs({ logs: ['ERROR pending batch\n'], hasJsonLogs: false }));
-    act(() => vi.advanceTimersByTime(250));
-    vi.useRealTimers();
+    act(() => testRunner.advanceTimersByTime(250));
+    testRunner.useRealTimers();
     expect(mockXTermWrite).not.toHaveBeenCalled();
 
     await act(async () => loading.resolve());
@@ -752,7 +752,7 @@ describe('LogsButton', () => {
   });
 
   it('streams a selected pod in chunks and ignores updates after unmount', async () => {
-    const requestAnimationFrameSpy = vi
+    const requestAnimationFrameSpy = testRunner
       .spyOn(window, 'requestAnimationFrame')
       .mockImplementation(callback => {
         callback(0);
@@ -763,7 +763,7 @@ describe('LogsButton', () => {
     });
 
     let onLogsCallback: any;
-    Pod.prototype.getLogs = vi.fn((...args: any[]) => {
+    Pod.prototype.getLogs = testRunner.fn((...args: any[]) => {
       onLogsCallback = args.find(arg => typeof arg === 'function');
       return () => {};
     }) as any;
@@ -808,12 +808,12 @@ describe('LogsButton', () => {
       });
 
       let onReconnectStop: (() => void) | undefined;
-      const cancels: Array<ReturnType<typeof vi.fn>> = [];
-      const getLogs = vi.spyOn(Pod.prototype, 'getLogs').mockImplementation((...args) => {
+      const cancels: Array<ReturnType<typeof testRunner.fn>> = [];
+      const getLogs = testRunner.spyOn(Pod.prototype, 'getLogs').mockImplementation((...args) => {
         if (args.length === 3) {
           onReconnectStop = args[2].onReconnectStop;
         }
-        const cancel = vi.fn();
+        const cancel = testRunner.fn();
         cancels.push(cancel);
         return cancel;
       });
@@ -886,7 +886,7 @@ describe('LogsButton', () => {
       },
     };
     mockClusterFetch.mockResolvedValue({ json: async () => ({ items: [restartedPod] }) });
-    Pod.prototype.getLogs = vi.fn(() => () => {}) as any;
+    Pod.prototype.getLogs = testRunner.fn(() => () => {}) as any;
 
     render(
       <TestContext>
@@ -927,7 +927,7 @@ describe('LogsButton', () => {
 
   it('refetches a selected pod with the selected Since window', async () => {
     mockClusterFetch.mockResolvedValue({ json: async () => ({ items: [mockPodData] }) });
-    Pod.prototype.getLogs = vi.fn(() => () => {}) as any;
+    Pod.prototype.getLogs = testRunner.fn(() => () => {}) as any;
 
     render(
       <TestContext>
@@ -938,7 +938,7 @@ describe('LogsButton', () => {
     const activityContent = mockActivityLaunch.mock.calls[0][0].content;
     render(<TestContext>{activityContent}</TestContext>);
 
-    const getLogsMock = vi.mocked(Pod.prototype.getLogs);
+    const getLogsMock = testRunner.mocked(Pod.prototype.getLogs);
     await waitFor(() => expect(getLogsMock).toHaveBeenCalled());
     getLogsMock.mockClear();
 
@@ -967,7 +967,7 @@ describe('LogsButton', () => {
 
   it('refetches the selected Since window when logs are populated and Follow is off', async () => {
     mockClusterFetch.mockResolvedValue({ json: async () => ({ items: [mockPodData] }) });
-    Pod.prototype.getLogs = vi.fn((...args: any[]) => {
+    Pod.prototype.getLogs = testRunner.fn((...args: any[]) => {
       const onLogs = args.find(arg => typeof arg === 'function');
       onLogs({ logs: ['log line 1\n'] });
       return () => {};
@@ -988,7 +988,7 @@ describe('LogsButton', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Follow' }));
 
     // With Follow off and logs already loaded, the stream is paused and not refetched.
-    const callsBefore = vi.mocked(Pod.prototype.getLogs).mock.calls.length;
+    const callsBefore = testRunner.mocked(Pod.prototype.getLogs).mock.calls.length;
     fireEvent.mouseDown(document.querySelectorAll('.MuiSelect-select')[3]);
     fireEvent.click(await screen.findByText('Last 15 minutes'));
 
@@ -999,11 +999,11 @@ describe('LogsButton', () => {
         expect.objectContaining({ sinceSeconds: 900, follow: false })
       );
     });
-    expect(vi.mocked(Pod.prototype.getLogs).mock.calls.length).toBeGreaterThan(callsBefore);
+    expect(testRunner.mocked(Pod.prototype.getLogs).mock.calls.length).toBeGreaterThan(callsBefore);
   });
 
   it('debounces processAllLogs and batches multiple pod updates', async () => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     mockClusterFetch.mockResolvedValue({
       json: async () => ({
         items: [
@@ -1016,7 +1016,7 @@ describe('LogsButton', () => {
     let pod1Callback: any;
     let pod2Callback: any;
 
-    Pod.prototype.getLogs = vi.fn(function (this: any, ...args: any[]) {
+    Pod.prototype.getLogs = testRunner.fn(function (this: any, ...args: any[]) {
       const onLogs = args.find(arg => typeof arg === 'function');
       if (this.getName() === 'pod-1') pod1Callback = onLogs;
       if (this.getName() === 'pod-2') pod2Callback = onLogs;
@@ -1046,7 +1046,7 @@ describe('LogsButton', () => {
 
     // Advance time by 250ms
     act(() => {
-      vi.advanceTimersByTime(250);
+      testRunner.advanceTimersByTime(250);
     });
 
     // Now it should be called once with aggregated logs
@@ -1055,11 +1055,11 @@ describe('LogsButton', () => {
     expect(written).toContain('[pod-1] 2023-01-01T00:00:01Z pod1 log');
     expect(written).toContain('[pod-2] 2023-01-01T00:00:02Z pod2 log');
 
-    vi.useRealTimers();
+    testRunner.useRealTimers();
   });
 
   it('orders entries of all pods within the same second', async () => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     mockClusterFetch.mockResolvedValue({
       json: async () => ({
         items: [
@@ -1071,7 +1071,7 @@ describe('LogsButton', () => {
 
     const callbacks: Record<string, (result: { logs: string[] }) => void> = {};
 
-    Pod.prototype.getLogs = vi.fn(function (this: any, ...args: any[]) {
+    Pod.prototype.getLogs = testRunner.fn(function (this: any, ...args: any[]) {
       callbacks[this.getName()] = args.find(arg => typeof arg === 'function');
       return () => {};
     }) as any;
@@ -1097,7 +1097,7 @@ describe('LogsButton', () => {
     });
 
     act(() => {
-      vi.advanceTimersByTime(250);
+      testRunner.advanceTimersByTime(250);
     });
 
     const written: string = mockXTermWrite.mock.calls[0][0];
@@ -1108,12 +1108,12 @@ describe('LogsButton', () => {
       'fourth',
     ]);
 
-    vi.useRealTimers();
+    testRunner.useRealTimers();
   });
 
   it('cancels timer on unmount', async () => {
-    vi.useFakeTimers();
-    const spy = vi.spyOn(global, 'clearTimeout');
+    testRunner.useFakeTimers();
+    const spy = testRunner.spyOn(global, 'clearTimeout');
 
     // Mock logs arrival to trigger timer
     mockClusterFetch.mockResolvedValue({
@@ -1121,7 +1121,7 @@ describe('LogsButton', () => {
     });
 
     let onLogsCallback: any;
-    Pod.prototype.getLogs = vi.fn((...args: any[]) => {
+    Pod.prototype.getLogs = testRunner.fn((...args: any[]) => {
       const onLogs = args.find(arg => typeof arg === 'function');
       onLogsCallback = onLogs;
       return () => {};
@@ -1146,11 +1146,11 @@ describe('LogsButton', () => {
     unmount();
     expect(spy).toHaveBeenCalled();
     spy.mockRestore();
-    vi.useRealTimers();
+    testRunner.useRealTimers();
   });
 
   it('launchWorkloadLogs opens Activity programmatically without a click', () => {
-    const dispatchMock = vi.fn();
+    const dispatchMock = testRunner.fn();
     launchWorkloadLogs(new Deployment(deploymentData as any) as any, dispatchMock);
 
     expect(mockActivityLaunch).toHaveBeenCalledWith(
@@ -1190,7 +1190,7 @@ describe('LogsButton', () => {
     const unknownItem = new UnknownWorkload({
       metadata: { name: 'unknown', uid: 'u-123' },
     });
-    const dispatchMock = vi.fn();
+    const dispatchMock = testRunner.fn();
     launchWorkloadLogs(unknownItem as any, dispatchMock);
 
     expect(mockActivityLaunch).not.toHaveBeenCalled();
@@ -1206,7 +1206,7 @@ describe('LogsButton', () => {
       metadata: { name: 'foreign-dep', namespace: 'default', uid: 'foreign-123' },
     });
 
-    const dispatchMock = vi.fn();
+    const dispatchMock = testRunner.fn();
     launchWorkloadLogs(foreignItem as any, dispatchMock);
 
     expect(mockActivityLaunch).toHaveBeenCalledWith(
@@ -1230,7 +1230,7 @@ describe('LogsButton', () => {
     let getLogsCallCount = 0;
     let onLogsCallback: any;
 
-    Pod.prototype.getLogs = vi.fn((...args: any[]) => {
+    Pod.prototype.getLogs = testRunner.fn((...args: any[]) => {
       getLogsCallCount++;
       const onLogs = args.find(arg => typeof arg === 'function');
       onLogsCallback = onLogs;
@@ -1298,7 +1298,7 @@ describe('LogsButton', () => {
   // are still queued append their entries a second time.
   it('does not duplicate the queued tail when the severity changes mid-drain', async () => {
     const frames: FrameRequestCallback[] = [];
-    const requestAnimationFrameSpy = vi
+    const requestAnimationFrameSpy = testRunner
       .spyOn(window, 'requestAnimationFrame')
       .mockImplementation(callback => {
         frames.push(callback);
@@ -1309,7 +1309,7 @@ describe('LogsButton', () => {
     });
 
     let onLogsCallback: any;
-    Pod.prototype.getLogs = vi.fn((...args: any[]) => {
+    Pod.prototype.getLogs = testRunner.fn((...args: any[]) => {
       onLogsCallback = args.find(arg => typeof arg === 'function');
       return () => {};
     }) as any;
@@ -1365,7 +1365,7 @@ describe('LogsButton', () => {
   });
 
   it('broadcasts severity updates to other hook instances', async () => {
-    const getLogsMock = vi.fn(() => {
+    const getLogsMock = testRunner.fn(() => {
       return () => {};
     });
     Pod.prototype.getLogs = getLogsMock;

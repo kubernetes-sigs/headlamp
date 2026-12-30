@@ -14,34 +14,33 @@
  * limitations under the License.
  */
 
-import { describe, expect, it, vi } from 'vitest';
 import type Node from '../../lib/k8s/node';
 import { filterNode } from './List';
 
-vi.mock('../../lib/k8s', () => ({
-  useConnectApi: vi.fn(),
+rs.mock('../../lib/k8s', () => ({
+  useConnectApi: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/node', () => ({
+rs.mock('../../lib/k8s/node', () => ({
   default: class Node {
-    static useMetrics = vi.fn(() => [null, null]);
-    static useList = vi.fn(() => ({ items: [] }));
+    static useMetrics: ReturnType<typeof testRunner.fn> = testRunner.fn(() => [null, null]);
+    static useList: ReturnType<typeof testRunner.fn> = testRunner.fn(() => ({ items: [] }));
   },
 }));
 
-vi.mock('./Charts', () => ({
+rs.mock('./Charts', () => ({
   UsageBarChart: () => null,
 }));
 
-vi.mock('./Details', () => ({
+rs.mock('./Details', () => ({
   NodeReadyLabel: () => null,
 }));
 
-vi.mock('./UpgradeVisualizationPanel', () => ({
+rs.mock('./UpgradeVisualizationPanel', () => ({
   default: () => null,
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: () => null,
 }));
 

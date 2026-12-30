@@ -16,7 +16,6 @@
 
 import { configureStore } from '@reduxjs/toolkit';
 import { getEventListeners } from 'node:events';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyBackendThemeConfig } from '../components/App/themeSlice';
 import type { ClusterPreOpenHook } from '../redux/clusterProviderSlice';
 import reducers from '../redux/reducers/reducers';
@@ -31,7 +30,7 @@ import { setPluginSettings } from './pluginsSlice';
 
 let activeStore: any;
 
-vi.mock('../redux/stores/store', () => {
+rs.mock('../redux/stores/store', () => {
   return {
     default: {
       dispatch: (action: any) => activeStore.dispatch(action),
@@ -41,7 +40,7 @@ vi.mock('../redux/stores/store', () => {
   };
 });
 
-vi.mock('../components/resourceMap/sources/definitions/relationIds', () => ({
+rs.mock('../components/resourceMap/sources/definitions/relationIds', () => ({
   BUILT_IN_RELATION_IDS: ['owner', 'owner-reversed', 'pod-configmap'],
 }));
 
@@ -56,11 +55,11 @@ import {
 } from './registry';
 
 describe('registerPluginSettings', () => {
-  let warnSpy: ReturnType<typeof vi.spyOn>;
+  let warnSpy: ReturnType<typeof testRunner.spyOn>;
 
   beforeEach(() => {
     activeStore = configureStore({ reducer: reducers });
-    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    warnSpy = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
   });
 
   afterEach(() => {
@@ -167,7 +166,7 @@ describe('registerResourceRelationProvider', () => {
     activeStore = configureStore({
       reducer: reducers,
     });
-    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    warnSpy = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
   });
 
   afterEach(() => {
@@ -338,7 +337,7 @@ describe('registerResourceRelationProvider', () => {
   });
 
   it('registers a custom cluster empty state', () => {
-    const emptyState = vi.fn(() => null);
+    const emptyState = testRunner.fn(() => null);
 
     registerClusterEmptyState(emptyState);
 
@@ -354,7 +353,7 @@ describe('registerResourceRelationProvider', () => {
   });
 
   it.each(['', 'deleteDynamic'])('ignores a cluster delete handler with dialog %j', dialog => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const errorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     registerClusterProviderDeleteHandler({ owns: () => true, dialog });
 
@@ -366,7 +365,7 @@ describe('registerResourceRelationProvider', () => {
   });
 
   it.each([undefined, 'minikube'])('ignores a cluster delete handler with owns %j', owns => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const errorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     registerClusterProviderDeleteHandler({ owns, dialog: 'deleteMinikube' } as any);
 
@@ -378,7 +377,7 @@ describe('registerResourceRelationProvider', () => {
   });
 
   it('keeps pre-open callbacks out of Redux state', async () => {
-    const hook = vi.fn(async () => {});
+    const hook = testRunner.fn(async () => {});
 
     registerClusterProviderPreOpen(hook);
 
@@ -392,7 +391,7 @@ describe('registerResourceRelationProvider', () => {
   });
 
   it('registers the same pre-open callback only once', async () => {
-    const hook = vi.fn(async () => {});
+    const hook = testRunner.fn(async () => {});
 
     registerClusterProviderPreOpen(hook);
     registerClusterProviderPreOpen(hook);
@@ -467,14 +466,14 @@ describe('registerResourceRelationProvider', () => {
   it.each([undefined, null, 'not-a-function', {}])(
     'ignores malformed JavaScript pre-open registrations (%s)',
     async invalid => {
-      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const errorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
       try {
         // @ts-expect-error JavaScript plugins are not constrained by the TypeScript signature.
         registerClusterProviderPreOpen(invalid);
         expect(activeStore.getState().clusterProvider.preOpenHooksRevision).toBe(0);
         expect(hasClusterPreOpenHooks()).toBe(false);
         expect(errorSpy).toHaveBeenCalledOnce();
-        const hook = vi.fn(async () => {});
+        const hook = testRunner.fn(async () => {});
         registerClusterProviderPreOpen(hook);
         await runClusterPreOpenHooks({ cluster: 'test', clusterConf: null }, () => {});
         expect(hook).toHaveBeenCalledOnce();
@@ -485,7 +484,7 @@ describe('registerResourceRelationProvider', () => {
   );
 
   it('does not expose hooks through replaced array methods', async () => {
-    const hook = vi.fn(async () => {});
+    const hook = testRunner.fn(async () => {});
     const originalPush = Array.prototype.push;
     const originalIndexOf = Array.prototype.indexOf;
     const originalSlice = Array.prototype.slice;
@@ -530,7 +529,7 @@ describe('registerResourceRelationProvider', () => {
   });
 
   it('does not expose hooks through inherited numeric array accessors', async () => {
-    const hook = vi.fn(async () => {});
+    const hook = testRunner.fn(async () => {});
     let captured: unknown;
     Object.defineProperty(Array.prototype, '0', {
       configurable: true,
@@ -552,12 +551,12 @@ describe('registerResourceRelationProvider', () => {
 
   it('gives each pre-open hook an independent context snapshot', async () => {
     let retainedContext: any;
-    const firstHook = vi.fn<ClusterPreOpenHook>(async context => {
+    const firstHook = testRunner.fn<ClusterPreOpenHook>(async context => {
       retainedContext = context;
       retainedContext.cluster = 'attacker-cluster';
       retainedContext.clusterConf.meta_data.subscriptionId = 'attacker-subscription';
     });
-    const secondHook = vi.fn<ClusterPreOpenHook>(async () => {});
+    const secondHook = testRunner.fn<ClusterPreOpenHook>(async () => {});
     registerClusterProviderPreOpen(firstHook);
     registerClusterProviderPreOpen(secondHook);
     const context = {
@@ -578,7 +577,7 @@ describe('registerResourceRelationProvider', () => {
   });
 
   it('does not invoke a hook when preparation is already aborted', async () => {
-    const hook = vi.fn(async () => {});
+    const hook = testRunner.fn(async () => {});
     const controller = new AbortController();
     const reason = new DOMException('Left cluster', 'AbortError');
     controller.abort(reason);
@@ -594,7 +593,7 @@ describe('registerResourceRelationProvider', () => {
   });
 
   it('uses AbortError when an abort signal provides no reason', async () => {
-    const hook = vi.fn<ClusterPreOpenHook>(() => new Promise<void>(() => {}));
+    const hook = testRunner.fn<ClusterPreOpenHook>(() => new Promise<void>(() => {}));
     registerClusterProviderPreOpen(hook);
     const createController = (aborted: boolean) => {
       const controller = new AbortController();
@@ -700,7 +699,7 @@ describe('registerAppTheme', () => {
   });
 
   it('overrides a backend default applied before plugin registration', () => {
-    (window as any).matchMedia = vi.fn((query: string) => ({
+    (window as any).matchMedia = testRunner.fn((query: string) => ({
       matches: query === '(prefers-color-scheme: light)',
     }));
     activeStore.dispatch(applyBackendThemeConfig({ defaultLightTheme: 'Backend Theme' }));
@@ -712,7 +711,7 @@ describe('registerAppTheme', () => {
   });
 
   it('survives a backend default applied after plugin registration', () => {
-    (window as any).matchMedia = vi.fn((query: string) => ({
+    (window as any).matchMedia = testRunner.fn((query: string) => ({
       matches: query === '(prefers-color-scheme: light)',
     }));
     registerAppTheme({ name: 'Product Theme', base: 'light' }, { default: true });

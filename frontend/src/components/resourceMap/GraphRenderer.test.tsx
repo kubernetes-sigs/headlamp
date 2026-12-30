@@ -17,11 +17,11 @@
 import { act, render } from '@testing-library/react';
 import { GraphRenderer } from './GraphRenderer';
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   reactFlowProps: undefined as Record<string, any> | undefined,
 }));
 
-vi.mock('@xyflow/react', () => ({
+rs.mock('@xyflow/react', () => ({
   Background: () => null,
   BackgroundVariant: { Dots: 'dots' },
   ConnectionMode: { Loose: 'loose' },
@@ -32,19 +32,19 @@ vi.mock('@xyflow/react', () => ({
   },
 }));
 
-vi.mock('./GraphControls', () => ({
+rs.mock('./GraphControls', () => ({
   GraphControls: ({ children }: { children: React.ReactNode }) => children,
 }));
 
-vi.mock('./edges/GraphEdgeComponent', () => ({
+rs.mock('./edges/GraphEdgeComponent', () => ({
   GraphEdgeComponent: () => null,
 }));
 
-vi.mock('./nodes/KubeObjectNode', () => ({
+rs.mock('./nodes/KubeObjectNode', () => ({
   KubeObjectNodeComponent: () => null,
 }));
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
@@ -54,7 +54,7 @@ describe('GraphRenderer', () => {
   });
 
   it('forwards continuous viewport movement through onMove', () => {
-    const onMove = vi.fn();
+    const onMove = testRunner.fn();
     render(<GraphRenderer nodes={[]} edges={[]} onMove={onMove} />);
 
     expect(mocks.reactFlowProps?.onMove).toBe(onMove);

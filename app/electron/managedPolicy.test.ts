@@ -17,7 +17,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyManagedBackendPolicy,
   loadManagedPolicy,
@@ -50,7 +49,7 @@ function windowsHelperRun(
     ...(options.rawPolicy !== undefined ? { rawPolicy: options.rawPolicy } : {}),
     ...(options.invalidType ? { invalidType: true } : {}),
   };
-  return vi.fn(async () => commandResult(Buffer.from(JSON.stringify(payload), 'utf8')));
+  return testRunner.fn(async () => commandResult(Buffer.from(JSON.stringify(payload), 'utf8')));
 }
 
 function registryRun(
@@ -84,7 +83,7 @@ function macOSManagedPreference(value: string): string {
 }
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  testRunner.restoreAllMocks();
   temporaryDirectories
     .splice(0)
     .forEach(directory => fs.rmSync(directory, { recursive: true, force: true }));
@@ -140,7 +139,7 @@ describe('managed desktop policy', () => {
 
   it('does not use the user-controllable ProgramData environment value', async () => {
     const readPaths: string[] = [];
-    vi.spyOn(fs, 'readFileSync').mockImplementation(filename => {
+    testRunner.spyOn(fs, 'readFileSync').mockImplementation(filename => {
       readPaths.push(String(filename));
       const error = Object.assign(new Error('missing'), { code: 'ENOENT' });
       throw error;
@@ -160,7 +159,7 @@ describe('managed desktop policy', () => {
 
   it('resolves machine settings from a non-C Windows system drive without using PowerShell or env vars', async () => {
     const readPaths: string[] = [];
-    vi.spyOn(fs, 'readFileSync').mockImplementation(filename => {
+    testRunner.spyOn(fs, 'readFileSync').mockImplementation(filename => {
       readPaths.push(String(filename));
       throw Object.assign(new Error('missing'), { code: 'ENOENT' });
     });
@@ -243,7 +242,7 @@ describe('managed desktop policy', () => {
         platform: 'win32',
         env: {},
         userDataPath: temporaryDirectory(),
-        run: vi.fn(() => {
+        run: testRunner.fn(() => {
           throw accessError;
         }),
       })
@@ -284,7 +283,7 @@ describe('managed desktop policy', () => {
       loadManagedPolicy({
         platform: 'darwin',
         userDataPath: temporaryDirectory(),
-        run: vi.fn(async () => commandResult(macOSPlist('[]'))) as any,
+        run: testRunner.fn(async () => commandResult(macOSPlist('[]'))) as any,
         macosManagedPreferencePaths: [filename],
       })
     ).rejects.toThrow(/must contain a JSON object/);
@@ -292,7 +291,9 @@ describe('managed desktop policy', () => {
 
   it('loads a macOS managed preference', async () => {
     const filename = macOSManagedPreference('{"backend":{"cache-enabled":true}}');
-    const run = vi.fn(async () => commandResult(macOSPlist('{"backend":{"cache-enabled":true}}')));
+    const run = testRunner.fn(async () =>
+      commandResult(macOSPlist('{"backend":{"cache-enabled":true}}'))
+    );
 
     const policy = await loadManagedPolicy({
       platform: 'darwin',
@@ -317,7 +318,7 @@ describe('managed desktop policy', () => {
   it('does not trust an alternate Windows root supplied through the environment', async () => {
     const executables: string[] = [];
     const readPaths: string[] = [];
-    vi.spyOn(fs, 'readFileSync').mockImplementation(filename => {
+    testRunner.spyOn(fs, 'readFileSync').mockImplementation(filename => {
       readPaths.push(String(filename));
       throw Object.assign(new Error('missing'), { code: 'ENOENT' });
     });
@@ -327,7 +328,7 @@ describe('managed desktop policy', () => {
       env: { SystemRoot: 'D:\\Windows', windir: 'D:\\Windows', ProgramData: 'D:\\FakeData' },
       userDataPath: temporaryDirectory(),
       backendExecutable: String.raw`C:\Program Files\Headlamp\headlamp-server.exe`,
-      run: vi.fn(async (file: string) => {
+      run: testRunner.fn(async (file: string) => {
         executables.push(file);
         return commandResult(
           JSON.stringify({ programData: String.raw`C:\ProgramData`, found: false })
@@ -359,7 +360,7 @@ describe('managed desktop policy', () => {
       platform: 'darwin',
       env: {},
       userDataPath: temporaryDirectory(),
-      run: vi.fn(async () => commandResult(plist)) as any,
+      run: testRunner.fn(async () => commandResult(plist)) as any,
       macosManagedPreferencePaths: [filename],
     });
 
@@ -369,7 +370,7 @@ describe('managed desktop policy', () => {
 
   it('checks user-scoped macOS managed preferences before device-wide preferences and fails closed on EACCES', async () => {
     const statPaths: string[] = [];
-    vi.spyOn(fs, 'statSync').mockImplementation(filename => {
+    testRunner.spyOn(fs, 'statSync').mockImplementation(filename => {
       statPaths.push(String(filename));
       throw Object.assign(new Error('missing'), { code: 'ENOENT' });
     });
@@ -378,7 +379,7 @@ describe('managed desktop policy', () => {
       platform: 'darwin',
       env: {},
       userDataPath: temporaryDirectory(),
-      run: vi.fn() as any,
+      run: testRunner.fn() as any,
       appId: 'io.example.desktop',
     });
 
@@ -387,7 +388,7 @@ describe('managed desktop policy', () => {
       '/Library/Managed Preferences/io.example.desktop.plist',
     ]);
 
-    vi.spyOn(fs, 'statSync').mockImplementation(() => {
+    testRunner.spyOn(fs, 'statSync').mockImplementation(() => {
       throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
     });
     await expect(
@@ -395,7 +396,7 @@ describe('managed desktop policy', () => {
         platform: 'darwin',
         env: {},
         userDataPath: temporaryDirectory(),
-        run: vi.fn() as any,
+        run: testRunner.fn() as any,
         appId: 'io.example.desktop',
       })
     ).rejects.toThrow('permission denied');
@@ -406,7 +407,9 @@ describe('managed desktop policy', () => {
     const explicit = path.join(directory, 'user-policy.json');
     fs.writeFileSync(explicit, '{"defaults":{"theme":"light"}}');
     const filename = macOSManagedPreference('{"defaults":{"theme":"dark"}}');
-    const run = vi.fn(async () => commandResult(macOSPlist('{"defaults":{"theme":"dark"}}')));
+    const run = testRunner.fn(async () =>
+      commandResult(macOSPlist('{"defaults":{"theme":"dark"}}'))
+    );
 
     const policy = await loadManagedPolicy({
       platform: 'darwin',
@@ -423,7 +426,7 @@ describe('managed desktop policy', () => {
   });
 
   it('falls back only when a macOS managed preference is absent', async () => {
-    const run = vi.fn(async () => commandResult('unexpected'));
+    const run = testRunner.fn(async () => commandResult('unexpected'));
     const policy = await loadManagedPolicy({
       platform: 'darwin',
       env: {},
@@ -444,7 +447,7 @@ describe('managed desktop policy', () => {
         platform: 'darwin',
         env: {},
         userDataPath: temporaryDirectory(),
-        run: vi.fn(() => {
+        run: testRunner.fn(() => {
           throw accessError;
         }) as any,
         macosManagedPreferencePaths: [filename],
@@ -485,7 +488,7 @@ describe('managed desktop policy', () => {
   it('does not hide unexpected policy file access failures', async () => {
     const filename = path.join(temporaryDirectory(), 'policy.json');
     const error = Object.assign(new Error('access denied'), { code: 'EACCES' });
-    vi.spyOn(fs, 'readFileSync').mockImplementation(() => {
+    testRunner.spyOn(fs, 'readFileSync').mockImplementation(() => {
       throw error;
     });
 
@@ -525,7 +528,9 @@ describe('managed desktop policy', () => {
 
   it('uses the app bundle identifier for macOS managed preferences', async () => {
     const filename = macOSManagedPreference('{"backend":{"cache-enabled":true}}');
-    const run = vi.fn(async () => commandResult(macOSPlist('{"backend":{"cache-enabled":true}}')));
+    const run = testRunner.fn(async () =>
+      commandResult(macOSPlist('{"backend":{"cache-enabled":true}}'))
+    );
 
     await loadManagedPolicy({
       platform: 'darwin',
@@ -546,7 +551,7 @@ describe('managed desktop policy', () => {
 
   it('preserves Unicode in macOS managed preferences', async () => {
     const filename = macOSManagedPreference('{"backend":{"log-level":"詳細"}}');
-    const run = vi.fn(async () =>
+    const run = testRunner.fn(async () =>
       commandResult(Buffer.from(macOSPlist('{"backend":{"log-level":"詳細"}}')))
     );
 
@@ -606,7 +611,7 @@ describe('managed desktop policy', () => {
   });
 
   it('spawns the backend with every parsed backend option above managed policy', () => {
-    const spawn = vi.fn(() => ({ pid: 42 } as any));
+    const spawn = testRunner.fn(() => ({ pid: 42 } as any));
     const launch = spawnBackendWithManagedPolicy(
       spawn,
       '/bundle/headlamp-server',
@@ -709,7 +714,7 @@ describe('managed desktop policy', () => {
   });
 
   it('uses the last value when a string backend option is repeated on the command line', () => {
-    const spawn = vi.fn(() => ({ pid: 7 } as any));
+    const spawn = testRunner.fn(() => ({ pid: 7 } as any));
     const launch = spawnBackendWithManagedPolicy(
       spawn,
       '/bundle/headlamp-server',
@@ -754,7 +759,7 @@ describe('managed desktop policy', () => {
           platform: 'win32',
           env: {},
           userDataPath: temporaryDirectory(),
-          run: vi.fn(async () => commandResult(stdout)) as any,
+          run: testRunner.fn(async () => commandResult(stdout)) as any,
         })
       ).rejects.toThrow();
     }
@@ -777,7 +782,7 @@ describe('managed desktop policy', () => {
         platform: 'win32',
         env: {},
         userDataPath: temporaryDirectory(),
-        run: vi.fn(async () => commandResult(stdout)) as any,
+        run: testRunner.fn(async () => commandResult(stdout)) as any,
       });
       expect(policy.backend).toEqual({ 'log-level': 'warn' });
     }
@@ -789,7 +794,7 @@ describe('managed desktop policy', () => {
       loadManagedPolicy({
         platform: 'darwin',
         userDataPath: temporaryDirectory(),
-        run: vi.fn(async () =>
+        run: testRunner.fn(async () =>
           commandResult('<plist><dict><dict/><key>PolicyJSON</key><string/></dict></plist>')
         ) as any,
         macosManagedPreferencePaths: [emptyFilename],
@@ -801,7 +806,7 @@ describe('managed desktop policy', () => {
       loadManagedPolicy({
         platform: 'darwin',
         userDataPath: temporaryDirectory(),
-        run: vi.fn(async () =>
+        run: testRunner.fn(async () =>
           commandResult('<plist><dict><key>PolicyJSON</key><true/></dict></plist>')
         ) as any,
         macosManagedPreferencePaths: [nonStringFilename],
@@ -812,7 +817,7 @@ describe('managed desktop policy', () => {
     const policy = await loadManagedPolicy({
       platform: 'darwin',
       userDataPath: temporaryDirectory(),
-      run: vi.fn(async () =>
+      run: testRunner.fn(async () =>
         commandResult(
           '<plist><dict><key>PolicyJSON</key><string>{"backend":{"log-level":"&#100;&#x65;&#98;ug&amp;&apos;\\&quot;&lt;&gt;"}}</string></dict></plist>'
         )
@@ -823,25 +828,25 @@ describe('managed desktop policy', () => {
   });
 
   it('skips non-directory macOS policy paths and invalid plist documents', async () => {
-    vi.spyOn(fs, 'statSync').mockImplementation(() => {
+    testRunner.spyOn(fs, 'statSync').mockImplementation(() => {
       throw Object.assign(new Error('not a directory'), { code: 'ENOTDIR' });
     });
     await expect(
       loadManagedPolicy({
         platform: 'darwin',
         userDataPath: temporaryDirectory(),
-        run: vi.fn() as any,
+        run: testRunner.fn() as any,
         macosManagedPreferencePaths: ['/missing/policy.plist'],
       })
     ).resolves.toEqual({ backend: {} });
 
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
     const filename = macOSManagedPreference('placeholder');
     await expect(
       loadManagedPolicy({
         platform: 'darwin',
         userDataPath: temporaryDirectory(),
-        run: vi.fn(async () => commandResult('not a plist')) as any,
+        run: testRunner.fn(async () => commandResult('not a plist')) as any,
         macosManagedPreferencePaths: [filename],
       })
     ).rejects.toThrow(/could not be parsed/);
@@ -849,7 +854,7 @@ describe('managed desktop policy', () => {
 
   it('uses the trusted default for malformed ProgramData helper output', async () => {
     const readPaths: string[] = [];
-    vi.spyOn(fs, 'readFileSync').mockImplementation(filename => {
+    testRunner.spyOn(fs, 'readFileSync').mockImplementation(filename => {
       readPaths.push(String(filename));
       throw Object.assign(new Error('missing'), { code: 'ENOENT' });
     });

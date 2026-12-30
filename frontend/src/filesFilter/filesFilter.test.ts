@@ -16,7 +16,6 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sync } from './filesFilter';
 
 const testDir = path.join(__dirname, 'test-files');

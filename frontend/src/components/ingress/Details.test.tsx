@@ -17,24 +17,23 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
 import { I18nextProvider } from 'react-i18next';
-import { vi } from 'vitest';
 import i18n from '../../i18n/config';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import IngressDetails from './Details';
 
-const { mockDetailsGrid } = vi.hoisted(() => ({
-  mockDetailsGrid: vi.fn(),
+const { mockDetailsGrid } = rs.hoisted(() => ({
+  mockDetailsGrid: testRunner.fn(),
 }));
 
-vi.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;
   },
 }));
 
-vi.mock('../../lib/k8s/ingress', () => ({
+rs.mock('../../lib/k8s/ingress', () => ({
   default: { kind: 'Ingress' },
 }));
 

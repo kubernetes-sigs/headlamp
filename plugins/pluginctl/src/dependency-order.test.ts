@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
 import type MultiPluginManagerType from './multi-plugin-management';
 import type { PluginConfig } from './multi-plugin-management';
 
@@ -30,7 +30,7 @@ beforeEach(() => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pluginctl-order-'));
 });
 afterEach(() => {
-  vi.restoreAllMocks();
+  testRunner.restoreAllMocks();
   fs.rmSync(directory, { recursive: true, force: true });
 });
 function setup(
@@ -53,7 +53,7 @@ function setup(
   const cleanupOwner = manager as unknown as {
     _cleanupUnusedPlugins(plugins: Set<string>): void;
   };
-  const cleanup = vi.spyOn(cleanupOwner, '_cleanupUnusedPlugins').mockImplementation(() => {});
+  const cleanup = testRunner.spyOn(cleanupOwner, '_cleanupUnusedPlugins').mockImplementation(() => {});
   return { manager, config, cleanup };
 }
 for (const parallel of [false, true]) {
@@ -69,7 +69,7 @@ for (const parallel of [false, true]) {
       );
       const finished = new Set<string>();
       const order: string[] = [];
-      vi.spyOn(manager, 'installPlugin').mockImplementation(async plugin => {
+      testRunner.spyOn(manager, 'installPlugin').mockImplementation(async plugin => {
         for (const dependency of plugin.dependencies || [])
           expect(finished.has(dependency)).toBe(true);
         await Promise.resolve();
@@ -89,7 +89,7 @@ for (const parallel of [false, true]) {
         [{ name: 'dependent', dependencies: ['missing'] }],
         parallel
       );
-      const install = vi.spyOn(manager, 'installPlugin').mockResolvedValue();
+      const install = testRunner.spyOn(manager, 'installPlugin').mockResolvedValue();
       await expect(manager.installFromConfig(config)).rejects.toThrow(/missing/i);
       expect(install).not.toHaveBeenCalled();
       expect(cleanup).not.toHaveBeenCalled();
@@ -102,7 +102,7 @@ for (const parallel of [false, true]) {
         ],
         parallel
       );
-      const install = vi.spyOn(manager, 'installPlugin').mockResolvedValue();
+      const install = testRunner.spyOn(manager, 'installPlugin').mockResolvedValue();
       await expect(manager.installFromConfig(config)).rejects.toThrow(/Circular dependencies/);
       expect(install).not.toHaveBeenCalled();
     });
@@ -117,7 +117,7 @@ for (const parallel of [false, true]) {
         parallel
       );
       const called: string[] = [];
-      vi.spyOn(manager, 'installPlugin').mockImplementation(async plugin => {
+      testRunner.spyOn(manager, 'installPlugin').mockImplementation(async plugin => {
         called.push(plugin.name);
         if (plugin.name === 'base') throw new Error('Fixture install failure');
       });
@@ -153,7 +153,7 @@ test('independent installs overlap without exceeding maxConcurrent', async () =>
   const barrier = new Promise<void>(resolve => {
     release = resolve;
   });
-  const install = vi.spyOn(manager, 'installPlugin').mockImplementation(async () => {
+  const install = testRunner.spyOn(manager, 'installPlugin').mockImplementation(async () => {
     active++;
     peak = Math.max(peak, active);
     if (active === 2) release();
@@ -181,11 +181,11 @@ test('serializes overlapping configurations for one inventory', async () => {
   const reachedFirst = new Promise<void>(resolve => {
     firstReached = resolve;
   });
-  vi.spyOn(first.manager, 'installPlugin').mockImplementation(async () => {
+  testRunner.spyOn(first.manager, 'installPlugin').mockImplementation(async () => {
     firstReached();
     await firstHeld;
   });
-  const secondInstall = vi.spyOn(second.manager, 'installPlugin').mockResolvedValue();
+  const secondInstall = testRunner.spyOn(second.manager, 'installPlugin').mockResolvedValue();
 
   const firstRun = first.manager.installFromConfig(first.config);
   await reachedFirst;
@@ -220,7 +220,7 @@ test('rejects a queued configuration run without waiting for the active run', as
   const firstStarted = new Promise<void>(resolve => {
     reachedFirst = resolve;
   });
-  vi.spyOn(first.manager, 'installPlugin').mockImplementation(async () => {
+  testRunner.spyOn(first.manager, 'installPlugin').mockImplementation(async () => {
     reachedFirst();
     await firstHeld;
   });
@@ -239,7 +239,7 @@ test('rejects a queued configuration run without waiting for the active run', as
 test('falls back to the resolved inventory key after a canonicalization error', async () => {
   const config = path.join(directory, 'plugins.json');
   fs.writeFileSync(config, JSON.stringify({ plugins: [] }));
-  vi.spyOn(fs.realpathSync, 'native').mockImplementation(() => {
+  testRunner.spyOn(fs.realpathSync, 'native').mockImplementation(() => {
     throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
   });
   const manager = new MultiPluginManager(directory);
@@ -252,7 +252,7 @@ test('falls back to the resolved inventory key after a canonicalization error', 
 test('falls back for non-objects and handles a missing canonical root', async () => {
   const config = path.join(directory, 'plugins.json');
   fs.writeFileSync(config, JSON.stringify({ plugins: [] }));
-  const canonical = vi.spyOn(fs.realpathSync, 'native');
+  const canonical = testRunner.spyOn(fs.realpathSync, 'native');
   canonical.mockImplementationOnce(() => {
     throw 'missing';
   });
@@ -267,7 +267,7 @@ test('falls back for non-objects and handles a missing canonical root', async ()
 test('emits config progress and accepts omitted install options', async () => {
   const config = path.join(directory, 'plugins.json');
   fs.writeFileSync(config, JSON.stringify({ plugins: [] }));
-  const progress = vi.fn();
+  const progress = testRunner.fn();
   const manager = new MultiPluginManager(directory, '', progress);
 
   await manager.installFromConfig(config);
@@ -287,9 +287,9 @@ test('wraps progress for a configured bulk manager', async () => {
       ],
     })
   );
-  const progress = vi.fn();
+  const progress = testRunner.fn();
   const manager = new MultiPluginManager(directory, '1.2.3', progress);
-  vi.spyOn(manager, 'installPlugin').mockImplementation(async (_plugin, report) => {
+  testRunner.spyOn(manager, 'installPlugin').mockImplementation(async (_plugin, report) => {
     report!({ message: 'Installed fixture' });
   });
 
@@ -302,7 +302,7 @@ test('wraps progress for a configured bulk manager', async () => {
 
 test('passes explicit plugin versions and Headlamp versions to the package installer', async () => {
   const PluginManager = require('../dist/src/plugin-management').PluginManager;
-  const install = vi.spyOn(PluginManager, 'install').mockResolvedValue(undefined);
+  const install = testRunner.spyOn(PluginManager, 'install').mockResolvedValue(undefined);
   const manager = new MultiPluginManager(directory, '1.2.3');
 
   await manager.installPlugin({
@@ -337,7 +337,7 @@ test('stops a configuration after cancellation during validation', async () => {
   const internals = manager as unknown as {
     validateConfig(path: string): Promise<{ plugins: []; installOptions?: object }>;
   };
-  vi.spyOn(internals, 'validateConfig').mockImplementation(async () => {
+  testRunner.spyOn(internals, 'validateConfig').mockImplementation(async () => {
     controller.abort();
     return { plugins: [] };
   });
@@ -361,7 +361,7 @@ test('stops a parallel configuration before an aborted chunk starts', async () =
   const internals = manager as unknown as {
     _createOptimalChunks(graph: Map<string, string[]>, maxConcurrent: number): string[][];
   };
-  const chunks = vi.spyOn(internals, '_createOptimalChunks').mockImplementation(() => {
+  const chunks = testRunner.spyOn(internals, '_createOptimalChunks').mockImplementation(() => {
     controller.abort();
     return [['example']];
   });

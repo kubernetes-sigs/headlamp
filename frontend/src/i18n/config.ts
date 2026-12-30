@@ -20,6 +20,10 @@ import { initReactI18next } from 'react-i18next';
 import sharedConfig from './i18nextSharedConfig.mjs';
 
 const en = {}; // To keep TS happy.
+const localeLoaders = import.meta.glob<() => Promise<Record<string, unknown>>>(
+  './locales/**/*.json',
+  { import: 'default' }
+);
 
 export const supportedLanguages: {
   [langCode: string]: {
@@ -170,9 +174,14 @@ i18next
       namespace: Namespace,
       callback: (errorValue: unknown, translations: null | (typeof en)[Namespace]) => void
     ) {
-      import(`./locales/${language.toLowerCase()}/${namespace}.json?import=default`)
+      const load = localeLoaders[`./locales/${language.toLowerCase()}/${namespace}.json`];
+      if (!load) {
+        callback(new Error(`Missing locale ${language}/${namespace}`), null);
+        return;
+      }
+      load()
         .then(resources => {
-          callback(null, resources.default);
+          callback(null, resources as (typeof en)[Namespace]);
         })
         .catch(error => {
           callback(error, null);

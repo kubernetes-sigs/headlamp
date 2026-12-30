@@ -18,7 +18,7 @@ import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
 import { Meta, StoryFn } from '@storybook/react';
 import React from 'react';
-import NotFoundImage from '../../../assets/headlamp-404.svg';
+import NotFoundImage from '../../../assets/headlamp-404.svg?url';
 import ErrorComponent, { ErrorComponentProps } from '.';
 
 export default {

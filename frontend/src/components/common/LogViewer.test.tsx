@@ -19,12 +19,11 @@ import { FitAddon } from '@xterm/addon-fit';
 import type { SearchAddon } from '@xterm/addon-search';
 import type { Terminal } from '@xterm/xterm';
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import * as xtermLoader from './loadXterm';
 import { LogViewer, LogViewerProps, SearchPopover } from './LogViewer';
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, values: Record<string, unknown> = {}) =>
       (key.split('|')[1] || key).replace(/{{\s*(\w+)\s*}}/g, (_, name) => String(values[name])),
@@ -36,7 +35,7 @@ function makeSearchAddon() {
   const listeners = new Set<(results: Results) => void>();
   const addon = {
     // xterm emits this event synchronously from findNext, including for zero matches.
-    findNext: vi.fn((term: string) => {
+    findNext: testRunner.fn((term: string) => {
       const resultCount = term === 'Connection' ? 1 : 0;
       listeners.forEach(listener => listener({ resultIndex: resultCount ? 0 : -1, resultCount }));
       return resultCount > 0;
@@ -45,8 +44,8 @@ function makeSearchAddon() {
       listeners.add(listener);
       return { dispose: () => listeners.delete(listener) };
     },
-    clearDecorations: vi.fn(),
-    clearActiveDecoration: vi.fn(),
+    clearDecorations: testRunner.fn(),
+    clearActiveDecoration: testRunner.fn(),
   };
   return { ref: { current: addon as unknown as SearchAddon }, listeners };
 }
@@ -85,17 +84,17 @@ describe('SearchPopover', () => {
 });
 
 describe('LogViewer', () => {
-  const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue();
+  const writeText = testRunner.fn<(text: string) => Promise<void>>().mockResolvedValue();
 
   beforeEach(async () => {
-    vi.stubGlobal('navigator', Object.assign(navigator, { clipboard: { writeText } }));
+    testRunner.stubGlobal('navigator', Object.assign(navigator, { clipboard: { writeText } }));
     await xtermLoader.loadXtermWithSearch();
   });
 
   afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
+    testRunner.useRealTimers();
+    testRunner.unstubAllGlobals();
+    testRunner.restoreAllMocks();
   });
 
   function viewer(props: Partial<LogViewerProps>) {
@@ -151,9 +150,9 @@ describe('LogViewer', () => {
   });
 
   it('fits the terminal once the viewer has settled on a size, unless it is hidden', () => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     let resize = () => {};
-    vi.stubGlobal(
+    testRunner.stubGlobal(
       'ResizeObserver',
       class {
         constructor(private callback: () => void) {}
@@ -164,31 +163,31 @@ describe('LogViewer', () => {
         disconnect() {}
       }
     );
-    const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(800);
-    const fit = vi.spyOn(FitAddon.prototype, 'fit');
+    const width = testRunner.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(800);
+    const fit = testRunner.spyOn(FitAddon.prototype, 'fit');
     render(viewer({}));
     fit.mockClear();
 
     // An animated panel reports many sizes on the way to its final one.
     for (let step = 0; step < 5; step++) {
       resize();
-      vi.advanceTimersByTime(50);
+      testRunner.advanceTimersByTime(50);
     }
     expect(fit).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(100);
+    testRunner.advanceTimersByTime(100);
     expect(fit).toHaveBeenCalledTimes(1);
 
     width.mockReturnValue(0);
     resize();
-    vi.advanceTimersByTime(200);
+    testRunner.advanceTimersByTime(200);
     expect(fit).toHaveBeenCalledTimes(1);
   });
 
   it('opens search once xterm has loaded', async () => {
     const modules = await xtermLoader.loadXtermWithSearch();
     const loading = Promise.withResolvers<xtermLoader.XtermWithSearchModules>();
-    vi.spyOn(xtermLoader, 'getLoadedXtermWithSearch').mockReturnValue(null);
-    vi.spyOn(xtermLoader, 'loadXtermWithSearch').mockReturnValue(loading.promise);
+    testRunner.spyOn(xtermLoader, 'getLoadedXtermWithSearch').mockReturnValue(null);
+    testRunner.spyOn(xtermLoader, 'loadXtermWithSearch').mockReturnValue(loading.promise);
     render(viewer({ logs: ['Connection\n'] }));
     fireEvent.click(screen.getByRole('button', { name: 'Find' }));
     expect(screen.queryByPlaceholderText('Find')).not.toBeInTheDocument();
@@ -200,9 +199,11 @@ describe('LogViewer', () => {
   });
 
   it('tells the user when xterm fails to load', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(xtermLoader, 'getLoadedXtermWithSearch').mockReturnValue(null);
-    vi.spyOn(xtermLoader, 'loadXtermWithSearch').mockRejectedValue(new Error('chunk failed'));
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(xtermLoader, 'getLoadedXtermWithSearch').mockReturnValue(null);
+    testRunner
+      .spyOn(xtermLoader, 'loadXtermWithSearch')
+      .mockRejectedValue(new Error('chunk failed'));
 
     render(viewer({}));
 

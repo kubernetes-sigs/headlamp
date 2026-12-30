@@ -33,30 +33,34 @@ const unitOutput = path.join(output, 'unit');
 const unitRaw = path.join(output, 'raw-unit');
 const combinedRaw = path.join(output, 'raw');
 const hook = path.join(root, 'scripts', 'coverage-hook.cjs');
-const vitestPackagePath = require.resolve('vitest/package.json');
-const vitestBin = require(vitestPackagePath).bin;
-const vitest = path.resolve(
-  path.dirname(vitestPackagePath),
-  typeof vitestBin === 'string' ? vitestBin : vitestBin.vitest
+const rstestPackagePath = require.resolve('@rstest/core/package.json');
+const rstestBin = require(rstestPackagePath).bin;
+const rstest = path.resolve(
+  path.dirname(rstestPackagePath),
+  typeof rstestBin === 'string' ? rstestBin : rstestBin.rstest
 );
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'pluginctl-coverage-'));
 
-function run(args: string[], coverageDirectory: string): void {
-  const requireOption = `--require=${JSON.stringify(hook)}`;
-  const nodeOptions = process.env.NODE_OPTIONS
-    ? `${process.env.NODE_OPTIONS} ${requireOption}`
-    : requireOption;
+function run(args: string[], coverageDirectory: string, instrumentCommonJs = true): void {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    TMPDIR: temporary,
+    TMP: temporary,
+    TEMP: temporary,
+  };
+  if (instrumentCommonJs) {
+    const requireOption = `--require=${JSON.stringify(hook)}`;
+    env.NODE_OPTIONS = process.env.NODE_OPTIONS
+      ? `${process.env.NODE_OPTIONS} ${requireOption}`
+      : requireOption;
+    env.PLUGINCTL_COVERAGE_DIRECTORY = coverageDirectory;
+  } else {
+    delete env.PLUGINCTL_COVERAGE_DIRECTORY;
+  }
   const result = spawnSync(process.execPath, args, {
     cwd: root,
     stdio: 'inherit',
-    env: {
-      ...process.env,
-      TMPDIR: temporary,
-      TMP: temporary,
-      TEMP: temporary,
-      PLUGINCTL_COVERAGE_DIRECTORY: coverageDirectory,
-      NODE_OPTIONS: nodeOptions,
-    },
+    env,
   });
   if (result.error) throw result.error;
   if (result.signal || result.status === null)
@@ -99,7 +103,23 @@ try {
   const targets = listCoverageTargets(root);
   const allowed = new Set(targets);
 
-  run([vitest, 'run', '--exclude', 'src/plugin-management.desktop.test.ts'], unitRaw);
+  run(
+    [
+      rstest,
+      'run',
+      '--exclude',
+      'src/plugin-management.desktop.test.ts',
+      '--coverage.enabled',
+      '--coverage.provider',
+      'istanbul',
+      '--coverage.reporters',
+      'json',
+      '--coverage.reportsDirectory',
+      unitRaw,
+    ],
+    unitRaw,
+    false
+  );
 
   const unitCoverage = seedCoverageMap(targets);
   mergeRawDirectory(unitCoverage, unitRaw, allowed);

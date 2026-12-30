@@ -16,30 +16,29 @@
 
 import '../../i18n/config';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { TestContext } from '../../test';
 import ChildGroupsSection from './ChildGroups';
 
-const { mockCompositeList, mockPodGroupList, mockTable } = vi.hoisted(() => ({
-  mockCompositeList: vi.fn(),
-  mockPodGroupList: vi.fn(),
-  mockTable: vi.fn(),
+const { mockCompositeList, mockPodGroupList, mockTable } = rs.hoisted(() => ({
+  mockCompositeList: testRunner.fn(),
+  mockPodGroupList: testRunner.fn(),
+  mockTable: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/compositePodGroup', () => ({
+rs.mock('../../lib/k8s/compositePodGroup', () => ({
   default: { useList: mockCompositeList },
 }));
 
-vi.mock('../../lib/k8s/podGroup', () => ({
+rs.mock('../../lib/k8s/podGroup', () => ({
   default: { useList: mockPodGroupList },
 }));
 
-vi.mock('../common/SectionBox', () => ({
+rs.mock('../common/SectionBox', () => ({
   SectionBox: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
-vi.mock('../common/SimpleTable', () => ({
+rs.mock('../common/SimpleTable', () => ({
   default: (props: any) => {
     mockTable(props);
     return null;

@@ -18,7 +18,6 @@ import spawn from 'cross-spawn';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, expect, it } from 'vitest';
 
 let temporaryDirectory: string | undefined;
 

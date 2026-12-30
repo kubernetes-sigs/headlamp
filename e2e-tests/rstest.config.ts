@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 The Kubernetes Authors
+ * Copyright 2025 The Kubernetes Authors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,11 +14,19 @@
  * limitations under the License.
  */
 
-import { afterAll } from 'vitest';
+import { defineConfig } from '@rstest/core';
 
-afterAll(() => {
-  const flush = (globalThis as { __pluginctlFlushCoverage?: () => void }).__pluginctlFlushCoverage;
-  if (typeof flush === 'function') {
-    flush();
-  }
+export default defineConfig({
+  include: ['tests/**/*.test.ts'],
+  globals: true,
+  setupFiles: ['./tests/testRunner.ts'],
+  coverage: {
+    provider: 'istanbul',
+    reporters: ['text'],
+    include: ['tests/a11yHelper.ts'],
+    exclude: ['tests/**/*.test.ts'],
+    thresholds: {
+      branches: 80,
+    },
+  },
 });

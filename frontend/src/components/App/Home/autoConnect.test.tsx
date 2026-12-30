@@ -17,26 +17,25 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import React from 'react';
-import { beforeEach, describe, expect, it, Mock, vi } from 'vitest';
 import { TestContext } from '../../../test';
 
 // Mock the data-fetching hooks so we can assert exactly which clusters Home
 // auto-connects to. Home must only poll recently-used clusters, not all.
-vi.mock('../../../lib/k8s', () => ({
-  useClustersConf: vi.fn(() => ({})),
-  useClustersVersion: vi.fn(() => [{}, {}]),
+rs.mock('../../../lib/k8s', () => ({
+  useClustersConf: testRunner.fn(() => ({})),
+  useClustersVersion: testRunner.fn(() => [{}, {}]),
 }));
 
-vi.mock('../../../lib/k8s/event', () => ({
+rs.mock('../../../lib/k8s/event', () => ({
   default: class Event {},
-  useEventWarningList: vi.fn(() => ({})),
+  useEventWarningList: testRunner.fn(() => ({})),
 }));
 
 // Keep the test focused on the auto-connect wiring by stubbing the heavy children.
-vi.mock('./ClusterTable', () => ({ default: () => null }));
-vi.mock('./RecentClusters', () => ({ default: () => null }));
-vi.mock('../../project/ProjectList', () => ({ default: () => null }));
-vi.mock('../../common/SectionBox', () => ({
+rs.mock('./ClusterTable', () => ({ default: () => null }));
+rs.mock('./RecentClusters', () => ({ default: () => null }));
+rs.mock('../../project/ProjectList', () => ({ default: () => null }));
+rs.mock('../../common/SectionBox', () => ({
   default: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
 }));
 
@@ -62,8 +61,8 @@ describe('Home auto-connect gating', () => {
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
-    vi.clearAllMocks();
-    (useClustersConf as Mock).mockReturnValue({
+    testRunner.clearAllMocks();
+    (useClustersConf as TestMock).mockReturnValue({
       c1: { name: 'c1' },
       c2: { name: 'c2' },
       c3: { name: 'c3' },
@@ -73,10 +72,12 @@ describe('Home auto-connect gating', () => {
   it('does not poll any cluster when there are no recently-used clusters', () => {
     renderHome();
 
-    const polledVersions = (useClustersVersion as Mock).mock.calls[0][0] as Array<{ name: string }>;
+    const polledVersions = (useClustersVersion as TestMock).mock.calls[0][0] as Array<{
+      name: string;
+    }>;
     expect(polledVersions.map(c => c.name)).toEqual([]);
 
-    const polledWarnings = (useEventWarningList as Mock).mock.calls[0][0] as string[];
+    const polledWarnings = (useEventWarningList as TestMock).mock.calls[0][0] as string[];
     expect(polledWarnings).toEqual([]);
   });
 
@@ -85,23 +86,25 @@ describe('Home auto-connect gating', () => {
 
     renderHome();
 
-    const polledVersions = (useClustersVersion as Mock).mock.calls[0][0] as Array<{ name: string }>;
+    const polledVersions = (useClustersVersion as TestMock).mock.calls[0][0] as Array<{
+      name: string;
+    }>;
     expect(polledVersions.map(c => c.name)).toEqual(['c2']);
 
-    const polledWarnings = (useEventWarningList as Mock).mock.calls[0][0] as string[];
+    const polledWarnings = (useEventWarningList as TestMock).mock.calls[0][0] as string[];
     expect(polledWarnings).toEqual(['c2']);
   });
 
   it('defers Home polling while a destination is pending but keeps an already-open cluster', () => {
     localStorage.setItem('recent_clusters', JSON.stringify(['c1', 'c2']));
     const first = renderHome(true);
-    expect((useClustersVersion as Mock).mock.calls[0][0]).toEqual([]);
-    expect((useEventWarningList as Mock).mock.calls[0][0]).toEqual([]);
+    expect((useClustersVersion as TestMock).mock.calls[0][0]).toEqual([]);
+    expect((useEventWarningList as TestMock).mock.calls[0][0]).toEqual([]);
     first.unmount();
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
 
     renderHome(true, '/c/c1/pods');
-    expect((useClustersVersion as Mock).mock.calls[0][0]).toEqual([{ name: 'c1' }]);
-    expect((useEventWarningList as Mock).mock.calls[0][0]).toEqual(['c1']);
+    expect((useClustersVersion as TestMock).mock.calls[0][0]).toEqual([{ name: 'c1' }]);
+    expect((useEventWarningList as TestMock).mock.calls[0][0]).toEqual(['c1']);
   });
 });

@@ -18,11 +18,11 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { GraphNode } from './graph/graphModel';
 import { SelectionBreadcrumbs } from './SelectionBreadcrumbs';
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key.split('|').at(-1) }),
 }));
 
-vi.mock('./kubeIcon/KubeIcon', () => ({
+rs.mock('./kubeIcon/KubeIcon', () => ({
   KubeIcon: ({ kind, apiGroup }: { kind: string; apiGroup: string }) => (
     <span data-testid="kube-icon">{`${kind}:${apiGroup}`}</span>
   ),
@@ -30,7 +30,7 @@ vi.mock('./kubeIcon/KubeIcon', () => ({
 
 describe('SelectionBreadcrumbs', () => {
   it('renders the path to the selection and invokes clicks for ancestor nodes', () => {
-    const onNodeClick = vi.fn();
+    const onNodeClick = testRunner.fn();
     const graph: GraphNode = {
       id: 'root',
       nodes: [
@@ -108,13 +108,19 @@ describe('SelectionBreadcrumbs', () => {
       ],
     };
 
-    render(<SelectionBreadcrumbs graph={graph} selectedNodeId="group" onNodeClick={vi.fn()} />);
+    render(
+      <SelectionBreadcrumbs graph={graph} selectedNodeId="group" onNodeClick={testRunner.fn()} />
+    );
 
     expect(screen.getByText('service-name')).toBeInTheDocument();
     expect(screen.getByTestId('kube-icon')).toHaveTextContent('Service:core');
 
     render(
-      <SelectionBreadcrumbs graph={graph} selectedNodeId="selected-group" onNodeClick={vi.fn()} />
+      <SelectionBreadcrumbs
+        graph={graph}
+        selectedNodeId="selected-group"
+        onNodeClick={testRunner.fn()}
+      />
     );
 
     expect(screen.getByText('main-deployment')).toBeInTheDocument();
@@ -125,7 +131,7 @@ describe('SelectionBreadcrumbs', () => {
       <SelectionBreadcrumbs
         graph={{ id: 'root', nodes: [{ id: 'child', label: 'Child' }] }}
         selectedNodeId="missing"
-        onNodeClick={vi.fn()}
+        onNodeClick={testRunner.fn()}
       />
     );
 
@@ -137,7 +143,7 @@ describe('SelectionBreadcrumbs', () => {
       <SelectionBreadcrumbs
         graph={{ id: 'anonymous' }}
         selectedNodeId="anonymous"
-        onNodeClick={vi.fn()}
+        onNodeClick={testRunner.fn()}
       />
     );
 

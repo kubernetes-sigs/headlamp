@@ -18,29 +18,29 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React from 'react';
 import { JobSuspendButton } from './JobSuspendButton';
 import { resetJobSuspendState } from './jobSuspendState';
-const { mockDispatch, mockClusterAction, mockAuthVisible } = vi.hoisted(() => {
-  const mockDispatch = vi.fn();
-  const mockClusterAction = vi.fn(
+const { mockDispatch, mockClusterAction, mockAuthVisible } = rs.hoisted(() => {
+  const mockDispatch = testRunner.fn();
+  const mockClusterAction = testRunner.fn(
     (callback: () => Promise<unknown>, options: { cancelCallback: () => void }) => ({
       type: 'clusterAction/mock',
       callback,
       options,
     })
   );
-  const mockAuthVisible = vi.fn();
+  const mockAuthVisible = testRunner.fn();
 
   return { mockDispatch, mockClusterAction, mockAuthVisible };
 });
 
-vi.mock('react-redux', () => ({
+rs.mock('react-redux', () => ({
   useDispatch: () => mockDispatch,
 }));
 
-vi.mock('../../redux/clusterActionSlice', () => ({
+rs.mock('../../redux/clusterActionSlice', () => ({
   clusterAction: mockClusterAction,
 }));
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options?: Record<string, string>) => {
       const base = key
@@ -51,7 +51,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('../common/Resource/AuthVisible', () => ({
+rs.mock('../common/Resource/AuthVisible', () => ({
   __esModule: true,
   default: (props: { children: React.ReactNode }) => {
     mockAuthVisible(props);
@@ -72,7 +72,7 @@ describe('JobSuspendButton', () => {
       metadata: { name: 'demo-job', namespace: 'team-a', uid: 'job-ns' },
       spec: { suspend: false },
       jsonData: { spec: { suspend: false } },
-      patch: vi.fn().mockResolvedValue(undefined),
+      patch: testRunner.fn().mockResolvedValue(undefined),
     };
 
     render(<JobSuspendButton item={job} />);
@@ -89,7 +89,7 @@ describe('JobSuspendButton', () => {
       metadata: { name: 'demo-job', uid: 'job-pending' },
       spec: { suspend: false },
       jsonData: { spec: { suspend: false } },
-      patch: vi.fn().mockResolvedValue(undefined),
+      patch: testRunner.fn().mockResolvedValue(undefined),
     };
 
     render(<JobSuspendButton item={job} />);
@@ -116,7 +116,7 @@ describe('JobSuspendButton', () => {
       metadata: { name: 'demo-job', uid: 'job-1' },
       spec: { suspend: false },
       jsonData: { spec: { suspend: false } },
-      patch: vi.fn().mockResolvedValue(undefined),
+      patch: testRunner.fn().mockResolvedValue(undefined),
     };
 
     render(<JobSuspendButton item={job} />);
@@ -140,7 +140,7 @@ describe('JobSuspendButton', () => {
       metadata: { name: 'demo-job', uid: 'job-2' },
       spec: { suspend: false },
       jsonData: { spec: { suspend: false } },
-      patch: vi.fn().mockRejectedValue(new Error('boom')),
+      patch: testRunner.fn().mockRejectedValue(new Error('boom')),
     };
 
     render(<JobSuspendButton item={job} />);
@@ -171,7 +171,7 @@ describe('JobSuspendButton', () => {
       metadata: { name: 'demo-job', uid: 'job-3', resourceVersion: '1' },
       spec: { suspend: false },
       jsonData: { spec: { suspend: false } },
-      patch: vi.fn().mockResolvedValue(undefined),
+      patch: testRunner.fn().mockResolvedValue(undefined),
     };
 
     const { rerender } = render(<JobSuspendButton item={job} />);
@@ -207,7 +207,7 @@ describe('JobSuspendButton', () => {
       metadata: { name: 'demo-job', uid: 'job-4' },
       spec: { suspend: false },
       jsonData: { spec: { suspend: false } },
-      patch: vi.fn().mockResolvedValue(undefined),
+      patch: testRunner.fn().mockResolvedValue(undefined),
     };
 
     const { unmount } = render(<JobSuspendButton item={job} />);

@@ -55,13 +55,10 @@ test('packaged-source scripts use package-owned tsx', () => {
   expect(frontendPackage.scripts.start).toBe(
     'cross-env REACT_APP_HEADLAMP_BACKEND_TOKEN=headlamp rsbuild dev'
   );
-  expect(frontendPackage.scripts['prestart:vite']).toBe('npm run make-version');
-  expect(frontendPackage.scripts['start:vite']).toContain('vite');
   expect(frontendPackage.scripts.star).toBe('npm start');
   expect(frontendPackage.scripts.build).toBe(
     'cross-env NODE_OPTIONS=--max-old-space-size=768 rsbuild build'
   );
-  expect(frontendPackage.scripts['build:vite']).toContain('vite build');
   expect(frontendPackage.scripts.postbuild).toBe('tsx ./scripts/precompress-build.ts build');
   expect(dependencySync).toMatch(/dependenciesToNotCopy = \[[\s\S]*?'tsx'/);
 });
@@ -73,11 +70,14 @@ test.each(['/headlamp', '/headlamp/'])(
     process.env.PUBLIC_URL = publicUrl;
 
     try {
-      vi.resetModules();
+      rs.resetModules();
       const { default: rsbuildConfig, rewriteStaticAssetUrls } = await import('../rsbuild.config');
       const [httpProxy, webSocketProxy] = rsbuildConfig.server.proxy;
       const relativeAssetsPlugin = rsbuildConfig.plugins.find(
         plugin => plugin.name === 'use-relative-static-assets'
+      );
+      const runtimeBasePlugin = rsbuildConfig.plugins.find(
+        plugin => plugin.name === 'use-runtime-base'
       );
       const developmentAssetsPlugin = rsbuildConfig.plugins.find(
         plugin => plugin.name === 'use-development-static-assets'
@@ -85,9 +85,7 @@ test.each(['/headlamp', '/headlamp/'])(
       const staticAssets = '<link href="/favicon.ico"><link href="/manifest.json">';
       const normalizedBase = publicUrl.replace(/\/+$/, '');
 
-      expect(rsbuildConfig.source.define['import.meta.env.BASE_URL']).toBe(
-        JSON.stringify(publicUrl)
-      );
+      expect(rsbuildConfig.source.define).not.toHaveProperty('import.meta.env.BASE_URL');
       expect(rsbuildConfig.html.templateParameters.BASE_URL).toBe(publicUrl);
       expect(rsbuildConfig.server.base).toBe(publicUrl);
       expect(rsbuildConfig.source.define).not.toHaveProperty('import.meta.env');
@@ -97,6 +95,13 @@ test.each(['/headlamp', '/headlamp/'])(
       expect(webSocketProxy.pathFilter).not.toContain('/headlamp//wsMultiplexer');
       expect(relativeAssetsPlugin.apply).toBe('build');
       expect(developmentAssetsPlugin.apply).toBe('serve');
+      let buildHtml = '<html><head></head><body></body></html>';
+      runtimeBasePlugin.setup({
+        modifyHTML(callback) {
+          buildHtml = callback(buildHtml);
+        },
+      });
+      expect(buildHtml).toContain(`<base href="${publicUrl.replace(/\/?$/, '/')}">`);
       expect(rewriteStaticAssetUrls(staticAssets, normalizedBase)).toBe(
         `<link href="${normalizedBase}/favicon.ico"><link href="${normalizedBase}/manifest.json">`
       );
@@ -109,7 +114,7 @@ test.each(['/headlamp', '/headlamp/'])(
       } else {
         process.env.PUBLIC_URL = previousPublicUrl;
       }
-      vi.resetModules();
+      rs.resetModules();
     }
   }
 );

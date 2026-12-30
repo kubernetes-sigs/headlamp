@@ -15,52 +15,53 @@
  */
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import CronJobDetails from './Details';
 
 const OWNER_CLUSTER = 'owner-cluster';
 const OTHER_CLUSTER = 'other-cluster';
 
-const { mockApply, capturedAction, mockUseGet, authVisibleProps } = vi.hoisted(() => ({
-  mockApply: vi.fn().mockResolvedValue({}),
+const { mockApply, capturedAction, mockUseGet, authVisibleProps } = rs.hoisted(() => ({
+  mockApply: testRunner.fn().mockResolvedValue({}),
   authVisibleProps: [] as Array<{ authVerb: string; item: any; cluster?: string }>,
   capturedAction: { current: null as null | (() => Promise<void>) },
-  mockUseGet: vi.fn(),
+  mockUseGet: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/api/v1/apply', () => ({ apply: mockApply }));
+rs.mock('../../lib/k8s/api/v1/apply', () => ({ apply: mockApply }));
 
-vi.mock('../../lib/k8s/cronJob', () => ({
+rs.mock('../../lib/k8s/cronJob', () => ({
   default: { kind: 'CronJob', useGet: mockUseGet },
 }));
 
-vi.mock('../../lib/k8s/job', () => ({
+rs.mock('../../lib/k8s/job', () => ({
   default: {
     kind: 'Job',
     useList: () => ({ items: [], errors: null, isLoading: false }),
   },
 }));
 
-vi.mock('../../redux/clusterActionSlice', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../redux/clusterActionSlice')>()),
-  clusterAction: vi.fn((action: () => Promise<void>) => {
+rs.mock('../../redux/clusterActionSlice', () => ({
+  ...rs.requireActual<typeof import('../../redux/clusterActionSlice')>(
+    '../../redux/clusterActionSlice'
+  ),
+  clusterAction: testRunner.fn((action: () => Promise<void>) => {
     capturedAction.current = action;
     return { type: 'clusterAction/test' };
   }),
 }));
 
-vi.mock('react-i18next', async importOriginal => ({
-  ...(await importOriginal<typeof import('react-i18next')>()),
+rs.mock('react-i18next', () => ({
+  ...rs.requireActual<typeof import('react-i18next')>('react-i18next'),
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 
 // Render only the action buttons; the rest of the details view is irrelevant here.
-vi.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: ({ actions }: { actions: React.ReactNode[] }) => <div>{actions}</div>,
 }));
 
-vi.mock('../common/Resource/AuthVisible', () => ({
+rs.mock('../common/Resource/AuthVisible', () => ({
   __esModule: true,
   default: ({ children, ...props }: { children: React.ReactNode } & Record<string, any>) => {
     authVisibleProps.push(props as any);
@@ -68,11 +69,11 @@ vi.mock('../common/Resource/AuthVisible', () => ({
   },
 }));
 
-vi.mock('../job/List', () => ({ JobsListRenderer: () => null }));
+rs.mock('../job/List', () => ({ JobsListRenderer: () => null }));
 
 // Only the two schedule formatters are used, and the details grid is stubbed out
 // above; importing the real list module drags in an unrelated module cycle.
-vi.mock('./List', () => ({
+rs.mock('./List', () => ({
   getSchedule: () => '',
   getLastScheduleTime: () => '',
 }));
@@ -110,7 +111,7 @@ function makeCronJob(cluster = OWNER_CLUSTER) {
     cluster,
     getName: () => jsonData.metadata.name,
     getNamespace: () => jsonData.metadata.namespace,
-    patch: vi.fn().mockResolvedValue({}),
+    patch: testRunner.fn().mockResolvedValue({}),
   };
 }
 

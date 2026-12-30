@@ -19,7 +19,6 @@ import { configureStore } from '@reduxjs/toolkit';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { Provider } from 'react-redux';
-import { describe, expect, it, vi } from 'vitest';
 import { ClusterSettings } from '../../../helpers/clusterSettings';
 import { createMuiTheme } from '../../../lib/themes';
 import type { AdminSettingsState, DisplayMode } from '../../../settings/adminSettingsSlice';
@@ -30,7 +29,7 @@ import adminSettingsReducer, {
 import { lightTheme } from '../defaultAppThemes';
 import NodeShellSettings from './NodeShellSettings';
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.split('|')[1] || key,
   }),
@@ -78,7 +77,7 @@ function renderSettings(
         <NodeShellSettings
           cluster={CLUSTER}
           clusterSettings={clusterSettings}
-          setClusterSettings={vi.fn()}
+          setClusterSettings={testRunner.fn()}
         />
       </ThemeProvider>
     </Provider>

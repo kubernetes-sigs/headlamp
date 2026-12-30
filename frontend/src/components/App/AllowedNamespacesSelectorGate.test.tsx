@@ -35,16 +35,16 @@ import AllowedNamespacesSelectorGate, {
 } from './AllowedNamespacesSelectorGate';
 import { useClusterSettings } from './Settings/useClusterSettings';
 
-const { namespaceLists } = vi.hoisted(() => ({ namespaceLists: vi.fn() }));
-vi.mock('../../lib/k8s/namespace', () => ({
+const { namespaceLists } = rs.hoisted(() => ({ namespaceLists: testRunner.fn() }));
+rs.mock('../../lib/k8s/namespace', () => ({
   default: { useList: namespaceLists },
 }));
-vi.mock('../../lib/k8s/accessibleNamespaces', () => ({
-  shouldDiscoverNamespaces: vi.fn(() => false),
-  useAccessibleNamespaces: vi.fn(() => ({ isPending: false, namespaces: undefined })),
+rs.mock('../../lib/k8s/accessibleNamespaces', () => ({
+  shouldDiscoverNamespaces: testRunner.fn(() => false),
+  useAccessibleNamespaces: testRunner.fn(() => ({ isPending: false, namespaces: undefined })),
 }));
-vi.mock('../../redux/hooks', () => ({
-  useTypedSelector: vi.fn(() => false),
+rs.mock('../../redux/hooks', () => ({
+  useTypedSelector: testRunner.fn(() => false),
 }));
 
 class PanelResource extends KubeObject {
@@ -59,10 +59,10 @@ function recordPanelStreams() {
     namespace?: string;
     deliver: (items: PanelResource[]) => void;
     fail?: (error: ApiError, cluster?: string) => void;
-    cancel: ReturnType<typeof vi.fn>;
+    cancel: ReturnType<typeof testRunner.fn>;
   }> = [];
-  vi.spyOn(PanelResource, 'apiList').mockImplementation((deliver, fail, options) => () => {
-    const cancel = vi.fn();
+  testRunner.spyOn(PanelResource, 'apiList').mockImplementation((deliver, fail, options) => () => {
+    const cancel = testRunner.fn();
     streams.push({ namespace: options?.namespace, deliver, fail, cancel });
     return Promise.resolve(cancel);
   });
@@ -83,7 +83,7 @@ describe('allowed namespace resolution for plugin consumers', () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
     localStorage.clear();
   });
 
@@ -168,7 +168,7 @@ describe('allowed namespace resolution for plugin consumers', () => {
       });
 
       const streams = recordPanelStreams();
-      const onList = vi.fn();
+      const onList = testRunner.fn();
       function Panel() {
         PanelResource.useApiList(onList, undefined, { cluster });
         return <span>plugin panel</span>;
@@ -227,9 +227,9 @@ describe('allowed namespace resolution for plugin consumers', () => {
       isFetching: false,
     }));
     const streams = recordPanelStreams();
-    const onList = vi.fn();
-    const mounted = vi.fn();
-    const unmounted = vi.fn();
+    const onList = testRunner.fn();
+    const mounted = testRunner.fn();
+    const unmounted = testRunner.fn();
     function Panel() {
       PanelResource.useApiList(onList, undefined, { cluster: 'remote' });
       useEffect(() => {
@@ -318,7 +318,7 @@ describe('allowed namespace resolution for plugin consumers', () => {
         };
       });
       const streams = recordPanelStreams();
-      const onList = vi.fn();
+      const onList = testRunner.fn();
       function Panel() {
         PanelResource.useApiList(onList, undefined, { cluster });
         return <span>persistent panel</span>;
@@ -363,7 +363,7 @@ describe('allowed namespace resolution for plugin consumers', () => {
       isFetching: false,
     }));
     const streams = recordPanelStreams();
-    const onList = vi.fn();
+    const onList = testRunner.fn();
     function Panel() {
       PanelResource.useApiList(onList, undefined, { cluster: 'remote' });
       return <span>persistent panel</span>;
@@ -416,7 +416,7 @@ describe('allowed namespace resolution for plugin consumers', () => {
         isFetching: false,
       }));
       const streams = recordPanelStreams();
-      const onList = vi.fn();
+      const onList = testRunner.fn();
       function Panel() {
         PanelResource.useApiList(onList, undefined, { cluster });
         return <span>persistent panel</span>;
@@ -480,8 +480,8 @@ describe('allowed namespace resolution for plugin consumers', () => {
       };
     });
     const streams = recordPanelStreams();
-    const onList = vi.fn();
-    const panelUnmounted = vi.fn();
+    const onList = testRunner.fn();
+    const panelUnmounted = testRunner.fn();
     function Panel() {
       PanelResource.useApiList(onList, undefined, { cluster: 'remote' });
       useEffect(() => panelUnmounted, []);
@@ -539,9 +539,9 @@ describe('allowed namespace resolution for plugin consumers', () => {
       return { items, error: null, isError: false, isFetching: false };
     });
     const streams = recordPanelStreams();
-    const onList = vi.fn();
-    const onError = vi.fn();
-    const detached = vi.fn();
+    const onList = testRunner.fn();
+    const onError = testRunner.fn();
+    const detached = testRunner.fn();
     let reveal!: () => void;
     const pending = new Promise<void>(resolve => {
       reveal = resolve;
@@ -598,14 +598,14 @@ describe('allowed namespace resolution for plugin consumers', () => {
   it('unregisters a prototype-named cluster after its last consumer unmounts', () => {
     storeClusterSettings('constructor', { allowedNamespacesSelector: 'team=frontend' });
     storeResolvedAllowedNamespaces('constructor', 'team=frontend', ['ns-a']);
-    const resolverStopped = vi.fn();
+    const resolverStopped = testRunner.fn();
     namespaceLists.mockImplementation(function useNamespaceList() {
       useEffect(() => resolverStopped, []);
       return { items: null, error: null, isError: false, isFetching: true };
     });
     recordPanelStreams();
     function Panel() {
-      PanelResource.useApiList(vi.fn(), undefined, { cluster: 'constructor' });
+      PanelResource.useApiList(testRunner.fn(), undefined, { cluster: 'constructor' });
       return null;
     }
     const tree = (consumers: number) => (
@@ -660,7 +660,7 @@ describe('AllowedNamespacesSelectorGate mount stability', () => {
   }
 
   it('does not remount children when the clusters prop changes from empty to populated', () => {
-    const onMount = vi.fn();
+    const onMount = testRunner.fn();
     const tree = (clusters: string[]) => (
       <AllowedNamespacesSelectorProvider clusters={clusters}>
         <AllowedNamespacesSelectorGate>
@@ -692,12 +692,12 @@ describe('AllowedNamespacesSelectorGate mount stability', () => {
 
   it('keeps content mounted while a cluster that joined later waits for discovery', async () => {
     const pending: Record<string, boolean> = { 'cluster-a': false, 'cluster-b': true };
-    vi.mocked(shouldDiscoverNamespaces).mockReturnValue(true);
-    vi.mocked(useAccessibleNamespaces).mockImplementation(cluster => ({
+    testRunner.mocked(shouldDiscoverNamespaces).mockReturnValue(true);
+    testRunner.mocked(useAccessibleNamespaces).mockImplementation(cluster => ({
       isPending: pending[cluster],
       namespaces: pending[cluster] ? undefined : ['ns'],
     }));
-    const onMount = vi.fn();
+    const onMount = testRunner.fn();
     function PendingClusters() {
       return <div>pending: {useDiscoveryPendingClusters().join(',')}</div>;
     }
@@ -729,8 +729,8 @@ describe('AllowedNamespacesSelectorGate mount stability', () => {
       await act(async () => view.rerender(tree(['cluster-a', 'cluster-b'])));
       expect(screen.queryByText('content')).not.toBeInTheDocument();
     } finally {
-      vi.mocked(shouldDiscoverNamespaces).mockReturnValue(false);
-      vi.mocked(useAccessibleNamespaces).mockReturnValue({
+      testRunner.mocked(shouldDiscoverNamespaces).mockReturnValue(false);
+      testRunner.mocked(useAccessibleNamespaces).mockReturnValue({
         isPending: false,
         namespaces: undefined,
       });

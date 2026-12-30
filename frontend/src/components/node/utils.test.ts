@@ -16,11 +16,10 @@
 
 import { render, screen } from '@testing-library/react';
 import { createElement } from 'react';
-import { describe, expect, it, vi } from 'vitest';
 
 // Mock the K8s modules to avoid circular import issues in the test environment
-vi.mock('../../lib/k8s/node', () => ({ default: {} }));
-vi.mock('../../lib/k8s/pod', () => ({ default: {} }));
+rs.mock('../../lib/k8s/node', () => ({ default: {} }));
+rs.mock('../../lib/k8s/pod', () => ({ default: {} }));
 
 import type Node from '../../lib/k8s/node';
 import type Pod from '../../lib/k8s/pod';
@@ -90,7 +89,7 @@ describe('NodeTaintsLabel', () => {
         ],
       },
     } as any as Node;
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     render(createElement(NodeTaintsLabel, { node }));
 

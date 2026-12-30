@@ -16,11 +16,10 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as yaml from 'js-yaml';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../../test';
 import { UploadDialog } from './UploadDialog';
 
-const renderComponent = (setCode = vi.fn(), setUploadFiles = vi.fn()) => {
+const renderComponent = (setCode = testRunner.fn(), setUploadFiles = testRunner.fn()) => {
   return render(
     <TestContext>
       <UploadDialog setCode={setCode} setUploadFiles={setUploadFiles} />
@@ -30,8 +29,8 @@ const renderComponent = (setCode = vi.fn(), setUploadFiles = vi.fn()) => {
 
 describe('UploadDialog', () => {
   afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
+    testRunner.restoreAllMocks();
+    testRunner.unstubAllGlobals();
   });
 
   describe('Upload File', () => {
@@ -41,9 +40,9 @@ describe('UploadDialog', () => {
     };
 
     it('shows error and keeps the dialog open when all files are empty', async () => {
-      const readAsText = vi.spyOn(FileReader.prototype, 'readAsText');
-      const setCode = vi.fn();
-      const setUploadFiles = vi.fn();
+      const readAsText = testRunner.spyOn(FileReader.prototype, 'readAsText');
+      const setCode = testRunner.fn();
+      const setUploadFiles = testRunner.fn();
       renderComponent(setCode, setUploadFiles);
 
       pickFiles([new File([], 'empty.yaml')]);
@@ -62,8 +61,8 @@ describe('UploadDialog', () => {
 
     it('calls setCode with file content when a file is not empty', async () => {
       const yamlContent = 'apiVersion: v1\nkind: Pod';
-      const setCode = vi.fn();
-      const setUploadFiles = vi.fn();
+      const setCode = testRunner.fn();
+      const setUploadFiles = testRunner.fn();
       renderComponent(setCode, setUploadFiles);
 
       pickFiles([new File([yamlContent], 'pod.yaml')]);
@@ -80,8 +79,8 @@ describe('UploadDialog', () => {
         'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm-one\ndata:\n  key: value1';
       const second =
         'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm-two\ndata:\n  key: value2';
-      const setCode = vi.fn();
-      const setUploadFiles = vi.fn();
+      const setCode = testRunner.fn();
+      const setUploadFiles = testRunner.fn();
       renderComponent(setCode, setUploadFiles);
 
       pickFiles([new File([first], 'cm-one.yaml'), new File([second], 'cm-two.yaml')]);
@@ -105,7 +104,7 @@ describe('UploadDialog', () => {
       const first = 'apiVersion: v1\nkind: Pod\n';
       const second = 'apiVersion: v1\r\nkind: Service\r\n';
       const third = 'apiVersion: v1\nkind: ConfigMap';
-      const setCode = vi.fn();
+      const setCode = testRunner.fn();
       renderComponent(setCode);
 
       pickFiles([
@@ -125,7 +124,7 @@ describe('UploadDialog', () => {
 
     it('handles an empty file alongside a non-empty file without adding a blank line', async () => {
       const valid = 'apiVersion: v1\nkind: Pod';
-      const setCode = vi.fn();
+      const setCode = testRunner.fn();
       renderComponent(setCode);
 
       pickFiles([new File([], 'empty.yaml'), new File([valid], 'pod.yaml')]);
@@ -142,16 +141,16 @@ describe('UploadDialog', () => {
 
   describe('Load from URL', () => {
     it('shows error and does not call setCode when fetch returns a non-2xx response', async () => {
-      vi.stubGlobal(
+      testRunner.stubGlobal(
         'fetch',
-        vi.fn().mockResolvedValue({
+        testRunner.fn().mockResolvedValue({
           ok: false,
           statusText: 'Not Found',
-          text: vi.fn().mockResolvedValue('404: Not Found'),
+          text: testRunner.fn().mockResolvedValue('404: Not Found'),
         })
       );
 
-      const setCode = vi.fn();
+      const setCode = testRunner.fn();
       renderComponent(setCode);
 
       fireEvent.click(screen.getByRole('tab', { name: /load from url/i }));
@@ -171,15 +170,15 @@ describe('UploadDialog', () => {
 
     it('calls setCode with file content when fetch succeeds', async () => {
       const yamlContent = 'apiVersion: v1\nkind: Pod';
-      vi.stubGlobal(
+      testRunner.stubGlobal(
         'fetch',
-        vi.fn().mockResolvedValue({
+        testRunner.fn().mockResolvedValue({
           ok: true,
-          text: vi.fn().mockResolvedValue(yamlContent),
+          text: testRunner.fn().mockResolvedValue(yamlContent),
         })
       );
 
-      const setCode = vi.fn();
+      const setCode = testRunner.fn();
       renderComponent(setCode);
 
       fireEvent.click(screen.getByRole('tab', { name: /load from url/i }));

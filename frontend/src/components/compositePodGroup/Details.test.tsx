@@ -15,14 +15,13 @@
  */
 
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CompositePodGroup from '../../lib/k8s/compositePodGroup';
 import { TestContext } from '../../test';
 import CompositePodGroupDetails from './Details';
 
-const { mockDetailsGrid } = vi.hoisted(() => ({ mockDetailsGrid: vi.fn() }));
+const { mockDetailsGrid } = rs.hoisted(() => ({ mockDetailsGrid: testRunner.fn() }));
 
-vi.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;
@@ -30,7 +29,7 @@ vi.mock('../common/Resource', () => ({
   ConditionsSection: ({ resource }: any) => <div data-resource={resource?.metadata?.name} />,
 }));
 
-vi.mock('./ChildGroups', () => ({
+rs.mock('./ChildGroups', () => ({
   default: ({ parent }: any) => <div data-parent={parent?.metadata?.name} />,
 }));
 

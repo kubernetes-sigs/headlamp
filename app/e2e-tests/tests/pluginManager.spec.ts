@@ -335,6 +335,47 @@ test('installs, lists, updates and removes a plugin through the renderer bridge'
   expect(fs.existsSync(bundle)).toBe(false);
 });
 
+test('retries a transient Windows lifecycle-lock rename', async () => {
+  await app.evaluate(() => {
+    const getBuiltinModule = Reflect.get(process, 'getBuiltinModule') as (
+      module: string
+    ) => typeof import('node:fs');
+    const fs = getBuiltinModule('node:fs');
+    const originalRenameSync = fs.renameSync;
+    let remainingFailures = 1;
+    fs.renameSync = ((source, destination) => {
+      const sourcePath = source.toString();
+      if (
+        remainingFailures > 0 &&
+        sourcePath.includes('.headlamp-plugin-locks') &&
+        sourcePath.includes('.claim-')
+      ) {
+        remainingFailures -= 1;
+        throw Object.assign(new Error('transient rename failure'), {
+          code: 'EPERM',
+          syscall: 'rename',
+        });
+      }
+      return originalRenameSync(source, destination);
+    }) as typeof fs.renameSync;
+    Reflect.set(globalThis, '__pluginManagerRenameFailure', () => remainingFailures);
+  });
+
+  await action({
+    action: 'INSTALL',
+    identifier: 'retry-lock',
+    URL: packageUrl,
+    destinationFolder: destination,
+  });
+  await expect
+    .poll(() => progress('retry-lock'))
+    .toMatchObject({ type: 'success', message: 'Plugin Installed' });
+  expect(await app.evaluate(() => Reflect.get(globalThis, '__pluginManagerRenameFailure')())).toBe(
+    0
+  );
+  expect(fs.existsSync(path.join(destination, pluginName, 'package.json'))).toBe(true);
+});
+
 test('reports invalid operations without creating files', async () => {
   expect(await progress('unknown')).toMatchObject({
     identifier: 'unknown',

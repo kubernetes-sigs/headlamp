@@ -15,7 +15,6 @@
  */
 
 import { render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import type { QueryResponse } from '../../lib/k8s/api/v2/hooks';
 import CustomResourceDefinition from '../../lib/k8s/crd';
@@ -23,22 +22,22 @@ import { TestContext } from '../../test';
 import CustomResourceList, { CustomResourceListTable } from './CustomResourceList';
 import { mockCRD } from './storyHelper';
 
-const { mockResourceListView } = vi.hoisted(() => ({
-  mockResourceListView: vi.fn(),
+const { mockResourceListView } = rs.hoisted(() => ({
+  mockResourceListView: testRunner.fn(),
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockResourceListView(props);
     return <div data-testid="custom-resource-list">{props.title}</div>;
   },
 }));
 
-vi.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: () => null,
 }));
 
-vi.mock('../../redux/hooks', () => ({
+rs.mock('../../redux/hooks', () => ({
   useSelectedClusters: () => ['main'],
 }));
 
@@ -119,12 +118,14 @@ function response(
   });
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  testRunner.restoreAllMocks();
+});
 
 it('retains the loaded custom-resource page with a warning until watch recovery succeeds', () => {
   const resource = new CustomResourceDefinition(mockCRD, 'test');
   const warning = new ApiError('Cannot recover the CRD watch', { status: 403 });
-  const get = vi
+  const get = rs
     .spyOn(CustomResourceDefinition, 'useGet')
     .mockReturnValue(response(resource, warning));
   const content = () => (
@@ -143,9 +144,9 @@ it('retains the loaded custom-resource page with a warning until watch recovery 
 });
 
 it('still renders a fetch error when no CRD data is available', () => {
-  vi.spyOn(CustomResourceDefinition, 'useGet').mockReturnValue(
-    response(null, new ApiError('CRD forbidden', { status: 403 }))
-  );
+  testRunner
+    .spyOn(CustomResourceDefinition, 'useGet')
+    .mockReturnValue(response(null, new ApiError('CRD forbidden', { status: 403 })));
   render(
     <TestContext routerMap={{ crd: 'mydefinition.phonyresources.io' }}>
       <CustomResourceList />

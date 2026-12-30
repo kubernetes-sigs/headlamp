@@ -16,18 +16,17 @@
 
 import { render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ClusterTrustBundle from '../../lib/k8s/clusterTrustBundle';
 import { TestContext } from '../../test';
 import ClusterTrustBundleDetails from './Details';
 import { CTB_DUMMY_DATA } from './storyHelper';
 
-const { mockDetailsGrid, mockCopyButton } = vi.hoisted(() => ({
-  mockDetailsGrid: vi.fn(),
-  mockCopyButton: vi.fn(),
+const { mockDetailsGrid, mockCopyButton } = rs.hoisted(() => ({
+  mockDetailsGrid: testRunner.fn(),
+  mockCopyButton: testRunner.fn(),
 }));
 
-vi.mock('../common/SectionBox', () => ({
+rs.mock('../common/SectionBox', () => ({
   default: ({ title, children }: { title?: string; children: ReactNode }) => (
     <section aria-label={title}>
       {title && <h2>{title}</h2>}
@@ -36,14 +35,14 @@ vi.mock('../common/SectionBox', () => ({
   ),
 }));
 
-vi.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;
   },
 }));
 
-vi.mock('../common/Resource/CopyButton', () => ({
+rs.mock('../common/Resource/CopyButton', () => ({
   default: (props: { text: string }) => {
     mockCopyButton(props);
     return <button type="button" data-testid="copy-cert-btn" data-text={props.text} />;

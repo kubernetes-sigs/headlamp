@@ -16,14 +16,17 @@
 
 import { IDBFactory } from 'fake-indexeddb';
 import * as jsyaml from 'js-yaml';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { decodeBase64, encodeBase64 } from '../helpers/base64';
 import type { KubeconfigObject } from '../lib/k8s/kubeconfig';
 import { deleteClusterKubeconfig } from './deleteClusterKubeconfig';
 import { getStatelessClusterKubeConfigs, storeStatelessClusterKubeconfig } from './index';
 
-beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()));
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => {
+  testRunner.stubGlobal('indexedDB', new IDBFactory());
+});
+afterEach(() => {
+  testRunner.unstubAllGlobals();
+});
 
 function document(names: string[]) {
   return encodeBase64(

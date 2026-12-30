@@ -15,15 +15,14 @@
  */
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../../test';
 import CopyableCell from './CopyableCell';
 
 describe('CopyableCell', () => {
-  const writeText = vi.fn().mockResolvedValue(undefined);
+  const writeText = testRunner.fn().mockResolvedValue(undefined);
 
   beforeEach(() => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     writeText.mockClear();
     Object.defineProperty(window.navigator, 'clipboard', {
       configurable: true,
@@ -44,7 +43,7 @@ describe('CopyableCell', () => {
     expect(screen.getByRole('button', { name: 'Copied!' })).toBeInTheDocument();
 
     act(() => {
-      vi.advanceTimersByTime(1500);
+      testRunner.advanceTimersByTime(1500);
     });
 
     await waitFor(() =>

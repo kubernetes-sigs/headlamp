@@ -22,7 +22,7 @@ import App from './App';
 import * as discoveryOrigin from './lib/k8s/discoveryOrigin';
 import { resetAccessibleNamespacesLocally } from './lib/queryClient';
 
-vi.mock('./components/common/ReleaseNotes/ReleaseNotes', () => ({
+rs.mock('./components/common/ReleaseNotes/ReleaseNotes', () => ({
   default: () => <div data-testid="release-notes" />,
 }));
 
@@ -52,8 +52,10 @@ test('renders application UI after startup is ready', async () => {
 });
 
 test('subscribes and cleans up discovery route-change observer on mount and unmount', async () => {
-  const stop = vi.fn();
-  const spy = vi.spyOn(discoveryOrigin, 'observeDiscoveryRouteChanges').mockReturnValue(stop);
+  const stop = testRunner.fn();
+  const spy = testRunner
+    .spyOn(discoveryOrigin, 'observeDiscoveryRouteChanges')
+    .mockReturnValue(stop);
 
   try {
     const { unmount } = render(

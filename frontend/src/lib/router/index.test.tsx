@@ -15,24 +15,23 @@
  */
 
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 
-const mockHistoryReplace = vi.fn();
-const { mockUseCluster } = vi.hoisted(() => ({ mockUseCluster: vi.fn<() => string | null>() }));
+const mockHistoryReplace = testRunner.fn();
+const { mockUseCluster } = rs.hoisted(() => ({
+  mockUseCluster: testRunner.fn<() => string | null>(),
+}));
 
-vi.mock('react-router', async importOriginal => {
-  type ReactRouterModule = typeof import('react-router');
+rs.mock('react-router', () => {
   return {
-    ...(await importOriginal<ReactRouterModule>()),
+    ...rs.requireActual<typeof import('react-router')>('react-router'),
     useHistory: () => ({ replace: mockHistoryReplace }),
   };
 });
 
-vi.mock('../k8s', async importOriginal => {
-  type K8sModule = typeof import('../k8s');
+rs.mock('../k8s', () => {
   return {
-    ...(await importOriginal<K8sModule>()),
+    ...rs.requireActual<typeof import('../k8s')>('../k8s'),
     useCluster: () => mockUseCluster(),
   };
 });

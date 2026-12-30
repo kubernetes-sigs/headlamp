@@ -16,7 +16,6 @@
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
 import { Activity } from '../activity/Activity';

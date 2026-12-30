@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from 'vitest';
 import App from '../../App';
 import type { KubeSchedulingWorkload } from './schedulingWorkload';
 import Workload from './schedulingWorkload';

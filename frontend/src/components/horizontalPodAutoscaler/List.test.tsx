@@ -15,23 +15,22 @@
  */
 
 import { render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import HpaList from './List';
 
-const { mockListView } = vi.hoisted(() => ({
-  mockListView: vi.fn(),
+const { mockListView } = rs.hoisted(() => ({
+  mockListView: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/hpa', () => ({
+rs.mock('../../lib/k8s/hpa', () => ({
   default: { kind: 'HorizontalPodAutoscaler' },
 }));
 
-vi.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: ({ children }: any) => <a href="/reference">{children}</a>,
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

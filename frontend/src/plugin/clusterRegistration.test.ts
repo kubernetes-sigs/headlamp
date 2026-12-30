@@ -14,12 +14,11 @@
  * limitations under the License.
  */
 
-import { describe, expect, it, vi } from 'vitest';
 import { getClusterRegistrationArgValues } from './clusterRegistration';
 
 describe('cluster registration capability', () => {
   it('injects a capability-bound registration function only for the trusted plugin', async () => {
-    const invoke = vi.fn().mockResolvedValue({ success: true, message: 'registered' });
+    const invoke = testRunner.fn().mockResolvedValue({ success: true, message: 'registered' });
     const [names, values] = getClusterRegistrationArgValues(['azure'], invoke, 'a'.repeat(64));
 
     expect(names).toEqual(['registerCluster']);

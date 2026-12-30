@@ -16,12 +16,11 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import ServiceDetails from './Details';
 
-const { service, unreachable, endpointsUseList, endpointSlicesUseList } = vi.hoisted(() => {
+const { service, unreachable, endpointsUseList, endpointSlicesUseList } = rs.hoisted(() => {
   // Both selected clusters have a "web" Service with its own Endpoints and EndpointSlice.
   const endpoints = [
     { cluster: 'cluster-a', getName: () => 'web', getAddresses: () => ['10.0.0.1'] },
@@ -38,7 +37,7 @@ const { service, unreachable, endpointsUseList, endpointSlicesUseList } = vi.hoi
   // Like KubeObject.useList: without a cluster it lists every selected cluster, and it returns
   // the first error from any of them.
   const fakeUseList = (items: { cluster: string }[]) =>
-    vi.fn(({ cluster }: { namespace?: string; cluster?: string }) => {
+    testRunner.fn(({ cluster }: { namespace?: string; cluster?: string }) => {
       const listed = cluster ? [cluster] : ['cluster-b', 'cluster-a'];
       const failed = listed.find(name => name === unreachable.cluster);
       return [
@@ -55,11 +54,13 @@ const { service, unreachable, endpointsUseList, endpointSlicesUseList } = vi.hoi
   };
 });
 
-vi.mock('../../lib/k8s/endpoints', () => ({ default: { useList: endpointsUseList } }));
-vi.mock('../../lib/k8s/endpointSlices', () => ({ default: { useList: endpointSlicesUseList } }));
+rs.mock('../../lib/k8s/endpoints', () => ({ default: { useList: endpointsUseList } }));
+rs.mock('../../lib/k8s/endpointSlices', () => ({
+  default: { useList: endpointSlicesUseList },
+}));
 
 // DetailsGrid normally fetches the Service. Render its extra sections for a fixed item.
-vi.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) =>
     props
       .extraSections(service.current)
@@ -68,7 +69,7 @@ vi.mock('../common/Resource', () => ({
   TargetedPodsSection: () => null,
 }));
 
-vi.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: (props: any) => <span>{props.kubeObject.getName()}</span>,
 }));
 
@@ -95,7 +96,7 @@ describe('ServiceDetails endpoints with two clusters selected', () => {
   const originalPath = window.location.pathname;
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     unreachable.cluster = '';
   });
 

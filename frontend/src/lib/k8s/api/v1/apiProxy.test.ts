@@ -21,8 +21,6 @@
 
 import { IDBFactory } from 'fake-indexeddb';
 import nock from 'nock';
-import { expectTypeOf, Mock, MockedFunction } from 'vitest';
-import WS from 'vitest-websocket-mock';
 import { encodeBase64 } from '../../../../helpers/base64';
 import { getAppUrl } from '../../../../helpers/getAppUrl';
 import * as headers from '../../../../helpers/getHeadlampAPIHeaders';
@@ -30,6 +28,7 @@ import { setBackendToken } from '../../../../helpers/getHeadlampAPIHeaders';
 import { setConfig, setStatelessConfig } from '../../../../redux/configSlice';
 import store from '../../../../redux/stores/store';
 import * as stateless from '../../../../stateless';
+import WS from '../../../../test/webSocketMock';
 import * as cluster from '../../../cluster';
 import { encodeClusterPath } from '../../../oidcLogout';
 import { queryClient } from '../../../queryClient';
@@ -128,29 +127,68 @@ describe('PUT request types', () => {
       // @ts-expect-error PUT replaces the object, so required resource fields remain required.
       roleClient.put({ metadata: { name: 'reader' } });
 
-    expectTypeOf(jsonPut).returns.toEqualTypeOf<Promise<TestResource>>();
-    expectTypeOf(defaultPut).returns.toEqualTypeOf<Promise<KubeObjectInterface>>();
-    expectTypeOf(interfacePut).returns.toEqualTypeOf<Promise<KubeObjectInterface>>();
-    expectTypeOf(defaultInlinePut).returns.toEqualTypeOf<Promise<KubeObjectInterface>>();
-    expectTypeOf(rawPut).returns.toEqualTypeOf<Promise<Response>>();
-    expectTypeOf(rawPutWithUndefinedLogout).returns.toEqualTypeOf<Promise<Response>>();
-    expectTypeOf(dynamicPut).returns.toEqualTypeOf<Promise<TestResource | Response>>();
-    expectTypeOf(forwardedOptionsPut).returns.toEqualTypeOf<Promise<TestResource | Response>>();
-    expectTypeOf(factoryPut).returns.toEqualTypeOf<Promise<TestResource>>();
-    expectTypeOf(interfaceFactoryPut).returns.toEqualTypeOf<Promise<KubeObjectInterface>>();
-    expectTypeOf(defaultFactoryPut).returns.toEqualTypeOf<Promise<KubeObjectInterface>>();
-    expectTypeOf(namespacedFactoryPut).returns.toEqualTypeOf<Promise<TestResource>>();
-    expectTypeOf(multiFactoryPut).returns.toEqualTypeOf<Promise<TestResource>>();
-    expectTypeOf(multiNamespacedFactoryPut).returns.toEqualTypeOf<Promise<TestResource>>();
-    expectTypeOf(rolePut).returns.toEqualTypeOf<Promise<TestRole>>();
-    expectTypeOf(invalidRolePut).toBeFunction();
+    const jsonReturn: Promise<TestResource> = null as unknown as ReturnType<typeof jsonPut>;
+    const defaultReturn: Promise<KubeObjectInterface> = null as unknown as ReturnType<
+      typeof defaultPut
+    >;
+    const interfaceReturn: Promise<KubeObjectInterface> = null as unknown as ReturnType<
+      typeof interfacePut
+    >;
+    const defaultInlineReturn: Promise<KubeObjectInterface> = null as unknown as ReturnType<
+      typeof defaultInlinePut
+    >;
+    const rawReturn: Promise<Response> = null as unknown as ReturnType<typeof rawPut>;
+    const rawUndefinedReturn: Promise<Response> = null as unknown as ReturnType<
+      typeof rawPutWithUndefinedLogout
+    >;
+    const dynamicReturn: Promise<TestResource | Response> = null as unknown as ReturnType<
+      typeof dynamicPut
+    >;
+    const forwardedReturn: Promise<TestResource | Response> = null as unknown as ReturnType<
+      typeof forwardedOptionsPut
+    >;
+    const factoryReturn: Promise<TestResource> = null as unknown as ReturnType<typeof factoryPut>;
+    const interfaceFactoryReturn: Promise<KubeObjectInterface> = null as unknown as ReturnType<
+      typeof interfaceFactoryPut
+    >;
+    const defaultFactoryReturn: Promise<KubeObjectInterface> = null as unknown as ReturnType<
+      typeof defaultFactoryPut
+    >;
+    const namespacedReturn: Promise<TestResource> = null as unknown as ReturnType<
+      typeof namespacedFactoryPut
+    >;
+    const multiReturn: Promise<TestResource> = null as unknown as ReturnType<
+      typeof multiFactoryPut
+    >;
+    const multiNamespacedReturn: Promise<TestResource> = null as unknown as ReturnType<
+      typeof multiNamespacedFactoryPut
+    >;
+    const roleReturn: Promise<TestRole> = null as unknown as ReturnType<typeof rolePut>;
+    void [
+      jsonReturn,
+      defaultReturn,
+      interfaceReturn,
+      defaultInlineReturn,
+      rawReturn,
+      rawUndefinedReturn,
+      dynamicReturn,
+      forwardedReturn,
+      factoryReturn,
+      interfaceFactoryReturn,
+      defaultFactoryReturn,
+      namespacedReturn,
+      multiReturn,
+      multiNamespacedReturn,
+      roleReturn,
+    ];
+    expect(invalidRolePut).toBeInstanceOf(Function);
     const invalidPut = () =>
       apiProxy.put<TestResource>(testPath, {
         // @ts-expect-error Explicit response types reject incompatible payloads.
         metadata: 'invalid',
         spec: { replicas: 2 },
       });
-    expectTypeOf(invalidPut).toBeFunction();
+    expect(invalidPut).toBeInstanceOf(Function);
   });
 });
 
@@ -283,7 +321,7 @@ describe('apiProxy', () => {
     });
 
     it('auto-logs out after a 401 with a Headers authorization value', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
       nock(baseApiUrl).get(`/clusters/${clusterName}${testPath}`).reply(401, errorResponse401);
       const logoutRequest = nock(baseApiUrl)
         .post(`/encoded-clusters/${encodeClusterPath(clusterName)}/clear-token`)
@@ -300,11 +338,11 @@ describe('apiProxy', () => {
         'Logging out due to auth error',
         expect.objectContaining({ status: 401, path: testPath })
       );
-      await vi.waitFor(() => expect(logoutRequest.isDone()).toBe(true));
+      await testRunner.waitFor(() => expect(logoutRequest.isDone()).toBe(true));
     });
 
     it('does not auto-log out after a clusterless 401', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      testRunner.spyOn(console, 'error').mockImplementation(() => {});
       nock(baseApiUrl).get(testPath).reply(401, errorResponse401);
       const logoutRequest = nock(baseApiUrl)
         .post(/\/encoded-clusters\/.*\/clear-token/)
@@ -321,8 +359,8 @@ describe('apiProxy', () => {
   });
 
   describe('apiFactory, apiFactoryWithNamespace', () => {
-    let cb: Mock;
-    let errCb: Mock;
+    let cb: TestMock;
+    let errCb: TestMock;
 
     beforeEach(() => {
       store.dispatch(
@@ -341,16 +379,16 @@ describe('apiProxy', () => {
         )
         .reply(200, mockConfigMapList);
 
-      cb = vi.fn();
-      errCb = vi.fn();
+      cb = testRunner.fn();
+      errCb = testRunner.fn();
 
-      // vi.spyOn(console, 'warn');
+      // testRunner.spyOn(console, 'warn');
     });
 
     afterEach(() => {
       nock.cleanAll();
       WS.clean();
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
     });
 
     describe('singleApiFactory', () => {
@@ -642,8 +680,8 @@ describe('apiProxy', () => {
 
   describe('streamResult', () => {
     let mockServer: WS;
-    let cb: Mock;
-    let errCb: Mock;
+    let cb: TestMock;
+    let errCb: TestMock;
 
     beforeEach(() => {
       nock(baseApiUrl)
@@ -651,19 +689,19 @@ describe('apiProxy', () => {
         .query(true)
         .reply(200, mockConfigMap);
 
-      cb = vi.fn();
-      errCb = vi.fn();
+      cb = testRunner.fn();
+      errCb = testRunner.fn();
 
       mockServer = new WS(`${wsUrl}clusters/${clusterName}${streamResultsUrl}`);
-      vi.spyOn(cluster, 'getCluster').mockReturnValue(clusterName);
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      // vi.spyOn(console, 'warn').mockImplementation();
+      testRunner.spyOn(cluster, 'getCluster').mockReturnValue(clusterName);
+      testRunner.spyOn(console, 'error').mockImplementation(() => {});
+      // testRunner.spyOn(console, 'warn').mockImplementation();
     });
 
     afterEach(() => {
       nock.cleanAll();
       WS.clean();
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
     });
 
     it('Successfully handles ADDED, MODIFIED, and DELETED types', async () => {
@@ -724,8 +762,8 @@ describe('apiProxy', () => {
 
   describe('streamResults, streamResultsForCluster', () => {
     let mockServer: WS;
-    let cb: Mock;
-    let errCb: Mock;
+    let cb: TestMock;
+    let errCb: TestMock;
 
     beforeEach(() => {
       nock(baseApiUrl)
@@ -733,19 +771,19 @@ describe('apiProxy', () => {
         .query(true)
         .reply(200, mockConfigMapList);
 
-      cb = vi.fn();
-      errCb = vi.fn();
+      cb = testRunner.fn();
+      errCb = testRunner.fn();
 
       mockServer = new WS(`${wsUrl}clusters/${clusterName}${streamResultsUrl}`);
-      vi.spyOn(cluster, 'getCluster').mockReturnValue(clusterName);
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      // vi.spyOn(console, 'warn').mockImplementation();
+      testRunner.spyOn(cluster, 'getCluster').mockReturnValue(clusterName);
+      testRunner.spyOn(console, 'error').mockImplementation(() => {});
+      // testRunner.spyOn(console, 'warn').mockImplementation();
     });
 
     afterEach(() => {
       nock.cleanAll();
       WS.clean();
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
     });
 
     describe('streamResults', () => {
@@ -875,23 +913,23 @@ describe('apiProxy', () => {
 
   describe('stream', () => {
     let mockServer: WS;
-    let cb: Mock;
-    let connectCb: Mock;
-    let failCb: Mock;
+    let cb: TestMock;
+    let connectCb: TestMock;
+    let failCb: TestMock;
 
     beforeEach(() => {
-      cb = vi.fn();
-      connectCb = vi.fn();
-      failCb = vi.fn();
+      cb = testRunner.fn();
+      connectCb = testRunner.fn();
+      failCb = testRunner.fn();
 
       mockServer = new WS(`${wsUrl}clusters/${clusterName}${testPath}`);
-      vi.spyOn(cluster, 'getCluster').mockReturnValue(clusterName);
-      // vi.spyOn(console, 'warn').mockImplementation();
+      testRunner.spyOn(cluster, 'getCluster').mockReturnValue(clusterName);
+      // testRunner.spyOn(console, 'warn').mockImplementation();
     });
 
     afterEach(() => {
       WS.clean();
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
     });
 
     it('Successfully connects to the server and receives messages', () =>
@@ -955,13 +993,13 @@ describe('apiProxy', () => {
           ],
         });
 
-      vi.spyOn(cluster, 'getCluster').mockReturnValue(clusterName);
-      // vi.spyOn(console, 'warn').mockImplementation();
+      testRunner.spyOn(cluster, 'getCluster').mockReturnValue(clusterName);
+      // testRunner.spyOn(console, 'warn').mockImplementation();
     });
 
     afterEach(() => {
       nock.cleanAll();
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
     });
 
     it('Successfully creates a new resource with POST', async () => {
@@ -1045,18 +1083,18 @@ describe('apiProxy', () => {
   });
 
   describe('metrics', () => {
-    let onMetrics: Mock;
-    let onError: Mock;
+    let onMetrics: TestMock;
+    let onError: TestMock;
 
     beforeEach(() => {
-      onMetrics = vi.fn();
-      onError = vi.fn();
-      // vi.spyOn(console, 'warn').mockImplementation();
+      onMetrics = testRunner.fn();
+      onError = testRunner.fn();
+      // testRunner.spyOn(console, 'warn').mockImplementation();
     });
 
     afterEach(() => {
       nock.cleanAll();
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
     });
 
     it('Successfully retrieves metrics', async () => {
@@ -1307,7 +1345,7 @@ describe('apiProxy', () => {
     ];
 
     beforeEach(() => {
-      (global.fetch as MockedFunction<typeof fetch>) = vi
+      (global.fetch as TestMocked<typeof fetch>) = testRunner
         .fn()
         .mockImplementation((url, options) => {
           if (url.includes('portforward') && !url.includes('list')) {
@@ -1339,7 +1377,7 @@ describe('apiProxy', () => {
     });
 
     afterEach(() => {
-      vi.resetAllMocks();
+      testRunner.resetAllMocks();
     });
 
     describe('startPortForward', () => {
@@ -1371,7 +1409,7 @@ describe('apiProxy', () => {
           mockId
         );
 
-        const fetchMock = global.fetch as MockedFunction<typeof fetch>;
+        const fetchMock = global.fetch as TestMocked<typeof fetch>;
         const [, init] = fetchMock.mock.calls[0];
         const sentBody = JSON.parse(String(init?.body));
         expect(sentBody.port).toBe('8080');
@@ -1399,7 +1437,7 @@ describe('apiProxy', () => {
     const drainNodeErrorResponse = 'Something went wrong';
 
     beforeEach(() => {
-      (global.fetch as MockedFunction<typeof fetch>) = vi
+      (global.fetch as TestMocked<typeof fetch>) = testRunner
         .fn()
         .mockImplementation((url, options) => {
           if (options.method === 'POST' && url.includes('drain-node')) {
@@ -1426,7 +1464,7 @@ describe('apiProxy', () => {
 
     afterEach(() => {
       setBackendToken(null);
-      vi.resetAllMocks();
+      testRunner.resetAllMocks();
     });
 
     describe('drainNode', () => {
@@ -1435,7 +1473,7 @@ describe('apiProxy', () => {
         const response = await apiProxy.drainNode(clusterName, nodeName);
         expect(response).toEqual(mockResponse);
 
-        const [url, options] = (fetch as Mock).mock.lastCall!;
+        const [url, options] = (fetch as TestMock).mock.lastCall!;
 
         expect(url).toBe(`${baseApiUrl}clusters/${clusterName}/drain-node`);
         expect(options.credentials).toBe('include');
@@ -1448,7 +1486,7 @@ describe('apiProxy', () => {
       });
 
       it('Successfully handles drainNode with error', async () => {
-        (global.fetch as MockedFunction<typeof fetch>) = vi.fn().mockImplementation(() => {
+        (global.fetch as TestMocked<typeof fetch>) = testRunner.fn().mockImplementation(() => {
           return Promise.resolve({
             ok: false,
             json: () => Promise.resolve(drainNodeErrorResponse),
@@ -1468,7 +1506,7 @@ describe('apiProxy', () => {
         const response = await apiProxy.drainNodeStatus(clusterName, nodeName);
         expect(response).toEqual(mockResponse);
 
-        const [url, options] = (fetch as Mock).mock.lastCall!;
+        const [url, options] = (fetch as TestMock).mock.lastCall!;
 
         expect(url).toBe(
           `${baseApiUrl}clusters/${clusterName}/drain-node-status?nodeName=${nodeName}`
@@ -1482,7 +1520,7 @@ describe('apiProxy', () => {
       });
 
       it('Successfully handles drainNodeStatus with error', async () => {
-        (global.fetch as MockedFunction<typeof fetch>) = vi.fn().mockImplementation(() => {
+        (global.fetch as TestMocked<typeof fetch>) = testRunner.fn().mockImplementation(() => {
           return Promise.resolve({
             ok: false,
             json: () => Promise.resolve(drainNodeErrorResponse),
@@ -1503,7 +1541,7 @@ describe('apiProxy', () => {
     const fakePluginName = 'fake-plugin';
 
     beforeEach(() => {
-      (global.fetch as MockedFunction<typeof fetch>) = vi
+      (global.fetch as TestMocked<typeof fetch>) = testRunner
         .fn()
         .mockImplementation((url, options) => {
           const isSuccessfulDelete =
@@ -1555,16 +1593,16 @@ describe('apiProxy', () => {
       let fallback: nock.Scope;
       beforeEach(() => {
         // Earlier base tests assign fetch directly; this boundary needs the real network adapter.
-        vi.stubGlobal('fetch', realFetch);
-        vi.stubGlobal('indexedDB', new IDBFactory());
+        testRunner.stubGlobal('fetch', realFetch);
+        testRunner.stubGlobal('indexedDB', new IDBFactory());
         store.dispatch(setConfig({ clusters: { [name]: { name, auth_type: 'oidc' } } }));
         store.dispatch(setStatelessConfig({ statelessClusters: {} }));
-        vi.spyOn(cluster, 'getCluster').mockReturnValue(name);
+        testRunner.spyOn(cluster, 'getCluster').mockReturnValue(name);
         // Exercise the request branch which could auto-logout on 401 if the probe enabled it.
-        vi.spyOn(headers, 'getHeadlampAPIHeaders').mockReturnValue({
+        testRunner.spyOn(headers, 'getHeadlampAPIHeaders').mockReturnValue({
           authorization: 'Bearer fixture',
         });
-        vi.spyOn(console, 'error').mockImplementation(() => {});
+        testRunner.spyOn(console, 'error').mockImplementation(() => {});
         queryClient.clear();
         localStorage.clear();
         logout = nock(baseUrl)
@@ -1578,8 +1616,8 @@ describe('apiProxy', () => {
         expect(logout.isDone()).toBe(false);
         queryClient.clear();
         nock.cleanAll();
-        vi.restoreAllMocks();
-        vi.unstubAllGlobals();
+        testRunner.restoreAllMocks();
+        testRunner.unstubAllGlobals();
       });
 
       it.each([
@@ -1599,7 +1637,7 @@ describe('apiProxy', () => {
       ] as const)(
         'SSReview HTTP %s identity %s yields %s without SSRR',
         async (status, username, error) => {
-          const timer = vi.spyOn(globalThis, 'setTimeout');
+          const timer = testRunner.spyOn(globalThis, 'setTimeout');
           nock(baseUrl)
             .post(identityPath, identityRequest)
             .reply(status, username === undefined ? {} : identity(username));
@@ -1612,7 +1650,7 @@ describe('apiProxy', () => {
       );
 
       it.each(['network', 'timeout'])('propagates %s without fallback', async mode => {
-        const fetch = vi
+        const fetch = rs
           .spyOn(globalThis, 'fetch')
           .mockRejectedValueOnce(
             mode === 'timeout'
@@ -1628,12 +1666,12 @@ describe('apiProxy', () => {
       });
 
       it.each([201, 401])('404 preserves same-cluster/namespace SSRR result %s', async status => {
-        const timer = vi.spyOn(globalThis, 'setTimeout');
+        const timer = testRunner.spyOn(globalThis, 'setTimeout');
         nock(baseUrl).post(identityPath, identityRequest).reply(404, {});
         const sameCluster = nock(baseUrl)
           .post(rulesPath, { spec: { namespace: 'team' } })
           .reply(status, rules);
-        vi.mocked(cluster.getCluster).mockReturnValue('unrelated-cluster');
+        testRunner.mocked(cluster.getCluster).mockReturnValue('unrelated-cluster');
         const result = testAuth(name, 'team');
         if (status === 201) await expect(result).resolves.toEqual(rules);
         else await expect(result).rejects.toMatchObject({ status });
@@ -1645,8 +1683,8 @@ describe('apiProxy', () => {
       it.each([null, 'unknown'])(
         'absent selected entry %s fails without probing',
         async selected => {
-          vi.mocked(cluster.getCluster).mockReturnValue(selected);
-          const fetch = vi.spyOn(globalThis, 'fetch');
+          testRunner.mocked(cluster.getCluster).mockReturnValue(selected);
+          const fetch = testRunner.spyOn(globalThis, 'fetch');
           await expect(testAuth()).rejects.toMatchObject({ status: 503 });
           expect(fetch).not.toHaveBeenCalled();
         }
@@ -1683,20 +1721,22 @@ describe('apiProxy', () => {
           queryClient.setQueryData(['pods', name], 'keep-resources');
           const realStore = stateless.storeStatelessClusterKubeconfig;
           let finish!: () => void;
-          vi.spyOn(stateless, 'storeStatelessClusterKubeconfig').mockImplementation(async value => {
-            await new Promise<void>(resolve => {
-              finish = resolve;
+          testRunner
+            .spyOn(stateless, 'storeStatelessClusterKubeconfig')
+            .mockImplementation(async value => {
+              await new Promise<void>(resolve => {
+                finish = resolve;
+              });
+              if (failed) throw new Error('storage failed');
+              await realStore(value);
+              return undefined;
             });
-            if (failed) throw new Error('storage failed');
-            await realStore(value);
-            return undefined;
-          });
           const parsed = nock(baseUrl)
             .post('/parseKubeConfig', { kubeconfigs: [kubeconfig] })
             .reply(200, { clusters: [] });
           const importing = setCluster({ kubeconfig });
           const outcome = importing.catch(error => error);
-          await vi.waitFor(() => expect(finish).toBeDefined());
+          await testRunner.waitFor(() => expect(finish).toBeDefined());
           expect(queryClient.getQueryData(['auth', name])).toBe('old-success');
           finish();
           if (failed) expect(await outcome).toBeInstanceOf(Error);
@@ -1709,7 +1749,7 @@ describe('apiProxy', () => {
     });
 
     afterEach(() => {
-      vi.resetAllMocks();
+      testRunner.resetAllMocks();
     });
 
     it('Successfully deletes a plugin', async () => {

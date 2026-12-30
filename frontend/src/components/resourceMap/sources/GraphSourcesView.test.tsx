@@ -42,7 +42,7 @@ describe('GraphSourcesView', () => {
         sources={[workloads, services, leaf('configmaps', 'ConfigMaps')]}
         sourceData={new Map()}
         selectedSources={new Set(['pods', 'services', 'configmaps'])}
-        toggleSource={vi.fn()}
+        toggleSource={testRunner.fn()}
       />
     );
 
@@ -53,7 +53,7 @@ describe('GraphSourcesView', () => {
         sources={[workloads, services]}
         sourceData={new Map()}
         selectedSources={new Set(['pods', 'services'])}
-        toggleSource={vi.fn()}
+        toggleSource={testRunner.fn()}
       />
     );
 
@@ -66,7 +66,7 @@ describe('GraphSourcesView', () => {
         sources={[workloads]}
         sourceData={new Map([['pods', { nodes: [{ id: 'pod-1' }, { id: 'pod-2' }] }]])}
         selectedSources={new Set(['pods'])}
-        toggleSource={vi.fn()}
+        toggleSource={testRunner.fn()}
       />
     );
 
@@ -87,7 +87,7 @@ describe('GraphSourcesView', () => {
         sources={[workloads]}
         sourceData={new Map()}
         selectedSources={new Set(['deployments'])}
-        toggleSource={vi.fn()}
+        toggleSource={testRunner.fn()}
       />
     );
 
@@ -95,7 +95,7 @@ describe('GraphSourcesView', () => {
   });
 
   it('toggles leaves and groups through click and keyboard paths', () => {
-    const toggleSource = vi.fn();
+    const toggleSource = testRunner.fn();
     render(
       <GraphSourcesView
         sources={[workloads, services]}
@@ -130,7 +130,7 @@ describe('GraphSourcesView', () => {
         sources={[services]}
         sourceData={new Map()}
         selectedSources={new Set()}
-        toggleSource={vi.fn()}
+        toggleSource={testRunner.fn()}
       />
     );
 

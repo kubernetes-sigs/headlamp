@@ -17,37 +17,36 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mockUseList } = vi.hoisted(() => ({
-  mockUseList: vi.fn(),
+const { mockUseList } = rs.hoisted(() => ({
+  mockUseList: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/namespace', () => ({
+rs.mock('../../lib/k8s/namespace', () => ({
   __esModule: true,
   default: {
     useList: mockUseList,
   },
 }));
 
-vi.mock('./projectUtils', () => ({
+rs.mock('./projectUtils', () => ({
   PROJECT_ID_LABEL: 'headlamp.dev/project-id',
 }));
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key,
   }),
 }));
 
-vi.mock('../common/ActionButton', () => ({
+rs.mock('../common/ActionButton', () => ({
   __esModule: true,
   default: ({ description, onClick }: { description: string; onClick: () => void }) => (
     <button onClick={onClick}>{description}</button>
   ),
 }));
 
-vi.mock('./ProjectDeleteDialog', () => ({
+rs.mock('./ProjectDeleteDialog', () => ({
   ProjectDeleteDialog: ({
     open,
     canDeleteNamespaces,
@@ -82,7 +81,7 @@ function makeNamespace(name: string, permissions: NamespacePermissions, cluster 
   return {
     cluster,
     metadata: { name },
-    getAuthorization: vi.fn((verb: keyof NamespacePermissions) =>
+    getAuthorization: testRunner.fn((verb: keyof NamespacePermissions) =>
       Promise.resolve({
         status: {
           allowed: permissions[verb],
@@ -132,7 +131,7 @@ function renderButton(
 
 describe('ProjectDeleteButton', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
   });
 
   it('shows the action when every namespace can be updated', async () => {

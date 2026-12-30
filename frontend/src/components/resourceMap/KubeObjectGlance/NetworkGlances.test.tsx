@@ -18,10 +18,10 @@ import { render, screen } from '@testing-library/react';
 import { EndpointsGlance } from './EndpointsGlance';
 import { ServiceGlance } from './ServiceGlance';
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key.split('|').at(-1) }),
 }));
-vi.mock('../../common/Label', () => ({
+rs.mock('../../common/Label', () => ({
   StatusLabel: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
 }));
 

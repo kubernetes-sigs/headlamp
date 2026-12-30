@@ -16,7 +16,6 @@
 
 import { act, render, screen } from '@testing-library/react';
 import type { TFunction } from 'i18next';
-import { afterEach, describe, expect, it } from 'vitest';
 import i18n from '../../i18n/config';
 import en from '../../i18n/locales/en/translation.json';
 import type { CertificateSigningRequestState } from '../../lib/k8s/certificateSigningRequest';

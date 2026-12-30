@@ -20,7 +20,6 @@ import { EventEmitter } from 'events';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, Mock, vi } from 'vitest';
 
 const {
   defaultPluginsDirMock,
@@ -34,31 +33,30 @@ const {
   spawnMock,
   showMessageBoxSyncMock,
   verifyPluginInstallationIntegrityMock,
-} = vi.hoisted(() => ({
-  defaultPluginsDirMock: vi.fn(() => '/plugins/default'),
-  defaultUserPluginsDirMock: vi.fn(() => '/plugins/user'),
-  getShellEnvironmentMock: vi.fn(),
+} = rs.hoisted(() => ({
+  defaultPluginsDirMock: testRunner.fn(() => '/plugins/default'),
+  defaultUserPluginsDirMock: testRunner.fn(() => '/plugins/user'),
+  getShellEnvironmentMock: testRunner.fn(),
   pluginManagementPaths: { prepared: '/plugins/prepared' },
-  preparePluginExecutableMock: vi.fn(),
-  preparePluginScriptMock: vi.fn(),
-  removePreparedPluginExecutableMock: vi.fn(),
-  removePreparedPluginScriptMock: vi.fn(),
-  spawnMock: vi.fn(),
-  showMessageBoxSyncMock: vi.fn(),
-  verifyPluginInstallationIntegrityMock: vi.fn(),
+  preparePluginExecutableMock: testRunner.fn(),
+  preparePluginScriptMock: testRunner.fn(),
+  removePreparedPluginExecutableMock: testRunner.fn(),
+  removePreparedPluginScriptMock: testRunner.fn(),
+  spawnMock: testRunner.fn(),
+  showMessageBoxSyncMock: testRunner.fn(),
+  verifyPluginInstallationIntegrityMock: testRunner.fn(),
 }));
 
-vi.mock('electron', () => ({
+rs.mock('electron', () => ({
   BrowserWindow: class {},
   dialog: { showMessageBoxSync: showMessageBoxSyncMock },
 }));
 
-vi.mock('cross-spawn', () => ({
+rs.mock('cross-spawn', () => ({
   default: spawnMock,
 }));
-import { loadSettings, saveSettings } from './settings';
 
-vi.mock('@headlamp-k8s/pluginctl/plugin-management', () => ({
+rs.mock('@headlamp-k8s/pluginctl/plugin-management', () => ({
   defaultPluginsDir: defaultPluginsDirMock,
   defaultUserPluginsDir: defaultUserPluginsDirMock,
   preparedPluginScriptsPath() {
@@ -71,21 +69,22 @@ vi.mock('@headlamp-k8s/pluginctl/plugin-management', () => ({
   verifyPluginInstallationIntegrity: verifyPluginInstallationIntegrityMock,
 }));
 
-vi.mock('./settings', () => ({
-  loadSettings: vi.fn(() => ({
+rs.mock('./settings', () => ({
+  loadSettings: testRunner.fn(() => ({
     confirmedCommands: { 'minikube start': true, 'gh auth': true, 'az account': true },
   })),
-  saveSettings: vi.fn(),
+  saveSettings: testRunner.fn(),
   SETTINGS_PATH: '/fake/settings.json',
 }));
+import { loadSettings, saveSettings } from './settings';
 
-vi.mock('./i18next.config', () => ({
+rs.mock('./i18next.config', () => ({
   default: { t: (s: string) => s },
 }));
 
 const shellEnvironment = { PATH: '/opt/homebrew/bin:/usr/bin', SHELL: '/bin/zsh' };
 
-vi.mock('./main', () => ({
+rs.mock('./main', () => ({
   getShellEnvironment: getShellEnvironmentMock,
 }));
 
@@ -722,15 +721,15 @@ describe('checkCommandConsent', () => {
   const fakeMainWindow = { id: 1 } as any;
 
   afterEach(() => {
-    vi.mocked(loadSettings).mockReturnValue({
+    testRunner.mocked(loadSettings).mockReturnValue({
       confirmedCommands: { 'minikube start': true, 'gh auth': true, 'az account': true },
     } as any);
     showMessageBoxSyncMock.mockClear();
-    vi.mocked(saveSettings).mockClear();
+    testRunner.mocked(saveSettings).mockClear();
   });
 
   it('blocks the command on the first run when the user denies it', () => {
-    vi.mocked(loadSettings).mockReturnValue({ confirmedCommands: {} } as any);
+    testRunner.mocked(loadSettings).mockReturnValue({ confirmedCommands: {} } as any);
     showMessageBoxSyncMock.mockReturnValue(1); // Deny
 
     expect(checkCommandConsent('minikube', ['delete'], fakeMainWindow)).toBe(false);
@@ -740,14 +739,14 @@ describe('checkCommandConsent', () => {
   });
 
   it('allows the command on the first run when the user allows it', () => {
-    vi.mocked(loadSettings).mockReturnValue({ confirmedCommands: {} } as any);
+    testRunner.mocked(loadSettings).mockReturnValue({ confirmedCommands: {} } as any);
     showMessageBoxSyncMock.mockReturnValue(0); // Allow
 
     expect(checkCommandConsent('minikube', ['delete'], fakeMainWindow)).toBe(true);
   });
 
   it('blocks the command without prompting once denial is saved', () => {
-    vi.mocked(loadSettings).mockReturnValue({
+    testRunner.mocked(loadSettings).mockReturnValue({
       confirmedCommands: { 'minikube delete': false },
     } as any);
 
@@ -791,7 +790,7 @@ describe('checkCommandConsent', () => {
       [`run-command-consent:v2:${JSON.stringify([identity, 'gh', [7]])}`, false],
       [`run-command-consent:v2:${JSON.stringify([identity, 'gh', ['auth']])}`, true],
     ] as Array<[string, boolean]>;
-    vi.mocked(loadSettings).mockReturnValue({
+    testRunner.mocked(loadSettings).mockReturnValue({
       confirmedCommands: Object.fromEntries(malformedDenials),
     } as any);
 
@@ -998,17 +997,17 @@ describe('handleRunCommand', () => {
     sentMessages = [];
     fakeEvent = {
       sender: {
-        send: vi.fn((...args: [string, ...unknown[]]) => sentMessages.push(args)),
+        send: testRunner.fn((...args: [string, ...unknown[]]) => sentMessages.push(args)),
       },
     } as any;
   });
 
   afterEach(() => {
-    vi.unstubAllEnvs();
+    testRunner.unstubAllEnvs();
   });
 
   it('runs gh with the login-shell environment and reports child errors', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const fakeMainWindow = { id: 1 } as any;
     const permissionSecrets = { 'runCmd-gh': 99 };
 
@@ -1086,7 +1085,7 @@ describe('handleRunCommand', () => {
     ['missing', { HOME: '/home/test' }],
   ])('rejects a bare legacy command with %s PATH', async (_name, environment) => {
     getShellEnvironmentMock.mockResolvedValueOnce(environment);
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     await handleRunCommand(
       fakeEvent,
       {
@@ -1136,7 +1135,7 @@ describe('handleRunCommand', () => {
   // Electron shows a blocking error dialog for uncaught exceptions, so a command
   // finishing while the app quits would otherwise keep the app open.
   it('ignores command events after the requesting window closes', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     let closed = false;
     fakeEvent.sender.isDestroyed = () => closed;
     fakeEvent.sender.send.mockImplementation((...message: [string, ...unknown[]]) => {
@@ -1172,7 +1171,7 @@ describe('handleRunCommand', () => {
   });
 
   it('does not start a command whose window closes while it is prepared', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     let closed = false;
     getShellEnvironmentMock.mockImplementationOnce(async () => {
       closed = true;
@@ -1227,7 +1226,9 @@ describe('handleRunCommand', () => {
 
   it('reports a rejected exit when command consent was denied previously', async () => {
     const { loadSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: { 'gh auth': false } });
+    testRunner
+      .mocked(loadSettings)
+      .mockReturnValueOnce({ confirmedCommands: { 'gh auth': false } });
     const eventData = {
       id: 'test-id',
       command: 'gh',
@@ -1243,7 +1244,7 @@ describe('handleRunCommand', () => {
   });
 
   it('reports synchronous spawn errors without rejecting', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     spawnMock.mockImplementation(() => {
       throw Object.assign(new Error('spawn failed with /private/user/path'), { code: 'ENOENT' });
     });
@@ -1313,7 +1314,7 @@ describe('handleRunCommand', () => {
     const originalResourcesPath = process.resourcesPath;
     // @ts-ignore Electron defines this at runtime.
     process.resourcesPath = '/resources';
-    vi.mocked(loadSettings).mockReturnValueOnce({
+    testRunner.mocked(loadSettings).mockReturnValueOnce({
       confirmedCommands: { 'scriptjs missing-plugin/script.js': true },
     });
     const eventData = {
@@ -1358,7 +1359,7 @@ describe('handleRunCommand', () => {
     ]);
     fakeEvent.sender.id = 7;
     const { loadSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({
+    testRunner.mocked(loadSettings).mockReturnValueOnce({
       confirmedCommands: {
         [productConsentKey('shipped', 'examplectl', ['project', 'list'])]: true,
       },
@@ -1426,7 +1427,7 @@ describe('handleRunCommand', () => {
     const registry = new Map([[capability, registration]]);
     fakeEvent.sender.id = 7;
     const { loadSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({
+    testRunner.mocked(loadSettings).mockReturnValueOnce({
       confirmedCommands: {
         [productConsentKey('user', 'examplectl', ['project', 'list'])]: true,
       },
@@ -1478,11 +1479,11 @@ describe('handleRunCommand', () => {
       ok: false,
       reason: 'digest-mismatch',
     });
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const capability = 'a'.repeat(64);
     fakeEvent.sender.id = 7;
     const { loadSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({
+    testRunner.mocked(loadSettings).mockReturnValueOnce({
       confirmedCommands: {
         [productConsentKey('user', 'examplectl', ['project', 'list'])]: true,
       },
@@ -1553,7 +1554,7 @@ describe('handleRunCommand', () => {
     const capability = 'a'.repeat(64);
     fakeEvent.sender.id = 7;
     const { loadSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({
+    testRunner.mocked(loadSettings).mockReturnValueOnce({
       confirmedCommands: {
         [productConsentKey('user', 'examplectl', ['project', 'list'])]: true,
       },
@@ -1713,7 +1714,7 @@ describe('handleRunCommand', () => {
     const capability = 'a'.repeat(64);
     fakeEvent.sender.id = 7;
     const { loadSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({
+    testRunner.mocked(loadSettings).mockReturnValueOnce({
       confirmedCommands: {
         [productConsentKey('user', 'scriptjs', ['example-plugin/script.js'])]: true,
       },
@@ -1778,7 +1779,7 @@ describe('handleRunCommand', () => {
     const capability = 'a'.repeat(64);
     fakeEvent.sender.id = 7;
     const { loadSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({
+    testRunner.mocked(loadSettings).mockReturnValueOnce({
       confirmedCommands: {
         [productConsentKey('user', 'scriptjs', ['shadow-plugin/script.js'])]: true,
       },
@@ -1828,7 +1829,7 @@ describe('handleRunCommand', () => {
     const capability = 'a'.repeat(64);
     fakeEvent.sender.id = 7;
     const { loadSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({
+    testRunner.mocked(loadSettings).mockReturnValueOnce({
       confirmedCommands: {
         [productConsentKey('user', 'scriptjs', ['example-plugin/script.js'])]: true,
       },
@@ -1971,11 +1972,11 @@ describe('handleRunCommand', () => {
             : denied === 'display'
             ? '@example/plugin@example-plugin: examplectl project'
             : productConsentKey(source, 'examplectl', ['project']);
-        vi.mocked(loadSettings).mockReturnValueOnce({
+        testRunner.mocked(loadSettings).mockReturnValueOnce({
           confirmedCommands: denied ? { [denialKey]: false } : {},
         });
       }
-      vi.mocked(saveSettings).mockClear();
+      testRunner.mocked(saveSettings).mockClear();
 
       await handleRunCommand(
         fakeEvent,
@@ -2030,10 +2031,10 @@ describe('handleRunCommand', () => {
           ? `run-command-consent:v1:${JSON.stringify([pluginLabel, 'gh', ['auth']])}`
           : `${pluginLabel}: gh auth`;
       const { loadSettings, saveSettings } = await import('./settings');
-      vi.mocked(loadSettings).mockReturnValueOnce({
+      testRunner.mocked(loadSettings).mockReturnValueOnce({
         confirmedCommands: { [denialKey]: false },
       });
-      vi.mocked(saveSettings).mockClear();
+      testRunner.mocked(saveSettings).mockClear();
 
       await handleRunCommand(
         fakeEvent,
@@ -2074,12 +2075,12 @@ describe('handleRunCommand', () => {
     fakeEvent.sender.id = 7;
     showMessageBoxSyncMock.mockClear();
     const { loadSettings, saveSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({
+    testRunner.mocked(loadSettings).mockReturnValueOnce({
       confirmedCommands: {
         [productConsentKey('shipped', 'examplectl', ['project', 'list'])]: false,
       },
     });
-    vi.mocked(saveSettings).mockClear();
+    testRunner.mocked(saveSettings).mockClear();
 
     await handleRunCommand(
       fakeEvent,
@@ -2138,13 +2139,13 @@ describe('handleRunCommand', () => {
         ['auth', 'status'],
       ])}`;
       const { loadSettings, saveSettings } = await import('./settings');
-      vi.mocked(loadSettings).mockReturnValueOnce({
+      testRunner.mocked(loadSettings).mockReturnValueOnce({
         confirmedCommands: {
           [legacyApprovalKey]: true,
           [previousV2Key]: false,
         },
       });
-      vi.mocked(saveSettings).mockClear();
+      testRunner.mocked(saveSettings).mockClear();
 
       await handleRunCommand(
         fakeEvent,
@@ -2183,8 +2184,8 @@ describe('handleRunCommand', () => {
     fakeEvent.sender.id = 7;
     showMessageBoxSyncMock.mockClear();
     const { loadSettings, saveSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: {} });
-    vi.mocked(saveSettings).mockClear();
+    testRunner.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: {} });
+    testRunner.mocked(saveSettings).mockClear();
 
     await handleRunCommand(
       fakeEvent,
@@ -2224,8 +2225,8 @@ describe('handleRunCommand', () => {
     fakeEvent.sender.id = 7;
     showMessageBoxSyncMock.mockReturnValueOnce(0);
     const { loadSettings, saveSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: {} });
-    vi.mocked(saveSettings).mockClear();
+    testRunner.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: {} });
+    testRunner.mocked(saveSettings).mockClear();
 
     await handleRunCommand(
       fakeEvent,
@@ -2271,7 +2272,9 @@ describe('handleRunCommand', () => {
     const capability = 'a'.repeat(64);
     fakeEvent.sender.id = 7;
     const { loadSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: { 'gh auth': false } });
+    testRunner
+      .mocked(loadSettings)
+      .mockReturnValueOnce({ confirmedCommands: { 'gh auth': false } });
     showMessageBoxSyncMock.mockClear();
 
     await handleRunCommand(
@@ -2309,7 +2312,9 @@ describe('handleRunCommand', () => {
     const capability = 'a'.repeat(64);
     fakeEvent.sender.id = 7;
     const { loadSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: { 'gh auth': false } });
+    testRunner
+      .mocked(loadSettings)
+      .mockReturnValueOnce({ confirmedCommands: { 'gh auth': false } });
     showMessageBoxSyncMock.mockReturnValueOnce(0);
 
     await handleRunCommand(
@@ -2346,7 +2351,9 @@ describe('handleRunCommand', () => {
     const capability = 'a'.repeat(64);
     fakeEvent.sender.id = 7;
     const { loadSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: { 'gh auth': false } });
+    testRunner
+      .mocked(loadSettings)
+      .mockReturnValueOnce({ confirmedCommands: { 'gh auth': false } });
     showMessageBoxSyncMock.mockClear();
     showMessageBoxSyncMock.mockReturnValueOnce(0);
 
@@ -2398,7 +2405,7 @@ describe('handleRunCommand', () => {
     const registry = new Map([[capability, registration]]);
     fakeEvent.sender.id = 7;
     const { loadSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({
+    testRunner.mocked(loadSettings).mockReturnValueOnce({
       confirmedCommands: {
         [productConsentKey('shipped', 'examplectl', ['project', 'list'])]: true,
       },
@@ -2465,8 +2472,8 @@ describe('handleRunCommand', () => {
 
   it('initializes consent settings for a new command', async () => {
     const { loadSettings, saveSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({});
-    vi.mocked(saveSettings).mockClear();
+    testRunner.mocked(loadSettings).mockReturnValueOnce({});
+    testRunner.mocked(saveSettings).mockClear();
     showMessageBoxSyncMock.mockReturnValueOnce(0);
     const eventData = {
       id: 'consent-id',
@@ -2494,9 +2501,9 @@ describe('runScript', () => {
   const originalConsoleError = console.error;
   const originalResourcesPath = process.resourcesPath;
 
-  let exitMock: Mock;
-  let consoleErrorMock: Mock;
-  // Real files: vitest 4 can't mock dynamic imports of paths that don't exist.
+  let exitMock: TestMock;
+  let consoleErrorMock: TestMock;
+  // Real files: rstest 4 can't mock dynamic imports of paths that don't exist.
   let tmpRoot: string;
   beforeAll(() => {
     tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'runscript-'));
@@ -2507,17 +2514,16 @@ describe('runScript', () => {
   });
 
   beforeEach(() => {
-    vi.resetModules();
     defaultPluginsDirMock.mockReturnValue(path.join(tmpRoot, 'plugins/default'));
     defaultUserPluginsDirMock.mockReturnValue(path.join(tmpRoot, 'plugins/user'));
     pluginManagementPaths.prepared = path.join(tmpRoot, 'plugins/prepared');
     // @ts-ignore this is fine for tests
     process.resourcesPath = path.join(tmpRoot, 'resources');
 
-    exitMock = vi.fn() as any;
+    exitMock = testRunner.fn() as any;
     // @ts-expect-error overriding for test
     process.exit = exitMock;
-    consoleErrorMock = vi.fn();
+    consoleErrorMock = testRunner.fn();
     console.error = consoleErrorMock;
   });
 
@@ -2530,7 +2536,7 @@ describe('runScript', () => {
     defaultPluginsDirMock.mockReturnValue('/plugins/default');
     defaultUserPluginsDirMock.mockReturnValue('/plugins/user');
     pluginManagementPaths.prepared = '/plugins/prepared';
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   const writeScript = (relativePath: string) => {
@@ -2551,7 +2557,7 @@ describe('runScript', () => {
     runCmdModule.runScript();
     expect(exitMock).not.toHaveBeenCalled();
     // runScript() doesn't await its import; wait so it can't outlive the temp dir.
-    await vi.waitFor(() => expect(imports).toContain(relativePath));
+    await testRunner.waitFor(() => expect(imports).toContain(relativePath));
     delete (globalThis as any).__runScriptImports;
   };
 
@@ -2592,13 +2598,13 @@ describe('addRunCmdConsent', () => {
     ['headlamp_ai_assistantprerelease'],
   ])('pre-populates AI assistant commands for plugin name "%s"', async pluginName => {
     const { loadSettings, saveSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: {} });
-    vi.mocked(saveSettings).mockClear();
+    testRunner.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: {} });
+    testRunner.mocked(saveSettings).mockClear();
 
     addRunCmdConsent({ name: pluginName });
 
     expect(saveSettings).toHaveBeenCalledTimes(1);
-    const savedSettings = vi.mocked(saveSettings).mock.calls[0][1] as any;
+    const savedSettings = testRunner.mocked(saveSettings).mock.calls[0][1] as any;
     for (const cmd of AI_ASSISTANT_COMMANDS) {
       expect(savedSettings.confirmedCommands[cmd]).toBe(true);
     }
@@ -2606,8 +2612,8 @@ describe('addRunCmdConsent', () => {
 
   it('does not pre-populate the obsolete AKS Desktop script command', async () => {
     const { loadSettings, saveSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: {} });
-    vi.mocked(saveSettings).mockClear();
+    testRunner.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: {} });
+    testRunner.mocked(saveSettings).mockClear();
 
     addRunCmdConsent({ name: 'aks-desktop' });
 
@@ -2621,12 +2627,12 @@ describe('addRunCmdConsent', () => {
 
   it('does not pre-populate AI assistant commands for an unrecognised plugin name', async () => {
     const { loadSettings, saveSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: {} });
-    vi.mocked(saveSettings).mockClear();
+    testRunner.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: {} });
+    testRunner.mocked(saveSettings).mockClear();
 
     addRunCmdConsent({ name: 'some-other-plugin' });
 
-    const savedSettings = vi.mocked(saveSettings).mock.calls[0]?.[1] as any;
+    const savedSettings = testRunner.mocked(saveSettings).mock.calls[0]?.[1] as any;
     for (const cmd of AI_ASSISTANT_COMMANDS) {
       expect(savedSettings?.confirmedCommands?.[cmd]).toBeUndefined();
     }
@@ -2634,34 +2640,34 @@ describe('addRunCmdConsent', () => {
 
   it('initializes consent settings and pre-populates minikube commands', async () => {
     const { loadSettings, saveSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({});
-    vi.mocked(saveSettings).mockClear();
+    testRunner.mocked(loadSettings).mockReturnValueOnce({});
+    testRunner.mocked(saveSettings).mockClear();
 
     addRunCmdConsent({ name: 'headlamp_minikube' });
 
-    const savedSettings = vi.mocked(saveSettings).mock.calls[0][1] as any;
+    const savedSettings = testRunner.mocked(saveSettings).mock.calls[0][1] as any;
     expect(savedSettings.confirmedCommands['minikube status']).toBe(true);
   });
 
   it('recognizes the development minikube plugin name', async () => {
     const { loadSettings, saveSettings } = await import('./settings');
-    vi.stubEnv('NODE_ENV', 'development');
-    vi.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: {} });
-    vi.mocked(saveSettings).mockClear();
+    testRunner.stubEnv('NODE_ENV', 'development');
+    testRunner.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: {} });
+    testRunner.mocked(saveSettings).mockClear();
 
     addRunCmdConsent({ name: 'minikube' });
 
-    const savedSettings = vi.mocked(saveSettings).mock.calls[0][1] as any;
+    const savedSettings = testRunner.mocked(saveSettings).mock.calls[0][1] as any;
     expect(savedSettings.confirmedCommands['minikube status']).toBe(true);
-    vi.unstubAllEnvs();
+    testRunner.unstubAllEnvs();
   });
 });
 
 describe('removeRunCmdConsent', () => {
   it('returns when consent settings do not exist', async () => {
     const { loadSettings, saveSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({});
-    vi.mocked(saveSettings).mockClear();
+    testRunner.mocked(loadSettings).mockReturnValueOnce({});
+    testRunner.mocked(saveSettings).mockClear();
 
     removeRunCmdConsent('@headlamp-k8s/minikube');
 
@@ -2675,12 +2681,12 @@ describe('removeRunCmdConsent', () => {
     ['@headlamp-k8s/ai-assistantprerelease', 'gh auth'],
   ])('removes consent for %s', async (pluginName, command) => {
     const { loadSettings, saveSettings } = await import('./settings');
-    vi.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: { [command]: true } });
-    vi.mocked(saveSettings).mockClear();
+    testRunner.mocked(loadSettings).mockReturnValueOnce({ confirmedCommands: { [command]: true } });
+    testRunner.mocked(saveSettings).mockClear();
 
     removeRunCmdConsent(pluginName);
 
-    const savedSettings = vi.mocked(saveSettings).mock.calls[0][1] as any;
+    const savedSettings = testRunner.mocked(saveSettings).mock.calls[0][1] as any;
     expect(savedSettings.confirmedCommands[command]).toBeUndefined();
   });
 
@@ -2696,18 +2702,18 @@ describe('removeRunCmdConsent', () => {
       ['status'],
     ])}`;
     const retainedKey = removedKey.replace('example-plugin', 'other-bundle');
-    vi.mocked(loadSettings).mockReturnValueOnce({
+    testRunner.mocked(loadSettings).mockReturnValueOnce({
       confirmedCommands: {
         [removedKey]: true,
         [retainedKey]: true,
         'run-command-consent:v2:invalid-json': true,
       },
     });
-    vi.mocked(saveSettings).mockClear();
+    testRunner.mocked(saveSettings).mockClear();
 
     removeRunCmdConsent('@example/plugin', 'example-plugin');
 
-    const savedSettings = vi.mocked(saveSettings).mock.calls[0][1] as any;
+    const savedSettings = testRunner.mocked(saveSettings).mock.calls[0][1] as any;
     expect(savedSettings.confirmedCommands[removedKey]).toBeUndefined();
     expect(savedSettings.confirmedCommands[retainedKey]).toBe(true);
     expect(savedSettings.confirmedCommands['run-command-consent:v2:invalid-json']).toBe(true);
@@ -2716,7 +2722,7 @@ describe('removeRunCmdConsent', () => {
 
 describe('setupRunCmdHandlers', () => {
   it('does not register handlers without a main window', () => {
-    const ipcMain = { on: vi.fn() } as any;
+    const ipcMain = { on: testRunner.fn() } as any;
 
     setupRunCmdHandlers(null, ipcMain);
 
@@ -2731,21 +2737,21 @@ describe('setupRunCmdHandlers', () => {
     const webContents = {
       id: 7,
       mainFrame,
-      on: vi.fn(),
+      on: testRunner.fn(),
       isDestroyed: () => contentsDestroyed,
     };
     const mainWindow = {
       webContents,
-      on: vi.fn(),
+      on: testRunner.fn(),
       isDestroyed: () => windowDestroyed,
     } as any;
     const ipcMain = {
-      on: vi.fn(),
-      off: vi.fn(),
-      handle: vi.fn((channel: string, handler: (...args: any[]) => any) =>
+      on: testRunner.fn(),
+      off: testRunner.fn(),
+      handle: testRunner.fn((channel: string, handler: (...args: any[]) => any) =>
         handlers.set(channel, handler)
       ),
-      removeHandler: vi.fn(),
+      removeHandler: testRunner.fn(),
     } as any;
     setupRunCmdHandlers(mainWindow, ipcMain, [], 'https://headlamp.test/');
     const register = handlers.get('register-plugin-command-capabilities')!;
@@ -2764,33 +2770,33 @@ describe('setupRunCmdHandlers', () => {
   it('sends permission secrets once per trusted main-frame navigation', async () => {
     const ipcHandlers = new Map<string, (...args: any[]) => void>();
     const webContentsHandlers = new Map<string, (...args: any[]) => void>();
-    const send = vi.fn();
+    const send = testRunner.fn();
     const mainFrame = { url: 'https://headlamp.test/' };
     const mainWindow = {
       webContents: {
         id: 7,
         mainFrame,
-        on: vi.fn((event: string, handler: (...args: any[]) => void) => {
+        on: testRunner.fn((event: string, handler: (...args: any[]) => void) => {
           webContentsHandlers.set(event, handler);
         }),
         send,
       },
-      on: vi.fn(),
+      on: testRunner.fn(),
     } as any;
     const trustedEvent = {
       sender: mainWindow.webContents,
       senderFrame: mainFrame,
     } as any;
     const ipcMain = {
-      on: vi.fn((channel: string, handler: (...args: any[]) => void) => {
+      on: testRunner.fn((channel: string, handler: (...args: any[]) => void) => {
         ipcHandlers.set(channel, handler);
       }),
-      handle: vi.fn((channel: string, handler: (...args: any[]) => void) => {
+      handle: testRunner.fn((channel: string, handler: (...args: any[]) => void) => {
         ipcHandlers.set(channel, handler);
       }),
-      off: vi.fn(),
-      removeAllListeners: vi.fn(),
-      removeHandler: vi.fn((channel: string) => {
+      off: testRunner.fn(),
+      removeAllListeners: testRunner.fn(),
+      removeHandler: testRunner.fn((channel: string) => {
         ipcHandlers.delete(channel);
       }),
     } as any;
@@ -2849,17 +2855,17 @@ describe('setupRunCmdHandlers', () => {
     const webContents = {
       id: 7,
       mainFrame: { url: 'https://headlamp.test/' },
-      on: vi.fn(),
-      send: vi.fn(),
+      on: testRunner.fn(),
+      send: testRunner.fn(),
     };
-    const mainWindow = { webContents, on: vi.fn() } as any;
+    const mainWindow = { webContents, on: testRunner.fn() } as any;
     const ipcMain = {
-      on: vi.fn(),
-      handle: vi.fn((channel: string, handler: (...args: any[]) => any) => {
+      on: testRunner.fn(),
+      handle: testRunner.fn((channel: string, handler: (...args: any[]) => any) => {
         invokeHandlers.set(channel, handler);
       }),
-      off: vi.fn(),
-      removeHandler: vi.fn(),
+      off: testRunner.fn(),
+      removeHandler: testRunner.fn(),
     } as any;
 
     setupRunCmdHandlers(
@@ -2912,26 +2918,26 @@ describe('setupRunCmdHandlers', () => {
       const webContents = {
         id: 7,
         mainFrame,
-        on: vi.fn((event: string, handler: (...args: any[]) => void) => {
+        on: testRunner.fn((event: string, handler: (...args: any[]) => void) => {
           webContentsHandlers.set(event, handler);
         }),
-        send: vi.fn(),
+        send: testRunner.fn(),
       };
       const mainWindow = {
         webContents,
-        on: vi.fn((_event: string, handler: typeof closeHandler) => {
+        on: testRunner.fn((_event: string, handler: typeof closeHandler) => {
           closeHandler = handler;
         }),
       } as any;
       const ipcMain = {
-        on: vi.fn((channel: string, handler: (...args: any[]) => any) => {
+        on: testRunner.fn((channel: string, handler: (...args: any[]) => any) => {
           ipcHandlers.set(channel, handler);
         }),
-        handle: vi.fn((channel: string, handler: (...args: any[]) => any) => {
+        handle: testRunner.fn((channel: string, handler: (...args: any[]) => any) => {
           invokeHandlers.set(channel, handler);
         }),
-        removeAllListeners: vi.fn(),
-        removeHandler: vi.fn(),
+        removeAllListeners: testRunner.fn(),
+        removeHandler: testRunner.fn(),
       } as any;
       setupRunCmdHandlers(
         mainWindow,
@@ -3017,19 +3023,19 @@ describe('setupRunCmdHandlers', () => {
     const webContents = {
       id: 7,
       mainFrame,
-      on: vi.fn((event: string, handler: (...args: any[]) => void) => {
+      on: testRunner.fn((event: string, handler: (...args: any[]) => void) => {
         webContentsHandlers.set(event, handler);
       }),
-      send: vi.fn(),
+      send: testRunner.fn(),
     };
-    const mainWindow = { webContents, on: vi.fn() } as any;
+    const mainWindow = { webContents, on: testRunner.fn() } as any;
     const ipcMain = {
-      on: vi.fn(),
-      handle: vi.fn((channel: string, handler: (...args: any[]) => any) => {
+      on: testRunner.fn(),
+      handle: testRunner.fn((channel: string, handler: (...args: any[]) => any) => {
         invokeHandlers.set(channel, handler);
       }),
-      off: vi.fn(),
-      removeHandler: vi.fn(),
+      off: testRunner.fn(),
+      removeHandler: testRunner.fn(),
     } as any;
     const provider = { id: 'example', type: 'example', tools: { cli: 'examplectl' } };
     const privateCapabilities = setupRunCmdHandlers(
@@ -3124,23 +3130,23 @@ describe('setupRunCmdHandlers', () => {
     const webContents = {
       id: 7,
       mainFrame,
-      on: vi.fn((event: string, handler: (...args: any[]) => void) => {
+      on: testRunner.fn((event: string, handler: (...args: any[]) => void) => {
         webContentsHandlers.set(event, handler);
       }),
-      send: vi.fn(),
+      send: testRunner.fn(),
     };
-    const mainWindow = { webContents, on: vi.fn() } as any;
+    const mainWindow = { webContents, on: testRunner.fn() } as any;
     const ipcMain = {
-      on: vi.fn(),
-      handle: vi.fn((channel: string, handler: (...args: any[]) => any) => {
+      on: testRunner.fn(),
+      handle: testRunner.fn((channel: string, handler: (...args: any[]) => any) => {
         if (invokeHandlers.has(channel)) {
           throw new Error('duplicate handler');
         }
         invokeHandlers.set(channel, handler);
       }),
-      off: vi.fn(),
-      removeAllListeners: vi.fn(),
-      removeHandler: vi.fn((channel: string) => invokeHandlers.delete(channel)),
+      off: testRunner.fn(),
+      removeAllListeners: testRunner.fn(),
+      removeHandler: testRunner.fn((channel: string) => invokeHandlers.delete(channel)),
     } as any;
     const policies = [
       {
@@ -3209,20 +3215,20 @@ describe('GitHub OAuth command-capability grant', () => {
     const webContents = {
       id: 7,
       mainFrame: { url: 'https://headlamp.test/' },
-      on: vi.fn((event: string, handler: (...args: any[]) => void) => {
+      on: testRunner.fn((event: string, handler: (...args: any[]) => void) => {
         webContentsHandlers.set(event, handler);
       }),
-      send: vi.fn(),
+      send: testRunner.fn(),
     };
     let destroyed = false;
-    const mainWindow = { webContents, on: vi.fn(), isDestroyed: () => destroyed } as any;
+    const mainWindow = { webContents, on: testRunner.fn(), isDestroyed: () => destroyed } as any;
     const ipcMain = {
-      on: vi.fn(),
-      handle: vi.fn((channel: string, handler: (...args: any[]) => any) => {
+      on: testRunner.fn(),
+      handle: testRunner.fn((channel: string, handler: (...args: any[]) => any) => {
         invokeHandlers.set(channel, handler);
       }),
-      off: vi.fn(),
-      removeHandler: vi.fn(),
+      off: testRunner.fn(),
+      removeHandler: testRunner.fn(),
     } as any;
     const grants = [{ tool: 'examplectl', args: ['list'] }];
     const privateCapabilities = setupRunCmdHandlers(
@@ -3415,7 +3421,7 @@ describe('command consent', () => {
   beforeEach(async () => {
     const { loadSettings } = await import('./settings');
     // No saved answer for "gh auth", so the consent dialog is shown.
-    vi.mocked(loadSettings).mockReturnValue({ confirmedCommands: {} });
+    testRunner.mocked(loadSettings).mockReturnValue({ confirmedCommands: {} });
     getShellEnvironmentMock.mockReset();
     getShellEnvironmentMock.mockResolvedValue(shellEnvironment);
     spawnMock.mockReset();
@@ -3426,7 +3432,7 @@ describe('command consent', () => {
       })
     );
     showMessageBoxSyncMock.mockReset();
-    fakeEvent = { sender: { send: vi.fn() } } as any;
+    fakeEvent = { sender: { send: testRunner.fn() } } as any;
   });
 
   it('does not run the command when the user denies consent', async () => {

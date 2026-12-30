@@ -16,7 +16,6 @@
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { vi } from 'vitest';
 
 const {
   MockKubeObject,
@@ -24,7 +23,7 @@ const {
   mockHistoryPush,
   mockUseTypedSelector,
   mockUnverifiedNamespaces,
-} = vi.hoisted(() => {
+} = rs.hoisted(() => {
   class MockKubeObject {
     jsonData: any;
     static kind = '';
@@ -34,8 +33,8 @@ const {
     get metadata() {
       return this.jsonData?.metadata;
     }
-    patch = vi.fn().mockResolvedValue({});
-    static useList = vi.fn().mockReturnValue({
+    patch = testRunner.fn().mockResolvedValue({});
+    static useList = testRunner.fn().mockReturnValue({
       items: [],
       errors: [],
       isLoading: false,
@@ -47,9 +46,9 @@ const {
     static isValidNamespaceFormat = (name: string) =>
       name.length <= 63 && /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(name);
   }
-  const mockCreate = vi.fn().mockResolvedValue({});
-  const mockHistoryPush = vi.fn();
-  const mockUseTypedSelector = vi.fn().mockReturnValue({});
+  const mockCreate = testRunner.fn().mockResolvedValue({});
+  const mockHistoryPush = testRunner.fn();
+  const mockUseTypedSelector = testRunner.fn().mockReturnValue({});
   const mockUnverifiedNamespaces = new WeakSet<object>();
   return {
     MockKubeObject,
@@ -60,20 +59,22 @@ const {
   };
 });
 
-vi.mock('../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
-vi.mock('../../lib/k8s/namespace', () => ({
+rs.mock('../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
+rs.mock('../../lib/k8s/namespace', () => ({
   __esModule: true,
   default: MockKubeObject,
 }));
-vi.mock('../../lib/k8s/api/v2/useKubeObjectList', async () => ({
-  ...(await vi.importActual('../../lib/k8s/api/v2/useKubeObjectList')),
+rs.mock('../../lib/k8s/api/v2/useKubeObjectList', () => ({
+  ...rs.requireActual<typeof import('../../lib/k8s/api/v2/useKubeObjectList')>(
+    '../../lib/k8s/api/v2/useKubeObjectList'
+  ),
   isUnverifiedNamespace: (namespace: object) => mockUnverifiedNamespaces.has(namespace),
 }));
-vi.mock('../../lib/k8s', () => ({
-  useClustersConf: vi.fn().mockReturnValue({ 'cluster-1': { name: 'cluster-1' } }),
+rs.mock('../../lib/k8s', () => ({
+  useClustersConf: testRunner.fn().mockReturnValue({ 'cluster-1': { name: 'cluster-1' } }),
 }));
-vi.mock('react-router', async () => {
-  const actual = await vi.importActual('react-router');
+rs.mock('react-router', () => {
+  const actual = rs.requireActual<typeof import('react-router')>('react-router');
   return {
     ...(actual as any),
     useHistory: () => ({
@@ -81,8 +82,8 @@ vi.mock('react-router', async () => {
     }),
   };
 });
-vi.mock('react-i18next', async () => {
-  const actual = await vi.importActual('react-i18next');
+rs.mock('react-i18next', () => {
+  const actual = rs.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...(actual as any),
     useTranslation: () => ({
@@ -96,10 +97,10 @@ vi.mock('react-i18next', async () => {
     Trans: ({ children }: any) => children,
   };
 });
-vi.mock('../../redux/hooks', () => ({
+rs.mock('../../redux/hooks', () => ({
   useTypedSelector: mockUseTypedSelector,
 }));
-vi.mock('@iconify/react', () => ({
+rs.mock('@iconify/react', () => ({
   Icon: () => <span />,
 }));
 
@@ -113,7 +114,7 @@ import { NewProjectPopup } from './NewProjectPopup';
 import { PROJECT_ID_LABEL } from './projectUtils';
 
 describe('NewProjectPopup', () => {
-  const mockOnClose = vi.fn();
+  const mockOnClose = testRunner.fn();
 
   /** Fills in the create form with a valid project and returns the enabled Create button. */
   async function fillCreateForm(projectName: string, namespace: string) {
@@ -134,7 +135,7 @@ describe('NewProjectPopup', () => {
   }
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     mockUseTypedSelector.mockReturnValue({});
     (useClustersConf as any).mockReturnValue({ 'cluster-1': { name: 'cluster-1' } });
     (MockKubeObject.useList as any).mockReturnValue({
@@ -248,7 +249,7 @@ describe('NewProjectPopup', () => {
     const existingNamespace = {
       cluster: 'cluster-1',
       metadata: { name: 'existing-ns', labels: {} },
-      patch: vi.fn().mockResolvedValue({}),
+      patch: testRunner.fn().mockResolvedValue({}),
     };
     (MockKubeObject.useList as any).mockReturnValue({
       items: [existingNamespace],
@@ -287,7 +288,7 @@ describe('NewProjectPopup', () => {
     const forbiddenNamespace = {
       cluster: 'cluster-1',
       metadata: { name: 'forbidden-ns' },
-      patch: vi.fn().mockResolvedValue({}),
+      patch: testRunner.fn().mockResolvedValue({}),
     };
     mockUnverifiedNamespaces.add(forbiddenNamespace);
     (MockKubeObject.useList as any).mockReturnValue({
@@ -334,12 +335,12 @@ describe('NewProjectPopup', () => {
       const readableNamespace = {
         cluster: 'cluster-1',
         metadata: { name: 'readable-ns', labels: {} },
-        patch: vi.fn().mockResolvedValue({}),
+        patch: testRunner.fn().mockResolvedValue({}),
       };
       const forbiddenNamespace = {
         cluster: 'cluster-1',
         metadata: { name: 'forbidden-ns' },
-        patch: vi.fn().mockResolvedValue({}),
+        patch: testRunner.fn().mockResolvedValue({}),
       };
       mockUnverifiedNamespaces.add(forbiddenNamespace);
       (MockKubeObject.useList as any).mockReturnValue({
@@ -429,7 +430,7 @@ describe('NewProjectPopup', () => {
     return {
       cluster,
       metadata: { name, labels },
-      patch: vi.fn().mockImplementation(async (body: any) => {
+      patch: testRunner.fn().mockImplementation(async (body: any) => {
         store.label(cluster, name, body.metadata.labels);
         return {};
       }),

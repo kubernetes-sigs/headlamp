@@ -16,16 +16,15 @@
 
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
-import { vi } from 'vitest';
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-// Hoist mock classes before imports so vi.mock can use them. We mock KubeObject/namespace
+// Hoist mock classes before imports so rs.mock can use them. We mock KubeObject/namespace
 // (rather than importing the real ones) to avoid a circular-import ordering issue in the
 // lib/k8s barrel when these modules are loaded first by a unit test.
-const { MockKubeObject, MockNamespace } = vi.hoisted(() => {
+const { MockKubeObject, MockNamespace } = rs.hoisted(() => {
   class MockKubeObject {
     jsonData: any;
     static kind = '';
@@ -77,16 +76,16 @@ const { MockKubeObject, MockNamespace } = vi.hoisted(() => {
   return { MockKubeObject, MockNamespace };
 });
 
-vi.mock('../../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
-vi.mock('../../../lib/k8s/namespace', () => ({ __esModule: true, default: MockNamespace }));
-vi.mock('../../../lib/k8s/pod', () => ({
+rs.mock('../../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
+rs.mock('../../../lib/k8s/namespace', () => ({ __esModule: true, default: MockNamespace }));
+rs.mock('../../../lib/k8s/pod', () => ({
   __esModule: true,
   default: class Pod extends MockKubeObject {},
 }));
 
 // Reports "allowed" for both delete and evict by default, so we don't depend on the
 // async authorization query. Tests that care about RBAC gating override this per-verb.
-const authState = vi.hoisted(() => ({ canDelete: true, canEvict: true }));
+const authState = rs.hoisted(() => ({ canDelete: true, canEvict: true }));
 
 function MockAuthVisible({ subresource, onAuthResult }: any) {
   React.useEffect(() => {
@@ -99,7 +98,7 @@ function MockAuthVisible({ subresource, onAuthResult }: any) {
   return null;
 }
 
-vi.mock('./AuthVisible', () => ({
+rs.mock('./AuthVisible', () => ({
   __esModule: true,
   default: MockAuthVisible,
 }));
@@ -307,7 +306,7 @@ describe('DeleteButton', () => {
   });
 
   it('stays in sync with the production protected namespace list', async () => {
-    const { default: RealNamespace } = await vi.importActual<{ default: typeof MockNamespace }>(
+    const { default: RealNamespace } = await rs.importActual<{ default: typeof MockNamespace }>(
       '../../../lib/k8s/namespace'
     );
     expect(MockNamespace.PROTECTED_NAMESPACES).toEqual(RealNamespace.PROTECTED_NAMESPACES);

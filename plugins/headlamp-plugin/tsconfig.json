@@ -18,7 +18,7 @@
     "jsx": "react-jsx",
     "noFallthroughCasesInSwitch": true,
     "emitDeclarationOnly": false,
-    "types": ["vite/client", "vite-plugin-svgr/client", "vitest/globals", "node"]
+    "types": ["@rstest/core/globals", "node"]
   },
   "exclude": [
     "./src/components/TestHelpers/**/*",
@@ -32,6 +32,6 @@
     "./src/lib/**/*",
     "./src/plugin/**/*",
     "./src/additional.d.ts",
-    "./vite-types.d.ts"
+    "./config/svg.d.ts"
   ]
 }

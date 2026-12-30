@@ -17,19 +17,20 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, renderHook, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-const { mockPendingClusters } = vi.hoisted(() => ({
-  mockPendingClusters: vi.fn((): string[] => []),
+const { mockPendingClusters } = rs.hoisted(() => ({
+  mockPendingClusters: testRunner.fn((): string[] => []),
 }));
 
-vi.mock('./useProjectResources', () => ({
+rs.mock('./useProjectResources', () => ({
   useProjectItems: () => ({ items: [], isLoading: false }),
 }));
 // ProjectList wraps itself in its own selector provider, so a cluster waiting for discovery
 // is stubbed here rather than provided around it.
-vi.mock('../App/AllowedNamespacesSelectorGate', async importOriginal => ({
-  ...(await importOriginal<typeof import('../App/AllowedNamespacesSelectorGate')>()),
+rs.mock('../App/AllowedNamespacesSelectorGate', () => ({
+  ...rs.requireActual<typeof import('../App/AllowedNamespacesSelectorGate')>(
+    '../App/AllowedNamespacesSelectorGate'
+  ),
   useDiscoveryPendingClusters: () => mockPendingClusters(),
 }));
 
@@ -232,7 +233,7 @@ describe('groupNamespacesIntoProjects', () => {
 
 describe('useProject', () => {
   it('returns a loaded empty project when no matching namespaces exist', () => {
-    vi.spyOn(Namespace, 'useList').mockReturnValue({
+    testRunner.spyOn(Namespace, 'useList').mockReturnValue({
       items: [],
       isLoading: false,
     } as any);
@@ -248,7 +249,7 @@ describe('useProject', () => {
   });
 
   it('marks a project incomplete when namespace discovery fails', () => {
-    vi.spyOn(Namespace, 'useList').mockReturnValue({
+    testRunner.spyOn(Namespace, 'useList').mockReturnValue({
       items: [ns('app-prod', { project: 'app' })],
       isLoading: false,
       isError: true,
@@ -262,7 +263,7 @@ describe('useProject', () => {
   });
 
   it('marks a project incomplete when some namespaces could not be read', () => {
-    vi.spyOn(Namespace, 'useList').mockReturnValue({
+    testRunner.spyOn(Namespace, 'useList').mockReturnValue({
       items: [ns('app-prod', { project: 'app' })],
       isLoading: false,
       isPartial: true,
@@ -276,7 +277,7 @@ describe('useProject', () => {
   });
 
   it('leaves out and marks a project incomplete while a cluster waits for discovery', () => {
-    const useList = vi.spyOn(Namespace, 'useList').mockReturnValue({
+    const useList = testRunner.spyOn(Namespace, 'useList').mockReturnValue({
       items: [ns('app-prod', { project: 'app' })],
       isLoading: false,
     } as any);
@@ -297,7 +298,7 @@ describe('useProject', () => {
 
   it('keeps showing a found project while a cluster that joined later loads', () => {
     // The late cluster's query has no data yet, so the combined list is loading.
-    vi.spyOn(Namespace, 'useList').mockReturnValue({
+    testRunner.spyOn(Namespace, 'useList').mockReturnValue({
       items: [ns('app-prod', { project: 'app' })],
       isLoading: true,
     } as any);
@@ -312,7 +313,7 @@ describe('useProject', () => {
   });
 
   it('marks a project incomplete while browser-stored clusters could not be loaded', () => {
-    vi.spyOn(Namespace, 'useList').mockReturnValue({
+    testRunner.spyOn(Namespace, 'useList').mockReturnValue({
       items: [ns('app-prod', { project: 'app' })],
       isLoading: false,
     } as any);
@@ -332,7 +333,7 @@ describe('useProject', () => {
   });
 
   it('keeps loading a project not found yet while a cluster waits for discovery', () => {
-    vi.spyOn(Namespace, 'useList').mockReturnValue({ items: [], isLoading: false } as any);
+    testRunner.spyOn(Namespace, 'useList').mockReturnValue({ items: [], isLoading: false } as any);
     configureClusters('cluster-a', 'cluster-b');
     mockPendingClusters.mockReturnValue(['cluster-b']);
 
@@ -347,7 +348,7 @@ describe('useProject', () => {
 
 describe('ProjectList events', () => {
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('retains cached projects while a recovery LIST error remains visible', () => {
@@ -367,7 +368,7 @@ describe('ProjectList events', () => {
     );
     const error = new ApiError('Project recovery forbidden', { status: 403 });
     const tuple: [Namespace[], ApiError] = [[item], error];
-    vi.spyOn(Namespace, 'useList').mockReturnValue(
+    testRunner.spyOn(Namespace, 'useList').mockReturnValue(
       Object.assign(tuple, {
         items: [item],
         data: [],
@@ -407,7 +408,7 @@ describe('ProjectList events', () => {
     ['no projects were found yet', [], false],
     ['projects were found', [ns('app-prod', { project: 'app' })], true],
   ])('shows loading while a cluster waits for discovery and %s', (_case, items, hasProjects) => {
-    vi.spyOn(Namespace, 'useList').mockReturnValue({
+    testRunner.spyOn(Namespace, 'useList').mockReturnValue({
       items,
       errors: null,
       watchErrors: [],
@@ -437,7 +438,7 @@ describe('ProjectList events', () => {
   it('keeps Create Project available during an initial namespace load failure', () => {
     const error = new ApiError('Project listing forbidden', { status: 403 });
     const tuple: [Namespace[], ApiError] = [[], error];
-    vi.spyOn(Namespace, 'useList').mockReturnValue(
+    testRunner.spyOn(Namespace, 'useList').mockReturnValue(
       Object.assign(tuple, {
         items: [],
         data: [],
@@ -469,7 +470,7 @@ describe('ProjectList events', () => {
   });
 
   it('dispatches PROJECT_LIST_VIEW with the listed projects', async () => {
-    vi.spyOn(Namespace, 'useList').mockReturnValue({
+    testRunner.spyOn(Namespace, 'useList').mockReturnValue({
       items: [ns('app-prod', { project: 'app' }), ns('billing', { project: 'billing' })],
       isLoading: false,
     } as any);

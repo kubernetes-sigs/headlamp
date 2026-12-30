@@ -15,12 +15,64 @@
  */
 
 /*
- * Override vite/client's *.svg module declaration.
- * vite/client types SVG imports as strings, but headlamp uses vite-plugin-svgr
- * which transforms SVG imports into React components at build time.
+ * Declare asset and environment types matching the plugin build configuration.
  */
+
+interface ImportMetaEnv {
+  /** Whether the bundler is running in development mode. */
+  readonly DEV: boolean;
+  /** Build environment set by the plugin command. */
+  readonly NODE_ENV: string;
+  /** Public environment values explicitly injected by the plugin command. */
+  readonly [key: string]: any;
+}
+
+interface ImportMeta {
+  /** Values injected by the plugin bundler. */
+  readonly env: ImportMetaEnv;
+  /** Resolve modules matching a build-time glob. */
+  glob<T = unknown>(
+    glob: string | string[],
+    options?: { eager?: boolean; import?: string; query?: string | Record<string, unknown> }
+  ): Record<string, T>;
+}
+
+declare const rs: typeof import('@rstest/core').rs;
+/** SDK-owned test runtime shared with generated plugin tests. */
+declare const testRunner: typeof import('@rstest/core').rs;
+type Mock<T extends (...args: any[]) => any = (...args: any[]) => any> =
+  import('@rstest/core').Mock<T>;
+type Mocked<T> = import('@rstest/core').Mocked<T>;
+type MockInstance<T extends (...args: any[]) => any = (...args: any[]) => any> =
+  import('@rstest/core').MockInstance<T>;
+
 declare module '*.svg' {
   import * as React from 'react';
-  const content: React.FunctionComponent<React.SVGAttributes<SVGElement>>;
+  type SvgComponentProps = React.SVGAttributes<SVGElement> & {
+    /** Optional accessible title inserted by SVGR. */
+    title?: string;
+    /** Optional ID for the generated SVG title. */
+    titleId?: string;
+  };
+  const content: React.FunctionComponent<SvgComponentProps>;
   export default content;
 }
+
+declare module '*.svg?react' {
+  import * as React from 'react';
+  type SvgComponentProps = React.SVGAttributes<SVGElement> & {
+    /** Optional accessible title inserted by SVGR. */
+    title?: string;
+    /** Optional ID for the generated SVG title. */
+    titleId?: string;
+  };
+  const content: React.FunctionComponent<SvgComponentProps>;
+  export default content;
+}
+
+declare module '*?url' {
+  const url: string;
+  export default url;
+}
+
+declare module '*.css';

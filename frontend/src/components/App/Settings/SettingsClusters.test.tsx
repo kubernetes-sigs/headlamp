@@ -17,7 +17,6 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
 import { render, screen } from '@testing-library/react';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Cluster } from '../../../lib/k8s/cluster';
 import { getDefaultRoutes, setDefaultRoutes } from '../../../lib/router/getDefaultRoutes';
 import { createMuiTheme } from '../../../lib/themes';

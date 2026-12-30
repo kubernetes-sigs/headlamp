@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { afterEach, beforeEach, describe, expect, type MockedFunction, test, vi } from 'vitest';
+
 export {};
 
 const crypto: typeof import('node:crypto') = require('node:crypto');
@@ -39,8 +39,8 @@ function runImmediately(callback: () => void): NodeJS.Timeout {
   return {} as NodeJS.Timeout;
 }
 
-function createFetchMock(): MockedFunction<typeof fetch> {
-  const mock = vi.fn() as MockedFunction<typeof fetch>;
+function createFetchMock(): TestMocked<typeof fetch> {
+  const mock = testRunner.fn() as TestMocked<typeof fetch>;
   global.fetch = mock;
   return mock;
 }
@@ -74,7 +74,7 @@ describe('installation integrity boundaries', () => {
 
   afterEach(() => {
     Object.defineProperty(process, 'platform', { value: originalPlatform });
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -143,7 +143,7 @@ describe('installation integrity boundaries', () => {
 
     await pluginManagement.recordPluginInstallationIntegrity(bundle, identity, receiptFile);
     const copyFileSync = fs.copyFileSync;
-    vi.spyOn(fs, 'copyFileSync').mockImplementation((source, destination, mode) => {
+    testRunner.spyOn(fs, 'copyFileSync').mockImplementation((source, destination, mode) => {
       copyFileSync(source, destination, mode);
       fs.writeFileSync(destination, 'modified while copying');
     });
@@ -227,7 +227,7 @@ describe('installation integrity boundaries', () => {
   test('retries transient package replacement failures', async () => {
     const renameSync = fs.renameSync;
     let attempts = 0;
-    vi.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
+    testRunner.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
       if (String(target).endsWith('package.json') && attempts++ < 2) {
         throw Object.assign(new Error('transient replacement'), { code: 'EPERM' });
       }
@@ -241,7 +241,7 @@ describe('installation integrity boundaries', () => {
   });
 
   test('reports persistent package replacement failures', async () => {
-    vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+    testRunner.spyOn(fs, 'renameSync').mockImplementation(() => {
       throw Object.assign(new Error('locked package'), { code: 'EACCES' });
     });
 
@@ -353,7 +353,7 @@ describe('installation integrity boundaries', () => {
   });
 
   test('does not retry non-filesystem package update errors', async () => {
-    vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+    testRunner.spyOn(fs, 'renameSync').mockImplementation(() => {
       throw 'replacement failed';
     });
     await expect(
@@ -366,7 +366,7 @@ describe('installation integrity boundaries', () => {
     const preparedRoot = path.join(root, 'prepared-managed');
     await pluginManagement.recordPluginInstallationIntegrity(bundle, identity, receiptFile);
     const copyFileSync = fs.copyFileSync;
-    vi.spyOn(fs, 'copyFileSync').mockImplementation((source, destination, mode) => {
+    testRunner.spyOn(fs, 'copyFileSync').mockImplementation((source, destination, mode) => {
       copyFileSync(source, destination, mode);
       fs.writeFileSync(destination, 'replaced');
     });
@@ -445,7 +445,7 @@ describe('metadata and filesystem validation', () => {
   afterEach(() => {
     global.fetch = originalFetch;
     Object.defineProperty(process, 'platform', { value: originalPlatform });
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -581,7 +581,7 @@ describe('metadata and filesystem validation', () => {
     fs.mkdirSync(path.join(bin, 'directory'));
     fs.chmodSync(tool, 0o600);
     Object.defineProperty(process, 'platform', { value: 'linux' });
-    const chmod = vi.spyOn(fs, 'chmodSync');
+    const chmod = testRunner.spyOn(fs, 'chmodSync');
 
     expect(pluginManagement.getPluginBinDirectories(root, 'bundled')).toEqual([bin]);
     expect(chmod).toHaveBeenCalledWith(tool, 0o755);
@@ -592,11 +592,11 @@ describe('metadata and filesystem validation', () => {
     fs.mkdirSync(bin, { recursive: true });
     fs.writeFileSync(path.join(bin, 'tool'), 'tool');
     Object.defineProperty(process, 'platform', { value: 'linux' });
-    vi.spyOn(fs, 'readdirSync').mockImplementation(target => {
+    testRunner.spyOn(fs, 'readdirSync').mockImplementation(target => {
       if (target === bin) throw new Error('cannot scan binaries');
       throw new Error('cannot scan root');
     });
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const error = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     expect(pluginManagement.getPluginBinDirectories(root, 'user')).toEqual([]);
     expect(error).toHaveBeenCalled();
@@ -634,7 +634,7 @@ describe('metadata and filesystem validation', () => {
     const originalName = 'HeadlampCoverageDefaults';
     const paths = envPaths(originalName, { suffix: '' });
     pluginManagement.setAppConfigDirName(originalName);
-    const exists = vi.spyOn(fs, 'existsSync');
+    const exists = testRunner.spyOn(fs, 'existsSync');
     exists.mockReturnValueOnce(true);
     expect(pluginManagement[method]()).toBe(path.join(paths.data, subdirectory));
     exists.mockReturnValueOnce(false);
@@ -643,8 +643,8 @@ describe('metadata and filesystem validation', () => {
   });
 
   test('rejects malformed Artifact Hub metadata with progress and caller errors', async () => {
-    const progress = vi.fn();
-    global.fetch = vi.fn().mockResolvedValue({
+    const progress = testRunner.fn();
+    global.fetch = testRunner.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ name: 'broken', repository: {}, data: null }),
     });
@@ -662,7 +662,7 @@ describe('metadata and filesystem validation', () => {
   });
 
   test('reports metadata errors once when installed through the public manager', async () => {
-    const progress = vi.fn();
+    const progress = testRunner.fn();
     await pluginManagement.PluginManager.install('https://example.test/plugin', '', '', progress);
 
     expect(progress).toHaveBeenCalledTimes(1);
@@ -703,7 +703,7 @@ describe('metadata and filesystem validation', () => {
     ['non-path errors', null],
     ['paths that never exist', Object.assign(new Error('missing'), { code: 'ENOENT' })],
   ])('uses a stable lock key for %s', async (_name, canonicalizationError) => {
-    const canonical = vi.spyOn(fs.realpathSync, 'native').mockImplementation(() => {
+    const canonical = testRunner.spyOn(fs.realpathSync, 'native').mockImplementation(() => {
       throw canonicalizationError;
     });
     const controller = new AbortController();
@@ -764,14 +764,14 @@ describe('metadata and filesystem validation', () => {
   });
 
   test('maps direct and nested TLS failures without exposing unclassified errors', async () => {
-    vi.spyOn(global, 'setTimeout').mockImplementation(runImmediately);
+    testRunner.spyOn(global, 'setTimeout').mockImplementation(runImmediately);
     for (const error of [
       Object.assign(new Error('direct'), { code: 'CERT_REJECTED' }),
       Object.assign(new Error('nested'), {
         cause: Object.assign(new Error('tls'), { code: 'SELF_SIGNED_CERT_IN_CHAIN' }),
       }),
     ]) {
-      global.fetch = vi.fn().mockRejectedValue(error);
+      global.fetch = testRunner.fn().mockRejectedValue(error);
       await expect(
         pluginManagement.PluginManager.fetchPluginInfo(
           'https://artifacthub.io/packages/headlamp/example/plugin'
@@ -783,7 +783,7 @@ describe('metadata and filesystem validation', () => {
   test('cancels retries promptly with an already-aborted signal', async () => {
     const controller = new AbortController();
     controller.abort();
-    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 500 });
+    global.fetch = testRunner.fn().mockResolvedValue({ ok: false, status: 500 });
     await expect(
       pluginManagement.fetchWithRetry(
         'https://example.test',
@@ -797,9 +797,9 @@ describe('metadata and filesystem validation', () => {
   });
 
   test('covers transient status cancellation and default retry bounds', async () => {
-    const cancel = vi.fn().mockRejectedValue(new Error('cancel failed'));
-    vi.spyOn(global, 'setTimeout').mockImplementation(runImmediately);
-    global.fetch = vi
+    const cancel = testRunner.fn().mockRejectedValue(new Error('cancel failed'));
+    testRunner.spyOn(global, 'setTimeout').mockImplementation(runImmediately);
+    global.fetch = rs
       .fn()
       .mockResolvedValueOnce({ ok: false, status: 408, body: { cancel } })
       .mockResolvedValueOnce({ ok: false, status: 429 })
@@ -812,7 +812,7 @@ describe('metadata and filesystem validation', () => {
   });
 
   test('normalizes metadata without optional package or repository identifiers', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
+    global.fetch = testRunner.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         name: 'example',
@@ -839,8 +839,8 @@ describe('metadata and filesystem validation', () => {
 
   test('reports extra-file metadata and rejects non-Artifact-Hub URLs', async () => {
     pluginManagement.setExtraFileDownloadsEnabled(true);
-    const progress = vi.fn();
-    global.fetch = vi.fn().mockResolvedValue({
+    const progress = testRunner.fn();
+    global.fetch = testRunner.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         name: 'example',
@@ -874,8 +874,8 @@ describe('metadata and filesystem validation', () => {
   });
 
   test('classifies unstructured network failures as generic metadata errors', async () => {
-    vi.spyOn(global, 'setTimeout').mockImplementation(runImmediately);
-    global.fetch = vi.fn().mockRejectedValue('network unavailable');
+    testRunner.spyOn(global, 'setTimeout').mockImplementation(runImmediately);
+    global.fetch = testRunner.fn().mockRejectedValue('network unavailable');
     await expect(
       pluginManagement.PluginManager.fetchPluginInfo(
         'https://artifacthub.io/packages/headlamp/example/plugin'
@@ -892,7 +892,7 @@ describe('manager error callbacks and cleanup boundaries', () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -919,7 +919,7 @@ describe('manager error callbacks and cleanup boundaries', () => {
   }
 
   test('reports list failures through the callback', () => {
-    const progress = vi.fn();
+    const progress = testRunner.fn();
     const bundle = managedPlugin();
     fs.writeFileSync(path.join(bundle, 'package.json'), '{broken');
     expect(pluginManagement.PluginManager.list(root, progress)).toBeUndefined();
@@ -940,13 +940,13 @@ describe('manager error callbacks and cleanup boundaries', () => {
   });
 
   test('reports missing and invalid uninstall targets', () => {
-    const progress = vi.fn();
+    const progress = testRunner.fn();
     pluginManagement.PluginManager.uninstall('missing', root, progress);
     expect(progress).toHaveBeenCalledWith({ type: 'error', message: 'Plugin not found' });
   });
 
   test('reports a plugin directory that becomes invalid before removal', () => {
-    vi.spyOn(pluginManagement.PluginManager, 'list').mockReturnValue([
+    testRunner.spyOn(pluginManagement.PluginManager, 'list').mockReturnValue([
       { pluginName: 'broken', folderName: 'broken' },
     ]);
     expect(() => pluginManagement.PluginManager.uninstall('broken', root)).toThrow(
@@ -955,7 +955,7 @@ describe('manager error callbacks and cleanup boundaries', () => {
   });
 
   test('reports missing inventories through a callback', () => {
-    const progress = vi.fn();
+    const progress = testRunner.fn();
     expect(
       pluginManagement.PluginManager.list(path.join(root, 'missing'), progress)
     ).toBeUndefined();
@@ -1022,9 +1022,9 @@ describe('manager error callbacks and cleanup boundaries', () => {
   });
 
   test('reports bulk cleanup errors when a callback is present', () => {
-    const progress = vi.fn();
+    const progress = testRunner.fn();
     const manager = new MultiPluginManager(root, '', progress);
-    vi.spyOn(fs, 'readdirSync').mockImplementation(() => {
+    testRunner.spyOn(fs, 'readdirSync').mockImplementation(() => {
       throw new Error('scan failed');
     });
     manager._cleanupUnusedPlugins(new Set());
@@ -1209,7 +1209,7 @@ describe('manager error callbacks and cleanup boundaries', () => {
         JSON.stringify({ pid: process.pid })
       );
 
-      const progress = vi.fn();
+      const progress = testRunner.fn();
       const manager = new MultiPluginManager(root, '', progress);
       manager._cleanupUnusedPlugins(new Set(['keeper', 'state']));
       expect(progress).toHaveBeenCalledWith({
@@ -1230,7 +1230,7 @@ describe('manager error callbacks and cleanup boundaries', () => {
       expect(fs.existsSync(path.join(root, '.headlamp-plugin-updates'))).toBe(false);
 
       // A subsequent update sweep must not resurrect staged-only.
-      global.fetch = vi.fn(
+      global.fetch = testRunner.fn(
         async () =>
           new Response(
             JSON.stringify({
@@ -1301,14 +1301,14 @@ describe('archive and process cleanup', () => {
       versionCompat: '>=1.0.0',
       distroCompat: '',
     };
-    vi.spyOn(os, 'tmpdir').mockReturnValue(root);
+    testRunner.spyOn(os, 'tmpdir').mockReturnValue(root);
   });
 
   afterEach(() => {
     pluginManagement.setExtraFileDownloadsEnabled(false);
     pluginManagement.setLocalhostDownloadsEnabledForTesting(false);
     global.fetch = originalFetch;
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -1320,7 +1320,7 @@ describe('archive and process cleanup', () => {
     'plugin.tar?download=1',
   ])('recognizes supported archive URL form %s', async fileName => {
     const archiveURL = `https://github.com/example/plugin/releases/download/v1/${fileName}`;
-    global.fetch = vi.fn().mockResolvedValue({ ok: true, body: [archive] });
+    global.fetch = testRunner.fn().mockResolvedValue({ ok: true, body: [archive] });
     const destination = path.join(root, 'installed');
     await pluginManagement.PluginManager.installFromPluginPkg(
       { ...metadata, archiveURL },
@@ -1333,8 +1333,8 @@ describe('archive and process cleanup', () => {
   });
 
   test('checks compatibility, reports progress, and rejects cancellation', async () => {
-    global.fetch = vi.fn().mockResolvedValue({ ok: true, body: [archive] });
-    const progress = vi.fn();
+    global.fetch = testRunner.fn().mockResolvedValue({ ok: true, body: [archive] });
+    const progress = testRunner.fn();
     await expect(
       pluginManagement.PluginManager.installFromPluginPkg(
         metadata,
@@ -1373,14 +1373,14 @@ describe('archive and process cleanup', () => {
   });
 
   test('preserves an installed bundle when cancellation occurs during validation', async () => {
-    global.fetch = vi.fn().mockResolvedValue({ ok: true, body: [archive] });
+    global.fetch = testRunner.fn().mockResolvedValue({ ok: true, body: [archive] });
     const destination = path.join(root, 'installed');
     const bundle = path.join(destination, metadata.name);
     fs.mkdirSync(bundle, { recursive: true });
     fs.writeFileSync(path.join(bundle, 'main.js'), '// previous plugin');
     const controller = new AbortController();
     const readFile = fs.promises.readFile;
-    vi.spyOn(fs.promises, 'readFile').mockImplementationOnce(async (...args) => {
+    testRunner.spyOn(fs.promises, 'readFile').mockImplementationOnce(async (...args) => {
       controller.abort();
       return readFile(...args);
     });
@@ -1401,8 +1401,8 @@ describe('archive and process cleanup', () => {
   });
 
   test('cleans temporary state after download and metadata failures', async () => {
-    global.fetch = vi.fn().mockRejectedValue(new Error('network failed'));
-    vi.spyOn(global, 'setTimeout').mockImplementation(runImmediately);
+    global.fetch = testRunner.fn().mockRejectedValue(new Error('network failed'));
+    testRunner.spyOn(global, 'setTimeout').mockImplementation(runImmediately);
     await expect(
       pluginManagement.PluginManager.installFromPluginPkg(
         metadata,
@@ -1413,7 +1413,7 @@ describe('archive and process cleanup', () => {
       []
     );
 
-    global.fetch = vi.fn().mockResolvedValue({
+    global.fetch = testRunner.fn().mockResolvedValue({
       ok: true,
       body: [Buffer.from('not an archive')],
     });
@@ -1434,7 +1434,7 @@ describe('archive and process cleanup', () => {
   test('stores safe plain files and rejects unsafe download names', async () => {
     const bytes = Buffer.from('executable');
     const checksum = crypto.createHash('sha256').update(bytes).digest('hex');
-    global.fetch = vi.fn().mockResolvedValue({ ok: true, body: [bytes] });
+    global.fetch = testRunner.fn().mockResolvedValue({ ok: true, body: [bytes] });
     await expect(
       pluginManagement.PluginManager.installFromPluginPkg(
         {
@@ -1453,8 +1453,8 @@ describe('archive and process cleanup', () => {
   test('saves a safe plain file before rejecting it as an invalid plugin bundle', async () => {
     const bytes = Buffer.from('plain tool');
     const checksum = crypto.createHash('sha256').update(bytes).digest('hex');
-    global.fetch = vi.fn().mockResolvedValue({ ok: true, body: [bytes] });
-    const progress = vi.fn();
+    global.fetch = testRunner.fn().mockResolvedValue({ ok: true, body: [bytes] });
+    const progress = testRunner.fn();
     const destination = path.join(root, 'plain');
 
     await pluginManagement.PluginManager.installFromPluginPkg(
@@ -1488,7 +1488,7 @@ describe('archive and process cleanup', () => {
     ['missing checksum', { archiveChecksum: '' }, 'Invalid plugin metadata'],
     ['bad checksum', { archiveChecksum: 'not-a-checksum' }, 'Invalid checksum'],
   ])('cleans temporary state for %s', async (_label, update, message) => {
-    global.fetch = vi.fn().mockResolvedValue({ ok: true, body: [archive] });
+    global.fetch = testRunner.fn().mockResolvedValue({ ok: true, body: [archive] });
     await expect(
       pluginManagement.PluginManager.installFromPluginPkg(
         { ...metadata, ...update },
@@ -1505,7 +1505,7 @@ describe('archive and process cleanup', () => {
       { ok: false, status: 404 },
       { ok: true, body: null },
     ]) {
-      global.fetch = vi.fn().mockResolvedValue(response);
+      global.fetch = testRunner.fn().mockResolvedValue(response);
       await expect(
         pluginManagement.PluginManager.installFromPluginPkg(
           metadata,
@@ -1515,7 +1515,7 @@ describe('archive and process cleanup', () => {
     }
 
     const controller = new AbortController();
-    global.fetch = vi.fn().mockResolvedValue({
+    global.fetch = testRunner.fn().mockResolvedValue({
       ok: true,
       body: (async function* () {
         controller.abort();
@@ -1544,7 +1544,7 @@ describe('archive and process cleanup', () => {
     const linkArchive = path.join(root, 'link.tar.gz');
     await tar.c({ gzip: true, file: linkArchive, cwd: root }, ['link-package']);
     const bytes = fs.readFileSync(linkArchive);
-    global.fetch = vi.fn().mockResolvedValue({ ok: true, body: [bytes] });
+    global.fetch = testRunner.fn().mockResolvedValue({ ok: true, body: [bytes] });
 
     await expect(
       pluginManagement.PluginManager.installFromPluginPkg(
@@ -1558,8 +1558,8 @@ describe('archive and process cleanup', () => {
   });
 
   test('reports and skips extra files that do not match this platform', async () => {
-    global.fetch = vi.fn().mockResolvedValue({ ok: true, body: [archive] });
-    const progress = vi.fn();
+    global.fetch = testRunner.fn().mockResolvedValue({ ok: true, body: [archive] });
+    const progress = testRunner.fn();
     await pluginManagement.PluginManager.installFromPluginPkg(
       {
         ...metadata,
@@ -1585,11 +1585,11 @@ describe('archive and process cleanup', () => {
   test('maps valid executable outputs and ignores incomplete mappings', async () => {
     const extraBytes = Buffer.from('executable');
     const extraURL = 'http://localhost:3000/tool';
-    global.fetch = vi.fn(async url => ({
+    global.fetch = testRunner.fn(async url => ({
       ok: true,
       body: [url === metadata.archiveURL ? archive : extraBytes],
     })) as unknown as typeof fetch;
-    const progress = vi.fn();
+    const progress = testRunner.fn();
     const destination = path.join(root, 'mapped-extra');
 
     await pluginManagement.PluginManager.installFromPluginPkg(

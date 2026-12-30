@@ -18,7 +18,7 @@
  * Subset of the `KubeCRD['spec']` shape that the helpers below depend on.
  * Lives in this standalone module so the helpers can be imported (and unit
  * tested) without pulling in `lib/k8s/index.ts`, which transitively loads
- * every built-in resource class and creates a circular import that vitest
+ * every built-in resource class and creates a circular import that rstest
  * cannot resolve in isolation.
  */
 export interface CRDSpecLike {

@@ -19,7 +19,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { createElement, type PropsWithChildren } from 'react';
 import { Provider } from 'react-redux';
-import { describe, expect, it, vi } from 'vitest';
 import { encodeBase64 } from '../helpers/base64';
 import { ApiError } from '../lib/k8s/api/v2/ApiError';
 import { clusterFetch } from '../lib/k8s/api/v2/fetch';
@@ -37,8 +36,8 @@ import {
   useClusterDefinedSettings,
 } from './fetchClusterSettings';
 
-vi.mock('../lib/k8s/api/v2/fetch', () => ({
-  clusterFetch: vi.fn(),
+rs.mock('../lib/k8s/api/v2/fetch', () => ({
+  clusterFetch: testRunner.fn(),
 }));
 
 describe('hasConfiguredClusterSettingsSources', () => {
@@ -68,7 +67,7 @@ describe('fetchSource', () => {
     });
     const encoded = encodeBase64(jsonString);
 
-    vi.mocked(clusterFetch).mockResolvedValueOnce({
+    testRunner.mocked(clusterFetch).mockResolvedValueOnce({
       json: async () => ({
         data: {
           'settings.json': encoded,
@@ -95,7 +94,7 @@ describe('fetchSource', () => {
   it('loads plain UTF-8 text from ConfigMap data', async () => {
     const jsonString = JSON.stringify({ plugins: { demo: { label: 'café' } } });
 
-    vi.mocked(clusterFetch).mockResolvedValueOnce({
+    testRunner.mocked(clusterFetch).mockResolvedValueOnce({
       json: async () => ({
         data: {
           'settings.json': jsonString,
@@ -122,7 +121,7 @@ describe('fetchSource', () => {
     const jsonString = JSON.stringify({ timezone: 'UTC' });
     const encoded = btoa(jsonString);
 
-    vi.mocked(clusterFetch).mockResolvedValueOnce({
+    testRunner.mocked(clusterFetch).mockResolvedValueOnce({
       json: async () => ({
         data: {
           'settings.json': encoded,
@@ -139,7 +138,7 @@ describe('fetchSource', () => {
   });
 
   it('returns null when secret data is missing settings.json', async () => {
-    vi.mocked(clusterFetch).mockResolvedValueOnce({
+    testRunner.mocked(clusterFetch).mockResolvedValueOnce({
       json: async () => ({
         data: {},
       }),
@@ -154,7 +153,7 @@ describe('fetchSource', () => {
   });
 
   it('propagates read failures rather than treating them as absent settings', async () => {
-    vi.mocked(clusterFetch).mockRejectedValueOnce(new Error('Forbidden'));
+    testRunner.mocked(clusterFetch).mockRejectedValueOnce(new Error('Forbidden'));
 
     await expect(
       fetchSource(clusterName, {
@@ -167,7 +166,8 @@ describe('fetchSource', () => {
 
 describe('fetchAllClusterSettings', () => {
   it('preserves prototype-named values while merging multiple sources', async () => {
-    vi.mocked(clusterFetch)
+    testRunner
+      .mocked(clusterFetch)
       .mockResolvedValueOnce(
         Response.json({
           data: {
@@ -202,7 +202,7 @@ describe('fetchAllClusterSettings', () => {
   });
 
   it('stores settings for a cluster named __proto__ as an own property', async () => {
-    vi.mocked(clusterFetch).mockResolvedValueOnce(
+    testRunner.mocked(clusterFetch).mockResolvedValueOnce(
       Response.json({
         data: { 'settings.json': JSON.stringify({ retained: true }) },
       })
@@ -217,7 +217,7 @@ describe('fetchAllClusterSettings', () => {
   });
 
   it('ignores inherited source properties for browser context names', async () => {
-    vi.mocked(clusterFetch).mockClear();
+    testRunner.mocked(clusterFetch).mockClear();
 
     await expect(fetchAllClusterSettings({}, ['constructor', 'toString'])).resolves.toEqual({
       settings: {},
@@ -227,9 +227,11 @@ describe('fetchAllClusterSettings', () => {
   });
 
   it('keeps wildcard settings for a __proto__ cluster as an own key', async () => {
-    vi.mocked(clusterFetch).mockResolvedValueOnce(
-      Response.json({ data: { 'settings.json': JSON.stringify({ retained: true }) } })
-    );
+    testRunner
+      .mocked(clusterFetch)
+      .mockResolvedValueOnce(
+        Response.json({ data: { 'settings.json': JSON.stringify({ retained: true }) } })
+      );
 
     const result = await fetchAllClusterSettings(
       { '*': [{ name: 'settings', type: 'ConfigMap' }] },
@@ -242,7 +244,8 @@ describe('fetchAllClusterSettings', () => {
   });
 
   it('continues past authoritative missing sources while retaining later settings', async () => {
-    vi.mocked(clusterFetch)
+    testRunner
+      .mocked(clusterFetch)
       .mockRejectedValueOnce(new ApiError('not found', { status: 404 }))
       .mockResolvedValueOnce(
         Response.json({ data: { 'settings.json': JSON.stringify({ retained: true }) } })
@@ -262,8 +265,9 @@ describe('fetchAllClusterSettings', () => {
   });
 
   it('does not publish a partial merge or continue to later sources after an RBAC denial', async () => {
-    vi.mocked(clusterFetch).mockClear();
-    vi.mocked(clusterFetch)
+    testRunner.mocked(clusterFetch).mockClear();
+    testRunner
+      .mocked(clusterFetch)
       .mockResolvedValueOnce(Response.json({ data: { 'settings.json': '{"wildcard":true}' } }))
       .mockRejectedValueOnce(new ApiError('Forbidden', { status: 403 }));
 
@@ -283,7 +287,7 @@ describe('fetchAllClusterSettings', () => {
     const bravoSettings = { plugins: { demo: { label: 'café' } } };
     const encoded = encodeBase64(JSON.stringify(bravoSettings));
 
-    vi.mocked(clusterFetch).mockResolvedValueOnce({
+    testRunner.mocked(clusterFetch).mockResolvedValueOnce({
       json: async () => ({
         data: {
           'settings.json': encoded,
@@ -340,9 +344,9 @@ describe('fetchAllClusterSettings', () => {
         identityCurrent: true,
       });
       let resolveNext!: (value: Response) => void;
-      vi.mocked(clusterFetch).mockReturnValueOnce(
-        new Promise(resolve => (resolveNext = resolve)) as Promise<Response>
-      );
+      testRunner
+        .mocked(clusterFetch)
+        .mockReturnValueOnce(new Promise(resolve => (resolveNext = resolve)) as Promise<Response>);
       const wrapper = ({ children }: PropsWithChildren) =>
         createElement(Provider, {
           store: customStore,
@@ -355,12 +359,14 @@ describe('fetchAllClusterSettings', () => {
         })
       );
 
-      const fetchCountBeforeReset = vi.mocked(clusterFetch).mock.calls.length;
+      const fetchCountBeforeReset = testRunner.mocked(clusterFetch).mock.calls.length;
       resetAccessibleNamespaces('prod');
 
       await waitFor(() => expect(customStore.getState().adminSettings.clusterSettings).toEqual({}));
       await waitFor(() =>
-        expect(vi.mocked(clusterFetch).mock.calls.length).toBeGreaterThan(fetchCountBeforeReset)
+        expect(testRunner.mocked(clusterFetch).mock.calls.length).toBeGreaterThan(
+          fetchCountBeforeReset
+        )
       );
 
       resolveNext({
@@ -417,7 +423,7 @@ describe('fetchAllClusterSettings', () => {
         setClusterSettings({ prod: { private: true }, dev: { retained: true } })
       );
       const client = new QueryClient();
-      vi.mocked(clusterFetch).mockReturnValue(new Promise(() => {}) as Promise<Response>);
+      testRunner.mocked(clusterFetch).mockReturnValue(new Promise(() => {}) as Promise<Response>);
       const wrapper = ({ children }: PropsWithChildren) =>
         createElement(Provider, {
           store: customStore,
@@ -466,7 +472,7 @@ describe('fetchAllClusterSettings', () => {
           store: customStore,
           children: createElement(QueryClientProvider, { client, children }),
         });
-      vi.mocked(clusterFetch).mockResolvedValue(Response.json({ data: {} }));
+      testRunner.mocked(clusterFetch).mockResolvedValue(Response.json({ data: {} }));
       const view = renderHook(() => useClusterDefinedSettings(), { wrapper });
 
       await waitFor(() =>
@@ -498,7 +504,8 @@ describe('fetchAllClusterSettings', () => {
         })
       );
       customStore.dispatch(setConfig({ clusters: { prod: {} as any } }));
-      vi.mocked(clusterFetch)
+      testRunner
+        .mocked(clusterFetch)
         .mockResolvedValueOnce(
           Response.json({
             data: { 'settings.json': JSON.stringify({ private: true }) },
@@ -551,7 +558,7 @@ describe('fetchAllClusterSettings', () => {
       );
       customStore.dispatch(setConfig({ clusters: { prod: {} as any, dev: {} as any } }));
       customStore.dispatch(setClusterSettings({ prod: { stale: true }, dev: { retained: true } }));
-      vi.mocked(clusterFetch).mockImplementation(async (_url, init) => {
+      testRunner.mocked(clusterFetch).mockImplementation(async (_url, init) => {
         if ((init as RequestInit & { cluster?: string }).cluster === 'dev') {
           throw new Error('denied');
         }
@@ -609,9 +616,9 @@ describe('fetchAllClusterSettings', () => {
 
   it('discards settings resolved for a previous identity', async () => {
     let resolveOld!: (value: Response) => void;
-    vi.mocked(clusterFetch).mockReturnValueOnce(
-      new Promise(resolve => (resolveOld = resolve)) as Promise<Response>
-    );
+    testRunner
+      .mocked(clusterFetch)
+      .mockReturnValueOnce(new Promise(resolve => (resolveOld = resolve)) as Promise<Response>);
     const pending = fetchAllClusterSettings(
       { bravo: [{ name: 'private-settings', type: 'ConfigMap' }] },
       ['bravo']
@@ -628,10 +635,11 @@ describe('fetchAllClusterSettings', () => {
   });
 
   it('rechecks the first cluster after another cluster finishes', async () => {
-    vi.mocked(clusterFetch).mockClear();
+    testRunner.mocked(clusterFetch).mockClear();
     let resolveBravo!: (value: Response) => void;
     let resolveCharlie!: (value: Response) => void;
-    vi.mocked(clusterFetch)
+    testRunner
+      .mocked(clusterFetch)
       .mockReturnValueOnce(new Promise(resolve => (resolveBravo = resolve)) as Promise<Response>)
       .mockReturnValueOnce(new Promise(resolve => (resolveCharlie = resolve)) as Promise<Response>);
     const pending = fetchAllClusterSettings(
@@ -647,7 +655,9 @@ describe('fetchAllClusterSettings', () => {
         data: { 'settings.json': JSON.stringify({ user: 'old-bravo' }) },
       }),
     } as Response);
-    await vi.waitFor(() => expect(vi.mocked(clusterFetch)).toHaveBeenCalledTimes(2));
+    await testRunner.waitFor(() =>
+      expect(testRunner.mocked(clusterFetch)).toHaveBeenCalledTimes(2)
+    );
     resetAccessibleNamespaces('bravo');
     resolveCharlie({
       json: async () => ({

@@ -16,7 +16,6 @@
 
 import { render, screen } from '@testing-library/react';
 import { useTranslation } from 'react-i18next';
-import { describe, expect, it, vi } from 'vitest';
 import { TestContext } from './index';
 
 function TranslationProbe() {
@@ -27,7 +26,7 @@ function TranslationProbe() {
 
 describe('TestContext', () => {
   it('provides an initialized i18n instance for translated components', () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warnSpy = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
 
     try {
       render(

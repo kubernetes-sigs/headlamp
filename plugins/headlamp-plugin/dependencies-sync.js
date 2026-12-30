@@ -39,15 +39,9 @@ const dependenciesFrontDoesNotHave = new Set([
   'yargs',
   'table',
   'tar',
-  'vite-plugin-css-injected-by-js',
-  'vite-plugin-static-copy',
-  '@storybook/addon-webpack5-compiler-swc',
-  '@storybook/react-webpack5',
-  'ts-loader',
+  '@rsbuild/plugin-umd',
   '@typescript-eslint/parser',
   '@headlamp-k8s/pluginctl',
-  'path-browserify',
-  'process',
   '@iconify/icons-mdi',
   'yaml',
   'spacetime',
@@ -63,19 +57,14 @@ const dependenciesToNotCopy = [
   'typedoc-plugin-markdown',
   'typedoc-plugin-rename-defaults',
   'eslint-plugin-license-header',
-  '@rsbuild/core',
-  '@rsbuild/plugin-node-polyfill',
-  '@rsbuild/plugin-react',
-  '@rsbuild/plugin-svgr',
   'nock',
-  'vitest-websocket-mock',
+  'mock-socket',
   'cross-env',
   'fake-indexeddb',
   'lint-staged',
-  'openapi-types',
   'remark-gfm',
   'resize-observer-polyfill',
-  'vitest-canvas-mock',
+  'jest-canvas-mock',
   '@tanstack/react-query-devtools',
   'remark-gfm',
   '@typescript/native-preview',
@@ -83,24 +72,19 @@ const dependenciesToNotCopy = [
   'tsx',
 ];
 
-// Dependencies that can have different versions
-// vitest 4 crashes npm 10 on fresh installs, so plugin authors use vitest 5,
-// which needs @types/node 22 or newer.
+// Dependencies that can have different versions.
 // The toolkit uses Storybook 10 to remove Storybook 9's pinned mocker dependency.
 const differentlyVersionedDependencies = [
   // Plugin projects can opt into a TS6 compiler API alongside the TS7 CLI.
   '@typescript-eslint/eslint-plugin',
   'eslint-plugin-react-hooks',
-  'vitest',
-  '@vitest/coverage-istanbul',
   '@types/node',
   'storybook',
   '@storybook/addon-docs',
   '@storybook/addon-links',
-  '@storybook/react-vite',
 ];
 
-const yargs = require('yargs/yargs');
+const yargs = require('yargs');
 const fs = require('fs-extra');
 const headlampPluginPkg = require('./package.json');
 const frontendPkg = require('../../frontend/package.json');

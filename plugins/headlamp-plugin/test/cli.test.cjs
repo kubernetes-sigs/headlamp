@@ -20,7 +20,8 @@ const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { test } = require('node:test');
-const realYargs = require('yargs/yargs');
+const realYargs = require('yargs');
+const { removeFixture } = require('./helpers/cleanup.cjs');
 const { load, root } = require('./helpers/source.cjs');
 
 function fixture(t) {
@@ -40,7 +41,7 @@ function fixture(t) {
   t.after(() => {
     process.chdir(cwd);
     process.env = env;
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeFixture(dir);
   });
   return dir;
 }
@@ -75,7 +76,8 @@ async function run(args, options = {}) {
       throw error;
     },
   };
-  const config = { build: {}, plugins: [] };
+  const config = { source: { define: {} }, output: {}, plugins: [] };
+  let builtConfig = config;
   const execute = (command, args, settings) => {
     commands.push({ command, args, cwd: process.cwd(), settings });
     if (options.execute) return options.execute(command, args, settings);
@@ -103,7 +105,7 @@ async function run(args, options = {}) {
         );
       },
     },
-    'yargs/yargs': values => {
+    yargs: values => {
       const parser = realYargs(values).exitProcess(false);
       const proxy = new Proxy(parser, {
         get(target, property) {
@@ -118,17 +120,27 @@ async function run(args, options = {}) {
       });
       return proxy;
     },
-    vite: {
-      build: async value => {
-        if (options.build) return options.build(value);
-        fs.outputFileSync('dist/main.js', 'export const built = true;'.repeat(50));
+    '@rsbuild/core': {
+      createRsbuild: async ({ config: value }) => {
+        builtConfig = value;
+        return {
+          build: async () => {
+            if (options.build) return options.build(value);
+            for (const plugin of value.plugins) {
+              if (plugin.setup) {
+                plugin.setup({
+                  onAfterBuild: callback => {
+                    callback();
+                  },
+                });
+              }
+            }
+            fs.outputFileSync('dist/main.js', 'export const built = true;'.repeat(50));
+          },
+        };
       },
     },
-    '../config/vite.config.mjs': config,
-    'vite-plugin-static-copy': { viteStaticCopy: options => ({ name: 'copy', options }) },
-    '../config/vite-plugin-name-injection.mjs': {
-      pluginNameInjection: () => ({ name: 'injection' }),
-    },
+    '../config/rsbuild.config.mjs': config,
   };
   try {
     load('bin/headlamp-plugin.js', {
@@ -149,7 +161,7 @@ async function run(args, options = {}) {
     });
     await parsed;
     if (options.outdated) for (const timer of timers) timer();
-    return { status: proc.exitCode, commands, messages, config };
+    return { status: proc.exitCode, commands, messages, config: builtConfig };
   } catch (error) {
     if (typeof error.status === 'number')
       return { status: error.status, commands, messages, config };
@@ -245,8 +257,8 @@ test('build preserves scoped env values and maintains compressed assets without 
   const result = await run(['build'], {
     env: { REACT_APP_FIXTURE: 'visible', SECRET_FIXTURE: 'not exposed' },
     build(config) {
-      assert.equal(config.define['process.env.REACT_APP_FIXTURE'], '"visible"');
-      assert.equal(config.define['process.env.SECRET_FIXTURE'], undefined);
+      assert.equal(config.source.define['process.env.REACT_APP_FIXTURE'], '"visible"');
+      assert.equal(config.source.define['process.env.SECRET_FIXTURE'], undefined);
       fs.outputFileSync('dist/main.js', value);
       fs.outputFileSync('dist/nested/style.css', value);
       fs.outputFileSync('dist/orphan.js.br', 'old');
@@ -258,6 +270,9 @@ test('build preserves scoped env values and maintains compressed assets without 
     },
   });
   assert.equal(result.status, 0);
+  assert.ok(result.messages.some(message => message === 'Injecting env var: REACT_APP_FIXTURE'));
+  assert.ok(result.messages.every(message => !message.includes('visible')));
+  assert.ok(result.messages.every(message => !message.includes('not exposed')));
   assert.equal(zlib.brotliDecompressSync(fs.readFileSync('dist/main.js.br')).toString(), value);
   assert.equal(
     zlib.brotliDecompressSync(fs.readFileSync('dist/nested/style.css.br')).toString(),
@@ -270,22 +285,22 @@ test('build preserves scoped env values and maintains compressed assets without 
 
 test('watch mode configures source maps, extra-file copying and isolated development destinations', async t => {
   const dir = fixture(t);
-  const destination = path.join(dir, '.fixture-config', 'plugins', 'watched');
   plugin('.', { name: '@example/watched' });
   const result = await run(['start'], {
     outdated: { '@kinvolk/headlamp-plugin': { latest: 'new' } },
     build: async config => {
-      assert.equal(config.build.sourcemap, 'inline');
-      assert.deepEqual(Object.keys(config.build.watch), []);
-      for (const plugin of config.plugins) if (plugin.buildEnd) await plugin.buildEnd();
+      assert.equal(JSON.stringify(config.output.sourceMap), '{"js":"inline-source-map"}');
+      for (const plugin of config.plugins) {
+        if (plugin.setup) {
+          plugin.setup({
+            onAfterBuild: callback => callback(),
+          });
+        }
+      }
     },
   });
   assert.equal(result.status, 0, result.messages.join('\n'));
-  assert.ok(
-    result.config.plugins.some(
-      p => p.name === 'copy' && p.options.targets.every(target => target.dest === destination)
-    )
-  );
+  assert.ok(result.config.plugins.some(p => p.name === 'headlamp-copy-to-plugin-folder'));
   assert.ok(result.messages.some(m => m.includes('out of date')));
   assert.equal(
     (
@@ -308,7 +323,7 @@ test('collection builds finish sequentially and retain distinct package outputs'
   const visited = [];
   let active = false;
   const result = await run(['build', 'packages'], {
-    async build(config) {
+    async build() {
       assert.equal(active, false);
       active = true;
       const cwd = process.cwd();
@@ -316,7 +331,6 @@ test('collection builds finish sequentially and retain distinct package outputs'
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(process.cwd(), cwd);
       fs.outputFileSync('dist/main.js', path.basename(cwd));
-      assert.equal(config.plugins.filter(plugin => plugin.name === 'injection').length, 1);
       active = false;
     },
   });

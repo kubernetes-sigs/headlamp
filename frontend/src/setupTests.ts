@@ -15,20 +15,24 @@
  */
 
 /// <reference types="@testing-library/jest-dom" />
-import '@testing-library/jest-dom/vitest';
-import 'vitest-canvas-mock';
+import * as jestDomMatchers from '@testing-library/jest-dom/matchers';
 import indexeddb from 'fake-indexeddb';
 import { initTestI18n } from './test/i18n';
+import { expect } from './test/testRunner';
 
+expect.extend(jestDomMatchers);
+(globalThis as any).jest = testRunner;
+Object.defineProperty(process, 'type', { configurable: true, value: 'worker' });
+await import('jest-canvas-mock');
 await initTestI18n();
 
 // xterm initializes canvas APIs during module setup, so install the canvas mock
-// here once for the entire Vitest environment instead of per test file.
+// here once for the entire Rstest environment instead of per test file.
 
 // nock v14 uses @mswjs/interceptors, which calls `new Request(url, init)` internally when
 // intercepting a fetch. In jsdom v24+, globalThis.Request wraps undici's native Request,
 // whose WebIDL validator requires init.signal to be an instance of undici's own AbortSignal.
-// jsdom installs its own AbortController (via vitest's populateGlobal), so signals created
+// jsdom installs its own AbortController, so signals created
 // with `new AbortController()` in test code are jsdom AbortSignals that fail that check.
 // This Proxy wraps Request construction: if the call fails with an AbortSignal type error,
 // it retries without the signal so nock can normalise the request. All other behaviour is
@@ -77,15 +81,15 @@ globalThis.Worker = class {
 if (globalThis.window) {
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
-    value: vi.fn().mockImplementation(query => ({
+    value: testRunner.fn().mockImplementation(query => ({
       matches: false,
       media: query,
       onchange: null,
-      addListener: vi.fn(), // Deprecated
-      removeListener: vi.fn(), // Deprecated
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
+      addListener: testRunner.fn(), // Deprecated
+      removeListener: testRunner.fn(), // Deprecated
+      addEventListener: testRunner.fn(),
+      removeEventListener: testRunner.fn(),
+      dispatchEvent: testRunner.fn(),
     })),
   });
 }

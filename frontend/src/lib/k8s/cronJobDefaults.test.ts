@@ -17,7 +17,7 @@
 import CronJob from './cronJob';
 
 // The draft does not need the UI's age formatter and its resource import cycle.
-vi.mock('../util', () => ({ timeAgo: vi.fn() }));
+rs.mock('../util', () => ({ timeAgo: testRunner.fn() }));
 
 describe('CronJob creation defaults', () => {
   it('uses a restart policy accepted by the embedded Job API', () => {

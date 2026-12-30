@@ -18,9 +18,11 @@ import HPA from './hpa';
 import VPA from './vpa';
 
 // These model tests do not render the application or format resource ages.
-vi.mock('../util', () => ({ timeAgo: vi.fn() }));
-vi.mock('.', async () => ({
-  ResourceClasses: { Deployment: (await import('./deployment')).default },
+rs.mock('../util', () => ({ timeAgo: testRunner.fn() }));
+rs.mock('.', () => ({
+  ResourceClasses: {
+    Deployment: rs.requireActual<typeof import('./deployment')>('./deployment').default,
+  },
 }));
 
 describe.each([

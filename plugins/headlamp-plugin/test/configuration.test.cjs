@@ -19,6 +19,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const { removeFixture } = require('./helpers/cleanup.cjs');
 const { load } = require('./helpers/source.cjs');
 
 function fixture(t) {
@@ -27,7 +28,7 @@ function fixture(t) {
   process.chdir(dir);
   t.after(() => {
     process.chdir(cwd);
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeFixture(dir);
   });
   return dir;
 }
@@ -62,76 +63,85 @@ test('name injection walks from source files, skips malformed parents, and prese
   fs.writeFileSync('package.json', JSON.stringify({ name: '@example/parent' }));
   fs.mkdirSync('nested/src', { recursive: true });
   fs.writeFileSync('nested/package.json', '{');
-  const plugin = load('config/vite-plugin-name-injection.mjs').pluginNameInjection();
+  const loader = load('config/plugin-name-injection-loader.cjs');
   const file = path.join(dir, 'nested/src/component.tsx');
-  assert.equal(plugin.transform('useTranslation()', file), 'useTranslation("@example/parent")');
-  assert.equal(plugin.transform('useTranslation("explicit")', file), null);
-  assert.equal(plugin.transform('const x = 1;', file), null);
-  assert.equal(plugin.transform('useTranslation()', file + '.css'), null);
-  plugin.buildStart();
-  assert.equal(plugin.transform('useTranslation( )', file), 'useTranslation("@example/parent")');
-  fs.unlinkSync('package.json');
-  const orphan = load('config/vite-plugin-name-injection.mjs').pluginNameInjection();
   assert.equal(
-    orphan.transform('useTranslation()', path.join(path.parse(dir).root, 'orphan.ts')),
-    null
+    loader.call({ resourcePath: file }, 'useTranslation()'),
+    'useTranslation("@example/parent")'
+  );
+  assert.equal(
+    loader.call({ resourcePath: file }, 'useTranslation("explicit")'),
+    'useTranslation("explicit")'
+  );
+  assert.equal(loader.call({ resourcePath: file }, 'const x = 1;'), 'const x = 1;');
+  fs.unlinkSync('package.json');
+  assert.equal(
+    load('config/plugin-name-injection-loader.cjs').call(
+      { resourcePath: path.join(path.parse(dir).root, 'orphan.ts') },
+      'useTranslation()'
+    ),
+    'useTranslation()'
+  );
+  fs.writeFileSync('package.json', JSON.stringify({ version: '1.0.0' }));
+  assert.equal(
+    loader.call(
+      { resourcePath: file },
+      'useTranslation()'
+    ),
+    'useTranslation()'
+  );
+  fs.writeFileSync('package.json', JSON.stringify({ name: '@example/default' }));
+  assert.equal(
+    load('config/plugin-name-injection-loader.cjs').call({}, 'useTranslation()'),
+    'useTranslation("@example/default")'
   );
 });
 
-test('Vite configuration keeps external globals and k8s aliases compatible with plugin consumers', () => {
-  const marker = () => ({});
-  const config = load('config/vite.config.mjs', {
+test('Rsbuild configuration keeps external globals compatible with plugin consumers', () => {
+  const marker = () => ({ name: 'marker' });
+  let svgrConfiguration;
+  const module = load('config/rsbuild.config.mjs', {
     mocks: {
-      '@vitejs/plugin-react': marker,
-      vite: { defineConfig: value => value },
-      'vite-plugin-node-polyfills': { nodePolyfills: marker },
-      'vite-plugin-svgr': marker,
-      'vite-plugin-css-injected-by-js': marker,
+      '@rsbuild/core': { defineConfig: value => value },
+      '@rsbuild/plugin-react': { pluginReact: marker },
+      '@rsbuild/plugin-node-polyfill': { pluginNodePolyfill: marker },
+      '@rsbuild/plugin-svgr': {
+        pluginSvgr(options) {
+          svgrConfiguration = options;
+          return marker();
+        },
+      },
+      '@rsbuild/plugin-umd': { pluginUmd: marker },
+    },
+  });
+  assert.equal(module.resolveExternal('react'), 'pluginLib.React');
+  assert.equal(module.resolveExternal('@mui/material/Button'), 'pluginLib.MuiMaterial.Button');
+  assert.equal(module.resolveExternal('unrecognized'), undefined);
+  assert.equal(module.resolveExternal(undefined), undefined);
+  assert.equal(module.default.output.filename.js, 'main.js');
+  assert.equal(module.default.output.injectStyles, true);
+  assert.equal(svgrConfiguration.svgrOptions.exportType, 'default');
+});
+
+test('Storybook Rsbuild setup configures environment definitions and aliases', () => {
+  const marker = () => ({ name: 'marker' });
+  const config = load('config/.storybook/main.mjs', {
+    mocks: {
+      '@rsbuild/plugin-react': { pluginReact: marker },
+      '@rsbuild/plugin-node-polyfill': { pluginNodePolyfill: marker },
     },
   }).default;
-  const globals = config.build.rollupOptions.output.globals;
-  assert.equal(globals('react'), 'pluginLib.React');
-  assert.equal(globals('@mui/material/Button'), 'pluginLib.MuiMaterial.Button');
-  assert.equal(globals('unrecognized'), 'unrecognized');
-  assert.ok(config.build.rollupOptions.external.some(item => item === 'react'));
-  assert.ok(
-    config.resolve.alias.some(item => item.find.test('@kinvolk/headlamp-plugin/lib/K8s/pod'))
-  );
-  assert.ok(
-    path.isAbsolute(
-      config.resolve.alias[0].customResolver('vite-plugin-node-polyfills/shims/buffer')
-    )
-  );
-});
-
-test('Storybook webpack setup preserves existing plugins and configures TSX, environment definitions and aliases', () => {
-  const defined = [];
-  class Plugin {
-    constructor(options) {
-      this.options = options;
-      defined.push(options);
-    }
-  }
-  const config = load('config/.storybook/main.mjs', {
-    mocks: { webpack: { DefinePlugin: Plugin, ProvidePlugin: Plugin } },
-  }).default;
-  const input = {
-    plugins: [],
-    module: { rules: [] },
-    resolve: { fallback: { fs: false }, alias: { keep: 'kept' } },
-  };
-  return config.webpackFinal(input).then(result => {
+  const input = { plugins: [], resolve: { alias: { keep: 'kept' } } };
+  return config.rsbuildFinal(input).then(result => {
     assert.equal(result, input);
-    assert.equal(result.module.rules[0].use.options.transpileOnly, true);
-    assert.equal(result.resolve.fallback.fs, false);
     assert.equal(result.resolve.alias.keep, 'kept');
     assert.ok(
       result.resolve.alias['@kinvolk/headlamp-plugin/lib/k8s'].endsWith(
         path.join('lib', 'lib', 'k8s')
       )
     );
-    assert.ok(defined[0]['import.meta.env']);
-    assert.equal(defined[1].process, 'process/browser');
+    assert.ok(result.source.define['import.meta.env']);
+    assert.equal(JSON.stringify(result.plugins.map(plugin => plugin.name)), '["marker","marker"]');
   });
 });
 

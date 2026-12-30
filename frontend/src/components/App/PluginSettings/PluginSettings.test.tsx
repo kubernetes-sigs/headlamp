@@ -20,7 +20,6 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { createMemoryHistory } from 'history';
 import { Router } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMuiTheme } from '../../../lib/themes';
 import { PluginInfo, setPluginSettings } from '../../../plugin/pluginsSlice';
 import { HeadlampEventType } from '../../../redux/headlampEventSlice';
@@ -30,7 +29,7 @@ import { lightTheme } from '../defaultAppThemes';
 import PluginSettings, { PluginSettingsPure } from './PluginSettings';
 import * as pluginSettingsStories from './PluginSettings.stories';
 
-vi.mock('../../../helpers/isElectron', () => ({
+rs.mock('../../../helpers/isElectron', () => ({
   isElectron: () => true,
 }));
 
@@ -54,8 +53,8 @@ function renderPluginSettings(
 ) {
   const defaultProps = {
     plugins: createPlugins(3),
-    onSave: vi.fn(),
-    onDelete: vi.fn(),
+    onSave: testRunner.fn(),
+    onDelete: testRunner.fn(),
     ...props,
   };
 
@@ -119,7 +118,7 @@ describe('PluginSettingsPure', () => {
             <ThemeProvider theme={theme}>
               <PluginSettingsPure
                 plugins={createPlugins(1)}
-                onSave={vi.fn()}
+                onSave={testRunner.fn()}
                 showDevelopmentPluginsSetting={showDevelopmentPluginsSetting}
               />
             </ThemeProvider>
@@ -179,7 +178,7 @@ describe('PluginSettingsPure', () => {
   it.each([0, 1])(
     'keeps one list heading when the inventory becomes empty, initial plugins=%i',
     async count => {
-      confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+      confirmSpy = testRunner.spyOn(window, 'confirm').mockReturnValue(true);
       renderPluginSettings({ plugins: createPlugins(count) });
       if (count) {
         await userEvent.click(screen.getByRole('button', { name: 'Delete Plugin' }));
@@ -208,7 +207,7 @@ describe('PluginSettingsPure', () => {
   });
 
   it('enables local plugin development', async () => {
-    const onDevelopmentPluginsChange = vi.fn();
+    const onDevelopmentPluginsChange = testRunner.fn();
     renderPluginSettings({
       showDevelopmentPluginsSetting: true,
       developmentPluginsEnabled: false,
@@ -258,7 +257,7 @@ describe('PluginSettingsPure', () => {
   });
 
   it('reveals Advanced directly from a blocked development plugin without enabling it', async () => {
-    const onDevelopmentPluginsChange = vi.fn();
+    const onDevelopmentPluginsChange = testRunner.fn();
     renderPluginSettings({
       showDevelopmentPluginsSetting: true,
       onDevelopmentPluginsChange,
@@ -283,8 +282,8 @@ describe('PluginSettingsPure', () => {
   });
 
   it('calls onDelete when delete is confirmed', () => {
-    const onDelete = vi.fn();
-    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const onDelete = testRunner.fn();
+    confirmSpy = testRunner.spyOn(window, 'confirm').mockReturnValue(true);
 
     renderPluginSettings({ plugins: createPlugins(2), onDelete });
 
@@ -295,8 +294,8 @@ describe('PluginSettingsPure', () => {
   });
 
   it('does not call onDelete when delete is cancelled', () => {
-    const onDelete = vi.fn();
-    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const onDelete = testRunner.fn();
+    confirmSpy = testRunner.spyOn(window, 'confirm').mockReturnValue(false);
 
     renderPluginSettings({ plugins: createPlugins(2), onDelete });
 
@@ -307,7 +306,7 @@ describe('PluginSettingsPure', () => {
   });
 
   it('removes the plugin from the list after deletion', () => {
-    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    confirmSpy = testRunner.spyOn(window, 'confirm').mockReturnValue(true);
 
     renderPluginSettings();
 
@@ -319,7 +318,7 @@ describe('PluginSettingsPure', () => {
   });
 
   it('can delete multiple plugins consecutively', () => {
-    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    confirmSpy = testRunner.spyOn(window, 'confirm').mockReturnValue(true);
 
     renderPluginSettings();
 
@@ -359,7 +358,7 @@ describe('PluginSettingsPure', () => {
   });
 
   it('only removes the matching version when plugins share a name', () => {
-    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    confirmSpy = testRunner.spyOn(window, 'confirm').mockReturnValue(true);
 
     const plugins: PluginInfo[] = [
       {
@@ -392,8 +391,8 @@ describe('PluginSettingsPure', () => {
   });
 
   it('restores the row when onDelete fails', async () => {
-    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
-    const onDelete = vi.fn().mockRejectedValue(new Error('boom'));
+    confirmSpy = testRunner.spyOn(window, 'confirm').mockReturnValue(true);
+    const onDelete = testRunner.fn().mockRejectedValue(new Error('boom'));
 
     renderPluginSettings({ plugins: createPlugins(2), onDelete });
 
@@ -507,13 +506,13 @@ describe('PluginSettings events', () => {
   });
 
   it('loads and updates Plugin Development Mode through the desktop bridge', async () => {
-    const send = vi.fn();
-    const unsubscribe = vi.fn();
+    const send = testRunner.fn();
+    const unsubscribe = testRunner.fn();
     let receiveDevelopmentPlugins: ((enabled: boolean) => void) | undefined;
     window.desktopApi = {
       isDevelopment: false,
       send,
-      receive: vi.fn((channel: string, callback: (enabled: boolean) => void) => {
+      receive: testRunner.fn((channel: string, callback: (enabled: boolean) => void) => {
         if (channel === 'development-plugins') {
           receiveDevelopmentPlugins = callback;
         }
@@ -550,7 +549,7 @@ describe('PluginSettings events', () => {
   });
 
   it('hides packaged-only controls in Electron development mode', () => {
-    const send = vi.fn();
+    const send = testRunner.fn();
     window.desktopApi = { isDevelopment: true, send } as any;
 
     render(

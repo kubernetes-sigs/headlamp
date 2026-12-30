@@ -28,12 +28,12 @@ const { reducer, actions } = activitySlice;
 const { launchActivity, close, update } = actions;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  testRunner.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 });
 
 afterEach(() => {
-  vi.clearAllTimers();
-  vi.useRealTimers();
+  testRunner.clearAllTimers();
+  testRunner.useRealTimers();
 });
 
 describe('activitySlice', () => {
@@ -148,7 +148,7 @@ describe('activitySlice', () => {
         let nextState: ActivityState | undefined;
         expect(() => {
           nextState = reducer(initialState, launchActivity(mediumActivity));
-          vi.advanceTimersByTime(200);
+          testRunner.advanceTimersByTime(200);
         }).not.toThrow();
 
         expect(nextState?.activities['1'].location).toBe('window-medium');
@@ -224,7 +224,7 @@ describe('activitySlice', () => {
         let nextState: ActivityState | undefined;
         expect(() => {
           nextState = reducer(stateWithActivity, update({ id: '1', title: 'Updated title' }));
-          vi.advanceTimersByTime(200);
+          testRunner.advanceTimersByTime(200);
         }).not.toThrow();
 
         expect(nextState?.activities['1'].title).toBe('Updated title');
@@ -241,7 +241,7 @@ describe('Activity.requestClose', () => {
   });
 
   it('calls onCloseRequest instead of closing when the activity has one', () => {
-    const onCloseRequest = vi.fn();
+    const onCloseRequest = testRunner.fn();
     Activity.launch({
       id: 'guarded',
       content: 'Guarded content',
@@ -288,7 +288,7 @@ describe('Activity close buttons', () => {
   }
 
   it('routes the title-bar X through the close guard', () => {
-    const onCloseRequest = vi.fn();
+    const onCloseRequest = testRunner.fn();
     launchAndRender({ id: 'guarded', onCloseRequest });
 
     fireEvent.click(screen.getByTitle('Close'));
@@ -306,7 +306,7 @@ describe('Activity close buttons', () => {
   });
 
   it('routes the taskbar close button through the close guard', () => {
-    const onCloseRequest = vi.fn();
+    const onCloseRequest = testRunner.fn();
     launchAndRender({ id: 'guarded', onCloseRequest });
 
     fireEvent.click(screen.getByLabelText('Close'));
@@ -316,7 +316,7 @@ describe('Activity close buttons', () => {
   });
 
   it('routes a middle-click on the taskbar button through the close guard', () => {
-    const onCloseRequest = vi.fn();
+    const onCloseRequest = testRunner.fn();
     launchAndRender({ id: 'guarded', onCloseRequest });
 
     fireEvent.mouseDown(screen.getByRole('button', { name: /Some activity/ }), { button: 1 });
@@ -334,7 +334,7 @@ describe('Activity close buttons', () => {
   });
 
   it('routes a click outside a temporary activity through the close guard', () => {
-    const onCloseRequest = vi.fn();
+    const onCloseRequest = testRunner.fn();
     launchAndRender({ id: 'guarded', temporary: true, onCloseRequest });
 
     fireEvent.mouseDown(document.body);
@@ -352,7 +352,7 @@ describe('Activity close buttons', () => {
   });
 
   it('routes Close All through each activity close guard', () => {
-    const onCloseRequest = vi.fn();
+    const onCloseRequest = testRunner.fn();
     launchAndRender({ id: 'guarded', onCloseRequest });
     Activity.launch({
       id: 'plain',
@@ -658,7 +658,7 @@ describe('Activity snap menu', () => {
 
   const windowButton = () => screen.getByTitle('Window');
   const menu = () => screen.queryByRole('menu', { name: 'Window' });
-  const advance = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+  const advance = (ms: number) => act(() => testRunner.advanceTimersByTime(ms));
 
   describe('opened by clicking', () => {
     it('opens on click and reports it on the button', () => {
@@ -910,8 +910,8 @@ describe('Activity snap menu', () => {
       const view = renderActivity({ id: 'plain' });
       steps();
       view.unmount();
-      const left = vi.getTimerCount();
-      vi.clearAllTimers();
+      const left = testRunner.getTimerCount();
+      testRunner.clearAllTimers();
       Activity.reset();
       return left;
     }
@@ -925,22 +925,22 @@ describe('Activity snap menu', () => {
       fireEvent.mouseEnter(windowButton());
       advance(350);
       fireEvent.mouseLeave(windowButton());
-      expect(vi.getTimerCount()).toBeGreaterThan(baseline);
+      expect(testRunner.getTimerCount()).toBeGreaterThan(baseline);
 
       view.unmount();
 
-      expect(vi.getTimerCount()).toBe(baseline);
+      expect(testRunner.getTimerCount()).toBe(baseline);
     });
 
     it('drops a pending open when the activity goes away', () => {
       const baseline = timersLeftByOthers(() => {});
       const view = renderActivity({ id: 'a' });
       fireEvent.mouseEnter(windowButton());
-      expect(vi.getTimerCount()).toBeGreaterThan(baseline);
+      expect(testRunner.getTimerCount()).toBeGreaterThan(baseline);
 
       view.unmount();
 
-      expect(vi.getTimerCount()).toBe(baseline);
+      expect(testRunner.getTimerCount()).toBe(baseline);
     });
   });
 
@@ -1086,7 +1086,7 @@ describe('Activity overview', () => {
   });
 
   it('does not let a click on a preview reach what is behind it', () => {
-    const onContentPointerDown = vi.fn();
+    const onContentPointerDown = testRunner.fn();
     renderActivity({
       id: 'a',
       content: <button onPointerDown={onContentPointerDown}>Inside</button>,
@@ -1102,7 +1102,7 @@ describe('Activity overview', () => {
   });
 
   it('does not prevent the default action of a pointer-down outside the overview', () => {
-    const onContentPointerDown = vi.fn();
+    const onContentPointerDown = testRunner.fn();
     renderActivity({
       id: 'a',
       content: <button onPointerDown={onContentPointerDown}>Inside</button>,
@@ -1124,7 +1124,7 @@ describe('Activity overview', () => {
 
   it('leaves the overview when Close All is used, even if an activity stays open', () => {
     // The close guard keeps the activity, so the overview is not left by the activity going away.
-    const onCloseRequest = vi.fn();
+    const onCloseRequest = testRunner.fn();
     renderActivity({ id: 'a', onCloseRequest });
     fireEvent.click(screen.getByLabelText('Overview'));
 
@@ -1332,8 +1332,8 @@ describe('Activity click outside', () => {
   });
 
   it('stops listening when the activity is removed from the page', () => {
-    const addListener = vi.spyOn(document, 'addEventListener');
-    const removeListener = vi.spyOn(document, 'removeEventListener');
+    const addListener = testRunner.spyOn(document, 'addEventListener');
+    const removeListener = testRunner.spyOn(document, 'removeEventListener');
     const view = renderActivity({ id: 'a', temporary: true });
     // Other components also listen for mousedown, so pick the activity's own handler.
     const handler = addListener.mock.calls.find(
@@ -1405,11 +1405,11 @@ describe('Activity click outside', () => {
           matches: true,
           media: query,
           onchange: null,
-          addListener: vi.fn(),
-          removeListener: vi.fn(),
-          addEventListener: vi.fn(),
-          removeEventListener: vi.fn(),
-          dispatchEvent: vi.fn(),
+          addListener: testRunner.fn(),
+          removeListener: testRunner.fn(),
+          addEventListener: testRunner.fn(),
+          removeEventListener: testRunner.fn(),
+          dispatchEvent: testRunner.fn(),
         }),
       });
       try {
@@ -1439,7 +1439,7 @@ describe('Activity window resizing', () => {
     // Release any drag a test left open, so its document listeners do not leak into later tests.
     fireEvent.pointerUp(document.body);
     Activity.reset();
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   const activityElement = () => screen.getByRole('complementary').firstElementChild as HTMLElement;
@@ -1447,7 +1447,7 @@ describe('Activity window resizing', () => {
 
   /** Makes the activity measure 600x400, as jsdom has no layout. */
   function measureActivity() {
-    vi.spyOn(activityElement(), 'getBoundingClientRect').mockReturnValue({
+    testRunner.spyOn(activityElement(), 'getBoundingClientRect').mockReturnValue({
       width: 600,
       height: 400,
     } as DOMRect);
@@ -1532,7 +1532,7 @@ describe('Activity window resizing', () => {
   it('tells the page the size changed while resizing', () => {
     renderActivity({ id: 'a', location: 'window' });
     measureActivity();
-    const onResize = vi.fn();
+    const onResize = testRunner.fn();
     window.addEventListener('resize', onResize);
     try {
       pointer('pointerDown', resizer(), 0, 0);

@@ -36,7 +36,7 @@ import ActionsNotifier from '../../common/ActionsNotifier';
 import { PluginSettingsPure } from './PluginSettings';
 import { usePluginDelete } from './usePluginDelete';
 
-vi.mock('../../../lib/k8s/api/v1/pluginsApi', () => ({ deletePlugin: vi.fn() }));
+rs.mock('../../../lib/k8s/api/v1/pluginsApi', () => ({ deletePlugin: testRunner.fn() }));
 
 const plugin: PluginInfo = {
   name: '@example/test-plugin',
@@ -123,26 +123,26 @@ async function setup() {
 
 describe('usePluginDelete with real cluster actions and notifications', () => {
   beforeEach(() => {
-    vi.useFakeTimers();
-    vi.mocked(deletePlugin).mockReset();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
-    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Electron');
+    testRunner.useFakeTimers();
+    testRunner.mocked(deletePlugin).mockReset();
+    testRunner.spyOn(window, 'confirm').mockReturnValue(true);
+    testRunner.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Electron');
   });
   afterEach(() => {
     cleanup();
-    vi.clearAllTimers();
-    vi.useRealTimers();
-    vi.restoreAllMocks();
+    testRunner.clearAllTimers();
+    testRunner.useRealTimers();
+    testRunner.restoreAllMocks();
   });
 
   it('resolves successful deletion and delays navigation and reload', async () => {
-    vi.mocked(deletePlugin).mockResolvedValue(undefined);
+    testRunner.mocked(deletePlugin).mockResolvedValue(undefined);
     const test = await setup();
     const deletion = test.startDeletion();
     test.expectNoNavigationOrReload();
     expect(deletePlugin).not.toHaveBeenCalled();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD);
+      await testRunner.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD);
       await expect(deletion).resolves.toBeUndefined();
     });
     expect(deletePlugin).toHaveBeenCalledWith('plugin-folder', 'user');
@@ -151,23 +151,23 @@ describe('usePluginDelete with real cluster actions and notifications', () => {
     test.expectFulfilled();
     test.expectNoNavigationOrReload();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1999);
+      await testRunner.advanceTimersByTimeAsync(1999);
     });
     test.expectNoNavigationOrReload();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
+      await testRunner.advanceTimersByTimeAsync(1);
     });
     expect(test.history.location.pathname).toBe('/settings/plugins');
     expect(test.actions.filter(action => action.type === reloadPage.type)).toHaveLength(1);
   });
 
   it('rejects failure, restores the row and displays the custom backend error without navigating or reloading', async () => {
-    vi.mocked(deletePlugin).mockRejectedValue(new Error('Permission denied'));
+    testRunner.mocked(deletePlugin).mockRejectedValue(new Error('Permission denied'));
     const test = await setup();
     const deletion = test.startDeletion();
     const rejection = expect(deletion).rejects.toThrow('Plugin deletion failed');
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD);
+      await testRunner.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD);
       await rejection;
     });
     expect(screen.getByRole('button', { name: 'Delete Plugin' })).toBeInTheDocument();
@@ -177,7 +177,7 @@ describe('usePluginDelete with real cluster actions and notifications', () => {
     test.expectFulfilled();
     test.expectNoNavigationOrReload();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(10000);
+      await testRunner.advanceTimersByTimeAsync(10000);
     });
     test.expectNoNavigationOrReload();
   });
@@ -187,7 +187,7 @@ describe('usePluginDelete with real cluster actions and notifications', () => {
     const deletion = test.startDeletion();
     const rejection = expect(deletion).rejects.toThrow('Plugin deletion failed');
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
+      await testRunner.advanceTimersByTimeAsync(1);
     });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await act(async () => {
@@ -197,23 +197,23 @@ describe('usePluginDelete with real cluster actions and notifications', () => {
     expect(screen.getByText('Cancelled deletion of plugin-folder.')).toBeInTheDocument();
     test.expectFulfilled();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD + 10000);
+      await testRunner.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD + 10000);
     });
     expect(deletePlugin).not.toHaveBeenCalled();
     test.expectNoNavigationOrReload();
   });
 
   it('clears the pending success timeout on unmount', async () => {
-    vi.mocked(deletePlugin).mockResolvedValue(undefined);
+    testRunner.mocked(deletePlugin).mockResolvedValue(undefined);
     const test = await setup();
     const deletion = test.startDeletion();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD);
+      await testRunner.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD);
       await deletion;
     });
     test.unmount();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(10000);
+      await testRunner.advanceTimersByTimeAsync(10000);
     });
     test.expectNoNavigationOrReload();
   });

@@ -25,14 +25,13 @@ import {
   useState,
 } from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { type MockInstance, vi } from 'vitest';
 
-vi.mock('../cluster', () => ({
-  formatClusterPathParam: vi.fn(),
-  getCluster: vi.fn(),
-  getSelectedClusters: vi.fn(),
+rs.mock('../cluster', () => ({
+  formatClusterPathParam: testRunner.fn(),
+  getCluster: testRunner.fn(),
+  getSelectedClusters: testRunner.fn(),
 }));
-const discoveryStore = vi.hoisted(() => {
+const discoveryStore = rs.hoisted(() => {
   const listeners = new Set<() => void>();
   return {
     version: 0,
@@ -43,11 +42,11 @@ const discoveryStore = vi.hoisted(() => {
     },
   };
 });
-vi.mock('../../helpers/clusterSettings', () => ({
-  loadClusterSettings: vi.fn(),
-  getCombinedAllowedNamespaces: vi.fn(() => []),
-  hasAllowedNamespacesRestriction: vi.fn(() => false),
-  isRestrictedOnlyByDiscovery: vi.fn(() => false),
+rs.mock('../../helpers/clusterSettings', () => ({
+  loadClusterSettings: testRunner.fn(),
+  getCombinedAllowedNamespaces: testRunner.fn(() => []),
+  hasAllowedNamespacesRestriction: testRunner.fn(() => false),
+  isRestrictedOnlyByDiscovery: testRunner.fn(() => false),
   subscribeDiscoveredNamespaces: (listener: () => void) => {
     discoveryStore.listeners.add(listener);
     return () => discoveryStore.listeners.delete(listener);
@@ -55,38 +54,39 @@ vi.mock('../../helpers/clusterSettings', () => ({
   getDiscoveredNamespacesVersion: () => discoveryStore.version,
   getDiscoveryGeneration: () => 0,
 }));
-vi.mock('../router/createRouteURL', () => ({ createRouteURL: vi.fn() }));
-vi.mock('../util', () => ({ timeAgo: vi.fn() }));
-vi.mock('./api/v1/clusterRequests', () => ({ post: vi.fn() }));
-vi.mock('./api/v1/factories', () => ({
-  apiFactory: vi.fn(),
-  apiFactoryWithNamespace: vi.fn(),
+rs.mock('../router/createRouteURL', () => ({ createRouteURL: testRunner.fn() }));
+rs.mock('../util', () => ({ timeAgo: testRunner.fn() }));
+rs.mock('./api/v1/clusterRequests', () => ({ post: testRunner.fn() }));
+rs.mock('./api/v1/factories', () => ({
+  apiFactory: testRunner.fn(),
+  apiFactoryWithNamespace: testRunner.fn(),
 }));
-const { actualUseConnectApi } = vi.hoisted(() => ({
+const { actualUseConnectApi } = rs.hoisted(() => ({
   actualUseConnectApi: {
     current: undefined as unknown as typeof import('./api/v1/hooks').useConnectApi,
   },
 }));
 
-vi.mock('./api/v1/hooks', async importOriginal => {
-  const actual: typeof import('./api/v1/hooks') = await importOriginal();
+rs.mock('./api/v1/hooks', () => {
+  const actual: typeof import('./api/v1/hooks') =
+    rs.requireActual<typeof import('./api/v1/hooks')>('./api/v1/hooks');
   // Keep the real hook reachable through a plain reference: mock implementations
-  // are wiped by vi.resetAllMocks(), which other suites in this file call.
+  // are wiped by testRunner.resetAllMocks(), which other suites in this file call.
   actualUseConnectApi.current = actual.useConnectApi;
   return {
     ...actual,
-    useConnectApi: vi.fn(),
-    useSelectedClusters: vi.fn(),
+    useConnectApi: testRunner.fn(),
+    useSelectedClusters: testRunner.fn(),
   };
 });
-vi.mock('./api/v2/hooks', () => ({ useKubeObject: vi.fn() }));
-vi.mock('./api/v2/useKubeObjectList', () => ({
-  makeListRequests: vi.fn(),
-  useKubeObjectList: vi.fn(),
+rs.mock('./api/v2/hooks', () => ({ useKubeObject: testRunner.fn() }));
+rs.mock('./api/v2/useKubeObjectList', () => ({
+  makeListRequests: testRunner.fn(),
+  useKubeObjectList: testRunner.fn(),
 }));
-vi.mock('./patchUtils', () => ({
-  computePatchOperations: vi.fn(),
-  computeRawPatchCount: vi.fn(),
+rs.mock('./patchUtils', () => ({
+  computePatchOperations: testRunner.fn(),
+  computeRawPatchCount: testRunner.fn(),
 }));
 
 import {
@@ -113,9 +113,9 @@ function queryWrapper() {
 
 describe('KubeObject', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    vi.mocked(useSelectedClusters).mockReturnValue([]);
-    vi.mocked(useKubeObjectList).mockReturnValue({} as any);
+    testRunner.clearAllMocks();
+    testRunner.mocked(useSelectedClusters).mockReturnValue([]);
+    testRunner.mocked(useKubeObjectList).mockReturnValue({} as any);
   });
 
   describe('KubeObject requests and editing', () => {
@@ -140,27 +140,27 @@ describe('KubeObject', () => {
     let endpoint: ApiWithNamespaceClient<KubeObjectInterface>;
 
     beforeEach(() => {
-      vi.resetAllMocks();
-      vi.mocked(getCluster).mockReturnValue('selected');
+      testRunner.resetAllMocks();
+      testRunner.mocked(getCluster).mockReturnValue('selected');
       endpoint = {
         isNamespaced: true,
         apiInfo: [
           { group: 'example.test', version: 'v1', resource: 'widgets' },
           { group: 'example.test', version: 'v1beta1', resource: 'widgets' },
         ],
-        list: vi.fn<ApiWithNamespaceClient<KubeObjectInterface>['list']>(),
-        get: vi.fn<ApiWithNamespaceClient<KubeObjectInterface>['get']>(),
-        post: vi.fn<ApiWithNamespaceClient<KubeObjectInterface>['post']>(),
-        put: vi.fn<ApiWithNamespaceClient<KubeObjectInterface>['put']>(),
-        patch: vi.fn<ApiWithNamespaceClient<KubeObjectInterface>['patch']>(),
-        jsonPatch: vi.fn<ApiWithNamespaceClient<KubeObjectInterface>['jsonPatch']>(),
-        delete: vi.fn<ApiWithNamespaceClient<KubeObjectInterface>['delete']>(),
+        list: testRunner.fn<ApiWithNamespaceClient<KubeObjectInterface>['list']>(),
+        get: testRunner.fn<ApiWithNamespaceClient<KubeObjectInterface>['get']>(),
+        post: testRunner.fn<ApiWithNamespaceClient<KubeObjectInterface>['post']>(),
+        put: testRunner.fn<ApiWithNamespaceClient<KubeObjectInterface>['put']>(),
+        patch: testRunner.fn<ApiWithNamespaceClient<KubeObjectInterface>['patch']>(),
+        jsonPatch: testRunner.fn<ApiWithNamespaceClient<KubeObjectInterface>['jsonPatch']>(),
+        delete: testRunner.fn<ApiWithNamespaceClient<KubeObjectInterface>['delete']>(),
       };
       Widget.apiEndpoint = endpoint;
     });
 
     afterEach(() => {
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
     });
 
     it('removes nested readonly fields without modifying the original resource', () => {
@@ -185,13 +185,13 @@ describe('KubeObject', () => {
 
     /** The connect thunks handed to useConnectApi by the first render. */
     function connectedApiCalls(): Array<() => any> {
-      return vi.mocked(useConnectApi).mock.calls[0][0] as unknown as Array<() => any>;
+      return testRunner.mocked(useConnectApi).mock.calls[0][0] as unknown as Array<() => any>;
     }
 
     it('uses allowed namespaces when a namespaced list has no explicit namespace', async () => {
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['permitted']);
-      vi.mocked(endpoint.list).mockResolvedValue(vi.fn());
-      renderHook(() => Widget.useApiList(vi.fn(), undefined, { cluster: 'selected' }));
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['permitted']);
+      testRunner.mocked(endpoint.list).mockResolvedValue(testRunner.fn());
+      renderHook(() => Widget.useApiList(testRunner.fn(), undefined, { cluster: 'selected' }));
 
       await connectedApiCalls()[0]();
 
@@ -206,11 +206,11 @@ describe('KubeObject', () => {
     });
 
     it('preserves selectors, errors and cancellation for each explicitly requested namespace', async () => {
-      const cancel = vi.fn();
-      const onError = vi.fn();
-      vi.mocked(endpoint.list).mockResolvedValue(cancel);
+      const cancel = testRunner.fn();
+      const onError = testRunner.fn();
+      testRunner.mocked(endpoint.list).mockResolvedValue(cancel);
       renderHook(() =>
-        Widget.useApiList(vi.fn(), onError, {
+        Widget.useApiList(testRunner.fn(), onError, {
           namespace: ['one', 'two'],
           labelSelector: 'app=example',
           fieldSelector: 'metadata.name=sample',
@@ -236,8 +236,8 @@ describe('KubeObject', () => {
         );
       }
       const error = new ApiError('request failed');
-      const cancelOnError = vi.fn();
-      for (const [, , errorHandler] of vi.mocked(endpoint.list).mock.calls) {
+      const cancelOnError = testRunner.fn();
+      for (const [, , errorHandler] of testRunner.mocked(endpoint.list).mock.calls) {
         errorHandler?.(error, cancelOnError);
       }
       expect(onError).toHaveBeenCalledTimes(2);
@@ -245,9 +245,9 @@ describe('KubeObject', () => {
     });
 
     it('uses an all-namespace request when no cluster or restriction is selected', async () => {
-      vi.mocked(getCluster).mockReturnValue(null);
-      vi.mocked(endpoint.list).mockResolvedValue(vi.fn());
-      renderHook(() => Widget.useApiList(vi.fn()));
+      testRunner.mocked(getCluster).mockReturnValue(null);
+      testRunner.mocked(endpoint.list).mockResolvedValue(testRunner.fn());
+      renderHook(() => Widget.useApiList(testRunner.fn()));
 
       await connectedApiCalls()[0]();
 
@@ -262,13 +262,13 @@ describe('KubeObject', () => {
     });
 
     it('wraps a get response and forwards request errors and cancellation', async () => {
-      const cancel = vi.fn();
-      const onError = vi.fn();
-      vi.mocked(endpoint.get).mockImplementation(async (_namespace, _name, onGet) => {
+      const cancel = testRunner.fn();
+      const onError = testRunner.fn();
+      testRunner.mocked(endpoint.get).mockImplementation(async (_namespace, _name, onGet) => {
         onGet(data);
         return cancel;
       });
-      const onGet = vi.fn();
+      const onGet = testRunner.fn();
       renderHook(() => Widget.useApiGet(onGet, 'sample', 'apps', onError, { cluster: 'east' }));
 
       expect(await connectedApiCalls()[0]()).toBe(cancel);
@@ -311,16 +311,16 @@ describe('KubeObject', () => {
 
     it('sends only editable JSON patch operations to the namespaced endpoint', async () => {
       const operations = [{ op: 'replace' as const, path: '/spec/replicas', value: 3 }];
-      vi.mocked(computePatchOperations).mockReturnValue(operations);
-      vi.mocked(endpoint.jsonPatch).mockResolvedValue(data);
+      testRunner.mocked(computePatchOperations).mockReturnValue(operations);
+      testRunner.mocked(endpoint.jsonPatch).mockResolvedValue(data);
 
       await expect(new Widget(data, 'east').patchUpdate(data, data)).resolves.toBe(data);
       expect(endpoint.jsonPatch).toHaveBeenCalledWith(operations, 'apps', 'sample', {}, 'east');
     });
 
     it('rejects edits limited to server-managed fields rather than silently discarding them', async () => {
-      vi.mocked(computePatchOperations).mockReturnValue([]);
-      vi.mocked(computeRawPatchCount).mockReturnValue(2);
+      testRunner.mocked(computePatchOperations).mockReturnValue([]);
+      testRunner.mocked(computeRawPatchCount).mockReturnValue(2);
 
       await expect(new Widget(data).patchUpdate(data, data)).rejects.toThrow(
         'No editable changes to apply: all 2 change(s) for sample were in server-managed fields'
@@ -329,8 +329,8 @@ describe('KubeObject', () => {
     });
 
     it('does not send a patch for an unchanged resource', async () => {
-      vi.mocked(computePatchOperations).mockReturnValue([]);
-      vi.mocked(computeRawPatchCount).mockReturnValue(0);
+      testRunner.mocked(computePatchOperations).mockReturnValue([]);
+      testRunner.mocked(computeRawPatchCount).mockReturnValue(0);
 
       await expect(new Widget(data).patchUpdate(data, data)).resolves.toBe(data);
       expect(endpoint.jsonPatch).not.toHaveBeenCalled();
@@ -341,10 +341,10 @@ describe('KubeObject', () => {
     });
 
     it('passes replica changes, metadata and cluster to the scale subresource', async () => {
-      const patch = vi.fn<ScaleApi['patch']>().mockResolvedValue(data);
+      const patch = testRunner.fn<ScaleApi['patch']>().mockResolvedValue(data);
       Widget.apiEndpoint = {
         ...endpoint,
-        scale: { get: vi.fn(), put: vi.fn(), patch },
+        scale: { get: testRunner.fn(), put: testRunner.fn(), patch },
       };
 
       await new Widget(data, 'east').scale(3);
@@ -356,21 +356,21 @@ describe('KubeObject', () => {
       class ClusterWidget extends Widget {
         static isNamespaced = false;
       }
-      const jsonPatch = vi
+      const jsonPatch = rs
         .fn<ApiClient<KubeObjectInterface>['jsonPatch']>()
         .mockResolvedValue(data);
       const client: ApiClient<KubeObjectInterface> = {
         ...endpoint,
         isNamespaced: false,
-        list: vi.fn(),
-        get: vi.fn(),
-        patch: vi.fn(),
-        delete: vi.fn(),
+        list: testRunner.fn(),
+        get: testRunner.fn(),
+        patch: testRunner.fn(),
+        delete: testRunner.fn(),
         jsonPatch,
       };
       ClusterWidget.apiEndpoint = client;
       const operations = [{ op: 'replace' as const, path: '/spec/replicas', value: 3 }];
-      vi.mocked(computePatchOperations).mockReturnValue(operations);
+      testRunner.mocked(computePatchOperations).mockReturnValue(operations);
 
       await new ClusterWidget(data, 'east').patchUpdate(data, data);
 
@@ -379,7 +379,7 @@ describe('KubeObject', () => {
 
     it('retries authorization on the beta review API only for a missing stable API', async () => {
       const result = { status: { allowed: true } };
-      vi.mocked(post).mockRejectedValueOnce({ status: 404 }).mockResolvedValueOnce(result);
+      testRunner.mocked(post).mockRejectedValueOnce({ status: 404 }).mockResolvedValueOnce(result);
 
       await expect(
         Widget.fetchAuthorization({ verb: 'get', resource: 'widgets' }, 'east')
@@ -399,7 +399,7 @@ describe('KubeObject', () => {
 
     it('does not retry forbidden authorization requests', async () => {
       const error = { status: 403 };
-      vi.mocked(post).mockRejectedValue(error);
+      testRunner.mocked(post).mockRejectedValue(error);
 
       await expect(Widget.fetchAuthorization({ verb: 'get' }, 'east')).rejects.toBe(error);
       expect(post).toHaveBeenCalledOnce();
@@ -407,7 +407,7 @@ describe('KubeObject', () => {
 
     it('propagates a missing authorization API after both supported versions fail', async () => {
       const error = { status: 404 };
-      vi.mocked(post).mockRejectedValue(error);
+      testRunner.mocked(post).mockRejectedValue(error);
 
       await expect(Widget.fetchAuthorization({ verb: 'get' }, 'east')).rejects.toBe(error);
       expect(post).toHaveBeenCalledTimes(2);
@@ -415,7 +415,7 @@ describe('KubeObject', () => {
 
     it('falls back to the next resource API version after a not-found authorization result', async () => {
       const result = { status: { allowed: true } };
-      const fetch = vi
+      const fetch = rs
         .spyOn(Widget, 'fetchAuthorization')
         .mockRejectedValueOnce({ status: 404 })
         .mockResolvedValueOnce(result);
@@ -430,7 +430,7 @@ describe('KubeObject', () => {
 
     it('propagates resource authorization errors without trying unrelated API versions', async () => {
       const error = { status: 403 };
-      const fetch = vi.spyOn(Widget, 'fetchAuthorization').mockRejectedValue(error);
+      const fetch = testRunner.spyOn(Widget, 'fetchAuthorization').mockRejectedValue(error);
 
       await expect(Widget.getAuthorization('list', undefined, 'east')).rejects.toBe(error);
       expect(fetch).toHaveBeenCalledOnce();
@@ -489,16 +489,16 @@ describe('KubeObject', () => {
       static apiName = 'mynamespacedresources';
       static isNamespaced = true;
     }
-    vi.mocked(makeListRequests).mockReturnValue([]);
+    testRunner.mocked(makeListRequests).mockReturnValue([]);
 
     renderHook(() => MyNamespacedResource.useList({ clusters: ['cluster-a'] }), {
       wrapper: queryWrapper(),
     });
-    const callsBefore = vi.mocked(makeListRequests).mock.calls.length;
+    const callsBefore = testRunner.mocked(makeListRequests).mock.calls.length;
 
     act(() => discoveryStore.bump());
 
-    expect(vi.mocked(makeListRequests).mock.calls.length).toBe(callsBefore + 1);
+    expect(testRunner.mocked(makeListRequests).mock.calls.length).toBe(callsBefore + 1);
   });
 
   describe('with a restriction that only comes from namespace discovery', () => {
@@ -510,26 +510,26 @@ describe('KubeObject', () => {
     }
 
     beforeEach(() => {
-      vi.mocked(isRestrictedOnlyByDiscovery).mockReturnValue(true);
-      vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+      testRunner.mocked(isRestrictedOnlyByDiscovery).mockReturnValue(true);
+      testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
       // Discovery found no namespace: none of its probes is allowed anywhere.
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
-      vi.mocked(makeListRequests).mockReturnValue([]);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
+      testRunner.mocked(makeListRequests).mockReturnValue([]);
     });
 
     afterEach(() => {
-      vi.mocked(isRestrictedOnlyByDiscovery).mockReturnValue(false);
-      vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(false);
+      testRunner.mocked(isRestrictedOnlyByDiscovery).mockReturnValue(false);
+      testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(false);
     });
 
     function lastRouting() {
-      const call = vi.mocked(makeListRequests).mock.calls.at(-1)!;
+      const call = testRunner.mocked(makeListRequests).mock.calls.at(-1)!;
       const [, allowedNamespacesFor, , , isRestricted] = call;
       return { allowed: allowedNamespacesFor('cluster-a'), restricted: isRestricted!('cluster-a') };
     }
 
     it('keeps the cluster-wide request for kinds the user may list cluster-wide', async () => {
-      vi.mocked(post).mockResolvedValue({ status: { allowed: true } });
+      testRunner.mocked(post).mockResolvedValue({ status: { allowed: true } });
 
       renderHook(() => MyJob.useList({ clusters: ['cluster-a'] }), { wrapper: queryWrapper() });
 
@@ -545,7 +545,7 @@ describe('KubeObject', () => {
     });
 
     it('keeps explicitly requested namespaces that discovery did not find', async () => {
-      vi.mocked(post).mockResolvedValue({ status: { allowed: false } });
+      testRunner.mocked(post).mockResolvedValue({ status: { allowed: false } });
 
       renderHook(() => MyJob.useList({ clusters: ['cluster-a'], namespace: 'team-jobs' }), {
         wrapper: queryWrapper(),
@@ -556,8 +556,8 @@ describe('KubeObject', () => {
     });
 
     it('treats an empty namespace as all namespaces, not as an explicit request', async () => {
-      vi.mocked(post).mockResolvedValue({ status: { allowed: false } });
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['team-a']);
+      testRunner.mocked(post).mockResolvedValue({ status: { allowed: false } });
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['team-a']);
 
       renderHook(() => MyJob.useList({ clusters: ['cluster-a'], namespace: '' }), {
         wrapper: queryWrapper(),
@@ -565,11 +565,11 @@ describe('KubeObject', () => {
 
       await waitFor(() => expect(post).toHaveBeenCalled());
       expect(lastRouting()).toEqual({ allowed: ['team-a'], restricted: true });
-      expect(vi.mocked(makeListRequests).mock.calls.at(-1)![3]).toBeUndefined();
+      expect(testRunner.mocked(makeListRequests).mock.calls.at(-1)![3]).toBeUndefined();
     });
 
     it('applies the discovered namespaces when the kind cannot be listed cluster-wide', async () => {
-      vi.mocked(post).mockResolvedValue({ status: { allowed: false } });
+      testRunner.mocked(post).mockResolvedValue({ status: { allowed: false } });
 
       renderHook(() => MyJob.useList({ clusters: ['cluster-a'] }), { wrapper: queryWrapper() });
 
@@ -607,7 +607,7 @@ describe('KubeObject', () => {
       static apiVersion = 'example.headlamp.dev/v1';
       static apiName = 'myresources';
     }
-    const getAuthorization = vi
+    const getAuthorization = rs
       .spyOn(MyResource, 'getAuthorization')
       .mockResolvedValue({ status: { allowed: true } } as any);
     const resource = new MyResource(
@@ -659,22 +659,22 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
   // Stub apiList so the tests never touch the (mocked) apiEndpoint and can count the
   // list requests that useApiList decides to make.
-  let apiListSpy: MockInstance;
+  let apiListSpy: TestMockInstance;
 
   beforeEach(() => {
-    vi.clearAllMocks();
-    vi.mocked(getCluster).mockReturnValue('my-cluster');
-    vi.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
-    vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(false);
-    vi.mocked(isRestrictedOnlyByDiscovery).mockReturnValue(false);
-    apiListSpy = vi
+    testRunner.clearAllMocks();
+    testRunner.mocked(getCluster).mockReturnValue('my-cluster');
+    testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
+    testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(false);
+    testRunner.mocked(isRestrictedOnlyByDiscovery).mockReturnValue(false);
+    apiListSpy = rs
       .spyOn(KubeObject, 'apiList')
       .mockImplementation(() => () => Promise.resolve(() => {}));
   });
 
   afterEach(() => {
     apiListSpy.mockRestore();
-    vi.mocked(useConnectApi).mockImplementation(() => {});
+    testRunner.mocked(useConnectApi).mockImplementation(() => {});
   });
 
   /** The namespace passed to each apiList call, in order (undefined for a cluster-wide list). */
@@ -686,7 +686,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
   /** How many list-call thunks were handed to useConnectApi on the single render. */
   function connectedCallCount(): number {
-    const mockUseConnectApi = vi.mocked(useConnectApi);
+    const mockUseConnectApi = testRunner.mocked(useConnectApi);
     expect(mockUseConnectApi).toHaveBeenCalledTimes(1);
     // New signature: useConnectApi(apiCalls, deps)
     // apiCalls is the first argument
@@ -702,9 +702,9 @@ describe('KubeObject.useApiList namespace restriction', () => {
   });
 
   it('preserves cluster-wide listing for a kind allowed outside the discovery probes', async () => {
-    vi.mocked(isRestrictedOnlyByDiscovery).mockReturnValue(true);
-    vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
-    vi.mocked(post).mockResolvedValue({ status: { allowed: true } });
+    testRunner.mocked(isRestrictedOnlyByDiscovery).mockReturnValue(true);
+    testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+    testRunner.mocked(post).mockResolvedValue({ status: { allowed: true } });
 
     renderHook(() => NamespacedResource.useApiList(() => {}));
 
@@ -715,22 +715,22 @@ describe('KubeObject.useApiList namespace restriction', () => {
   });
 
   it('rejects an old discovery-wide stream after settings switch to a manual restriction', async () => {
-    vi.mocked(isRestrictedOnlyByDiscovery).mockReturnValue(true);
-    vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
-    vi.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
-    vi.mocked(post).mockResolvedValue({ status: { allowed: true } });
+    testRunner.mocked(isRestrictedOnlyByDiscovery).mockReturnValue(true);
+    testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+    testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
+    testRunner.mocked(post).mockResolvedValue({ status: { allowed: true } });
 
     let deliver: ((items: KubeObject[]) => void) | undefined;
     apiListSpy.mockImplementation((callback: (items: KubeObject[]) => void) => () => {
       deliver = callback;
       return Promise.resolve(() => {});
     });
-    vi.mocked(useConnectApi).mockImplementation((calls, deps) =>
-      actualUseConnectApi.current(calls, deps)
-    );
+    testRunner
+      .mocked(useConnectApi)
+      .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
     const pending = deferred<void>();
     let suspended = false;
-    const onList = vi.fn();
+    const onList = testRunner.fn();
     function Consumer() {
       NamespacedResource.useApiList(onList);
       if (suspended) {
@@ -747,8 +747,8 @@ describe('KubeObject.useApiList namespace restriction', () => {
     const view = render(tree());
     await waitFor(() => expect(deliver).toBeDefined());
 
-    vi.mocked(isRestrictedOnlyByDiscovery).mockReturnValue(false);
-    vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['manual']);
+    testRunner.mocked(isRestrictedOnlyByDiscovery).mockReturnValue(false);
+    testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['manual']);
     suspended = true;
     view.rerender(tree());
     const calls = onList.mock.calls.length;
@@ -782,20 +782,20 @@ describe('KubeObject.useApiList namespace restriction', () => {
       const requests: Array<{
         deliver: (items: KubeObject[]) => void;
         fail?: (error: ApiError, cluster?: string) => void;
-        cancel: ReturnType<typeof vi.fn>;
+        cancel: ReturnType<typeof testRunner.fn>;
       }> = [];
       apiListSpy.mockImplementation((deliver, fail) => () => {
-        const cancel = vi.fn();
+        const cancel = testRunner.fn();
         requests.push({ deliver, fail, cancel });
         return Promise.resolve(cancel);
       });
-      vi.mocked(useConnectApi).mockImplementation((calls, deps) =>
-        actualUseConnectApi.current(calls, deps)
-      );
-      vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
-      const onList = vi.fn();
-      const onError = vi.fn();
+      testRunner
+        .mocked(useConnectApi)
+        .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
+      testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
+      const onList = testRunner.fn();
+      const onError = testRunner.fn();
       const { rerender } = renderHook(
         ({ namespace }: { namespace?: string }) =>
           NamespacedResource.useApiList(onList, onError, { namespace }),
@@ -807,7 +807,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
       expect(requests).toHaveLength(2);
       expect(requests[0].cancel).toHaveBeenCalledTimes(1);
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
       const resource = new NamespacedResource({ metadata: { name: 'pod', namespace: 'ns-a' } });
       const error = new ApiError('current error');
       const callsBeforePolicyChange = onList.mock.calls.length;
@@ -823,7 +823,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
         expect(onError).not.toHaveBeenCalled();
       }
 
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
       const callsBeforeOldStream = onList.mock.calls.length;
       const errorsBeforeOldStream = onError.mock.calls.length;
       act(() => {
@@ -843,8 +843,8 @@ describe('KubeObject.useApiList namespace restriction', () => {
   ])(
     'does not request all namespaces for $namespace under an empty restriction',
     ({ namespace, expected }) => {
-      vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
-      const onList = vi.fn();
+      testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+      const onList = testRunner.fn();
 
       renderHook(() => NamespacedResource.useApiList(onList, undefined, { namespace }));
 
@@ -859,13 +859,13 @@ describe('KubeObject.useApiList namespace restriction', () => {
     let deliver!: (items: KubeObject[]) => void;
     apiListSpy.mockImplementation(onList => () => {
       deliver = onList;
-      return Promise.resolve(vi.fn());
+      return Promise.resolve(testRunner.fn());
     });
-    vi.mocked(useConnectApi).mockImplementation((calls, deps) =>
-      actualUseConnectApi.current(calls, deps)
-    );
-    const onList = vi.fn();
-    const rendered = vi.fn();
+    testRunner
+      .mocked(useConnectApi)
+      .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
+    const onList = testRunner.fn();
+    const rendered = testRunner.fn();
     renderHook(
       () => {
         rendered();
@@ -886,26 +886,29 @@ describe('KubeObject.useApiList namespace restriction', () => {
       const errors: Array<(error: ApiError, cluster?: string) => void> = [];
       apiListSpy.mockImplementation((_onList, onError) => () => {
         errors.push(onError);
-        return Promise.resolve(vi.fn());
+        return Promise.resolve(testRunner.fn());
       });
-      vi.mocked(useConnectApi).mockImplementation((calls, deps) =>
-        actualUseConnectApi.current(calls, deps)
+      testRunner
+        .mocked(useConnectApi)
+        .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(namespaces);
+      testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(namespaces.length > 0);
+      const onError = testRunner.fn();
+      const { rerender } = renderHook(
+        () => NamespacedResource.useApiList(testRunner.fn(), onError),
+        {
+          wrapper: MemoryRouter,
+        }
       );
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(namespaces);
-      vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(namespaces.length > 0);
-      const onError = vi.fn();
-      const { rerender } = renderHook(() => NamespacedResource.useApiList(vi.fn(), onError), {
-        wrapper: MemoryRouter,
-      });
       const staleError = new ApiError('late failure');
 
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
-      vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
+      testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
       rerender();
       await act(async () => errors[0](staleError, 'my-cluster'));
       expect(onError).not.toHaveBeenCalled();
 
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-b']);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-b']);
       rerender();
       await act(async () => errors[0](staleError, 'my-cluster'));
       expect(onError).not.toHaveBeenCalled();
@@ -918,21 +921,21 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
   it('keeps the connected stream live after a Suspense hide and reveal', async () => {
     const requests: Array<(items: KubeObject[]) => void> = [];
-    const cancel = vi.fn();
+    const cancel = testRunner.fn();
     apiListSpy.mockImplementation(onList => () => {
       requests.push(onList);
       return Promise.resolve(cancel);
     });
-    vi.mocked(useConnectApi).mockImplementation((calls, deps) =>
-      actualUseConnectApi.current(calls, deps)
-    );
-    vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
-    vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
+    testRunner
+      .mocked(useConnectApi)
+      .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
+    testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+    testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
     const pending = deferred<void>();
     let suspended = false;
-    const onList = vi.fn();
-    const attached = vi.fn();
-    const detached = vi.fn();
+    const onList = testRunner.fn();
+    const attached = testRunner.fn();
+    const detached = testRunner.fn();
     function Consumer() {
       NamespacedResource.useApiList(onList);
       useLayoutEffect(() => {
@@ -972,8 +975,8 @@ describe('KubeObject.useApiList namespace restriction', () => {
   });
 
   it('lists each allowed namespace when a restriction resolves to namespaces', () => {
-    vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
-    vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['allowed-a', 'allowed-b']);
+    testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+    testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['allowed-a', 'allowed-b']);
 
     renderHook(() => NamespacedResource.useApiList(() => {}));
 
@@ -983,15 +986,15 @@ describe('KubeObject.useApiList namespace restriction', () => {
   });
 
   it('calls onList([]) and issues no request when an allowed-namespaces restriction resolves empty (fail closed)', () => {
-    vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
-    vi.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
-    const onList = vi.fn();
+    testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+    testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
+    const onList = testRunner.fn();
 
     renderHook(() => NamespacedResource.useApiList(onList));
 
     // No unrestricted cluster-wide fallback: no list thunks are ever connected.
     expect(apiListSpy).not.toHaveBeenCalled();
-    const mockUseConnectApi = vi.mocked(useConnectApi);
+    const mockUseConnectApi = testRunner.mocked(useConnectApi);
     // New signature: useConnectApi(apiCalls, deps)
     expect(
       mockUseConnectApi.mock.calls.every(call => ((call[0] as any[])?.length ?? 0) === 0)
@@ -1002,9 +1005,9 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
   it('clears stale objects when the restriction transitions from non-empty to empty (regression)', () => {
     // Start with a non-empty restriction so the first render produces results.
-    vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
-    vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
-    const onList = vi.fn();
+    testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+    testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
+    const onList = testRunner.fn();
 
     const { rerender } = renderHook(() => NamespacedResource.useApiList(onList));
 
@@ -1013,11 +1016,11 @@ describe('KubeObject.useApiList namespace restriction', () => {
     expect(requestedNamespaces()).toEqual(['ns-a']);
 
     // Now the restriction resolves to zero namespaces (e.g. RBAC changed).
-    vi.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
+    testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
 
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     // Reset spy so connectedCallCount reflects only the second render.
-    apiListSpy = vi
+    apiListSpy = rs
       .spyOn(KubeObject, 'apiList')
       .mockImplementation(() => () => Promise.resolve(() => {}));
 
@@ -1026,7 +1029,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
     // No unrestricted fallback request must be made.
     expect(apiListSpy).not.toHaveBeenCalled();
     // No list thunks are connected in any render after the transition.
-    const mockUseConnectApi = vi.mocked(useConnectApi);
+    const mockUseConnectApi = testRunner.mocked(useConnectApi);
     // New signature: useConnectApi(apiCalls, deps)
     expect(
       mockUseConnectApi.mock.calls.every(call => ((call[0] as any[])?.length ?? 0) === 0)
@@ -1047,15 +1050,15 @@ describe('KubeObject.useApiList namespace restriction', () => {
       callback: (items: any[]) => void;
       cancellationReady: ReturnType<typeof deferred<void>>;
       cancellation: Promise<() => void>;
-      cancel: ReturnType<typeof vi.fn>;
+      cancel: ReturnType<typeof testRunner.fn>;
     };
     const requests: ListRequest[] = [];
     const mockEndpoint = {
       isNamespaced: true,
       apiInfo: [{ group: '', version: 'v1', resource: 'pods' }],
-      list: vi.fn((_namespace: string, callback: (items: any[]) => void) => {
+      list: testRunner.fn((_namespace: string, callback: (items: any[]) => void) => {
         const cancellationReady = deferred<void>();
-        const cancel = vi.fn(() =>
+        const cancel = testRunner.fn(() =>
           callback([{ metadata: { name: 'stale-pod-during-cancel', namespace: _namespace } }])
         );
         const cancellation = cancellationReady.promise.then(() => cancel);
@@ -1066,12 +1069,12 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
     FreshTestResource.apiEndpoint = mockEndpoint as any;
     apiListSpy.mockRestore();
-    vi.mocked(useConnectApi).mockImplementation((calls, deps) =>
-      actualUseConnectApi.current(calls, deps)
-    );
-    vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
-    vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
-    const onList = vi.fn();
+    testRunner
+      .mocked(useConnectApi)
+      .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
+    testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+    testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
+    const onList = testRunner.fn();
     let setEmitStaleDuringCommit!: (emit: boolean) => void;
 
     const { rerender } = renderHook(
@@ -1108,7 +1111,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
     );
 
     // Clear the restriction while the request's cancellation function is still pending.
-    vi.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
+    testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
     const callsBeforeClear = onList.mock.calls.length;
     act(() => {
       setEmitStaleDuringCommit(true);
@@ -1133,7 +1136,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
     expect(onList).toHaveBeenCalledTimes(callsAfterClear);
 
     // A later allowed list must not include anything delivered by the stale callback.
-    vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-b']);
+    testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-b']);
     rerender();
     const secondRequest = requests[1]!;
     act(() => {
@@ -1169,16 +1172,16 @@ describe('KubeObject.useApiList namespace restriction', () => {
       callback: (items: any[]) => void;
       cancellationReady: ReturnType<typeof deferred<void>>;
       cancellation: Promise<() => void>;
-      cancel: ReturnType<typeof vi.fn>;
+      cancel: ReturnType<typeof testRunner.fn>;
     };
     const requests: ListRequest[] = [];
     const mockEndpoint = {
       isNamespaced: true,
       apiInfo: [{ group: '', version: 'v1', resource: 'pods' }],
-      list: vi.fn((_namespace: string, callback: (items: any[]) => void) => {
+      list: testRunner.fn((_namespace: string, callback: (items: any[]) => void) => {
         const cancellationReady = deferred<void>();
         // A cancel that still emits one last event from the old stream.
-        const cancel = vi.fn(() =>
+        const cancel = testRunner.fn(() =>
           callback([{ metadata: { name: 'stale-pod-during-cancel', namespace: _namespace } }])
         );
         const cancellation = cancellationReady.promise.then(() => cancel);
@@ -1191,11 +1194,11 @@ describe('KubeObject.useApiList namespace restriction', () => {
     apiListSpy.mockRestore();
     // No restriction at first, so the request itself must be an unrestricted
     // cluster-wide list.
-    vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(false);
-    vi.mocked(useConnectApi).mockImplementation((calls, deps) =>
-      actualUseConnectApi.current(calls, deps)
-    );
-    const onList = vi.fn();
+    testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(false);
+    testRunner
+      .mocked(useConnectApi)
+      .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
+    const onList = testRunner.fn();
 
     const { rerender } = renderHook(() => UnrestrictedTestResource.useApiList(onList), {
       wrapper: MemoryRouter,
@@ -1222,7 +1225,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
     // The restriction becomes active and resolves to zero namespaces while the
     // unrestricted request's cancellation is still pending.
-    vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+    testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
     const callsBeforeTransition = onList.mock.calls.length;
     act(() => {
       rerender();
@@ -1252,8 +1255,8 @@ describe('KubeObject.useApiList namespace restriction', () => {
   });
 
   it('performs a single cluster-wide list for cluster-scoped resources even under a restriction', () => {
-    vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
-    vi.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
+    testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+    testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
 
     renderHook(() => ClusterScopedResource.useApiList(() => {}));
 
@@ -1266,12 +1269,12 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
   it('applies restriction from the current cluster when no opts.cluster is given', () => {
     // Current cluster ("my-cluster") is restricted.
-    vi.mocked(getCombinedAllowedNamespaces).mockImplementation(cluster =>
-      cluster === 'my-cluster' ? ['ns-current'] : []
-    );
-    vi.mocked(hasAllowedNamespacesRestriction).mockImplementation(
-      cluster => cluster === 'my-cluster'
-    );
+    testRunner
+      .mocked(getCombinedAllowedNamespaces)
+      .mockImplementation(cluster => (cluster === 'my-cluster' ? ['ns-current'] : []));
+    testRunner
+      .mocked(hasAllowedNamespacesRestriction)
+      .mockImplementation(cluster => cluster === 'my-cluster');
 
     renderHook(() => NamespacedResource.useApiList(() => {}));
 
@@ -1282,10 +1285,12 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
   it('applies restriction from opts.cluster when current cluster is unrestricted', () => {
     // Current cluster is unrestricted, but opts.cluster ("remote") is restricted.
-    vi.mocked(getCombinedAllowedNamespaces).mockImplementation(cluster =>
-      cluster === 'remote' ? ['ns-remote'] : []
-    );
-    vi.mocked(hasAllowedNamespacesRestriction).mockImplementation(cluster => cluster === 'remote');
+    testRunner
+      .mocked(getCombinedAllowedNamespaces)
+      .mockImplementation(cluster => (cluster === 'remote' ? ['ns-remote'] : []));
+    testRunner
+      .mocked(hasAllowedNamespacesRestriction)
+      .mockImplementation(cluster => cluster === 'remote');
 
     renderHook(() => NamespacedResource.useApiList(() => {}, undefined, { cluster: 'remote' }));
 
@@ -1296,12 +1301,12 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
   it('does unrestricted list on opts.cluster when only the current cluster is restricted', () => {
     // Current cluster is restricted, but opts.cluster ("remote") is unrestricted.
-    vi.mocked(getCombinedAllowedNamespaces).mockImplementation(cluster =>
-      cluster === 'my-cluster' ? ['ns-current'] : []
-    );
-    vi.mocked(hasAllowedNamespacesRestriction).mockImplementation(
-      cluster => cluster === 'my-cluster'
-    );
+    testRunner
+      .mocked(getCombinedAllowedNamespaces)
+      .mockImplementation(cluster => (cluster === 'my-cluster' ? ['ns-current'] : []));
+    testRunner
+      .mocked(hasAllowedNamespacesRestriction)
+      .mockImplementation(cluster => cluster === 'my-cluster');
 
     renderHook(() => NamespacedResource.useApiList(() => {}, undefined, { cluster: 'remote' }));
 
@@ -1314,15 +1319,17 @@ describe('KubeObject.useApiList namespace restriction', () => {
   it('fails closed on opts.cluster when its restriction resolves empty', () => {
     // Current cluster is unrestricted, opts.cluster ("remote") has a restriction
     // that resolves to zero namespaces.
-    vi.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
-    vi.mocked(hasAllowedNamespacesRestriction).mockImplementation(cluster => cluster === 'remote');
-    const onList = vi.fn();
+    testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
+    testRunner
+      .mocked(hasAllowedNamespacesRestriction)
+      .mockImplementation(cluster => cluster === 'remote');
+    const onList = testRunner.fn();
 
     renderHook(() => NamespacedResource.useApiList(onList, undefined, { cluster: 'remote' }));
 
     // Fail closed: no requests, but consumer is notified with [] to clear stale objects.
     expect(apiListSpy).not.toHaveBeenCalled();
-    const mockUseConnectApi = vi.mocked(useConnectApi);
+    const mockUseConnectApi = testRunner.mocked(useConnectApi);
     // New signature: useConnectApi(apiCalls, deps)
     expect(
       mockUseConnectApi.mock.calls.every(call => ((call[0] as any[])?.length ?? 0) === 0)
@@ -1335,11 +1342,11 @@ describe('KubeObject.useApiList namespace restriction', () => {
   // the current cluster too, not against a phantom "no cluster" entry.
 
   it('fails closed when an empty-string cluster resolves to the current cluster with an empty restriction', () => {
-    vi.mocked(hasAllowedNamespacesRestriction).mockImplementation(
-      cluster => cluster === 'my-cluster'
-    );
-    vi.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
-    const onList = vi.fn();
+    testRunner
+      .mocked(hasAllowedNamespacesRestriction)
+      .mockImplementation(cluster => cluster === 'my-cluster');
+    testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
+    const onList = testRunner.fn();
 
     renderHook(() => NamespacedResource.useApiList(onList, undefined, { cluster: '' }));
 
@@ -1347,7 +1354,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
     // resolves empty: no unrestricted cluster-wide fallback request may be issued.
     expect(hasAllowedNamespacesRestriction).toHaveBeenCalledWith('my-cluster');
     expect(apiListSpy).not.toHaveBeenCalled();
-    const mockUseConnectApi = vi.mocked(useConnectApi);
+    const mockUseConnectApi = testRunner.mocked(useConnectApi);
     // New signature: useConnectApi(apiCalls, deps)
     expect(
       mockUseConnectApi.mock.calls.every(call => ((call[0] as any[])?.length ?? 0) === 0)
@@ -1356,12 +1363,12 @@ describe('KubeObject.useApiList namespace restriction', () => {
   });
 
   it("requests only the current cluster's allowed namespaces when an empty-string cluster has a non-empty allow-list", () => {
-    vi.mocked(hasAllowedNamespacesRestriction).mockImplementation(
-      cluster => cluster === 'my-cluster'
-    );
-    vi.mocked(getCombinedAllowedNamespaces).mockImplementation(cluster =>
-      cluster === 'my-cluster' ? ['ns-current'] : []
-    );
+    testRunner
+      .mocked(hasAllowedNamespacesRestriction)
+      .mockImplementation(cluster => cluster === 'my-cluster');
+    testRunner
+      .mocked(getCombinedAllowedNamespaces)
+      .mockImplementation(cluster => (cluster === 'my-cluster' ? ['ns-current'] : []));
 
     renderHook(() => NamespacedResource.useApiList(() => {}, undefined, { cluster: '' }));
 
@@ -1419,7 +1426,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
       return {
         isNamespaced: true,
         apiInfo: [{ group: '', version: 'v1', resource: 'pods' }],
-        list: vi.fn((_namespace: string, callback: (items: any[]) => void) => {
+        list: testRunner.fn((_namespace: string, callback: (items: any[]) => void) => {
           requests.push({ callback });
           return Promise.resolve(() => {});
         }),
@@ -1430,17 +1437,17 @@ describe('KubeObject.useApiList namespace restriction', () => {
      * actual useConnectApi reconnection under the given allowed-namespaces restriction. */
     function connectWithRealStreams(allowedNamespaces: string[]) {
       apiListSpy.mockRestore();
-      vi.mocked(useConnectApi).mockImplementation((calls, deps) =>
-        actualUseConnectApi.current(calls, deps)
-      );
-      vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(allowedNamespaces);
+      testRunner
+        .mocked(useConnectApi)
+        .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
+      testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(allowedNamespaces);
     }
 
     it('fails closed when the context changes from a non-empty to an empty resolution', () => {
-      vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
-      const onList = vi.fn();
+      testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
+      const onList = testRunner.fn();
       const handle: ContextHandle = { setKey: null };
 
       renderHook(() => NamespacedResource.useApiList(onList), {
@@ -1452,14 +1459,14 @@ describe('KubeObject.useApiList namespace restriction', () => {
       expect(requestedNamespaces()).toEqual(['ns-a']);
 
       // Only the provider value changes; the consumer is not explicitly rerendered.
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
       act(() => {
         handle.setKey!('resolution:empty-after-nonempty');
       });
 
       // No unrestricted fallback request is issued, and no new stream connects.
       expect(apiListSpy).toHaveBeenCalledTimes(1);
-      const mockUseConnectApi = vi.mocked(useConnectApi);
+      const mockUseConnectApi = testRunner.mocked(useConnectApi);
       // The restriction renders must not connect any stream thunks after the
       // transition (the initial render legitimately connected the ns-a stream).
       const previousCallCount = mockUseConnectApi.mock.calls.length - 1;
@@ -1475,9 +1482,9 @@ describe('KubeObject.useApiList namespace restriction', () => {
     });
 
     it('issues namespace-scoped requests when the context changes from an empty to a non-empty resolution', () => {
-      vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
-      const onList = vi.fn();
+      testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
+      const onList = testRunner.fn();
       const handle: ContextHandle = { setKey: null };
 
       renderHook(() => NamespacedResource.useApiList(onList), {
@@ -1488,7 +1495,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
       expect(apiListSpy).not.toHaveBeenCalled();
       expect(onList).toHaveBeenCalledWith([]);
 
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
       act(() => {
         handle.setKey!('resolution:ns-a');
       });
@@ -1496,7 +1503,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
       // Only namespace-scoped requests are connected; nothing unrestricted.
       expect(apiListSpy).toHaveBeenCalledTimes(1);
       expect(requestedNamespaces()).toEqual(['ns-a']);
-      const mockUseConnectApi = vi.mocked(useConnectApi);
+      const mockUseConnectApi = testRunner.mocked(useConnectApi);
       expect((mockUseConnectApi.mock.calls.at(-1)?.[0] as any[])?.length).toBe(1);
     });
 
@@ -1512,16 +1519,16 @@ describe('KubeObject.useApiList namespace restriction', () => {
         callback: (items: any[]) => void;
         cancellationReady: ReturnType<typeof deferred<void>>;
         cancellation: Promise<() => void>;
-        cancel: ReturnType<typeof vi.fn>;
+        cancel: ReturnType<typeof testRunner.fn>;
       };
       const requests: ListRequest[] = [];
       const mockEndpoint = {
         isNamespaced: true,
         apiInfo: [{ group: '', version: 'v1', resource: 'pods' }],
-        list: vi.fn((_namespace: string, callback: (items: any[]) => void) => {
+        list: testRunner.fn((_namespace: string, callback: (items: any[]) => void) => {
           const cancellationReady = deferred<void>();
           // A cancel that still emits one last event from the old stream.
-          const cancel = vi.fn(() =>
+          const cancel = testRunner.fn(() =>
             callback([{ metadata: { name: 'stale-pod-during-cancel', namespace: _namespace } }])
           );
           const cancellation = cancellationReady.promise.then(() => cancel);
@@ -1532,12 +1539,12 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
       ContextTransitionResource.apiEndpoint = mockEndpoint as any;
       apiListSpy.mockRestore();
-      vi.mocked(useConnectApi).mockImplementation((calls, deps) =>
-        actualUseConnectApi.current(calls, deps)
-      );
-      vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
-      const onList = vi.fn();
+      testRunner
+        .mocked(useConnectApi)
+        .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
+      testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
+      const onList = testRunner.fn();
       const handle: ContextHandle = { setKey: null };
 
       renderHook(
@@ -1565,7 +1572,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
       );
 
       // The resolution turns empty again, without an explicit rerender.
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
       const callsBeforeTransition = onList.mock.calls.length;
       act(() => {
         handle.setKey!('resolution:empty-real-streams');
@@ -1605,15 +1612,15 @@ describe('KubeObject.useApiList namespace restriction', () => {
         callback: (items: any[]) => void;
         cancellationReady: ReturnType<typeof deferred<void>>;
         cancellation: Promise<() => void>;
-        cancel: ReturnType<typeof vi.fn>;
+        cancel: ReturnType<typeof testRunner.fn>;
       };
       const requests: ListRequest[] = [];
       const mockEndpoint = {
         isNamespaced: true,
         apiInfo: [{ group: '', version: 'v1', resource: 'pods' }],
-        list: vi.fn((_namespace: string, callback: (items: any[]) => void) => {
+        list: testRunner.fn((_namespace: string, callback: (items: any[]) => void) => {
           const cancellationReady = deferred<void>();
-          const cancel = vi.fn();
+          const cancel = testRunner.fn();
           const cancellation = cancellationReady.promise.then(() => cancel);
           requests.push({ callback, cancellationReady, cancellation, cancel });
           return cancellation;
@@ -1622,12 +1629,12 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
       ContextEmptyStartResource.apiEndpoint = mockEndpoint as any;
       apiListSpy.mockRestore();
-      vi.mocked(useConnectApi).mockImplementation((calls, deps) =>
-        actualUseConnectApi.current(calls, deps)
-      );
-      vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
-      const onList = vi.fn();
+      testRunner
+        .mocked(useConnectApi)
+        .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
+      testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(true);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue([]);
+      const onList = testRunner.fn();
       const handle: ContextHandle = { setKey: null };
 
       renderHook(
@@ -1642,7 +1649,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
       expect(onList).toHaveBeenCalledWith([]);
 
       // The resolution turns non-empty, without an explicit rerender.
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
       act(() => {
         handle.setKey!('resolution:ns-a-real-streams');
       });
@@ -1679,7 +1686,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
       ContextRemapResource.apiEndpoint = mockEndpoint as any;
       connectWithRealStreams(['ns-a']);
-      const onList = vi.fn();
+      const onList = testRunner.fn();
       const handle: ContextHandle = { setKey: null };
 
       renderHook(
@@ -1707,7 +1714,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
       // The restriction remaps to a different non-empty set, without an explicit
       // rerender.
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-b']);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-b']);
       act(() => {
         handle.setKey!('resolution:ns-b');
       });
@@ -1755,7 +1762,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
       ContextShrinkResource.apiEndpoint = mockEndpoint as any;
       connectWithRealStreams(['ns-a', 'ns-b']);
-      const onList = vi.fn();
+      const onList = testRunner.fn();
       const handle: ContextHandle = { setKey: null };
 
       renderHook(
@@ -1789,7 +1796,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
       ]);
 
       // The restriction shrinks to a subset, without an explicit rerender.
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-b']);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-b']);
       act(() => {
         handle.setKey!('resolution:shrink');
       });
@@ -1834,17 +1841,17 @@ describe('KubeObject.useApiList namespace restriction', () => {
         callback: (items: any[]) => void;
         cancellationReady: ReturnType<typeof deferred<void>>;
         cancellation: Promise<() => void>;
-        cancel: ReturnType<typeof vi.fn>;
+        cancel: ReturnType<typeof testRunner.fn>;
       };
       const requests: ListRequest[] = [];
       const mockEndpoint = {
         isNamespaced: true,
         apiInfo: [{ group: '', version: 'v1', resource: 'pods' }],
-        list: vi.fn((_namespace: string, callback: (items: any[]) => void) => {
+        list: testRunner.fn((_namespace: string, callback: (items: any[]) => void) => {
           // Cancellation only resolves when the test resolves it, so a
           // superseded stream's callback stays invocable meanwhile.
           const cancellationReady = deferred<void>();
-          const cancel = vi.fn();
+          const cancel = testRunner.fn();
           const cancellation = cancellationReady.promise.then(() => cancel);
           requests.push({ callback, cancellationReady, cancellation, cancel });
           return cancellation;
@@ -1853,7 +1860,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
       ContextRoundTripResource.apiEndpoint = mockEndpoint as any;
       connectWithRealStreams(['ns-a']);
-      const onList = vi.fn();
+      const onList = testRunner.fn();
       const handle: ContextHandle = { setKey: null };
 
       renderHook(
@@ -1881,7 +1888,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
       ]);
 
       // Transition to a different non-empty set, without an explicit rerender.
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-b']);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-b']);
       act(() => {
         handle.setKey!('resolution:round-trip-ns-b');
       });
@@ -1891,7 +1898,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
       // Transition back to the original set: the namespace-set identity now
       // matches the original stream again, and a replacement ns-a stream is
       // established while the original stream's cancellation is still pending.
-      vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
+      testRunner.mocked(getCombinedAllowedNamespaces).mockReturnValue(['ns-a']);
       act(() => {
         handle.setKey!('resolution:round-trip-back-to-ns-a');
       });
@@ -1933,21 +1940,21 @@ describe('KubeObject.useApiList namespace restriction', () => {
       'does not reconnect an unchanged %s request when another selector updates',
       mode => {
         const requests: Array<(items: KubeObject[]) => void> = [];
-        const cancel = vi.fn();
+        const cancel = testRunner.fn();
         apiListSpy.mockImplementation(onList => () => {
           requests.push(onList);
           return Promise.resolve(cancel);
         });
-        vi.mocked(useConnectApi).mockImplementation((calls, deps) =>
-          actualUseConnectApi.current(calls, deps)
-        );
-        vi.mocked(hasAllowedNamespacesRestriction).mockReturnValue(mode !== 'unrestricted');
-        vi.mocked(getCombinedAllowedNamespaces).mockReturnValue(
-          mode === 'restricted' ? ['ns-a'] : []
-        );
+        testRunner
+          .mocked(useConnectApi)
+          .mockImplementation((calls, deps) => actualUseConnectApi.current(calls, deps));
+        testRunner.mocked(hasAllowedNamespacesRestriction).mockReturnValue(mode !== 'unrestricted');
+        testRunner
+          .mocked(getCombinedAllowedNamespaces)
+          .mockReturnValue(mode === 'restricted' ? ['ns-a'] : []);
         const Resource = mode === 'cluster-scoped' ? ClusterScopedResource : NamespacedResource;
         const options = mode === 'explicit' ? { namespace: 'explicit' } : undefined;
-        const onList = vi.fn();
+        const onList = testRunner.fn();
         const handle: ContextHandle = { setKey: null };
 
         renderHook(() => Resource.useApiList(onList, undefined, options), {
@@ -1976,17 +1983,17 @@ describe('KubeObject.useApiList namespace restriction', () => {
         callback: (items: any[]) => void;
         cancellationReady: ReturnType<typeof deferred<void>>;
         cancellation: Promise<() => void>;
-        cancel: ReturnType<typeof vi.fn>;
+        cancel: ReturnType<typeof testRunner.fn>;
       };
       const requests: ListRequest[] = [];
       const mockEndpoint = {
         isNamespaced: true,
         apiInfo: [{ group: '', version: 'v1', resource: 'pods' }],
-        list: vi.fn((_namespace: string, callback: (items: any[]) => void) => {
+        list: testRunner.fn((_namespace: string, callback: (items: any[]) => void) => {
           // Cancellation only resolves when the test resolves it, so the
           // superseded stream's callback stays invocable meanwhile.
           const cancellationReady = deferred<void>();
-          const cancel = vi.fn();
+          const cancel = testRunner.fn();
           const cancellation = cancellationReady.promise.then(() => cancel);
           requests.push({ callback, cancellationReady, cancellation, cancel });
           return cancellation;
@@ -1995,7 +2002,7 @@ describe('KubeObject.useApiList namespace restriction', () => {
 
       ContextReconnectResource.apiEndpoint = mockEndpoint as any;
       connectWithRealStreams(['ns-a']);
-      const onList = vi.fn();
+      const onList = testRunner.fn();
       const handle: ContextHandle = { setKey: null };
 
       const { rerender } = renderHook(

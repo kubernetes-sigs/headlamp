@@ -18,7 +18,7 @@ import { spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, describe, expect, it } from 'vitest';
+
 import { runPrecompressBuild } from './precompress-build';
 
 const tempDirs: string[] = [];

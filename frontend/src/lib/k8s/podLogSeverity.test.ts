@@ -15,7 +15,6 @@
  */
 
 import { Base64 } from 'js-base64';
-import { describe, expect, it, vi } from 'vitest';
 import App from '../../App';
 import {
   ALL_SEVERITIES,
@@ -29,11 +28,11 @@ import Pod from './pod';
 // eslint-disable-next-line no-unused-vars
 const _dont_delete_me = App;
 
-vi.mock('./api/v1/streamingApi', async () => {
-  const actual = await vi.importActual<typeof import('./api/v1/streamingApi')>(
-    './api/v1/streamingApi'
-  );
-  return { ...actual, stream: vi.fn() };
+rs.mock('./api/v1/streamingApi', () => {
+  return {
+    ...rs.requireActual<typeof import('./api/v1/streamingApi')>('./api/v1/streamingApi'),
+    stream: testRunner.fn(),
+  };
 });
 
 describe('pod log severity filtering', () => {
@@ -51,14 +50,14 @@ describe('pod log severity filtering', () => {
   ): string[] {
     let onResults: (item: string) => void = () => {};
     let failCb: () => void = () => {};
-    vi.mocked(stream).mockImplementation(((
+    testRunner.mocked(stream).mockImplementation(((
       _url: string,
       cb: (item: string) => void,
       options: { failCb?: () => void }
     ) => {
       onResults = cb;
       failCb = options?.failCb ?? (() => {});
-      return { cancel: vi.fn(), getSocket: () => null };
+      return { cancel: testRunner.fn(), getSocket: () => null };
     }) as any);
 
     const pod = new Pod({

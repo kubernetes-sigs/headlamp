@@ -20,16 +20,16 @@ import { TestContext } from '../../test';
 import WorkloadDetails from './Details';
 
 const { mockLaunchWorkloadLogs, mockDetailsGrid, mockOwnedPodsSection, mockDiagnosticsSection } =
-  vi.hoisted(() => ({
-    mockLaunchWorkloadLogs: vi.fn(),
-    mockDetailsGrid: vi.fn(),
-    mockOwnedPodsSection: vi.fn(),
-    mockDiagnosticsSection: vi.fn(),
+  rs.hoisted(() => ({
+    mockLaunchWorkloadLogs: testRunner.fn(),
+    mockDetailsGrid: testRunner.fn(),
+    mockOwnedPodsSection: testRunner.fn(),
+    mockDiagnosticsSection: testRunner.fn(),
   }));
 
 // The test passes a fake workload through the mocked DetailsGrid's onResourceUpdate.
 // All other DetailsGrid concerns (data fetching, rendering) are out of scope here.
-vi.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     const { onResourceUpdate, extraSections } = props;
@@ -62,7 +62,7 @@ vi.mock('../common/Resource', () => ({
   LOGGABLE_WORKLOAD_KINDS: new Set(['Deployment', 'ReplicaSet', 'DaemonSet', 'StatefulSet']),
 }));
 
-vi.mock('../diagnostics/Diagnostics', () => ({
+rs.mock('../diagnostics/Diagnostics', () => ({
   WorkloadDiagnosticsSection: (props: any) => {
     mockDiagnosticsSection(props);
     return null;

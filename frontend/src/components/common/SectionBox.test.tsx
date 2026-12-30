@@ -21,13 +21,12 @@ import { SnackbarProvider } from 'notistack';
 import React from 'react';
 import { Provider } from 'react-redux';
 import { Router } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
 import defaultStore from '../../redux/stores/store';
 import { TestContext } from '../../test';
 import { theme } from '../TestHelpers/theme';
 import SectionBox, { SectionBoxProps } from './SectionBox';
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.split('|')[1] || key,
   }),

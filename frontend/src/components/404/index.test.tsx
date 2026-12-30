@@ -17,13 +17,13 @@
 import { render, screen } from '@testing-library/react';
 import NotFoundComponent from '.';
 
-vi.mock('notistack', () => ({
-  useSnackbar: () => ({ enqueueSnackbar: vi.fn() }),
+rs.mock('notistack', () => ({
+  useSnackbar: () => ({ enqueueSnackbar: testRunner.fn() }),
 }));
 
 describe('NotFoundComponent', () => {
   afterEach(() => {
-    vi.unstubAllEnvs();
+    testRunner.unstubAllEnvs();
   });
 
   it('shows the default not-found content', () => {
@@ -32,13 +32,13 @@ describe('NotFoundComponent', () => {
     expect(screen.getByRole('heading', { name: `Whoops! This page doesn't exist` })).toBeVisible();
     expect(container.querySelector('img')).toHaveAttribute(
       'src',
-      expect.stringContaining('headlamp-404.svg')
+      expect.stringMatching(/headlamp-404(?:\.[a-f0-9]+)?\.svg$/)
     );
   });
 
   it('shows product-specific not-found content', () => {
-    vi.stubEnv('REACT_APP_HEADLAMP_NOT_FOUND_PAGE_TITLE', 'Product page missing');
-    vi.stubEnv('REACT_APP_HEADLAMP_NOT_FOUND_PAGE_GRAPHIC', '/product/not-found.svg');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_NOT_FOUND_PAGE_TITLE', 'Product page missing');
+    testRunner.stubEnv('REACT_APP_HEADLAMP_NOT_FOUND_PAGE_GRAPHIC', '/product/not-found.svg');
 
     const { container } = render(<NotFoundComponent />);
 

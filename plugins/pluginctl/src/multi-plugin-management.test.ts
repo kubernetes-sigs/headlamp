@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { afterEach, beforeEach, describe, expect, it, test, vi } from 'vitest';
+
 export {};
 
 import type MultiPluginManagerType from './multi-plugin-management';
@@ -61,7 +61,7 @@ describe('MultiPluginManagement', () => {
       }
     };
     installer = new MultiPluginManager(tempDir, '', mockProgressCallback);
-    installMock = vi
+    installMock = rs
       .spyOn(PluginManager, 'install')
       .mockImplementation(async (source, folder, version, progress) => {
         if (source.endsWith('/invalid-plugin') || !source.startsWith('https://artifacthub.io/')) {
@@ -74,7 +74,7 @@ describe('MultiPluginManagement', () => {
   });
 
   afterEach(async () => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
     global.fetch = originalFetch;
     // Clean up temporary directory
     await fsp.rm(tempDir, { recursive: true, force: true });
@@ -336,7 +336,7 @@ installOptions:
       await fsp.writeFile(configPath, config);
 
       // Mock installer._createOptimalChunks to verify chunk sizes
-      const createOptimalChunksSpy = vi.spyOn(installer, '_createOptimalChunks');
+      const createOptimalChunksSpy = testRunner.spyOn(installer, '_createOptimalChunks');
       await installer.installFromConfig(configPath);
 
       const chunks = createOptimalChunksSpy.mock.results[0].value;
@@ -357,7 +357,7 @@ installOptions:
 `;
       await fsp.writeFile(configPath, config);
 
-      const createOptimalChunksSpy = vi.spyOn(installer, '_createOptimalChunks');
+      const createOptimalChunksSpy = testRunner.spyOn(installer, '_createOptimalChunks');
       await installer.installFromConfig(configPath);
 
       const chunks = createOptimalChunksSpy.mock.results[0].value;
@@ -401,7 +401,7 @@ plugins:
       const archiveURL = 'https://github.com/example/plugin/releases/download/v1/plugin.tar.gz';
       const apiURL = 'https://artifacthub.io/api/v1/packages/headlamp/example/bulk-plugin';
       const checksum = crypto.createHash('sha256').update(archive).digest('hex');
-      global.fetch = vi.fn(async url => {
+      global.fetch = testRunner.fn(async url => {
         if (url === apiURL) {
           return new Response(
             JSON.stringify({

@@ -14,18 +14,18 @@
  * limitations under the License.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+
 
 afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
+  testRunner.unstubAllEnvs();
+  testRunner.unstubAllGlobals();
 });
 
 describe.each(['', '/headlamp/'])('OIDC development proxy with base %s', base => {
   it('keeps Rsbuild login landing pages outside the backend proxy', async () => {
-    vi.stubEnv('PUBLIC_URL', base);
-    vi.stubEnv('BASE_URL', '');
-    vi.resetModules();
+    testRunner.stubEnv('PUBLIC_URL', base);
+    testRunner.stubEnv('BASE_URL', '');
+    rs.resetModules();
     const { default: config } = await import('./rsbuild.config');
     const proxies = config.server?.proxy;
     if (!Array.isArray(proxies)) {
@@ -44,23 +44,5 @@ describe.each(['', '/headlamp/'])('OIDC development proxy with base %s', base =>
     expect(filter.filter(path => path.includes('encoded-clusters'))).toEqual(
       base ? [...endpoints, ...endpoints.map(path => `/headlamp${path}`)] : endpoints
     );
-  });
-
-  it('keeps Vite login pages local and proxies only the three backend routes', async () => {
-    vi.stubEnv('PUBLIC_URL', base);
-    vi.resetModules();
-    // The config loads esbuild, which needs Node's Uint8Array rather than jsdom's realm.
-    vi.stubGlobal('Uint8Array', Object.getPrototypeOf(new TextEncoder().encode('')).constructor);
-    const { default: config } = await import('./vite.config');
-    const keys = Object.keys(config.server?.proxy ?? {});
-    const matchesProxy = (path: string) =>
-      keys.some(key => (key.startsWith('^') ? new RegExp(key).test(path) : path.startsWith(key)));
-    const prefix = `${base.replace(/\/$/, '')}/encoded-clusters/bWFpbg`;
-    for (const endpoint of ['oidc-logout', 'oidc-logout/redirect?state=signed', 'clear-token']) {
-      expect(matchesProxy(`${prefix}/${endpoint}`)).toBe(true);
-    }
-    for (const endpoint of ['login', 'login?source=provider', 'oidc-logout-extra']) {
-      expect(matchesProxy(`${prefix}/${endpoint}`)).toBe(false);
-    }
   });
 });

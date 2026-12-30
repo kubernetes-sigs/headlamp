@@ -15,35 +15,34 @@
  */
 
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import VpaDetails from './Details';
 
-const { mockDetailsGrid } = vi.hoisted(() => ({
-  mockDetailsGrid: vi.fn(),
+const { mockDetailsGrid } = rs.hoisted(() => ({
+  mockDetailsGrid: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/vpa', () => ({
+rs.mock('../../lib/k8s/vpa', () => ({
   default: { kind: 'VerticalPodAutoscaler' },
 }));
 
-vi.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: ({ children }: any) => <a href="/reference">{children}</a>,
 }));
 
-vi.mock('../common/Label', () => ({
+rs.mock('../common/Label', () => ({
   DateLabel: () => null,
 }));
 
-vi.mock('../common/SimpleTable', () => ({
+rs.mock('../common/SimpleTable', () => ({
   default: () => null,
 }));
 
-vi.mock('../common/SectionBox', () => ({
+rs.mock('../common/SectionBox', () => ({
   default: () => null,
 }));
 
-vi.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;

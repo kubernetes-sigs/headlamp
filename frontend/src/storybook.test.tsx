@@ -21,11 +21,13 @@ import path from 'path';
 import * as previewAnnotations from '../.storybook/preview';
 import { loadXtermWithSearch } from './components/common/loadXterm';
 
-vi.mock('./lib/k8s/api/v1/clusterRequests', async () => {
-  const actual = await vi.importActual('./lib/k8s/api/v1/clusterRequests');
+rs.mock('./lib/k8s/api/v1/clusterRequests', () => {
+  const actual = rs.requireActual<typeof import('./lib/k8s/api/v1/clusterRequests')>(
+    './lib/k8s/api/v1/clusterRequests'
+  );
   return {
     ...(actual as any),
-    clusterRequest: vi.fn((url, ...args) => {
+    clusterRequest: testRunner.fn((url, ...args) => {
       if (url === '/version') {
         return Promise.resolve({ gitVersion: 'v1.2.3' });
       }
@@ -75,13 +77,13 @@ const options = {
   snapshotExtension: '.stories.storyshot',
 };
 
-vi.mock('@iconify/react', () => ({
+rs.mock('@iconify/react', () => ({
   Icon: () => null,
   InlineIcon: () => null,
   addCollection: () => {},
 }));
 
-vi.mock('@monaco-editor/react', () => ({
+rs.mock('@monaco-editor/react', () => ({
   Editor: () => <div className="mock-monaco-editor" />,
   DiffEditor: () => <div className="mock-monaco-diff-editor" />,
   useMonaco: () => null,
@@ -102,7 +104,7 @@ window.matchMedia = () => ({
 /**
  * Recursively walks the tree and replaces any usage of useId
  */
-function replaceUseId(node: any) {
+function normalizeSnapshotDom(node: any) {
   const attributesToReplace = [
     'id',
     'for',
@@ -115,6 +117,16 @@ function replaceUseId(node: any) {
   ];
   if (node.nodeType === Node.ELEMENT_NODE) {
     for (const attr of node.attributes) {
+      if (
+        attr.name === 'src' &&
+        typeof attr.value === 'string' &&
+        attr.value.includes('static/svg/')
+      ) {
+        node.setAttribute(
+          attr.name,
+          attr.value.replace(/(\/?static\/svg\/[^/]+)\.[0-9a-f]+\.svg/g, '$1.[hash].svg')
+        );
+      }
       if (attributesToReplace.includes(attr.name)) {
         if (attr.value.includes(':')) {
           // Handle React useId generated IDs
@@ -147,7 +159,7 @@ function replaceUseId(node: any) {
 
   // Recursively update child nodes
   for (const child of node.childNodes) {
-    replaceUseId(child);
+    normalizeSnapshotDom(child);
   }
 }
 
@@ -156,8 +168,8 @@ describe('Storybook Tests', () => {
     await loadXtermWithSearch();
   });
   afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
+    testRunner.useRealTimers();
+    testRunner.restoreAllMocks();
   });
 
   getAllStoryFiles().forEach(({ storyFile, componentName, storyDir }) => {
@@ -188,7 +200,7 @@ describe('Storybook Tests', () => {
           name,
           async () => {
             if (story.parameters?.storyshots?.fakeAnimationFrames) {
-              vi.useFakeTimers({
+              testRunner.useFakeTimers({
                 toFake: [
                   'Date',
                   'setTimeout',
@@ -198,7 +210,7 @@ describe('Storybook Tests', () => {
                 ],
               });
             } else {
-              vi.useFakeTimers();
+              testRunner.useFakeTimers();
             }
 
             // Keep track of sent requests to wait for the to finish
@@ -229,7 +241,7 @@ describe('Storybook Tests', () => {
             });
             if (story.parameters?.storyshots?.waitForDynamicImports) {
               await act(async () => {
-                await vi.dynamicImportSettled();
+                await testRunner.dynamicImportSettled();
               });
             }
 
@@ -239,10 +251,9 @@ describe('Storybook Tests', () => {
             for (let i = 0; i < tickSkipCount; i++) {
               // Advance timers enough for stuff to appear
               // but not too much that things like notifications/toasts are hidden
-              act(() => vi.advanceTimersByTime(100));
+              await act(() => testRunner.advanceTimersByTimeAsync(100));
               await act(() => new Promise(res => process.nextTick(res)));
             }
-
             // And now we make sure all the requests that have been sent have ended
             await waitFor(() => {
               if (requestsSent !== requestsEnded) {
@@ -288,7 +299,7 @@ describe('Storybook Tests', () => {
             );
 
             // Get rid of random id's in the ouput
-            replaceUseId(document);
+            normalizeSnapshotDom(document);
 
             document.body.removeAttribute('style');
 

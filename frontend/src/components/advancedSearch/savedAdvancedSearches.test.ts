@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   addSavedAdvancedSearch,
   deleteSavedAdvancedSearch,
@@ -78,8 +77,8 @@ describe('savedAdvancedSearches', () => {
   });
 
   it('adds a saved search to the front of the list', () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-05-14T00:00:00.000Z'));
+    testRunner.useFakeTimers();
+    testRunner.setSystemTime(new Date('2026-05-14T00:00:00.000Z'));
 
     try {
       const searches = addSavedAdvancedSearch(
@@ -110,7 +109,7 @@ describe('savedAdvancedSearches', () => {
         createdAt: Date.parse('2026-05-14T00:00:00.000Z'),
       });
     } finally {
-      vi.useRealTimers();
+      testRunner.useRealTimers();
     }
   });
 

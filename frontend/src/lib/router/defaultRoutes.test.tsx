@@ -15,7 +15,6 @@
  */
 
 import './index';
-import { describe, expect, it } from 'vitest';
 import { getDefaultRoutes } from './getDefaultRoutes';
 
 describe('default routes', () => {

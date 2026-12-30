@@ -21,26 +21,25 @@ import { Provider } from 'react-redux';
 import { Route, Router } from 'react-router-dom';
 import defaultStore from '../../redux/stores/store';
 import { TestContext } from '../../test';
+import PodDetails, { getPodResourceRows, PodLogViewer } from './Details';
 
-const { mockActivityLaunch, mockDispatchHeadlampEvent } = vi.hoisted(() => ({
-  mockActivityLaunch: vi.fn(),
-  mockDispatchHeadlampEvent: vi.fn(),
+const { mockActivityLaunch, mockDispatchHeadlampEvent } = rs.hoisted(() => ({
+  mockActivityLaunch: testRunner.fn(),
+  mockDispatchHeadlampEvent: testRunner.fn(),
 }));
 
-vi.mock('../activity/Activity', () => ({
+rs.mock('../activity/Activity', () => ({
   Activity: {
     launch: (...args: any[]) => mockActivityLaunch(...args),
-    close: vi.fn(),
+    close: testRunner.fn(),
   },
 }));
 
-vi.mock('../../redux/headlampEventSlice', async () => {
-  const actual = await vi.importActual<typeof import('../../redux/headlampEventSlice')>(
-    '../../redux/headlampEventSlice'
-  );
-
+rs.mock('../../redux/headlampEventSlice', () => {
   return {
-    ...actual,
+    ...rs.requireActual<typeof import('../../redux/headlampEventSlice')>(
+      '../../redux/headlampEventSlice'
+    ),
     useEventCallback: () => mockDispatchHeadlampEvent,
   };
 });
@@ -48,7 +47,7 @@ let capturedOnResourceUpdate: ((item: any, error?: any) => void) | undefined;
 let capturedExtraInfo: ((item: any) => any[]) | undefined;
 let capturedExtraSections: ((item: any, context: any) => any[]) | undefined;
 
-vi.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     capturedOnResourceUpdate = props.onResourceUpdate;
     capturedExtraInfo = props.extraInfo;
@@ -61,69 +60,69 @@ vi.mock('../common/Resource', () => ({
   MetadataDictGrid: () => null,
 }));
 
-vi.mock('../common/Terminal', () => ({
+rs.mock('../common/Terminal', () => ({
   default: () => <div data-testid="mock-terminal" />,
 }));
 
-vi.mock('../common/LogViewer', () => ({
+rs.mock('../common/LogViewer', () => ({
   LogViewer: () => <div data-testid="mock-log-viewer" />,
 }));
 
-vi.mock('../common/ActionButton', () => ({
+rs.mock('../common/ActionButton', () => ({
   default: () => null,
 }));
 
-vi.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: ({ children }: any) => <span>{children}</span>,
 }));
 
-vi.mock('../common/SectionBox', () => ({
+rs.mock('../common/SectionBox', () => ({
   default: ({ children }: any) => <div>{children}</div>,
 }));
 
-vi.mock('../common/SimpleTable', () => ({
+rs.mock('../common/SimpleTable', () => ({
   default: () => null,
 }));
 
-vi.mock('../common/Tooltip/TooltipLight', () => ({
+rs.mock('../common/Tooltip/TooltipLight', () => ({
   default: ({ children }: any) => <div>{children}</div>,
 }));
 
-vi.mock('../common/Resource/AuthVisible', () => ({
+rs.mock('../common/Resource/AuthVisible', () => ({
   default: ({ children }: any) => <div>{children}</div>,
 }));
 
-vi.mock('../diagnostics/Diagnostics', () => ({
+rs.mock('../diagnostics/Diagnostics', () => ({
   PodDiagnosticsSection: () => null,
 }));
 
-vi.mock('../../lib/k8s', () => ({}));
+rs.mock('../../lib/k8s', () => ({}));
 
-vi.mock('../../lib/k8s/pod', () => {
-  const Pod = vi.fn();
+rs.mock('../../lib/k8s/pod', () => {
+  const Pod = testRunner.fn();
   return { default: Pod, __esModule: true };
 });
 
-vi.mock('../../lib/k8s/cluster', () => ({}));
+rs.mock('../../lib/k8s/cluster', () => ({}));
 
-vi.mock('./List', () => ({
+rs.mock('./List', () => ({
   makePodStatusLabel: () => 'Running',
 }));
 
-vi.mock('./PodDebugAction', () => ({
+rs.mock('./PodDebugAction', () => ({
   PodDebugAction: () => null,
 }));
 
-vi.mock('../globalSearch/useLocalStorageState', () => ({
-  useLocalStorageState: () => [false, vi.fn()],
+rs.mock('../globalSearch/useLocalStorageState', () => ({
+  useLocalStorageState: (key: string, defaultValue: any) => {
+    const stored = localStorage.getItem(key);
+    return [stored === null ? defaultValue : JSON.parse(stored), testRunner.fn()];
+  },
 }));
 
-vi.mock('@xterm/xterm', () => ({
-  Terminal: vi.fn(),
+rs.mock('@xterm/xterm', () => ({
+  Terminal: testRunner.fn(),
 }));
-
-// Must import after mocks are set up
-const { default: PodDetails, getPodResourceRows } = await import('./Details');
 
 const mockPod = {
   metadata: {
@@ -577,17 +576,6 @@ describe('PodLogViewer prettifyLogs persistence', () => {
   it('passes prettifyLogs: true to getLogs when localStorage has true stored', async () => {
     localStorage.setItem('headlamp.logs.prettifyLogs', JSON.stringify(true));
 
-    vi.resetModules();
-    vi.doMock('../globalSearch/useLocalStorageState', () => ({
-      useLocalStorageState: (key: string, defaultValue: any) => {
-        const stored = localStorage.getItem(key);
-        const value = stored !== null ? JSON.parse(stored) : defaultValue;
-        return [value, vi.fn()];
-      },
-    }));
-
-    const { PodLogViewer } = await import('./Details');
-
     const mockItem = {
       getName: () => 'test-pod',
       spec: {
@@ -596,7 +584,7 @@ describe('PodLogViewer prettifyLogs persistence', () => {
         ephemeralContainers: [],
       },
       status: { containerStatuses: [] },
-      getLogs: vi.fn(() => () => {}),
+      getLogs: testRunner.fn(() => () => {}),
     };
 
     await act(async () => {
@@ -615,17 +603,6 @@ describe('PodLogViewer prettifyLogs persistence', () => {
   });
 
   it('passes prettifyLogs: false to getLogs when localStorage has no stored value', async () => {
-    vi.resetModules();
-    vi.doMock('../globalSearch/useLocalStorageState', () => ({
-      useLocalStorageState: (key: string, defaultValue: any) => {
-        const stored = localStorage.getItem(key);
-        const value = stored !== null ? JSON.parse(stored) : defaultValue;
-        return [value, vi.fn()];
-      },
-    }));
-
-    const { PodLogViewer } = await import('./Details');
-
     const mockItem = {
       getName: () => 'test-pod',
       spec: {
@@ -634,7 +611,7 @@ describe('PodLogViewer prettifyLogs persistence', () => {
         ephemeralContainers: [],
       },
       status: { containerStatuses: [] },
-      getLogs: vi.fn(() => () => {}),
+      getLogs: testRunner.fn(() => () => {}),
     };
 
     await act(async () => {

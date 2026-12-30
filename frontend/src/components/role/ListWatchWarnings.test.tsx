@@ -18,7 +18,6 @@ import '../../lib/router';
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import ClusterRole from '../../lib/k8s/clusterRole';
 import ClusterRoleBinding from '../../lib/k8s/clusterRoleBinding';
@@ -109,7 +108,7 @@ let previousURL: string;
 beforeEach(() => {
   previousURL = window.location.href;
   window.history.replaceState({}, '', '/c/test/roles');
-  vi.spyOn(Namespace, 'useList').mockReturnValue(loadedList<Namespace>([]));
+  testRunner.spyOn(Namespace, 'useList').mockReturnValue(loadedList<Namespace>([]));
 });
 
 afterEach(async () => {
@@ -119,7 +118,7 @@ afterEach(async () => {
     client.clear();
   }
   clients.clear();
-  vi.restoreAllMocks();
+  testRunner.restoreAllMocks();
   window.history.replaceState({}, '', previousURL);
 });
 
@@ -137,10 +136,10 @@ describe.each(cases)(
         });
         const items = empty ? [] : [namespaced];
         const clusterItems = empty ? [] : [clustered];
-        const namespacedList = vi
+        const namespacedList = rs
           .spyOn(namespacedClass, 'useList')
           .mockReturnValue(loadedList(items, [warning]));
-        const clusterList = vi
+        const clusterList = rs
           .spyOn(clusterClass, 'useList')
           .mockReturnValue(loadedList(clusterItems, [clusterWarning]));
         const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

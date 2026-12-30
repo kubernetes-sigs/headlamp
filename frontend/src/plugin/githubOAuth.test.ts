@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { describe, expect, it, vi } from 'vitest';
 import type { PluginCommandCapability } from './commandCapabilities';
 import {
   captureGitHubOAuthBridge,
@@ -47,7 +46,10 @@ const granted: PluginCommandCapability = {
 };
 
 function bridge(result: unknown = TOKENS) {
-  return { start: vi.fn().mockResolvedValue(result), refresh: vi.fn().mockResolvedValue(TOKENS) };
+  return {
+    start: testRunner.fn().mockResolvedValue(result),
+    refresh: testRunner.fn().mockResolvedValue(TOKENS),
+  };
 }
 
 describe('getPluginGitHubOAuthArgValues', () => {
@@ -89,7 +91,7 @@ describe('captureGitHubOAuthBridge', () => {
     const raw = bridge();
     const original = raw.start;
     const captured = captureGitHubOAuthBridge(raw)!;
-    raw.start = vi.fn();
+    raw.start = testRunner.fn();
 
     await captured.start(CAPABILITY);
     expect(original).toHaveBeenCalledWith(CAPABILITY);
@@ -105,8 +107,8 @@ describe('createPluginGitHubOAuth', () => {
     const facade = createPluginGitHubOAuth(CAPABILITY, raw);
     const otherRaw = bridge();
     const other = createPluginGitHubOAuth('b'.repeat(64), otherRaw);
-    const listener = vi.fn();
-    const otherListener = vi.fn();
+    const listener = testRunner.fn();
+    const otherListener = testRunner.fn();
     facade.onGitHubOAuthCallback(listener);
     other.onGitHubOAuthCallback(otherListener);
 
@@ -143,8 +145,8 @@ describe('createPluginGitHubOAuth', () => {
         return second;
       });
     const facade = createPluginGitHubOAuth(CAPABILITY, raw);
-    const firstListener = vi.fn();
-    const secondListener = vi.fn();
+    const firstListener = testRunner.fn();
+    const secondListener = testRunner.fn();
     facade.onGitHubOAuthCallback(firstListener);
     const firstStatus = facade.startGitHubOAuth();
     facade.onGitHubOAuthCallback(secondListener);
@@ -170,7 +172,7 @@ describe('createPluginGitHubOAuth', () => {
     const raw = bridge();
     raw.start.mockResolvedValueOnce(failure);
     const facade = createPluginGitHubOAuth(CAPABILITY, raw);
-    const listener = vi.fn();
+    const listener = testRunner.fn();
     facade.onGitHubOAuthCallback(listener);
 
     await expect(facade.startGitHubOAuth()).resolves.toEqual(failure);
@@ -211,7 +213,7 @@ describe('createPluginGitHubOAuth', () => {
     raw.start.mockResolvedValueOnce(failure).mockReturnValueOnce(deferred);
     const facade = createPluginGitHubOAuth(CAPABILITY, raw);
     let retry!: ReturnType<typeof facade.startGitHubOAuth>;
-    const listener = vi.fn((result: GitHubOAuthResult) => {
+    const listener = testRunner.fn((result: GitHubOAuthResult) => {
       if (!result.success) retry = facade.startGitHubOAuth();
     });
     facade.onGitHubOAuthCallback(listener);
@@ -228,10 +230,10 @@ describe('createPluginGitHubOAuth', () => {
   });
 
   it('unsubscribes listeners and isolates listener failures', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const facade = createPluginGitHubOAuth(CAPABILITY, bridge());
-    const removed = vi.fn();
-    const later = vi.fn();
+    const removed = testRunner.fn();
+    const later = testRunner.fn();
     const unsubscribe = facade.onGitHubOAuthCallback(removed);
     facade.onGitHubOAuthCallback(() => {
       throw new Error('ghu_token listener failure');

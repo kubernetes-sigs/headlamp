@@ -18,7 +18,6 @@ import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, waitFor } from '@testing-library/react';
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getBackstageToken,
   setRuntimeBackstageOrigins,
@@ -31,67 +30,75 @@ import { uiSlice } from '../../redux/uiSlice';
 import { TestContext } from '../../test';
 import { applyAdminTheme, applyBackendThemeConfig } from './themeSlice';
 
-const { mockRouteMount } = vi.hoisted(() => ({ mockRouteMount: vi.fn() }));
+const { mockRouteMount } = rs.hoisted(() => ({ mockRouteMount: testRunner.fn() }));
 
-vi.mock('../../lib/k8s/api/v1/clusterRequests', () => ({
-  request: vi.fn(),
+rs.mock('../../lib/k8s/api/v1/clusterRequests', () => ({
+  request: testRunner.fn(),
 }));
 
-vi.mock('../../helpers/isBackstage', () => ({
-  isBackstage: vi.fn(() => true),
+rs.mock('../../helpers/isBackstage', () => ({
+  isBackstage: testRunner.fn(() => true),
 }));
 
-vi.mock('../../lib/cluster', () => ({
-  getCluster: vi.fn(() => null),
-  getSelectedClusters: vi.fn(() => []),
+rs.mock('../../lib/cluster', () => ({
+  getCluster: testRunner.fn(() => null),
+  getSelectedClusters: testRunner.fn(() => []),
 }));
 
-vi.mock('../../lib/storage', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rs.mock('../../lib/storage', () => {
+  const actual = rs.requireActual<typeof import('../../lib/storage')>(
+    '../../lib/storage'
+  ) as Record<string, any>;
   return {
     ...actual,
-    getSavedNamespaces: vi.fn(() => []),
+    getSavedNamespaces: testRunner.fn(() => []),
   };
 });
 
-vi.mock('../../lib/themes', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rs.mock('../../lib/themes', () => {
+  const actual = rs.requireActual<typeof import('../../lib/themes')>('../../lib/themes') as Record<
+    string,
+    any
+  >;
   return {
     ...actual,
-    getUserSelectedThemeName: vi.fn(() => null),
+    getUserSelectedThemeName: testRunner.fn(() => null),
   };
 });
 
-vi.mock('../../stateless/', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rs.mock('../../stateless/', () => {
+  const actual = rs.requireActual<typeof import('../../stateless/')>('../../stateless/') as Record<
+    string,
+    any
+  >;
   return {
     ...actual,
-    fetchStatelessClusterKubeConfigs: vi.fn(),
+    fetchStatelessClusterKubeConfigs: testRunner.fn(),
   };
 });
 
-vi.mock('../../lib/k8s', () => ({
-  useCluster: vi.fn(() => null),
-  useClustersConf: vi.fn(() => ({})),
-  useSelectedClusters: vi.fn(() => []),
+rs.mock('../../lib/k8s', () => ({
+  useCluster: testRunner.fn(() => null),
+  useClustersConf: testRunner.fn(() => ({})),
+  useSelectedClusters: testRunner.fn(() => []),
 }));
 
-vi.mock('../../settings/fetchClusterSettings', () => ({
-  useClusterDefinedSettings: vi.fn(),
+rs.mock('../../settings/fetchClusterSettings', () => ({
+  useClusterDefinedSettings: testRunner.fn(),
 }));
 
-vi.mock('../../settings/useAdminSettings', () => ({
-  useSetting: vi.fn(() => ({ value: '', disabled: false, hidden: false })),
+rs.mock('../../settings/useAdminSettings', () => ({
+  useSetting: testRunner.fn(() => ({ value: '', disabled: false, hidden: false })),
 }));
 
-vi.mock('../Sidebar', () => ({
+rs.mock('../Sidebar', () => ({
   default: () => null,
   NavigationTabs: () => null,
 }));
 
-vi.mock('./TopBar', () => ({ default: () => <div data-testid="topbar" /> }));
-vi.mock('./RouteSwitcher', async () => {
-  const ReactModule = await vi.importActual<typeof import('react')>('react');
+rs.mock('./TopBar', () => ({ default: () => <div data-testid="topbar" /> }));
+rs.mock('./RouteSwitcher', () => {
+  const ReactModule = rs.requireActual<typeof import('react')>('react');
   return {
     default: function MockRouteSwitcher({ requiresToken }: { requiresToken: () => boolean }) {
       ReactModule.useEffect(() => mockRouteMount(), []);
@@ -99,8 +106,8 @@ vi.mock('./RouteSwitcher', async () => {
     },
   };
 });
-vi.mock('./VersionDialog', () => ({ default: () => null }));
-vi.mock('./AllowedNamespacesSelectorGate', () => ({
+rs.mock('./VersionDialog', () => ({ default: () => null }));
+rs.mock('./AllowedNamespacesSelectorGate', () => ({
   default: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="allowed-namespaces-gate">{children}</div>
   ),
@@ -116,13 +123,13 @@ vi.mock('./AllowedNamespacesSelectorGate', () => ({
     </div>
   ),
 }));
-vi.mock('./ResourceShortcuts', () => ({ default: () => null }));
-vi.mock('./Settings/ShortcutsSettings', () => ({ default: () => null }));
-vi.mock('../activity/Activity', () => ({ ActivitiesRenderer: () => null }));
-vi.mock('../common/ActionsNotifier', () => ({ default: () => null }));
-vi.mock('../common/AlertNotification', () => ({ default: () => null }));
-vi.mock('../common/Resource/DetailsDrawer', () => ({ default: () => null }));
-vi.mock('../common', () => ({
+rs.mock('./ResourceShortcuts', () => ({ default: () => null }));
+rs.mock('./Settings/ShortcutsSettings', () => ({ default: () => null }));
+rs.mock('../activity/Activity', () => ({ ActivitiesRenderer: () => null }));
+rs.mock('../common/ActionsNotifier', () => ({ default: () => null }));
+rs.mock('../common/AlertNotification', () => ({ default: () => null }));
+rs.mock('../common/Resource/DetailsDrawer', () => ({ default: () => null }));
+rs.mock('../common', () => ({
   ErrorPage: () => <div data-testid="error-page" />,
   Loader: ({ title }: { title: string }) => <div data-testid="loader">{title}</div>,
 }));
@@ -158,23 +165,23 @@ describe('Layout Backstage readiness and message receiver', () => {
     sessionStorage.clear();
     setRuntimeBackstageOrigins(undefined);
     store.dispatch(setConfig({ clusters: null, backstageOrigin: '' }));
-    vi.clearAllMocks();
-    vi.mocked(isBackstage).mockReturnValue(true);
-    vi.mocked(request).mockResolvedValue({ clusters: [] });
-    vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
+    testRunner.clearAllMocks();
+    testRunner.mocked(isBackstage).mockReturnValue(true);
+    testRunner.mocked(request).mockResolvedValue({ clusters: [] });
+    testRunner.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
   });
 
   afterEach(() => {
     setRuntimeBackstageOrigins(undefined);
     store.dispatch(setConfig({ clusters: null, backstageOrigin: '' }));
-    vi.useRealTimers();
-    vi.unstubAllEnvs();
-    vi.restoreAllMocks();
+    testRunner.useRealTimers();
+    testRunner.unstubAllEnvs();
+    testRunner.restoreAllMocks();
     localStorage.clear();
   });
 
   it('notifies the single configured origin once', async () => {
-    vi.stubEnv('REACT_APP_BACKSTAGE_ORIGIN', 'https://backstage.example.com');
+    testRunner.stubEnv('REACT_APP_BACKSTAGE_ORIGIN', 'https://backstage.example.com');
 
     await act(async () => {
       renderLayout();
@@ -188,7 +195,7 @@ describe('Layout Backstage readiness and message receiver', () => {
   });
 
   it('notifies every configured origin once each', async () => {
-    vi.stubEnv(
+    testRunner.stubEnv(
       'REACT_APP_BACKSTAGE_ORIGIN',
       'https://backstage.example.com,https://other-backstage.example.com'
     );
@@ -209,7 +216,7 @@ describe('Layout Backstage readiness and message receiver', () => {
   });
 
   it('sends nothing when no origin is configured', async () => {
-    vi.stubEnv('REACT_APP_BACKSTAGE_ORIGIN', '');
+    testRunner.stubEnv('REACT_APP_BACKSTAGE_ORIGIN', '');
 
     await act(async () => {
       renderLayout();
@@ -219,10 +226,10 @@ describe('Layout Backstage readiness and message receiver', () => {
   });
 
   it('announces readiness and receives credentials for asynchronous single-cluster /config', async () => {
-    vi.stubEnv('REACT_APP_BACKSTAGE_ORIGIN', '');
+    testRunner.stubEnv('REACT_APP_BACKSTAGE_ORIGIN', '');
 
     let resolveConfig!: (value: unknown) => void;
-    vi.mocked(request).mockReturnValue(
+    testRunner.mocked(request).mockReturnValue(
       new Promise(resolve => {
         resolveConfig = resolve;
       })
@@ -244,14 +251,14 @@ describe('Layout Backstage readiness and message receiver', () => {
       'https://runtime-backstage.example.com'
     );
 
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     window.dispatchEvent(
       new MessageEvent('message', {
         data: { type: 'BACKSTAGE_AUTH_TOKEN', payload: { token: 'runtime-token' } },
         origin: 'https://runtime-backstage.example.com',
       })
     );
-    await vi.runAllTimersAsync();
+    await testRunner.runAllTimersAsync();
 
     expect(getBackstageToken()).toBe('runtime-token');
   });
@@ -262,15 +269,15 @@ describe('Layout rendering, config merging, and theme handling', () => {
     localStorage.clear();
     sessionStorage.clear();
     setRuntimeBackstageOrigins(undefined);
-    vi.mocked(isBackstage).mockReturnValue(false);
-    vi.mocked(getSelectedClusters).mockReturnValue([]);
-    vi.mocked(getCluster).mockReturnValue(null);
-    vi.mocked(getSavedNamespaces).mockReturnValue([]);
-    vi.mocked(getUserSelectedThemeName).mockReturnValue(undefined as any);
-    vi.mocked(useCluster).mockReturnValue(null);
-    vi.mocked(useClustersConf).mockReturnValue({});
-    vi.mocked(useSelectedClusters).mockReturnValue([]);
-    vi.mocked(useSetting).mockReturnValue({ value: '', disabled: false, hidden: false });
+    testRunner.mocked(isBackstage).mockReturnValue(false);
+    testRunner.mocked(getSelectedClusters).mockReturnValue([]);
+    testRunner.mocked(getCluster).mockReturnValue(null);
+    testRunner.mocked(getSavedNamespaces).mockReturnValue([]);
+    testRunner.mocked(getUserSelectedThemeName).mockReturnValue(undefined as any);
+    testRunner.mocked(useCluster).mockReturnValue(null);
+    testRunner.mocked(useClustersConf).mockReturnValue({});
+    testRunner.mocked(useSelectedClusters).mockReturnValue([]);
+    testRunner.mocked(useSetting).mockReturnValue({ value: '', disabled: false, hidden: false });
     store.dispatch(pluginsLoaded());
     store.dispatch(applyBackendThemeConfig({}));
     store.dispatch(uiSlice.actions.setIsFullWidth(false));
@@ -287,9 +294,9 @@ describe('Layout rendering, config merging, and theme handling', () => {
     );
     store.dispatch(setStatelessConfig({ statelessClusters: null }));
     store.dispatch(setStatelessConfigError(null));
-    vi.clearAllMocks();
-    vi.mocked(isBackstage).mockReturnValue(false);
-    vi.mocked(request).mockResolvedValue({ clusters: [] });
+    testRunner.clearAllMocks();
+    testRunner.mocked(isBackstage).mockReturnValue(false);
+    testRunner.mocked(request).mockResolvedValue({ clusters: [] });
   });
 
   afterEach(() => {
@@ -307,7 +314,7 @@ describe('Layout rendering, config merging, and theme handling', () => {
     );
     store.dispatch(setStatelessConfig({ statelessClusters: null }));
     store.dispatch(setStatelessConfigError(null));
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('renders Layout when plugins are loaded and theme config is ready', () => {
@@ -327,7 +334,7 @@ describe('Layout rendering, config merging, and theme handling', () => {
       },
     });
     let rejectRequest: (err: Error) => void = () => {};
-    vi.mocked(request).mockReturnValue(
+    testRunner.mocked(request).mockReturnValue(
       new Promise((_resolve, reject) => {
         rejectRequest = reject;
       })
@@ -344,7 +351,7 @@ describe('Layout rendering, config merging, and theme handling', () => {
       expect(getByTestId('route-switcher')).toBeTruthy();
     });
     expect(customStore.getState().theme.backendConfigReady).toBe(true);
-    expect(vi.mocked(request)).toHaveBeenCalled();
+    expect(testRunner.mocked(request)).toHaveBeenCalled();
   });
 
   it('merges updated cluster configs, preserves useToken, merges stateless clusters, and fetches dynamic clusters', async () => {
@@ -374,7 +381,7 @@ describe('Layout rendering, config merging, and theme handling', () => {
       })
     );
 
-    vi.mocked(request).mockResolvedValue({
+    testRunner.mocked(request).mockResolvedValue({
       clusters: [{ name: 'existing', server: 'https://new.example.com' }],
       clusterSources: [{ source: 'kubeconfig' }],
       adminSettings: { theme: 'dark' },
@@ -392,7 +399,7 @@ describe('Layout rendering, config merging, and theme handling', () => {
     expect(state.clusters?.existing?.server).toBe('https://new.example.com');
     expect(state.clusters?.existing?.useToken).toBe(false);
     expect(state.clusters?.stateless1?.name).toBe('stateless1');
-    expect(vi.mocked(fetchStatelessClusterKubeConfigs)).toHaveBeenCalled();
+    expect(testRunner.mocked(fetchStatelessClusterKubeConfigs)).toHaveBeenCalled();
   });
 
   it('does not overwrite config when fetched config is identical', async () => {
@@ -406,7 +413,7 @@ describe('Layout rendering, config merging, and theme handling', () => {
     );
     const initialClusters = store.getState().config.clusters;
 
-    vi.mocked(request).mockResolvedValue({
+    testRunner.mocked(request).mockResolvedValue({
       clusters: [cluster],
       clusterSources: [],
     });
@@ -415,20 +422,22 @@ describe('Layout rendering, config merging, and theme handling', () => {
       renderLayout();
     });
 
-    expect(vi.mocked(request)).toHaveBeenCalled();
+    expect(testRunner.mocked(request)).toHaveBeenCalled();
     expect(store.getState().config.clusters).toBe(initialClusters);
   });
 
   it('applies admin theme when restricted, or falls back to user theme when unrestricted, and skips when forceTheme is set', async () => {
-    vi.mocked(request).mockRejectedValue(new Error('skip config fetch'));
-    vi.mocked(useSetting).mockReturnValue({ value: 'dark', disabled: true, hidden: false });
+    testRunner.mocked(request).mockRejectedValue(new Error('skip config fetch'));
+    testRunner.mocked(useSetting).mockReturnValue({ value: 'dark', disabled: true, hidden: false });
     await act(async () => {
       renderLayout();
     });
     expect(store.getState().theme.name).toBe('dark');
 
-    vi.mocked(useSetting).mockReturnValue({ value: 'dark', disabled: false, hidden: false });
-    vi.mocked(getUserSelectedThemeName).mockReturnValue('light');
+    testRunner
+      .mocked(useSetting)
+      .mockReturnValue({ value: 'dark', disabled: false, hidden: false });
+    testRunner.mocked(getUserSelectedThemeName).mockReturnValue('light');
     await act(async () => {
       renderLayout();
     });
@@ -436,7 +445,7 @@ describe('Layout rendering, config merging, and theme handling', () => {
 
     store.dispatch(applyAdminTheme('light'));
     store.dispatch(setConfig({ clusters: null, forceTheme: 'light' }));
-    vi.mocked(useSetting).mockReturnValue({ value: 'dark', disabled: true, hidden: false });
+    testRunner.mocked(useSetting).mockReturnValue({ value: 'dark', disabled: true, hidden: false });
     await act(async () => {
       renderLayout();
     });
@@ -444,7 +453,7 @@ describe('Layout rendering, config merging, and theme handling', () => {
   });
 
   it('keeps the routed subtree mounted while cluster configuration becomes available', async () => {
-    vi.mocked(useClustersConf).mockReturnValue(null);
+    testRunner.mocked(useClustersConf).mockReturnValue(null);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const tree = () => (
       <QueryClientProvider client={queryClient}>
@@ -457,8 +466,10 @@ describe('Layout rendering, config merging, and theme handling', () => {
 
     expect(mockRouteMount).not.toHaveBeenCalled();
 
-    vi.mocked(useCluster).mockReturnValue('cluster-a');
-    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': { name: 'cluster-a' } } as any);
+    testRunner.mocked(useCluster).mockReturnValue('cluster-a');
+    testRunner
+      .mocked(useClustersConf)
+      .mockReturnValue({ 'cluster-a': { name: 'cluster-a' } } as any);
     await act(async () => {
       view.rerender(tree());
     });
@@ -467,8 +478,8 @@ describe('Layout rendering, config merging, and theme handling', () => {
   });
 
   it('reports a failed initial configuration request without mounting routes', async () => {
-    vi.mocked(useClustersConf).mockReturnValue(null);
-    vi.mocked(request).mockRejectedValue(new Error('connection refused'));
+    testRunner.mocked(useClustersConf).mockReturnValue(null);
+    testRunner.mocked(request).mockRejectedValue(new Error('connection refused'));
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const tree = () => (
       <QueryClientProvider client={queryClient}>
@@ -483,7 +494,9 @@ describe('Layout rendering, config merging, and theme handling', () => {
     expect(view.queryByTestId('loader')).not.toBeInTheDocument();
     expect(mockRouteMount).not.toHaveBeenCalled();
 
-    vi.mocked(useClustersConf).mockReturnValue({ 'cluster-a': { name: 'cluster-a' } } as any);
+    testRunner
+      .mocked(useClustersConf)
+      .mockReturnValue({ 'cluster-a': { name: 'cluster-a' } } as any);
     await act(async () => {
       view.rerender(tree());
     });
@@ -493,8 +506,8 @@ describe('Layout rendering, config merging, and theme handling', () => {
   });
 
   it('keeps a direct settings target actionable when initial configuration fails', async () => {
-    vi.mocked(useClustersConf).mockReturnValue(null);
-    vi.mocked(request).mockRejectedValue(new Error('connection refused'));
+    testRunner.mocked(useClustersConf).mockReturnValue(null);
+    testRunner.mocked(request).mockRejectedValue(new Error('connection refused'));
 
     const view = renderLayout('/settings/cluster', undefined, { c: 'cluster-a' });
 
@@ -518,10 +531,10 @@ describe('Layout rendering, config merging, and theme handling', () => {
     store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
     store.dispatch(setStatelessConfig({ statelessClusters: null }));
     store.dispatch(setStatelessConfigError('stored configuration unavailable'));
-    vi.mocked(useCluster).mockReturnValue('cluster-a');
-    vi.mocked(getCluster).mockReturnValue('cluster-a');
-    vi.mocked(useClustersConf).mockReturnValue({});
-    vi.mocked(useSelectedClusters).mockReturnValue(['cluster-a']);
+    testRunner.mocked(useCluster).mockReturnValue('cluster-a');
+    testRunner.mocked(getCluster).mockReturnValue('cluster-a');
+    testRunner.mocked(useClustersConf).mockReturnValue({});
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['cluster-a']);
 
     const view = renderLayout();
 
@@ -536,10 +549,10 @@ describe('Layout rendering, config merging, and theme handling', () => {
     store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
     store.dispatch(setStatelessConfig({ statelessClusters: null }));
     store.dispatch(setStatelessConfigError('stored configuration unavailable'));
-    vi.mocked(useCluster).mockReturnValue(null);
-    vi.mocked(getCluster).mockReturnValue(null);
-    vi.mocked(useClustersConf).mockReturnValue({});
-    vi.mocked(useSelectedClusters).mockReturnValue([]);
+    testRunner.mocked(useCluster).mockReturnValue(null);
+    testRunner.mocked(getCluster).mockReturnValue(null);
+    testRunner.mocked(useClustersConf).mockReturnValue({});
+    testRunner.mocked(useSelectedClusters).mockReturnValue([]);
 
     const view = renderLayout();
 
@@ -575,7 +588,7 @@ describe('Layout rendering, config merging, and theme handling', () => {
     const view = render(tree());
     expect(mockRouteMount).toHaveBeenCalledTimes(1);
 
-    vi.mocked(useClustersConf).mockReturnValue({
+    testRunner.mocked(useClustersConf).mockReturnValue({
       'cluster-a': { name: 'cluster-a' },
       'cluster-b': { name: 'cluster-b' },
     } as any);
@@ -587,15 +600,15 @@ describe('Layout rendering, config merging, and theme handling', () => {
   });
 
   it('loads saved namespaces when cluster is active and renders AllowedNamespacesSelectorGate for selected clusters', async () => {
-    vi.mocked(request).mockRejectedValue(new Error('skip config fetch'));
-    vi.mocked(useCluster).mockReturnValue('my-cluster');
-    vi.mocked(getSavedNamespaces).mockReturnValue(['default', 'kube-system']);
-    vi.mocked(useClustersConf).mockReturnValue({
+    testRunner.mocked(request).mockRejectedValue(new Error('skip config fetch'));
+    testRunner.mocked(useCluster).mockReturnValue('my-cluster');
+    testRunner.mocked(getSavedNamespaces).mockReturnValue(['default', 'kube-system']);
+    testRunner.mocked(useClustersConf).mockReturnValue({
       'my-cluster': { name: 'my-cluster', useToken: false } as any,
       'other-cluster': { name: 'other-cluster' } as any,
     });
-    vi.mocked(useSelectedClusters).mockReturnValue(['my-cluster']);
-    vi.mocked(getCluster).mockReturnValue('my-cluster');
+    testRunner.mocked(useSelectedClusters).mockReturnValue(['my-cluster']);
+    testRunner.mocked(getCluster).mockReturnValue('my-cluster');
 
     store.dispatch(
       setConfig({
@@ -610,7 +623,7 @@ describe('Layout rendering, config merging, and theme handling', () => {
       result = renderLayout('/project/my-proj');
     });
 
-    expect(vi.mocked(getSavedNamespaces)).toHaveBeenCalledWith('my-cluster');
+    expect(testRunner.mocked(getSavedNamespaces)).toHaveBeenCalledWith('my-cluster');
     const provider = result.getByTestId('allowed-namespaces-provider');
     // Project views resolve every configured cluster themselves, so Layout only
     // resolves URL-derived clusters and cluster config can't change the route gate.
@@ -619,10 +632,10 @@ describe('Layout rendering, config merging, and theme handling', () => {
   });
 
   it('renders up to 2 ClusterNotFoundPopup alerts for missing URL clusters and handles desktopApi link', async () => {
-    vi.mocked(useClustersConf).mockReturnValue({
+    testRunner.mocked(useClustersConf).mockReturnValue({
       valid: { name: 'valid' } as any,
     });
-    vi.mocked(getSelectedClusters).mockReturnValue(['missing-1', 'missing-2', 'missing-3']);
+    testRunner.mocked(getSelectedClusters).mockReturnValue(['missing-1', 'missing-2', 'missing-3']);
     (window as { desktopApi?: unknown }).desktopApi = {};
     store.dispatch(uiSlice.actions.setIsFullWidth(true));
 

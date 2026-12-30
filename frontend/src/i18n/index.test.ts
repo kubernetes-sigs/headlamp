@@ -198,11 +198,12 @@ describe('The locales are not empty translations', () => {
 
 describe('i18next parser configuration', () => {
   test('uses the shared locale configuration', () => {
-    expectTypeOf(sharedConfig).toEqualTypeOf<SharedI18nextConfig>();
-    expectTypeOf(sharedConfig.contextSeparator).toEqualTypeOf<string>();
-    expectTypeOf(sharedConfig.namespaces).toEqualTypeOf<string[]>();
-    expectTypeOf(sharedConfig.defaultNamespace).toEqualTypeOf<string>();
-    expectTypeOf(sharedConfig.localesPath).toEqualTypeOf<string>();
+    const typedConfig: SharedI18nextConfig = sharedConfig;
+    const contextSeparator: string = sharedConfig.contextSeparator;
+    const namespaces: string[] = sharedConfig.namespaces;
+    const defaultNamespace: string = sharedConfig.defaultNamespace;
+    const localesPath: string = sharedConfig.localesPath;
+    void [typedConfig, contextSeparator, namespaces, defaultNamespace, localesPath];
 
     expect(parserConfig.extract.contextSeparator).toBe(sharedConfig.contextSeparator);
     expect(parserConfig.locales).toEqual(expect.arrayContaining(['en', 'fr']));

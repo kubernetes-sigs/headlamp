@@ -16,7 +16,6 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MRT_Column, MRT_TableInstance } from 'material-react-table';
-import { expect, test, vi } from 'vitest';
 import { ColumnVisibilityButton } from './ColumnVisibilityButton';
 
 type Row = Record<string, unknown>;
@@ -34,7 +33,7 @@ function makeColumn(
     columnDef: { header: id, ...options.columnDef },
     getCanHide: () => options.canHide ?? true,
     getIsVisible: () => options.isVisible ?? true,
-    toggleVisibility: vi.fn(),
+    toggleVisibility: testRunner.fn(),
   } as unknown as MRT_Column<Row>;
 }
 

@@ -20,6 +20,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { test } = require('node:test');
+const { removeFixture } = require('./helpers/cleanup.cjs');
 const { load } = require('./helpers/source.cjs');
 
 function fixture(t) {
@@ -30,7 +31,7 @@ function fixture(t) {
   process.chdir(sdk);
   t.after(() => {
     process.chdir(cwd);
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeFixture(dir);
   });
   return { dir, sdk };
 }
@@ -209,10 +210,10 @@ test('dependency synchronization checks before writing and preserves SDK-only an
   fixture(t);
   const sdk = {
     name: 'sdk',
-    dependencies: { react: 'old', obsolete: '1', 'env-paths': '2', vitest: '5' },
+    dependencies: { react: 'old', obsolete: '1', 'env-paths': '2', '@types/node': '20' },
   };
   const frontend = {
-    dependencies: { react: 'new', added: '1', vitest: '4', '@rsbuild/core': '2' },
+    dependencies: { react: 'new', added: '1', '@types/node': '22', '@rsbuild/core': '2' },
   };
   let parsed;
   const yargs = () => {
@@ -233,7 +234,7 @@ test('dependency synchronization checks before writing and preserves SDK-only an
     load('dependencies-sync.js', {
       process: proc,
       mocks: {
-        'yargs/yargs': yargs,
+        yargs,
         './package.json': structuredClone(sdk),
         '../../frontend/package.json': frontend,
       },
@@ -250,10 +251,10 @@ test('dependency synchronization checks before writing and preserves SDK-only an
   const result = fs.readJsonSync('package.json').dependencies;
   assert.equal(result.react, 'new');
   assert.equal(result.added, '1');
-  assert.equal(result.vitest, '5');
+  assert.equal(result['@types/node'], '20');
   assert.equal(result['env-paths'], '2');
   assert.equal(result.obsolete, undefined);
-  assert.equal(result['@rsbuild/core'], undefined);
+  assert.equal(result['@rsbuild/core'], '2');
 });
 
 test('template lock generation removes local tarball integrity and restores publishable placeholders', t => {
@@ -261,40 +262,51 @@ test('template lock generation removes local tarball integrity and restores publ
   fs.writeJsonSync('package.json', { version: '1.2.3' });
   fs.ensureDirSync('template');
   fs.writeFileSync('kinvolk-headlamp-plugin-old.tgz', 'old');
+  fs.ensureDirSync('mypkgtmp');
   const commands = [];
-  load('scripts/copy-package-lock.js', {
-    mocks: {
-      child_process: {
-        spawnSync: (cmd, args) => {
-          commands.push([cmd, ...args]);
-          if (args[0] === 'pack') fs.writeFileSync('kinvolk-headlamp-plugin-1.2.3.tgz', 'fixture');
-          if (cmd === 'node') fs.mkdirSync('mypkgtmp');
-          if (args[0] === 'install' || args[0] === 'ci') {
-            fs.ensureDirSync('mypkgtmp/node_modules');
-            fs.writeJsonSync(
-              'mypkgtmp/package-lock.json',
-              {
-                name: 'mypkgtmp',
-                packages: {
-                  '': {
-                    dependencies: {
-                      '@kinvolk/headlamp-plugin': 'file:../kinvolk-headlamp-plugin-1.2.3.tgz',
-                    },
-                  },
-                  'node_modules/@kinvolk/headlamp-plugin': {
-                    resolved: 'file:../kinvolk-headlamp-plugin-1.2.3.tgz',
-                    integrity: 'local-only',
-                  },
+  const childProcess = {
+    spawnSync: (cmd, args) => {
+      commands.push([cmd, ...args]);
+      if (args.includes('pack')) fs.writeFileSync('kinvolk-headlamp-plugin-1.2.3.tgz', 'fixture');
+      if (args.includes('create')) fs.ensureDirSync('mypkgtmp');
+      if (args.includes('install') || args.includes('ci')) {
+        fs.ensureDirSync('mypkgtmp/node_modules');
+        fs.writeJsonSync(
+          'mypkgtmp/package-lock.json',
+          {
+            name: 'mypkgtmp',
+            packages: {
+              '': {
+                dependencies: {
+                  '@kinvolk/headlamp-plugin': 'file:../kinvolk-headlamp-plugin-1.2.3.tgz',
                 },
               },
-              { spaces: 2 }
-            );
-          }
-          return { status: 0 };
-        },
-      },
+              'node_modules/@kinvolk/headlamp-plugin': {
+                resolved: 'file:../kinvolk-headlamp-plugin-1.2.3.tgz',
+                integrity: 'local-only',
+              },
+            },
+          },
+          { spaces: 2 }
+        );
+      }
+      return { status: 0 };
     },
-  });
+  };
+  const options = {
+    process: { ...process, env: { ...process.env, npm_execpath: undefined } },
+    mocks: { child_process: childProcess },
+  };
+  load('scripts/copy-package-lock.js', options);
+  load('scripts/copy-package-lock.js', options);
+  const previousNpmExecPath = process.env.npm_execpath;
+  process.env.npm_execpath = 'fixture-npm-cli.js';
+  try {
+    load('scripts/copy-package-lock.js', { mocks: { child_process: childProcess } });
+  } finally {
+    if (previousNpmExecPath === undefined) delete process.env.npm_execpath;
+    else process.env.npm_execpath = previousNpmExecPath;
+  }
   const lock = fs.readJsonSync(path.join(sdk, 'template/package-lock.json'));
   assert.equal(lock.name, '$${name}');
   assert.equal(
@@ -306,7 +318,48 @@ test('template lock generation removes local tarball integrity and restores publ
     lock.packages['node_modules/@kinvolk/headlamp-plugin'].resolved,
     'https://registry.npmjs.org/@kinvolk/headlamp-plugin/-/headlamp-plugin-1.2.3.tgz'
   );
-  assert.ok(commands.some(command => command[1] === 'ci'));
+  assert.ok(commands.some(command => command.includes('ci')));
   assert.ok(!fs.existsSync('mypkgtmp'));
   assert.ok(!fs.existsSync('kinvolk-headlamp-plugin-old.tgz'));
+});
+
+test('template lock generation reports command and pack failures', t => {
+  fixture(t);
+  fs.writeJsonSync('package.json', { version: '1.2.3' });
+  fs.ensureDirSync('template');
+
+  assert.throws(
+    () =>
+      load('scripts/copy-package-lock.js', {
+        mocks: {
+          child_process: { spawnSync: () => ({ error: new Error('spawn failed') }) },
+        },
+      }),
+    /spawn failed/
+  );
+
+  assert.throws(
+    () =>
+      load('scripts/copy-package-lock.js', {
+        mocks: {
+          child_process: { spawnSync: () => ({ status: 7 }) },
+        },
+      }),
+    /exit code 7/
+  );
+
+  const exit = code => {
+    throw new Error(`exit ${code}`);
+  };
+  assert.throws(
+    () =>
+      load('scripts/copy-package-lock.js', {
+        process: { ...process, env: { ...process.env, npm_execpath: undefined }, exit },
+        console,
+        mocks: {
+          child_process: { spawnSync: () => ({ status: 0 }) },
+        },
+      }),
+    /exit 1/
+  );
 });

@@ -29,13 +29,13 @@ const _dont_delete_me = App;
 
 const theme = createMuiTheme({ base: 'light', name: 'light' });
 
-vi.mock('../../lib/k8s/endpointSlices', () => ({
+rs.mock('../../lib/k8s/endpointSlices', () => ({
   default: { kind: 'EndpointSlice', apiVersion: 'discovery.k8s.io/v1' },
 }));
 
 const fakeSlice: any = { spec: { endpoints: [], ports: [] } };
 
-vi.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     const sections = props.extraSections(fakeSlice);
     return (

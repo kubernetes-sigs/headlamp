@@ -17,10 +17,9 @@
 import '../../i18n/config';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
 
 // See CreateResourceForm.test.tsx: avoid the lib/k8s barrel cycle.
-vi.mock('../../lib/k8s/namespace', () => ({
+rs.mock('../../lib/k8s/namespace', () => ({
   default: { useList: () => [[], null] },
 }));
 
@@ -175,7 +174,7 @@ describe('CreatePVCForm StorageClass validity', () => {
   });
 
   it('follows a storageClassName set from outside, like the YAML editor does', async () => {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     const { rerender } = render(
       <CreatePVCForm resource={filledClaim()} onChange={() => {}} onValidChange={onValidChange} />
     );

@@ -14,13 +14,11 @@
  * limitations under the License.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+const execFileMock = rs.hoisted(() => testRunner.fn());
+const userInfoMock = rs.hoisted(() => testRunner.fn());
 
-const execFileMock = vi.hoisted(() => vi.fn());
-const userInfoMock = vi.hoisted(() => vi.fn());
-
-vi.mock('node:child_process', () => ({ execFile: execFileMock }));
-vi.mock('node:os', () => ({ userInfo: userInfoMock }));
+rs.mock('node:child_process', () => ({ execFile: execFileMock }));
+rs.mock('node:os', () => ({ userInfo: userInfoMock }));
 
 import { filterUserOwnedPids } from './ownedProcesses';
 
@@ -52,7 +50,7 @@ function mockExecFileResult(stdout: string | Error) {
 
 describe('filterUserOwnedPids', () => {
   afterEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
   });
 
   it('returns empty array for empty input', async () => {
@@ -138,7 +136,7 @@ describe('filterUserOwnedPids', () => {
   describe('on POSIX', () => {
     it('keeps PIDs that accept signal 0 and drops those that do not', async () => {
       const restore = mockPlatform('linux');
-      const killSpy = vi.spyOn(process, 'kill').mockImplementation((pid: number) => {
+      const killSpy = testRunner.spyOn(process, 'kill').mockImplementation((pid: number) => {
         if (pid === 200) {
           // Another user's process: exists but not signalable.
           const err: NodeJS.ErrnoException = new Error('operation not permitted');
@@ -160,7 +158,7 @@ describe('filterUserOwnedPids', () => {
 
     it('drops non-positive and non-integer PIDs without signalling them', async () => {
       const restore = mockPlatform('linux');
-      const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+      const killSpy = testRunner.spyOn(process, 'kill').mockImplementation(() => true);
 
       try {
         expect(await filterUserOwnedPids([0, -1, 1.5, 100])).toEqual([100]);
@@ -178,7 +176,7 @@ describe('filterUserOwnedPids', () => {
       // instead of spying.
       const origGetuid = process.getuid;
       process.getuid = () => 0;
-      const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+      const killSpy = testRunner.spyOn(process, 'kill').mockImplementation(() => true);
 
       try {
         expect(await filterUserOwnedPids([100, 200])).toEqual([]);

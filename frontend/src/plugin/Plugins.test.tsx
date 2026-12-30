@@ -21,33 +21,33 @@ import reducers from '../redux/reducers/reducers';
 import { TestContext } from '../test';
 import Plugins from './Plugins';
 
-const { mockFetchAndExecutePlugins, mockEnqueueSnackbar } = vi.hoisted(() => ({
-  mockFetchAndExecutePlugins: vi.fn(),
-  mockEnqueueSnackbar: vi.fn(),
+const { mockFetchAndExecutePlugins, mockEnqueueSnackbar } = rs.hoisted(() => ({
+  mockFetchAndExecutePlugins: testRunner.fn(),
+  mockEnqueueSnackbar: testRunner.fn(),
 }));
 
-vi.mock('./index', () => ({
+rs.mock('./index', () => ({
   fetchAndExecutePlugins: mockFetchAndExecutePlugins,
-  getPluginInitializationFailure: vi.fn(() => 'broken-plugin'),
+  getPluginInitializationFailure: testRunner.fn(() => 'broken-plugin'),
 }));
 
-vi.mock('notistack', () => ({
+rs.mock('notistack', () => ({
   useSnackbar: () => ({
     enqueueSnackbar: mockEnqueueSnackbar,
-    closeSnackbar: vi.fn(),
+    closeSnackbar: testRunner.fn(),
   }),
   SnackbarProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
 // Silence expected console.error calls in tests
 beforeEach(() => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  vi.clearAllMocks();
+  testRunner.spyOn(console, 'error').mockImplementation(() => {});
+  testRunner.clearAllMocks();
 });
 
 afterEach(() => {
-  vi.useRealTimers();
-  vi.restoreAllMocks();
+  testRunner.useRealTimers();
+  testRunner.restoreAllMocks();
 });
 
 describe('Plugins', () => {

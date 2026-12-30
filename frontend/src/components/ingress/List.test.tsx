@@ -15,16 +15,15 @@
  */
 
 import { render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Ingress from '../../lib/k8s/ingress';
 import { TestContext } from '../../test';
 import IngressList, { getIngressPaths } from './List';
 
-const { mockListView } = vi.hoisted(() => ({
-  mockListView: vi.fn(),
+const { mockListView } = rs.hoisted(() => ({
+  mockListView: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/ingress', () => ({
+rs.mock('../../lib/k8s/ingress', () => ({
   default: {
     kind: 'Ingress',
     className: 'Ingress',
@@ -33,11 +32,11 @@ vi.mock('../../lib/k8s/ingress', () => ({
   },
 }));
 
-vi.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: ({ children }: any) => children,
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

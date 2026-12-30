@@ -16,27 +16,27 @@
 
 // A react testing lib example test for the Message component.
 // @see https://testing-library.com/docs/react-testing-library/intro
-
 import '@testing-library/jest-dom';
 import * as PluginLib from '@kinvolk/headlamp-plugin/lib';
 import { configureStore } from '@reduxjs/toolkit';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Provider } from 'react-redux';
-import { beforeEach, vi } from 'vitest';
 import Message, { displayedErrorMessage } from './Message';
 
-const { mockSetting } = vi.hoisted(() => ({
+const { mockSetting } = rs.hoisted(() => ({
   mockSetting: { value: undefined as string | null | number | undefined },
 }));
 
-vi.mock('@kinvolk/headlamp-plugin/lib', async importOriginal => {
-  const actual = await importOriginal<typeof import('@kinvolk/headlamp-plugin/lib')>();
+rs.mock('@kinvolk/headlamp-plugin/lib', () => {
+  const actual = rs.requireActual<typeof import('@kinvolk/headlamp-plugin/lib')>(
+    '@kinvolk/headlamp-plugin/lib'
+  );
   return {
     ...actual,
     Settings: {
       ...actual.Settings,
-      useValidated: vi.fn(() => {
+      useValidated: testRunner.fn(() => {
         return typeof mockSetting.value === 'string'
           ? {
               valid: true,
@@ -66,7 +66,7 @@ function createStore(adminSettings = { defaults: null, clusterSettings: {} }) {
 describe('Message', () => {
   beforeEach(() => {
     mockSetting.value = undefined;
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
   });
 
   it('renders a message', async () => {
@@ -115,7 +115,7 @@ describe('Message', () => {
         },
       },
     });
-    const useValidated = vi.spyOn(settings, 'useValidated');
+    const useValidated = testRunner.spyOn(settings, 'useValidated');
 
     render(
       <Provider store={store}>

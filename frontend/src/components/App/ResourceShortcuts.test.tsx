@@ -21,7 +21,6 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { Provider } from 'react-redux';
 import { MemoryRouter, useHistory, useLocation } from 'react-router-dom';
-import { afterEach, describe, expect, it } from 'vitest';
 import { createRouteURL } from '../../lib/router/createRouteURL';
 import filterReducer from '../../redux/filterSlice';
 import shortcutsReducer, { DEFAULT_SHORTCUTS } from '../../redux/shortcutsSlice';

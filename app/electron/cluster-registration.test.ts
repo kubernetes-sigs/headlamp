@@ -19,16 +19,15 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import yaml from 'yaml';
 
-const mocks = vi.hoisted(() => ({
-  getShellEnvironment: vi.fn(),
-  spawn: vi.fn(),
+const mocks = rs.hoisted(() => ({
+  getShellEnvironment: testRunner.fn(),
+  spawn: testRunner.fn(),
 }));
 
-vi.mock('cross-spawn', () => ({ default: mocks.spawn }));
-vi.mock('./main', () => ({ getShellEnvironment: mocks.getShellEnvironment }));
+rs.mock('cross-spawn', () => ({ default: mocks.spawn }));
+rs.mock('./main', () => ({ getShellEnvironment: mocks.getShellEnvironment }));
 
 import {
   ClusterRegistrationProvider,
@@ -119,7 +118,7 @@ describe('cluster registration providers', () => {
       process.env.KUBECONFIG = originalKubeconfig;
     }
     fs.rmSync(directory, { recursive: true, force: true });
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('uses product-resolved Azure executable paths', () => {
@@ -160,7 +159,7 @@ describe('cluster registration providers', () => {
     const contents = Buffer.alloc(256 * 1024, 7);
     fs.writeFileSync(toolPath, contents);
     const sha256 = createHash('sha256').update(contents).digest('hex');
-    const read = vi.spyOn(fs, 'readSync');
+    const read = testRunner.spyOn(fs, 'readSync');
 
     expect(
       resolveClusterRegistrationRuntime(
@@ -393,7 +392,7 @@ describe('cluster registration providers', () => {
   it('atomically replaces an existing kubeconfig and enforces private permissions', () => {
     const destination = process.env.KUBECONFIG as string;
     fs.writeFileSync(destination, 'old', { mode: 0o644 });
-    const fsync = vi.spyOn(fs, 'fsyncSync');
+    const fsync = testRunner.spyOn(fs, 'fsyncSync');
 
     writeKubeconfigAtomically(destination, 'new');
 
@@ -410,13 +409,13 @@ describe('cluster registration providers', () => {
     () => {
       const destination = process.env.KUBECONFIG as string;
       fs.writeFileSync(destination, 'old');
-      const fsync = vi.spyOn(fs, 'fsyncSync');
+      const fsync = testRunner.spyOn(fs, 'fsyncSync');
       fsync
         .mockImplementationOnce(() => {})
         .mockImplementationOnce(() => {
           throw new Error('directory sync failed');
         });
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
       expect(() => writeKubeconfigAtomically(destination, 'new')).not.toThrow();
 
@@ -442,7 +441,7 @@ describe('cluster registration providers', () => {
   });
 
   it('uses MoveFileExW to replace an existing Windows destination', () => {
-    const runUtility = vi.fn((command: string, args: readonly string[]) => {
+    const runUtility = testRunner.fn((command: string, args: readonly string[]) => {
       void command;
       void args;
       return '';
@@ -499,7 +498,7 @@ describe('cluster registration providers', () => {
   });
 
   it('applies an owner-only Windows ACL before replacement', () => {
-    const runUtility = vi.fn((command: string) =>
+    const runUtility = testRunner.fn((command: string) =>
       command === 'whoami' ? 'example\\developer\r\n' : ''
     );
 
@@ -516,7 +515,7 @@ describe('cluster registration providers', () => {
 
   it('hardens an empty credential file before writing contents', () => {
     const destination = process.env.KUBECONFIG as string;
-    const hardenFile = vi.fn((temporaryPath: string) => {
+    const hardenFile = testRunner.fn((temporaryPath: string) => {
       expect(fs.statSync(temporaryPath).size).toBe(0);
     });
     const replaceFile = (sourcePath: string, destinationPath: string) => {
@@ -530,7 +529,7 @@ describe('cluster registration providers', () => {
   });
 
   it('applies an inheritable owner-only Windows ACL before credential generation', () => {
-    const runUtility = vi.fn((command: string) =>
+    const runUtility = testRunner.fn((command: string) =>
       command === 'whoami' ? 'example\\developer\r\n' : ''
     );
 
@@ -548,11 +547,11 @@ describe('cluster registration providers', () => {
   it('returns a failure and removes the temporary directory when hardening fails', async () => {
     const createTemporaryDirectory = fs.mkdtempSync.bind(fs);
     let temporaryDirectory = '';
-    vi.spyOn(fs, 'mkdtempSync').mockImplementationOnce(prefix => {
+    testRunner.spyOn(fs, 'mkdtempSync').mockImplementationOnce(prefix => {
       temporaryDirectory = createTemporaryDirectory(prefix);
       return temporaryDirectory;
     });
-    const hardenCredentialDirectory = vi.fn(() => {
+    const hardenCredentialDirectory = testRunner.fn(() => {
       throw new Error('permission hardening failed');
     });
 
@@ -612,11 +611,11 @@ describe('cluster registration providers', () => {
       },
     });
     let temporaryDirectory = '';
-    const cleanup = vi.fn((directoryPath: string) => {
+    const cleanup = testRunner.fn((directoryPath: string) => {
       temporaryDirectory = directoryPath;
       throw new Error('cleanup failed');
     });
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     await expect(
       registerAzureCluster(
@@ -969,7 +968,7 @@ describe('cluster registration providers', () => {
     const secret = 'SUPER_SECRET_KUBECONFIG_TOKEN';
     const malformed = `users:\n- name: leaked\n  user:\n    token: ${secret}\nclusters: [`;
     fs.writeFileSync(destination, malformed);
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     let temporaryFile = '';
     mockCommand(0, {
       writeConfig(filename) {
@@ -1002,7 +1001,7 @@ describe('cluster registration providers', () => {
     let temporaryFile = '';
     let temporaryDirectoryMode = 0;
     const secret = 'SUPER_SECRET_AZURE_DIAGNOSTIC';
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     mockCommand(1, {
       stderr: secret,
       writeConfig(filename) {
@@ -1139,7 +1138,7 @@ describe('cluster registration providers', () => {
           typeof (options as Record<string, unknown>).endpoint === 'string'
         );
       },
-      register: vi.fn().mockResolvedValue({ success: true, message: 'registered' }),
+      register: testRunner.fn().mockResolvedValue({ success: true, message: 'registered' }),
     };
     const runtime = { resourcesPath: '/resources', tools: {} };
 
@@ -1239,10 +1238,10 @@ describe('cluster registration providers', () => {
     const mainWindow = { webContents } as any;
     const handlers = new Map<string, (...args: any[]) => unknown>();
     const ipcMain = {
-      handle: vi.fn((channel: string, handler: (...args: any[]) => unknown) => {
+      handle: testRunner.fn((channel: string, handler: (...args: any[]) => unknown) => {
         handlers.set(channel, handler);
       }),
-      removeHandler: vi.fn((channel: string) => handlers.delete(channel)),
+      removeHandler: testRunner.fn((channel: string) => handlers.delete(channel)),
     } as any;
     const provider: ClusterRegistrationProvider<{ endpoint: string }> = {
       id: 'example',
@@ -1253,14 +1252,14 @@ describe('cluster registration providers', () => {
           typeof (options as Record<string, unknown>).endpoint === 'string'
         );
       },
-      register: vi.fn().mockResolvedValue({ success: true, message: 'registered' }),
+      register: testRunner.fn().mockResolvedValue({ success: true, message: 'registered' }),
     };
     const validRequest = {
       provider: 'example',
       options: { endpoint: 'https://cluster.example' },
       capabilitySecret,
     };
-    const authorize = vi.fn((_event, providerId, capability) =>
+    const authorize = testRunner.fn((_event, providerId, capability) =>
       providerId === 'example' && capability === capabilitySecret
         ? { id: 'example', type: 'example', tools: {} }
         : undefined
@@ -1269,8 +1268,10 @@ describe('cluster registration providers', () => {
     beforeEach(() => {
       handlers.clear();
       mainFrame.url = startUrl;
-      vi.mocked(provider.register).mockReset();
-      vi.mocked(provider.register).mockResolvedValue({ success: true, message: 'registered' });
+      testRunner.mocked(provider.register).mockReset();
+      testRunner
+        .mocked(provider.register)
+        .mockResolvedValue({ success: true, message: 'registered' });
       setupClusterRegistrationHandler(
         mainWindow,
         ipcMain,

@@ -19,8 +19,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { TestContext } from '../../test';
 import ResourceSliceDetails from './ResourceSliceDetails';
 
-const details = vi.hoisted(() => ({ extraInfo: undefined as any }));
-vi.mock('../common/Resource', () => ({
+const details = rs.hoisted(() => ({ extraInfo: undefined as any }));
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     details.extraInfo = props.extraInfo;
     return null;

@@ -35,20 +35,19 @@ import { createMemoryHistory } from 'history';
 import React from 'react';
 import { Provider } from 'react-redux';
 import { Route, Router } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMuiTheme } from '../../lib/themes';
 import store from '../../redux/stores/store';
 import ListItemLink from '../Sidebar/ListItemLink';
 import { ActivitiesRenderer } from './Activity';
 import { activitySlice } from './activitySlice';
 
-vi.mock('./ActivityTaskbar', () => ({ default: () => null }));
-vi.mock('./ActivityPanel', () => ({ default: () => null }));
+rs.mock('./ActivityTaskbar', () => ({ default: () => null }));
+rs.mock('./ActivityPanel', () => ({ default: () => null }));
 
 const theme = createMuiTheme({ name: 'light', base: 'light' });
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  testRunner.useFakeTimers();
   // launchActivity forces location:'full' on narrow windows; use a wide viewport
   // so split-right activities keep their location in the test store.
   Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
@@ -57,8 +56,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   store.dispatch(activitySlice.actions.reset());
-  vi.runOnlyPendingTimers();
-  vi.useRealTimers();
+  testRunner.runOnlyPendingTimers();
+  testRunner.useRealTimers();
 });
 
 function setup(initialPath = '/pods') {
@@ -86,7 +85,7 @@ function setup(initialPath = '/pods') {
 
 describe('ActivitiesRenderer — route-change activity policy', () => {
   it('minimizes a non-split-right activity when the route changes', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = userEvent.setup({ advanceTimers: testRunner.advanceTimersByTime });
     store.dispatch(
       activitySlice.actions.launchActivity({
         id: 'log-1',
@@ -102,7 +101,7 @@ describe('ActivitiesRenderer — route-change activity policy', () => {
   });
 
   it('preserves an ordinary split-right activity when the route changes', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = userEvent.setup({ advanceTimers: testRunner.advanceTimersByTime });
     // This is the policy that minimizeAll() violated: ordinary split-right
     // activities stay open so users can see them alongside the new route.
     store.dispatch(
@@ -121,7 +120,7 @@ describe('ActivitiesRenderer — route-change activity policy', () => {
   });
 
   it('minimizes a temporary resource-details drawer without removing it', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = userEvent.setup({ advanceTimers: testRunner.advanceTimersByTime });
     store.dispatch(
       activitySlice.actions.launchActivity({
         id: 'resource-details-1',

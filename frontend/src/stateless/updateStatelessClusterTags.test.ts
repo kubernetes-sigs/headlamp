@@ -16,7 +16,6 @@
 
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import * as yaml from 'js-yaml';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { decodeBase64, encodeBase64 } from '../helpers/base64';
 import type { KubeconfigObject } from '../lib/k8s/kubeconfig';
 import {
@@ -62,7 +61,7 @@ async function seed(
 
 describe('updateStatelessClusterTags', () => {
   beforeEach(() => {
-    vi.stubGlobal('indexedDB', new IDBFactory());
+    testRunner.stubGlobal('indexedDB', new IDBFactory());
   });
 
   it('creates tags and resolves only after they can be read in another transaction', async () => {
@@ -154,7 +153,7 @@ describe('updateStatelessClusterTags', () => {
   });
 
   it('rejects database open failures rather than treating them as non-stateless', async () => {
-    vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+    testRunner.spyOn(indexedDB, 'open').mockImplementation(() => {
       throw new Error('database unavailable');
     });
     await expect(updateStatelessClusterTags('original', {})).rejects.toThrow(
@@ -164,7 +163,7 @@ describe('updateStatelessClusterTags', () => {
 
   it('rejects a replacement server before changing its tags', async () => {
     await seed();
-    const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+    const put = testRunner.spyOn(IDBObjectStore.prototype, 'put');
     await expect(
       updateStatelessClusterTags('original', { env: 'prod' }, undefined, 'https://replaced.example')
     ).rejects.toThrow('was replaced');
@@ -174,7 +173,7 @@ describe('updateStatelessClusterTags', () => {
 
   it('rejects replacement authentication at the same endpoint without writing', async () => {
     await seed();
-    const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+    const put = testRunner.spyOn(IDBObjectStore.prototype, 'put');
     await expect(
       updateStatelessClusterTags(
         'original',
@@ -190,7 +189,7 @@ describe('updateStatelessClusterTags', () => {
 
   it('validates endpoint and authentication when an explicit cluster ID is present', async () => {
     await seed(undefined, 'original', [], 'file', 'file+original', 'https://original.example');
-    const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+    const put = testRunner.spyOn(IDBObjectStore.prototype, 'put');
 
     await expect(
       updateStatelessClusterTags(
@@ -242,7 +241,7 @@ describe('updateStatelessClusterTags', () => {
 
   it('rejects aborted writes', async () => {
     await seed();
-    const update = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+    const update = testRunner.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
       throw new Error('quota exceeded');
     });
     await expect(updateStatelessClusterTags('original', { env: 'prod' })).rejects.toThrow(
@@ -255,7 +254,7 @@ describe('updateStatelessClusterTags', () => {
     const extensions = [{ name: 'headlamp_info', extension: { customName: 'shared' } }];
     await seed(extensions, 'first', [], 'file-a');
     await seed(extensions, 'second', [], 'file-b');
-    const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+    const put = testRunner.spyOn(IDBObjectStore.prototype, 'put');
     await expect(updateStatelessClusterTags('shared', { env: 'prod' })).rejects.toThrow(
       'Ambiguous browser kubeconfig context'
     );
@@ -277,7 +276,7 @@ describe('updateStatelessClusterTags', () => {
     await seed(extensions, 'first', [
       { name: 'second', context: { cluster: 'cluster', user: 'user', extensions } },
     ]);
-    const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+    const put = testRunner.spyOn(IDBObjectStore.prototype, 'put');
     await expect(updateStatelessClusterTags('shared', { env: 'prod' })).rejects.toThrow(
       'Ambiguous browser kubeconfig context'
     );

@@ -15,7 +15,7 @@
     "noEmit": true,
     "jsx": "react-jsx",
     "noFallthroughCasesInSwitch": true,
-    "types": ["vite/client", "vite-plugin-svgr/client", "vitest/globals"]
+    "types": ["@rstest/core/globals"]
   },
   "include": ["src"],
   "typedocOptions": {

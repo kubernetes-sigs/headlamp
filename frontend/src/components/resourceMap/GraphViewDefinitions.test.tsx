@@ -20,12 +20,12 @@ import { GraphViewDefinitions } from './GraphViewDefinitions';
 import { useGetAllRelations } from './sources/definitions/relations';
 import { useGetAllSources } from './sources/definitions/sources';
 
-vi.mock('./sources/definitions/relations', () => ({
-  useGetAllRelations: vi.fn(),
+rs.mock('./sources/definitions/relations', () => ({
+  useGetAllRelations: testRunner.fn(),
 }));
 
-vi.mock('./sources/definitions/sources', () => ({
-  useGetAllSources: vi.fn(),
+rs.mock('./sources/definitions/sources', () => ({
+  useGetAllSources: testRunner.fn(),
 }));
 
 const explicitSources = [{ id: 'explicit-source', label: 'Explicit source' }] as GraphSource[];
@@ -39,9 +39,9 @@ function Definitions({ sources, relations }: { sources: GraphSource[]; relations
 
 describe('GraphViewDefinitions', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    vi.mocked(useGetAllSources).mockReturnValue(defaultSources);
-    vi.mocked(useGetAllRelations).mockReturnValue(defaultRelations);
+    testRunner.clearAllMocks();
+    testRunner.mocked(useGetAllSources).mockReturnValue(defaultSources);
+    testRunner.mocked(useGetAllRelations).mockReturnValue(defaultRelations);
   });
 
   test('uses explicit definitions without loading defaults', () => {

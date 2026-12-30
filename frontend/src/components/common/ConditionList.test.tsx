@@ -17,14 +17,13 @@
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen, within } from '@testing-library/react';
 import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
 import { KubeCondition, PodCondition, WorkloadCondition } from '../../lib/k8s/cluster';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import { ConditionList, getReadyCondition } from './ConditionList';
 
 // Mock translation to strip the namespace prefix and yield human-readable column headers
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.replace(/^(glossary|translation)\|/, ''),
   }),

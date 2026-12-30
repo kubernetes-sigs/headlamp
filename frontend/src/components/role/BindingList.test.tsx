@@ -17,25 +17,24 @@
 // Registers the app's routes, so the service account links can resolve their URLs.
 import '../../lib/router';
 import { render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type RoleBinding from '../../lib/k8s/roleBinding';
 import type { KubeRoleBinding } from '../../lib/k8s/roleBinding';
 import { TestContext } from '../../test';
 import RoleBindingList, { sortBindingsByKind } from './BindingList';
 
-const { mockListView } = vi.hoisted(() => ({
-  mockListView: vi.fn(),
+const { mockListView } = rs.hoisted(() => ({
+  mockListView: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/roleBinding', () => ({
+rs.mock('../../lib/k8s/roleBinding', () => ({
   default: { useList: () => ({ items: [], errors: null }) },
 }));
 
-vi.mock('../../lib/k8s/clusterRoleBinding', () => ({
+rs.mock('../../lib/k8s/clusterRoleBinding', () => ({
   default: { useList: () => ({ items: [], errors: null }) },
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;
@@ -135,7 +134,7 @@ describe('RoleBindingList service accounts column', () => {
 
   it('renders a subject that is listed twice without colliding keys', () => {
     const column = serviceAccountColumn();
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const binding = makeBinding(
       [
         { kind: 'ServiceAccount', name: 'builder', namespace: 'ci' },

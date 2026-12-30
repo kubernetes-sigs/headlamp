@@ -15,7 +15,6 @@
  */
 
 import { QueryClient } from '@tanstack/react-query';
-import { beforeEach, expect, it, vi } from 'vitest';
 import { decodeBase64, encodeBase64 } from '../../../../helpers/base64';
 import { hasClusterPreOpenHooks, runClusterPreOpenHooks } from '../../../../plugin/clusterPreOpen';
 import { Headlamp } from '../../../../plugin/lib';
@@ -42,18 +41,18 @@ import {
 } from '../../../preparedClusterConnection';
 import { put, request } from './clusterRequests';
 
-vi.mock('../../../../plugin/clusterPreOpen', () => ({
-  hasClusterPreOpenHooks: vi.fn(() => true),
-  runClusterPreOpenHooks: vi.fn(),
+rs.mock('../../../../plugin/clusterPreOpen', () => ({
+  hasClusterPreOpenHooks: testRunner.fn(() => true),
+  runClusterPreOpenHooks: testRunner.fn(),
 }));
-vi.mock('./clusterRequests', async importOriginal => ({
-  ...(await importOriginal<object>()),
-  request: vi.fn(),
+rs.mock('./clusterRequests', () => ({
+  ...rs.requireActual<typeof import('./clusterRequests')>('./clusterRequests'),
+  request: testRunner.fn(),
 }));
 
 async function outgoingKubeconfig() {
   await put('/api/v1/test', {}, false, { cluster: 'target' });
-  const init = vi.mocked(fetch).mock.lastCall?.[1];
+  const init = testRunner.mocked(fetch).mock.lastCall?.[1];
   return new Headers(init?.headers).get('KUBECONFIG');
 }
 
@@ -63,10 +62,10 @@ const document = (server: string) =>
   );
 
 beforeEach(async () => {
-  vi.clearAllMocks();
-  vi.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
-  vi.mocked(runClusterPreOpenHooks).mockResolvedValue(undefined);
-  vi.mocked(request).mockImplementation(async (_path, options) => {
+  testRunner.clearAllMocks();
+  testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
+  testRunner.mocked(runClusterPreOpenHooks).mockResolvedValue(undefined);
+  testRunner.mocked(request).mockImplementation(async (_path, options) => {
     const documents = JSON.parse(String(options?.body)).kubeconfigs as string[];
     const last = documents?.at(-1);
     const server = last ? decodeBase64(last).match(/server:\s*(\S+)/)?.[1] : undefined;
@@ -103,7 +102,7 @@ beforeEach(async () => {
 });
 
 it('keeps initial stored inventory gated while an ordinary SDK import completes', async () => {
-  vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+  testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
   const stored = encodeBase64(
     'contexts:\n- name: target\n  context:\n    cluster: target\nclusters:\n- name: target\n  cluster:\n    server: https://stored.example'
   );
@@ -117,14 +116,14 @@ it('keeps initial stored inventory gated while an ordinary SDK import completes'
     })
   );
   let finish!: (value: object) => void;
-  vi.mocked(request).mockImplementationOnce(
+  testRunner.mocked(request).mockImplementationOnce(
     () =>
       new Promise(resolve => {
         finish = resolve;
       })
   );
   const initial = fetchStatelessClusterKubeConfigs(store.dispatch);
-  await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+  await testRunner.waitFor(() => expect(finish).toBeTypeOf('function'));
   await Headlamp.setCluster({ kubeconfig: extra });
   expect(store.getState().config.statelessClusters).toBeNull();
   expect(store.getState().config.statelessConfigLoaded).toBe(false);
@@ -141,17 +140,17 @@ it('keeps initial stored inventory gated while an ordinary SDK import completes'
 });
 
 it('keeps displayed and outgoing endpoints aligned when a poll sees a rejected candidate', async () => {
-  vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+  testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
   const a = document('a');
   const b = document('b');
   await storeStatelessClusterKubeconfig(a);
   await fetchStatelessClusterKubeConfigs(store.dispatch);
-  const fetchSpy = vi
+  const fetchSpy = rs
     .spyOn(globalThis, 'fetch')
     .mockImplementation(async () => new Response('{}', { status: 200 }));
   const release = retainPreparedClusterConnection('target');
   let reject!: (error: Error) => void;
-  vi.mocked(request).mockImplementationOnce(
+  testRunner.mocked(request).mockImplementationOnce(
     () =>
       new Promise((_resolve, fail) => {
         reject = fail;
@@ -160,7 +159,7 @@ it('keeps displayed and outgoing endpoints aligned when a poll sees a rejected c
   try {
     const importing = Headlamp.setCluster({ kubeconfig: b });
     const failure = expect(importing).rejects.toThrow('503');
-    await vi.waitFor(() => expect(reject).toBeTypeOf('function'));
+    await testRunner.waitFor(() => expect(reject).toBeTypeOf('function'));
     await fetchStatelessClusterKubeConfigs(store.dispatch);
     expect(selectVisibleClusters(store.getState().config)?.target.server).toBe('https://a.example');
     expect(await outgoingKubeconfig()).toBe(a);
@@ -175,7 +174,7 @@ it('keeps displayed and outgoing endpoints aligned when a poll sees a rejected c
 });
 
 it('releases a rejected import marker for a retained backend connection', async () => {
-  vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+  testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
   store.dispatch(
     setConfig({
       clusters: { target: { name: 'target', auth_type: '', server: 'https://backend.example' } },
@@ -183,10 +182,10 @@ it('releases a rejected import marker for a retained backend connection', async 
   );
   completeClusterConnectionPreparation('target', { stored: false, kubeconfig: null });
   const release = retainPreparedClusterConnection('target');
-  const fetchSpy = vi
+  const fetchSpy = rs
     .spyOn(globalThis, 'fetch')
     .mockImplementation(async () => new Response('{}', { status: 200 }));
-  vi.mocked(request).mockRejectedValueOnce(new Error('parse rejected'));
+  testRunner.mocked(request).mockRejectedValueOnce(new Error('parse rejected'));
   try {
     await expect(Headlamp.setCluster({ kubeconfig: document('candidate') })).rejects.toThrow(
       'parse rejected'
@@ -204,12 +203,12 @@ it('releases a rejected import marker for a retained backend connection', async 
 });
 
 it('publishes displayed metadata and outgoing PUT together immediately after SDK success', async () => {
-  vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+  testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
   const a = document('a');
   const b = document('b');
   await storeStatelessClusterKubeconfig(a);
   await fetchStatelessClusterKubeConfigs(store.dispatch);
-  const fetchSpy = vi
+  const fetchSpy = rs
     .spyOn(globalThis, 'fetch')
     .mockImplementation(async () => new Response('{}', { status: 200 }));
   const release = retainPreparedClusterConnection('target');
@@ -231,34 +230,34 @@ it('publishes displayed metadata and outgoing PUT together immediately after SDK
 it.each(['older first', 'newer first'])(
   'keeps outgoing PUTs on B when successful imports finish %s',
   async order => {
-    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+    testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
     const old = document('old');
     const a = document('a');
     const b = document('b');
     await storeStatelessClusterKubeconfig(old);
     await fetchStatelessClusterKubeConfigs(store.dispatch);
     const finishes: Array<(value: object) => void> = [];
-    vi.mocked(request).mockImplementationOnce(
+    testRunner.mocked(request).mockImplementationOnce(
       () =>
         new Promise(resolve => {
           finishes.push(resolve);
         })
     );
-    vi.mocked(request).mockImplementationOnce(
+    testRunner.mocked(request).mockImplementationOnce(
       () =>
         new Promise(resolve => {
           finishes.push(resolve);
         })
     );
-    const fetchSpy = vi
+    const fetchSpy = rs
       .spyOn(globalThis, 'fetch')
       .mockImplementation(async () => new Response('{}', { status: 200 }));
     const release = retainPreparedClusterConnection('target');
     try {
       const first = Headlamp.setCluster({ kubeconfig: a });
-      await vi.waitFor(() => expect(finishes).toHaveLength(1));
+      await testRunner.waitFor(() => expect(finishes).toHaveLength(1));
       const second = Headlamp.setCluster({ kubeconfig: b });
-      await vi.waitFor(() => expect(finishes).toHaveLength(2));
+      await testRunner.waitFor(() => expect(finishes).toHaveLength(2));
       const parsed = { clusters: [{ name: 'target', auth_type: '' }] };
       if (order === 'older first') {
         finishes[0](parsed);
@@ -282,17 +281,17 @@ it.each(['older first', 'newer first'])(
 );
 
 it('pins the accepted endpoint for outgoing PUTs while an ordinary import is unvalidated', async () => {
-  vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+  testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
   const current = document('current');
   const candidate = document('candidate');
   await storeStatelessClusterKubeconfig(current);
   await fetchStatelessClusterKubeConfigs(store.dispatch);
-  const fetchSpy = vi
+  const fetchSpy = rs
     .spyOn(globalThis, 'fetch')
     .mockImplementation(async () => new Response('{}', { status: 200 }));
   const release = retainPreparedClusterConnection('target');
   let reject!: (error: Error) => void;
-  vi.mocked(request).mockImplementationOnce(
+  testRunner.mocked(request).mockImplementationOnce(
     () =>
       new Promise((_resolve, fail) => {
         reject = fail;
@@ -302,7 +301,7 @@ it('pins the accepted endpoint for outgoing PUTs while an ordinary import is unv
     expect(await outgoingKubeconfig()).toBe(current);
     const importing = Headlamp.setCluster({ kubeconfig: candidate });
     const failure = expect(importing).rejects.toThrow('parse rejected');
-    await vi.waitFor(() => expect(reject).toBeTypeOf('function'));
+    await testRunner.waitFor(() => expect(reject).toBeTypeOf('function'));
     expect(await outgoingKubeconfig()).toBe(current);
     reject(new Error('parse rejected'));
     await failure;
@@ -362,14 +361,14 @@ it.each(['original', 'different'])(
 it.each([false, true])(
   'rolls back a rejected ordinary import without deleting a newer row (%s)',
   async newerDuringParse => {
-    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+    testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
     const old = document('old');
     const rejected = document('rejected');
     const newer = document('newer');
     await storeStatelessClusterKubeconfig(old);
     await fetchStatelessClusterKubeConfigs(store.dispatch);
     let reject!: (error: Error) => void;
-    vi.mocked(request).mockImplementationOnce(
+    testRunner.mocked(request).mockImplementationOnce(
       () =>
         new Promise((_resolve, fail) => {
           reject = fail;
@@ -377,7 +376,7 @@ it.each([false, true])(
     );
     const importing = Headlamp.setCluster({ kubeconfig: rejected });
     const failure = expect(importing).rejects.toThrow('parse rejected');
-    await vi.waitFor(() => expect(reject).toBeTypeOf('function'));
+    await testRunner.waitFor(() => expect(reject).toBeTypeOf('function'));
     if (newerDuringParse) await storeStatelessClusterKubeconfig(newer);
     reject(new Error('parse rejected'));
     await failure;
@@ -391,19 +390,19 @@ it.each([false, true])(
 it.each(['older first', 'newer first'])(
   'restores the last valid endpoint when identical imports both fail (%s)',
   async order => {
-    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+    testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
     const old = document('old');
     const rejected = document('rejected');
     await storeStatelessClusterKubeconfig(old);
     await fetchStatelessClusterKubeConfigs(store.dispatch);
     const failures: Array<(error: Error) => void> = [];
-    vi.mocked(request).mockImplementationOnce(
+    testRunner.mocked(request).mockImplementationOnce(
       () =>
         new Promise((_resolve, fail) => {
           failures.push(fail);
         })
     );
-    vi.mocked(request).mockImplementationOnce(
+    testRunner.mocked(request).mockImplementationOnce(
       () =>
         new Promise((_resolve, fail) => {
           failures.push(fail);
@@ -411,10 +410,10 @@ it.each(['older first', 'newer first'])(
     );
     const first = Headlamp.setCluster({ kubeconfig: rejected });
     const firstFailure = expect(first).rejects.toThrow('first failed');
-    await vi.waitFor(() => expect(failures).toHaveLength(1));
+    await testRunner.waitFor(() => expect(failures).toHaveLength(1));
     const second = Headlamp.setCluster({ kubeconfig: rejected });
     const secondFailure = expect(second).rejects.toThrow('second failed');
-    await vi.waitFor(() => expect(failures).toHaveLength(2));
+    await testRunner.waitFor(() => expect(failures).toHaveLength(2));
     const release = retainPreparedClusterConnection('target');
     try {
       if (order === 'older first') {
@@ -437,13 +436,13 @@ it.each(['older first', 'newer first'])(
 );
 
 it('does not roll back a successful identical retry when an older parse rejects', async () => {
-  vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+  testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
   const old = document('old');
   const identical = document('identical');
   await storeStatelessClusterKubeconfig(old);
   await fetchStatelessClusterKubeConfigs(store.dispatch);
   let reject!: (error: Error) => void;
-  vi.mocked(request).mockImplementationOnce(
+  testRunner.mocked(request).mockImplementationOnce(
     () =>
       new Promise((_resolve, fail) => {
         reject = fail;
@@ -451,7 +450,7 @@ it('does not roll back a successful identical retry when an older parse rejects'
   );
   const first = Headlamp.setCluster({ kubeconfig: identical });
   const failure = expect(first).rejects.toThrow('older parse rejected');
-  await vi.waitFor(() => expect(reject).toBeTypeOf('function'));
+  await testRunner.waitFor(() => expect(reject).toBeTypeOf('function'));
   const release = retainPreparedClusterConnection('target');
   try {
     await Headlamp.setCluster({ kubeconfig: identical });

@@ -15,7 +15,6 @@
  */
 
 import { QueryClient } from '@tanstack/react-query';
-import { beforeEach, expect, it, vi } from 'vitest';
 import { encodeBase64 } from '../helpers/base64';
 import { runClusterPreOpenHooks } from '../plugin/clusterPreOpen';
 import { findKubeconfigByClusterName } from '../stateless/findKubeconfigByClusterName';
@@ -42,12 +41,12 @@ import {
   settleClusterPreparationRun,
 } from './preparedClusterConnection';
 
-vi.mock('../plugin/clusterPreOpen', () => ({
-  hasClusterPreOpenHooks: vi.fn(() => true),
-  runClusterPreOpenHooks: vi.fn(),
+rs.mock('../plugin/clusterPreOpen', () => ({
+  hasClusterPreOpenHooks: testRunner.fn(() => true),
+  runClusterPreOpenHooks: testRunner.fn(),
 }));
-vi.mock('../stateless/findKubeconfigByClusterName', () => ({
-  findKubeconfigByClusterName: vi.fn(),
+rs.mock('../stateless/findKubeconfigByClusterName', () => ({
+  findKubeconfigByClusterName: testRunner.fn(),
 }));
 
 const accepted = encodeBase64(`apiVersion: v1
@@ -76,16 +75,16 @@ users:
 `);
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  testRunner.clearAllMocks();
   resetPreparedClusterConnections();
   rememberAcceptedStoredKubeconfigs(1, [accepted]);
-  vi.mocked(runClusterPreOpenHooks).mockResolvedValue(undefined);
-  vi.mocked(findKubeconfigByClusterName).mockResolvedValue(accepted);
+  testRunner.mocked(runClusterPreOpenHooks).mockResolvedValue(undefined);
+  testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(accepted);
 });
 
 it('does not rerun preparation when the auth probe changes useToken', async () => {
   const client = new QueryClient();
-  const dispatch = vi.fn();
+  const dispatch = testRunner.fn();
   const config = { name: 'cluster-a', auth_type: '' };
   const first = clusterPreOpenOptions('cluster-a', config, true, 0, dispatch);
   const second = clusterPreOpenOptions(
@@ -129,11 +128,13 @@ it('keeps dynamic readiness false after a restart until a non-null snapshot arri
 it('keeps an unrelated stored revision from changing a target preparation key', () => {
   rememberAcceptedStoredKubeconfigs(0, [accepted]);
   rememberAcceptedStoredKubeconfigs(1, [accepted, otherAccepted]);
-  const first = clusterPreOpenOptions('cluster-a', null, true, 0, vi.fn(), true, 0);
-  const second = clusterPreOpenOptions('cluster-a', null, true, 0, vi.fn(), true, 1);
+  const first = clusterPreOpenOptions('cluster-a', null, true, 0, testRunner.fn(), true, 0);
+  const second = clusterPreOpenOptions('cluster-a', null, true, 0, testRunner.fn(), true, 1);
   expect(second.queryKey).toEqual(first.queryKey);
-  expect(clusterPreOpenOptions('cluster-b', null, true, 0, vi.fn(), true, 1).queryKey).not.toEqual(
-    clusterPreOpenOptions('cluster-b', null, true, 0, vi.fn(), true, 0).queryKey
+  expect(
+    clusterPreOpenOptions('cluster-b', null, true, 0, testRunner.fn(), true, 1).queryKey
+  ).not.toEqual(
+    clusterPreOpenOptions('cluster-b', null, true, 0, testRunner.fn(), true, 0).queryKey
   );
 });
 
@@ -162,14 +163,14 @@ it('retains a prepared connection for the full background read', async () => {
     { name: 'cluster-a', auth_type: '' },
     true,
     0,
-    vi.fn(),
+    testRunner.fn(),
     true,
     1
   );
 
   await withPreparedCluster(client, options, new AbortController().signal, async () => {
     expect(await resolveClusterRequestKubeconfig('cluster-a')).toBe(accepted);
-    vi.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement');
+    testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue('replacement');
     expect(await resolveClusterRequestKubeconfig('cluster-a')).toBe(accepted);
     return 'read complete';
   });
@@ -279,13 +280,13 @@ users:
   expect(getAcceptedStoredKubeconfig('cluster-a', 1)).toBe(imported);
   expect(getAcceptedStoredKubeconfig('cluster-b', 1)).toBe(multiContext);
 
-  vi.mocked(findKubeconfigByClusterName).mockResolvedValue(multiContext);
+  testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(multiContext);
   const options = clusterPreOpenOptions(
     'cluster-b',
     { name: 'cluster-b', auth_type: '' },
     true,
     0,
-    vi.fn(),
+    testRunner.fn(),
     true,
     1
   );
@@ -302,8 +303,8 @@ it('preserves a sibling from a multi-context document when a hook publishes one 
   );
   const updated = encodeBase64('contexts:\n- name: cluster-a\n  context:\n    cluster: tunnel');
   rememberAcceptedStoredKubeconfigs(1, [shared]);
-  vi.mocked(findKubeconfigByClusterName).mockResolvedValue(updated);
-  vi.mocked(runClusterPreOpenHooks).mockImplementation(async context => {
+  testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(updated);
+  testRunner.mocked(runClusterPreOpenHooks).mockImplementation(async context => {
     if (context.cluster === 'cluster-a')
       beginPreparationOwnedKubeconfigMutation(
         updated,
@@ -311,7 +312,7 @@ it('preserves a sibling from a multi-context document when a hook publishes one 
         context.preparationRunId
       ).commit();
   });
-  const options = clusterPreOpenOptions('cluster-a', null, true, 0, vi.fn(), true, 1);
+  const options = clusterPreOpenOptions('cluster-a', null, true, 0, testRunner.fn(), true, 1);
   await withPreparedCluster(
     new QueryClient(),
     options,
@@ -320,8 +321,8 @@ it('preserves a sibling from a multi-context document when a hook publishes one 
   );
   expect(getAcceptedStoredKubeconfig('sibling', 1)).toBe(shared);
   expect(getAcceptedStoredKubeconfig('cluster-a', 1)).toBe(updated);
-  vi.mocked(findKubeconfigByClusterName).mockResolvedValue(shared);
-  const sibling = clusterPreOpenOptions('sibling', null, true, 0, vi.fn(), true, 1);
+  testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(shared);
+  const sibling = clusterPreOpenOptions('sibling', null, true, 0, testRunner.fn(), true, 1);
   await expect(
     withPreparedCluster(new QueryClient(), sibling, new AbortController().signal, async () => {})
   ).resolves.toBeUndefined();
@@ -330,18 +331,26 @@ it('preserves a sibling from a multi-context document when a hook publishes one 
 it('invalidates an exact external rollback after a hook endpoint was accepted', () => {
   const updated = encodeBase64('contexts:\n- name: cluster-a\n  context:\n    cluster: tunnel');
   rememberAcceptedStoredKubeconfigs(1, [accepted]);
-  const before = clusterPreOpenOptions('cluster-a', null, true, 0, vi.fn(), true, 1).queryKey;
+  const before = clusterPreOpenOptions(
+    'cluster-a',
+    null,
+    true,
+    0,
+    testRunner.fn(),
+    true,
+    1
+  ).queryKey;
   const run = beginClusterPreparationRun('cluster-a', new AbortController().signal);
   beginPreparationOwnedKubeconfigMutation(updated, 'cluster-a', run.id).commit();
   completeClusterConnectionPreparation('cluster-a', { stored: true, kubeconfig: updated });
   run.release();
-  expect(clusterPreOpenOptions('cluster-a', null, true, 0, vi.fn(), true, 1).queryKey).toEqual(
-    before
-  );
+  expect(
+    clusterPreOpenOptions('cluster-a', null, true, 0, testRunner.fn(), true, 1).queryKey
+  ).toEqual(before);
   rememberAcceptedStoredKubeconfigs(2, [accepted]);
-  expect(clusterPreOpenOptions('cluster-a', null, true, 0, vi.fn(), true, 2).queryKey).not.toEqual(
-    before
-  );
+  expect(
+    clusterPreOpenOptions('cluster-a', null, true, 0, testRunner.fn(), true, 2).queryKey
+  ).not.toEqual(before);
 });
 
 it('accepts a kubeconfig endpoint update committed by the current preparation run', async () => {
@@ -361,16 +370,16 @@ users:
   user:
     token: accepted
 `);
-  vi.mocked(runClusterPreOpenHooks).mockImplementation(async () => {
+  testRunner.mocked(runClusterPreOpenHooks).mockImplementation(async () => {
     beginPreparationOwnedKubeconfigMutation(updated, 'cluster-a').commit();
   });
-  vi.mocked(findKubeconfigByClusterName).mockResolvedValue(updated);
+  testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(updated);
   const options = clusterPreOpenOptions(
     'cluster-a',
     { name: 'cluster-a', auth_type: '' },
     true,
     0,
-    vi.fn(),
+    testRunner.fn(),
     true,
     1
   );
@@ -402,16 +411,16 @@ users:
   user:
     token: created
 `);
-  vi.mocked(runClusterPreOpenHooks).mockImplementation(async () => {
+  testRunner.mocked(runClusterPreOpenHooks).mockImplementation(async () => {
     beginPreparationOwnedKubeconfigMutation(created, 'cluster-a').commit();
   });
-  vi.mocked(findKubeconfigByClusterName).mockResolvedValue(created);
+  testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(created);
   const options = clusterPreOpenOptions(
     'cluster-a',
     { name: 'cluster-a', auth_type: '' },
     true,
     0,
-    vi.fn()
+    testRunner.fn()
   );
 
   await withPreparedCluster(
@@ -444,13 +453,13 @@ users:
   user:
     token: accepted
 `);
-  vi.mocked(findKubeconfigByClusterName).mockResolvedValue(updated);
+  testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(updated);
   const options = clusterPreOpenOptions(
     'cluster-a',
     { name: 'cluster-a', auth_type: '' },
     true,
     0,
-    vi.fn(),
+    testRunner.fn(),
     true,
     1
   );
@@ -461,7 +470,7 @@ users:
 });
 
 it('does not attribute an overlapping import to the active preparation run', async () => {
-  vi.mocked(runClusterPreOpenHooks).mockImplementation(async () => {
+  testRunner.mocked(runClusterPreOpenHooks).mockImplementation(async () => {
     beginClusterConnectionKubeconfigMutation(accepted, 'cluster-a').commit();
   });
   const updated = encodeBase64(`apiVersion: v1
@@ -474,13 +483,13 @@ clusters:
   cluster:
     server: https://independent.example
 `);
-  vi.mocked(findKubeconfigByClusterName).mockResolvedValue(updated);
+  testRunner.mocked(findKubeconfigByClusterName).mockResolvedValue(updated);
   const options = clusterPreOpenOptions(
     'cluster-a',
     { name: 'cluster-a', auth_type: '' },
     true,
     0,
-    vi.fn(),
+    testRunner.fn(),
     true,
     1
   );

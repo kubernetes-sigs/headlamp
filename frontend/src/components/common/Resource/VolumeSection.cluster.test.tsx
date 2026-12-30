@@ -16,13 +16,12 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
 import { createMuiTheme } from '../../../lib/themes';
 import { TestContext } from '../../../test';
 import { VolumeSection } from './Resource';
 
 // Record the cluster each volume link is opened in, without the router or drawer.
-vi.mock('../Link', () => ({
+rs.mock('../Link', () => ({
   default: (props: any) => (
     <a
       href={`/${props.routeName}/${props.params.namespace}/${props.params.name}`}

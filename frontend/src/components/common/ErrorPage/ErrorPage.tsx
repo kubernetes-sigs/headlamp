@@ -27,7 +27,7 @@ import { styled } from '@mui/system';
 import { useSnackbar } from 'notistack';
 import React from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import headlampBrokenImage from '../../../assets/headlamp-broken.svg';
+import headlampBrokenImage from '../../../assets/headlamp-broken.svg?url';
 import {
   getErrorPageGraphic,
   getErrorPageTitle,

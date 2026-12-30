@@ -22,14 +22,14 @@ import { TestContext } from '../../test';
 import L4RouteDetails from './L4RouteDetails';
 import L4RouteList from './L4RouteList';
 
-const { mockDetailsGrid, mockResourceListView } = vi.hoisted(() => ({
-  mockDetailsGrid: vi.fn(),
-  mockResourceListView: vi.fn(),
+const { mockDetailsGrid, mockResourceListView } = rs.hoisted(() => ({
+  mockDetailsGrid: testRunner.fn(),
+  mockResourceListView: testRunner.fn(),
 }));
 
 const theme = createMuiTheme({ base: 'light', name: 'light' });
 
-vi.mock('../common/Resource', () => {
+rs.mock('../common/Resource', () => {
   return {
     DetailsGrid: (props: any) => {
       mockDetailsGrid(props);
@@ -38,18 +38,18 @@ vi.mock('../common/Resource', () => {
   };
 });
 
-vi.mock('../../lib/k8s/tcpRoute', () => ({
+rs.mock('../../lib/k8s/tcpRoute', () => ({
   default: { kind: 'TCPRoute' },
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockResourceListView(props);
     return null;
   },
 }));
 
-vi.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: (props: any) => {
     const collection = props.routeName === 'gateway' ? 'gateways' : 'services';
     return (
@@ -63,7 +63,7 @@ vi.mock('../common/Link', () => ({
   },
 }));
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key.split('|').pop() ?? key }),
 }));
 

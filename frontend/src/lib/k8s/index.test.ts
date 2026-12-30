@@ -21,7 +21,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { Provider } from 'react-redux';
-import { afterEach, beforeEach, vi } from 'vitest';
 import { useClusterTags } from '../../components/App/Home/useClusterTags';
 import { loadClusterTags, storeClusterTags } from '../../helpers/clusterTags';
 import configReducer, { setConfig, setStatelessConfig } from '../../redux/configSlice';
@@ -145,7 +144,7 @@ it('refreshes Home and Settings tags after a context save with unchanged names',
     })
   );
   storeClusterTags('test', { env: 'local' });
-  const update = vi
+  const update = rs
     .spyOn(clusterApi, 'updateClusterTags')
     .mockResolvedValue({ clusters: { test: saved } });
   const wrapper = ({ children }: { children: ReactNode }) =>
@@ -213,13 +212,13 @@ it('publishes only the saved browser target and preserves a duplicate sibling fr
     })
   );
   store.dispatch(setStatelessConfig({ statelessClusters: { a, b: displayedB } }));
-  const update = vi
+  const update = rs
     .spyOn(stateless, 'updateStatelessClusterTags')
     .mockResolvedValue('first-document');
-  const configs = vi
+  const configs = rs
     .spyOn(stateless, 'readStatelessClusterTagTarget')
     .mockResolvedValue('first-document');
-  const parse = vi
+  const parse = rs
     .spyOn(clusterApi, 'parseKubeConfig')
     .mockResolvedValue({ clusters: [savedA, firstB] });
   const wrapper = ({ children }: { children: ReactNode }) =>
@@ -280,7 +279,7 @@ it('isolates delayed save failures and busy state across selection changes with 
   );
   let failA!: (error: Error) => void;
   let finishB!: (config: { clusters: Record<string, Cluster> }) => void;
-  const update = vi
+  const update = rs
     .spyOn(clusterApi, 'updateClusterTags')
     .mockReturnValueOnce(new Promise((_resolve, reject) => (failA = reject)))
     .mockReturnValueOnce(new Promise(resolve => (finishB = resolve)));
@@ -324,11 +323,11 @@ it('isolates delayed save failures and busy state across selection changes with 
   }
 });
 
-vi.mock('./api/v1/clusterRequests', async () => {
-  const actual = await vi.importActual<typeof import('./api/v1/clusterRequests')>(
-    './api/v1/clusterRequests'
-  );
-  return { ...actual, clusterRequest: vi.fn() };
+rs.mock('./api/v1/clusterRequests', () => {
+  return {
+    ...rs.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
+    clusterRequest: testRunner.fn(),
+  };
 });
 
 // Remove NetworkPolicy and ControllerRevision since we don't have list/details pages for them.
@@ -602,7 +601,7 @@ describe('useClustersVersion', () => {
   }
 
   beforeEach(() => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     queryClient = new QueryClient({
       defaultOptions: {
         queries: {
@@ -616,13 +615,13 @@ describe('useClustersVersion', () => {
 
   afterEach(() => {
     queryClient.clear();
-    vi.resetAllMocks();
-    vi.restoreAllMocks();
-    vi.useRealTimers();
+    testRunner.resetAllMocks();
+    testRunner.restoreAllMocks();
+    testRunner.useRealTimers();
   });
 
   test('returns versions and errors by cluster name', async () => {
-    const request = vi.mocked(clusterRequest);
+    const request = testRunner.mocked(clusterRequest);
     request.mockImplementation((_path, params) => {
       if (params?.cluster === 'unavailable') {
         return Promise.reject(new Error('unavailable'));
@@ -642,23 +641,23 @@ describe('useClustersVersion', () => {
   });
 
   test('pauses polling while hidden and refetches immediately when visible', async () => {
-    const request = vi.mocked(clusterRequest).mockResolvedValue({ gitVersion: 'v1.32.0' });
-    const visibilityState = vi.spyOn(document, 'visibilityState', 'get');
+    const request = testRunner.mocked(clusterRequest).mockResolvedValue({ gitVersion: 'v1.32.0' });
+    const visibilityState = testRunner.spyOn(document, 'visibilityState', 'get');
     visibilityState.mockReturnValue('visible');
 
     renderHook(() => useClustersVersion([{ name: 'cluster' }] as Cluster[]), {
       wrapper,
     });
-    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    await testRunner.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
 
     visibilityState.mockReturnValue('hidden');
     act(() => window.dispatchEvent(new Event('visibilitychange')));
-    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    await act(() => testRunner.advanceTimersByTimeAsync(20_000));
     expect(request).toHaveBeenCalledTimes(1);
 
     visibilityState.mockReturnValue('visible');
     act(() => window.dispatchEvent(new Event('visibilitychange')));
-    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    await testRunner.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
   });
 });
 

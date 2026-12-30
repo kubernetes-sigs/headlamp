@@ -15,7 +15,6 @@
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
 import type Pod from '../../lib/k8s/pod';
 import {
   filterPod,
@@ -27,9 +26,9 @@ import {
   resourceCellValue,
 } from './List';
 
-const { mockTranslation, listViewProps } = vi.hoisted(() => ({
+const { mockTranslation, listViewProps } = rs.hoisted(() => ({
   listViewProps: { current: null as any },
-  mockTranslation: vi.fn((key: string, values?: Record<string, string>) => {
+  mockTranslation: testRunner.fn((key: string, values?: Record<string, string>) => {
     const label = key.split('|').at(-1)!;
     return Object.entries(values ?? {}).reduce(
       (result, [name, value]) => result.replace(`{{ ${name} }}`, value),
@@ -38,30 +37,30 @@ const { mockTranslation, listViewProps } = vi.hoisted(() => ({
   }),
 }));
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: mockTranslation }),
   initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 
-vi.mock('@iconify/react', () => ({
+rs.mock('@iconify/react', () => ({
   Icon: (props: any) => <span data-icon={props.icon} style={props.style} />,
 }));
 
-vi.mock('../../lib/k8s/pod', () => ({
+rs.mock('../../lib/k8s/pod', () => ({
   default: class Pod {},
 }));
 
-vi.mock('../../lib/k8s/PodMetrics', () => ({
+rs.mock('../../lib/k8s/PodMetrics', () => ({
   METRIC_REFETCH_INTERVAL_MS: 30_000,
   PodMetrics: class PodMetrics {},
 }));
 
-vi.mock('../common', () => ({
+rs.mock('../common', () => ({
   CreateResourceButton: () => null,
 }));
 
-vi.mock('../common/Tooltip', async importOriginal => {
-  const original = await importOriginal();
+rs.mock('../common/Tooltip', () => {
+  const original = rs.requireActual<typeof import('../common/Tooltip')>('../common/Tooltip');
   if (typeof original !== 'object' || original === null) {
     throw new Error('Tooltip module is not an object');
   }
@@ -72,7 +71,7 @@ vi.mock('../common/Tooltip', async importOriginal => {
   };
 });
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     listViewProps.current = props;
     return (
@@ -84,7 +83,7 @@ vi.mock('../common/Resource/ResourceListView', () => ({
   },
 }));
 
-vi.mock('../common/Resource/ResourceTable', () => ({
+rs.mock('../common/Resource/ResourceTable', () => ({
   useThrottle: (value: unknown) => value,
 }));
 
@@ -103,7 +102,7 @@ describe('PodListRenderer', () => {
 
   it('shows loaded counts and disables load more while a page is loading', async () => {
     let finishLoading!: () => void;
-    const onLoadMore = vi.fn(() => new Promise<void>(resolve => (finishLoading = resolve)));
+    const onLoadMore = testRunner.fn(() => new Promise<void>(resolve => (finishLoading = resolve)));
 
     render(
       <PodListRenderer

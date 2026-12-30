@@ -17,7 +17,6 @@
 import { createTheme, ThemeProvider } from '@mui/material/styles';
 import { act, render, screen } from '@testing-library/react';
 import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
 import type { RevisionInfo } from '../../../lib/k8s/rollback';
 import { TestContext } from '../../../test';
 import RevisionHistorySection from './RevisionHistorySection';
@@ -92,7 +91,7 @@ describe('RevisionHistorySection', () => {
       },
     ];
     const resource = createResource({
-      getRevisionHistory: vi.fn().mockResolvedValue(revisions),
+      getRevisionHistory: testRunner.fn().mockResolvedValue(revisions),
     });
 
     renderWithTheme(<RevisionHistorySection resource={resource} />);
@@ -108,7 +107,7 @@ describe('RevisionHistorySection', () => {
 
   it('shows empty state when revision history is empty', async () => {
     const resource = createResource({
-      getRevisionHistory: vi.fn().mockResolvedValue([]),
+      getRevisionHistory: testRunner.fn().mockResolvedValue([]),
     });
 
     renderWithTheme(<RevisionHistorySection resource={resource} />);
@@ -118,7 +117,7 @@ describe('RevisionHistorySection', () => {
 
   it('shows error message when getRevisionHistory rejects with Error or string', async () => {
     const resourceWithError = createResource({
-      getRevisionHistory: vi.fn().mockRejectedValue(new Error('API unavailable')),
+      getRevisionHistory: testRunner.fn().mockRejectedValue(new Error('API unavailable')),
     });
 
     const { rerender } = renderWithTheme(<RevisionHistorySection resource={resourceWithError} />);
@@ -129,7 +128,7 @@ describe('RevisionHistorySection', () => {
 
     const resourceWithStringErr = createResource({
       resourceVersion: '2',
-      getRevisionHistory: vi.fn().mockRejectedValue('network timeout'),
+      getRevisionHistory: testRunner.fn().mockRejectedValue('network timeout'),
     });
 
     rerender(

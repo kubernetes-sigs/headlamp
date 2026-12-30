@@ -16,10 +16,9 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import { vi } from 'vitest';
 
-// Hoist the MockKubeObject before any imports so vi.mock can use it
-const { MockKubeObject, mockClusterAction } = vi.hoisted(() => {
+// Hoist the MockKubeObject before any imports so rs.mock can use it
+const { MockKubeObject, mockClusterAction } = rs.hoisted(() => {
   class MockKubeObject {
     jsonData: any;
     static kind = '';
@@ -37,25 +36,27 @@ const { MockKubeObject, mockClusterAction } = vi.hoisted(() => {
     }
   }
   // eslint-disable-next-line no-unused-vars
-  const mockClusterAction = vi.fn((..._args: any[]) => ({ type: 'clusterAction/mock' }));
+  const mockClusterAction = testRunner.fn((..._args: any[]) => ({ type: 'clusterAction/mock' }));
   return { MockKubeObject, mockClusterAction };
 });
 
-vi.mock('../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
-vi.mock('../../lib/k8s/namespace', () => ({
+rs.mock('../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
+rs.mock('../../lib/k8s/namespace', () => ({
   __esModule: true,
   default: MockKubeObject,
 }));
 
-vi.mock('../../redux/clusterActionSlice', async () => {
-  const actual = await vi.importActual('../../redux/clusterActionSlice');
+rs.mock('../../redux/clusterActionSlice', () => {
+  const actual = rs.requireActual<typeof import('../../redux/clusterActionSlice')>(
+    '../../redux/clusterActionSlice'
+  );
   return {
     ...actual,
     clusterAction: mockClusterAction,
   };
 });
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options?: any) => {
       if (options?.projectName) {
@@ -66,7 +67,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('../common/Resource/AuthVisible', () => ({
+rs.mock('../common/Resource/AuthVisible', () => ({
   __esModule: true,
   default: ({ children }: any) => <div>{children}</div>,
 }));
@@ -77,7 +78,7 @@ import { ProjectDeleteDialog } from './ProjectDeleteDialog';
 import { PROJECT_ID_LABEL } from './projectUtils';
 
 describe('ProjectDeleteDialog', () => {
-  const mockOnClose = vi.fn();
+  const mockOnClose = testRunner.fn();
   const mockProject = {
     id: 'test-project',
     namespaces: ['ns1', 'ns2'],
@@ -87,20 +88,20 @@ describe('ProjectDeleteDialog', () => {
     [
       {
         metadata: { name: 'ns1' },
-        getAuthorization: vi.fn().mockResolvedValue({
+        getAuthorization: testRunner.fn().mockResolvedValue({
           status: { allowed: true },
         }),
-        delete: vi.fn().mockResolvedValue(undefined),
-        update: vi.fn().mockResolvedValue(undefined),
+        delete: testRunner.fn().mockResolvedValue(undefined),
+        update: testRunner.fn().mockResolvedValue(undefined),
         jsonData: { metadata: { name: 'ns1', labels: { [PROJECT_ID_LABEL]: 'test-project' } } },
       },
       {
         metadata: { name: 'ns2' },
-        getAuthorization: vi.fn().mockResolvedValue({
+        getAuthorization: testRunner.fn().mockResolvedValue({
           status: { allowed: true },
         }),
-        delete: vi.fn().mockResolvedValue(undefined),
-        update: vi.fn().mockResolvedValue(undefined),
+        delete: testRunner.fn().mockResolvedValue(undefined),
+        update: testRunner.fn().mockResolvedValue(undefined),
         jsonData: { metadata: { name: 'ns2', labels: { [PROJECT_ID_LABEL]: 'test-project' } } },
       },
     ] as any;
@@ -124,7 +125,7 @@ describe('ProjectDeleteDialog', () => {
   });
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     mockClusterAction.mockReturnValue({ type: 'clusterAction/mock' });
   });
 
@@ -219,10 +220,10 @@ describe('ProjectDeleteDialog', () => {
       {
         metadata: { name: 'ns1' },
         cluster: 'cluster-a',
-        getAuthorization: vi.fn().mockResolvedValue({
+        getAuthorization: testRunner.fn().mockResolvedValue({
           status: { allowed: true },
         }),
-        update: vi.fn().mockResolvedValue(undefined),
+        update: testRunner.fn().mockResolvedValue(undefined),
         jsonData: {
           metadata: {
             name: 'ns1',
@@ -233,10 +234,10 @@ describe('ProjectDeleteDialog', () => {
       {
         metadata: { name: 'ns1' },
         cluster: 'cluster-b',
-        getAuthorization: vi.fn().mockResolvedValue({
+        getAuthorization: testRunner.fn().mockResolvedValue({
           status: { allowed: true },
         }),
-        update: vi.fn().mockResolvedValue(undefined),
+        update: testRunner.fn().mockResolvedValue(undefined),
         jsonData: {
           metadata: {
             name: 'ns1',

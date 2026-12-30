@@ -18,11 +18,10 @@ import List from '@mui/material/List';
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { vi } from 'vitest';
 import { createMuiTheme } from '../../lib/themes';
 import SidebarItem, { SidebarItemProps } from './SidebarItem';
 
-vi.mock('../../lib/k8s', () => ({
+rs.mock('../../lib/k8s', () => ({
   useSelectedClusters: () => [],
 }));
 

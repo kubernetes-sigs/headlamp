@@ -17,7 +17,6 @@
 import { QueryObserver } from '@tanstack/react-query';
 import { IDBFactory } from 'fake-indexeddb';
 import nock from 'nock';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAppUrl } from '../helpers/getAppUrl';
 import store from '../redux/stores/store';
 import { logout, setToken } from './auth';
@@ -96,14 +95,14 @@ describe('credential auth cache lifecycle', () => {
   const unsubscribers: (() => void)[] = [];
   beforeEach(() => {
     queryClient.clear();
-    vi.stubGlobal('indexedDB', new IDBFactory());
+    testRunner.stubGlobal('indexedDB', new IDBFactory());
   });
   afterEach(() => {
     unsubscribers.splice(0).forEach(unsubscribe => unsubscribe());
     queryClient.clear();
     nock.cleanAll();
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
+    testRunner.restoreAllMocks();
+    testRunner.unstubAllGlobals();
   });
 
   function observe(queryFn: () => Promise<string>) {
@@ -114,7 +113,7 @@ describe('credential auth cache lifecycle', () => {
   function mockWrite(token: string | null, override: boolean) {
     if (override) {
       const state = store.getState();
-      vi.spyOn(store, 'getState').mockReturnValue({
+      testRunner.spyOn(store, 'getState').mockReturnValue({
         ...state,
         ui: { ...state.ui, functionsToOverride: { setToken: () => true } },
       });
@@ -139,7 +138,7 @@ describe('credential auth cache lifecycle', () => {
       if (mode !== 'popup') mockWrite('replacement', mode === 'override');
       const writing =
         mode === 'popup' ? invalidateClusterUserInfo() : setToken('sample', 'replacement');
-      await vi.waitFor(() => expect(queryClient.getQueryData(key)).toBeUndefined());
+      await testRunner.waitFor(() => expect(queryClient.getQueryData(key)).toBeUndefined());
       if (observer) {
         expect(observer.getCurrentResult().isSuccess).toBe(false);
         pending[0].resolve('late-old-success');
@@ -150,7 +149,9 @@ describe('credential auth cache lifecycle', () => {
       }
       await writing;
       const current = observer ?? observe(async () => 'current-success');
-      await vi.waitFor(() => expect(current.getCurrentResult().data).toBe('current-success'));
+      await testRunner.waitFor(() =>
+        expect(current.getCurrentResult().data).toBe('current-success')
+      );
       expect(queryClient.getQueryData(['auth', 'other'])).toBe(
         mode === 'popup' ? undefined : 'other-success'
       );
@@ -182,7 +183,7 @@ describe('credential auth cache lifecycle', () => {
   it('failed token SET leaves current auth intact', async () => {
     queryClient.setQueryData(key, 'current-authenticated');
     nock(getAppUrl()).post('/clusters/sample/set-token', { token: 'bad-write' }).reply(500, {});
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
     await expect(setToken('sample', 'bad-write')).rejects.toMatchObject({ status: 500 });
     expect(queryClient.getQueryData(key)).toBe('current-authenticated');
   });
@@ -196,7 +197,7 @@ describe('credential auth cache lifecycle', () => {
           preparationSignal = signal;
         }),
     });
-    await vi.waitFor(() => expect(preparationSignal).toBeDefined());
+    await testRunner.waitFor(() => expect(preparationSignal).toBeDefined());
 
     resetAccessibleNamespaces('cluster-a');
 
@@ -214,7 +215,7 @@ describe('credential auth cache lifecycle', () => {
         }),
     });
     queryClient.setQueryData(['clusterMe', 'cluster-a'], { name: 'stale' });
-    await vi.waitFor(() => expect(preparationSignal).toBeDefined());
+    await testRunner.waitFor(() => expect(preparationSignal).toBeDefined());
 
     resetAccessibleNamespaces('cluster-a', { preserveActivePreOpen: true });
 
@@ -233,7 +234,7 @@ describe('credential auth cache lifecycle', () => {
           settingsSignal = signal;
         }),
     });
-    await vi.waitFor(() => expect(settingsSignal).toBeDefined());
+    await testRunner.waitFor(() => expect(settingsSignal).toBeDefined());
 
     resetAccessibleNamespaces('cluster-a', { preserveActivePreOpen: true });
 
@@ -245,20 +246,20 @@ describe('credential auth cache lifecycle', () => {
   it('cancels preparation and settings queries for identity changes from another tab', async () => {
     const channels: Array<{
       onmessage: ((event: MessageEvent) => void) | null;
-      postMessage: ReturnType<typeof vi.fn>;
+      postMessage: ReturnType<typeof testRunner.fn>;
     }> = [];
-    vi.stubGlobal(
+    testRunner.stubGlobal(
       'BroadcastChannel',
       class {
         onmessage: ((event: MessageEvent) => void) | null = null;
-        postMessage = vi.fn();
+        postMessage = testRunner.fn();
 
         constructor() {
           channels.push(this);
         }
       }
     );
-    vi.resetModules();
+    rs.resetModules();
 
     try {
       const secondTab = await import('./queryClient');
@@ -270,7 +271,7 @@ describe('credential auth cache lifecycle', () => {
             preparationSignal = signal;
           }),
       });
-      await vi.waitFor(() => expect(preparationSignal).toBeDefined());
+      await testRunner.waitFor(() => expect(preparationSignal).toBeDefined());
       secondTab.queryClient.setQueryData(['cluster-defined-settings', 'cluster-a'], {
         stale: true,
       });
@@ -307,8 +308,8 @@ describe('credential auth cache lifecycle', () => {
       });
       await expect(preparation).rejects.toBeDefined();
     } finally {
-      vi.unstubAllGlobals();
-      vi.resetModules();
+      testRunner.unstubAllGlobals();
+      rs.resetModules();
     }
   });
 });

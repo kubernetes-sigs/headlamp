@@ -14,33 +14,31 @@
  * limitations under the License.
  */
 
-import { describe, expect, it, vi } from 'vitest';
-
-vi.mock('../cluster', () => ({
-  formatClusterPathParam: vi.fn(),
-  getCluster: vi.fn(),
-  getSelectedClusters: vi.fn(),
+rs.mock('../cluster', () => ({
+  formatClusterPathParam: testRunner.fn(),
+  getCluster: testRunner.fn(),
+  getSelectedClusters: testRunner.fn(),
 }));
-vi.mock('../../helpers/clusterSettings', () => ({ loadClusterSettings: vi.fn() }));
-vi.mock('../router/createRouteURL', () => ({ createRouteURL: vi.fn() }));
-vi.mock('../util', () => ({ timeAgo: vi.fn() }));
-vi.mock('./api/v1/clusterRequests', () => ({ post: vi.fn() }));
-vi.mock('./api/v1/factories', () => ({
-  apiFactory: vi.fn(),
-  apiFactoryWithNamespace: vi.fn(),
+rs.mock('../../helpers/clusterSettings', () => ({ loadClusterSettings: testRunner.fn() }));
+rs.mock('../router/createRouteURL', () => ({ createRouteURL: testRunner.fn() }));
+rs.mock('../util', () => ({ timeAgo: testRunner.fn() }));
+rs.mock('./api/v1/clusterRequests', () => ({ post: testRunner.fn() }));
+rs.mock('./api/v1/factories', () => ({
+  apiFactory: testRunner.fn(),
+  apiFactoryWithNamespace: testRunner.fn(),
 }));
-vi.mock('./api/v1/hooks', () => ({
-  useConnectApi: vi.fn(),
-  useSelectedClusters: vi.fn(),
+rs.mock('./api/v1/hooks', () => ({
+  useConnectApi: testRunner.fn(),
+  useSelectedClusters: testRunner.fn(),
 }));
-vi.mock('./api/v2/hooks', () => ({ useKubeObject: vi.fn() }));
-vi.mock('./api/v2/useKubeObjectList', () => ({
-  makeListRequests: vi.fn(),
-  useKubeObjectList: vi.fn(),
+rs.mock('./api/v2/hooks', () => ({ useKubeObject: testRunner.fn() }));
+rs.mock('./api/v2/useKubeObjectList', () => ({
+  makeListRequests: testRunner.fn(),
+  useKubeObjectList: testRunner.fn(),
 }));
-vi.mock('./patchUtils', () => ({
-  computePatchOperations: vi.fn(),
-  computeRawPatchCount: vi.fn(),
+rs.mock('./patchUtils', () => ({
+  computePatchOperations: testRunner.fn(),
+  computeRawPatchCount: testRunner.fn(),
 }));
 
 import TCPRoute from './tcpRoute';

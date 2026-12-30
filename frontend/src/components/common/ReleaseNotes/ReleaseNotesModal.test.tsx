@@ -18,7 +18,7 @@ import { render, screen, waitForElementToBeRemoved, within } from '@testing-libr
 import userEvent from '@testing-library/user-event';
 import ReleaseNotesModal from './ReleaseNotesModal';
 
-vi.mock('@iconify/react', () => ({ Icon: () => null }));
+rs.mock('@iconify/react', () => ({ Icon: () => null }));
 
 describe('ReleaseNotesModal', () => {
   it('renders GitHub release-note tables and HTML images', () => {

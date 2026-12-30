@@ -15,10 +15,9 @@
  */
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import LegalDocuments from './LegalDocuments';
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.split('|').pop() ?? key,
   }),
@@ -63,13 +62,13 @@ describe('LegalDocuments', () => {
   });
 
   it('lists manifest-declared documents and closes opened content', async () => {
-    const getLegalDocument = vi.fn().mockResolvedValue({
+    const getLegalDocument = testRunner.fn().mockResolvedValue({
       success: true,
       content: 'license text',
     });
     window.desktopApi = {
       ...desktopApiBase,
-      getLegalDocuments: vi.fn().mockResolvedValue([
+      getLegalDocuments: testRunner.fn().mockResolvedValue([
         { id: 'license', title: 'License agreement' },
         { id: 'notices', title: 'Third-party notices' },
       ]),
@@ -96,8 +95,8 @@ describe('LegalDocuments', () => {
   ] as const)('handles document result %#', async (result, expected) => {
     window.desktopApi = {
       ...desktopApiBase,
-      getLegalDocuments: vi.fn().mockResolvedValue([{ id: 'license', title: 'License' }]),
-      getLegalDocument: vi.fn().mockResolvedValue(result),
+      getLegalDocuments: testRunner.fn().mockResolvedValue([{ id: 'license', title: 'License' }]),
+      getLegalDocument: testRunner.fn().mockResolvedValue(result),
     };
 
     render(<LegalDocuments />);
@@ -115,8 +114,8 @@ describe('LegalDocuments', () => {
   it('reports rejected document requests', async () => {
     window.desktopApi = {
       ...desktopApiBase,
-      getLegalDocuments: vi.fn().mockResolvedValue([{ id: 'license', title: 'License' }]),
-      getLegalDocument: vi.fn().mockRejectedValue(new Error('IPC failed')),
+      getLegalDocuments: testRunner.fn().mockResolvedValue([{ id: 'license', title: 'License' }]),
+      getLegalDocument: testRunner.fn().mockRejectedValue(new Error('IPC failed')),
     };
 
     render(<LegalDocuments />);
@@ -130,11 +129,11 @@ describe('LegalDocuments', () => {
     const notices = createDeferred<{ success: true; content: string }>();
     window.desktopApi = {
       ...desktopApiBase,
-      getLegalDocuments: vi.fn().mockResolvedValue([
+      getLegalDocuments: testRunner.fn().mockResolvedValue([
         { id: 'license', title: 'License' },
         { id: 'notices', title: 'Notices' },
       ]),
-      getLegalDocument: vi.fn((id: string) =>
+      getLegalDocument: testRunner.fn((id: string) =>
         id === 'license' ? license.promise : notices.promise
       ),
     };
@@ -158,11 +157,11 @@ describe('LegalDocuments', () => {
     const license = createDeferred<{ success: true; content: string }>();
     window.desktopApi = {
       ...desktopApiBase,
-      getLegalDocuments: vi.fn().mockResolvedValue([
+      getLegalDocuments: testRunner.fn().mockResolvedValue([
         { id: 'license', title: 'License' },
         { id: 'notices', title: 'Notices' },
       ]),
-      getLegalDocument: vi.fn((id: string) =>
+      getLegalDocument: testRunner.fn((id: string) =>
         id === 'license'
           ? license.promise
           : Promise.resolve({ success: true, content: 'notices text' })
@@ -185,7 +184,7 @@ describe('LegalDocuments', () => {
   it('reports rejected document-list requests', async () => {
     window.desktopApi = {
       ...desktopApiBase,
-      getLegalDocuments: vi.fn().mockRejectedValue(new Error('IPC failed')),
+      getLegalDocuments: testRunner.fn().mockRejectedValue(new Error('IPC failed')),
     };
 
     render(<LegalDocuments />);
@@ -197,7 +196,7 @@ describe('LegalDocuments', () => {
     let resolveDocuments: (documents: Array<{ id: string; title: string }>) => void = () => {};
     window.desktopApi = {
       ...desktopApiBase,
-      getLegalDocuments: vi.fn().mockReturnValue(
+      getLegalDocuments: testRunner.fn().mockReturnValue(
         new Promise(resolve => {
           resolveDocuments = resolve;
         })

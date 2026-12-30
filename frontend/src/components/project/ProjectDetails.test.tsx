@@ -18,9 +18,8 @@ import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ReactElement, ReactNode } from 'react';
-import { afterEach, vi } from 'vitest';
 
-const { MockKubeObject } = vi.hoisted(() => {
+const { MockKubeObject } = rs.hoisted(() => {
   class MockKubeObject {
     static kind = '';
     jsonData: any;
@@ -37,21 +36,21 @@ const { MockKubeObject } = vi.hoisted(() => {
   return { MockKubeObject };
 });
 
-vi.mock('../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
-vi.mock('../../lib/k8s/allowedNamespaces', () => ({
+rs.mock('../../lib/k8s/KubeObject', () => ({ KubeObject: MockKubeObject }));
+rs.mock('../../lib/k8s/allowedNamespaces', () => ({
   useAllowedNamespacesFromSelector: () => ({
     error: null,
     isSuccess: false,
     namespaces: [],
   }),
 }));
-vi.mock('./ProjectDeleteButton', () => ({ ProjectDeleteButton: () => null }));
+rs.mock('./ProjectDeleteButton', () => ({ ProjectDeleteButton: () => null }));
 
-const { lastResourceTablePropsListHolder } = vi.hoisted(() => ({
+const { lastResourceTablePropsListHolder } = rs.hoisted(() => ({
   lastResourceTablePropsListHolder: { current: [] as any[] },
 }));
 
-vi.mock('../common/Resource/ResourceTable', () => ({
+rs.mock('../common/Resource/ResourceTable', () => ({
   default: (props: any) => {
     lastResourceTablePropsListHolder.current.push(props);
     return null;
@@ -60,10 +59,10 @@ vi.mock('../common/Resource/ResourceTable', () => ({
 
 // The Access tab lists Roles and RoleBindings via their resource classes' useList hook,
 // so stub those hooks out (the tables themselves are mocked above).
-vi.mock('../../lib/k8s/role', () => ({
+rs.mock('../../lib/k8s/role', () => ({
   default: { useList: () => ({ items: [], errors: null }), pluralName: 'roles' },
 }));
-vi.mock('../../lib/k8s/roleBinding', () => ({
+rs.mock('../../lib/k8s/roleBinding', () => ({
   default: { useList: () => ({ items: [], errors: null }), pluralName: 'rolebindings' },
 }));
 const eventProject = {
@@ -72,27 +71,27 @@ const eventProject = {
   clusters: ['cluster-1'],
 };
 
-const { useProjectMock } = vi.hoisted(() => ({ useProjectMock: vi.fn() }));
+const { useProjectMock } = rs.hoisted(() => ({ useProjectMock: testRunner.fn() }));
 const defaultUseProject = () => ({ project: eventProject, isLoading: false });
 useProjectMock.mockImplementation(defaultUseProject);
 
-vi.mock('./ProjectList', () => ({
+rs.mock('./ProjectList', () => ({
   useProject: (...args: unknown[]) => useProjectMock(...args),
 }));
 
-const { graphViewPropsHolder } = vi.hoisted(() => ({
+const { graphViewPropsHolder } = rs.hoisted(() => ({
   graphViewPropsHolder: { current: [] as any[] },
 }));
 
-vi.mock('../resourceMap/GraphView', () => ({
+rs.mock('../resourceMap/GraphView', () => ({
   GraphView: (props: any) => {
     graphViewPropsHolder.current.push(props);
     return <div>Graph view</div>;
   },
 }));
 
-vi.mock('./ProjectResourcesTab', async () => {
-  const actual = await vi.importActual<Record<string, unknown>>('./ProjectResourcesTab');
+rs.mock('./ProjectResourcesTab', () => {
+  const actual = rs.requireActual<typeof import('./ProjectResourcesTab')>('./ProjectResourcesTab');
   return {
     ...actual,
     ProjectResourcesTab: ({ selectedCategoryName }: { selectedCategoryName?: string }) => (
@@ -102,12 +101,11 @@ vi.mock('./ProjectResourcesTab', async () => {
 });
 
 // Let tests choose a resource's health through `jsonData.testStatus`.
-vi.mock('../resourceMap/nodes/KubeObjectStatus', async () => {
-  const actual = await vi.importActual<Record<string, unknown>>(
-    '../resourceMap/nodes/KubeObjectStatus'
-  );
+rs.mock('../resourceMap/nodes/KubeObjectStatus', () => {
   return {
-    ...actual,
+    ...rs.requireActual<typeof import('../resourceMap/nodes/KubeObjectStatus')>(
+      '../resourceMap/nodes/KubeObjectStatus'
+    ),
     getStatus: (item: any) => item.jsonData?.testStatus ?? 'success',
   };
 });
@@ -131,8 +129,8 @@ import { namespaceClusterKey } from '../resourceMap/graph/graphFiltering';
 import ProjectDetails, { ProjectDetailsContent } from './ProjectDetails';
 import { useProjectItems } from './useProjectResources';
 
-vi.mock('./useProjectResources', () => ({
-  useProjectItems: vi.fn(),
+rs.mock('./useProjectResources', () => ({
+  useProjectItems: testRunner.fn(),
 }));
 
 // cyclic imports fix
@@ -177,7 +175,7 @@ describe('ProjectDetails selector readiness', () => {
       JSON.stringify({ allowedNamespacesSelector: 'team=frontend' })
     );
     useProjectMock.mockClear();
-    vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
+    testRunner.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
     render(
@@ -204,7 +202,7 @@ describe('ProjectDetails selector readiness', () => {
 
 describe('ProjectDetails events', () => {
   beforeEach(() => {
-    vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
+    testRunner.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
   });
 
   function renderDetails() {
@@ -276,7 +274,7 @@ describe('ProjectDetails events', () => {
 
 describe('ProjectDetails overview sections', () => {
   beforeEach(() => {
-    vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
+    testRunner.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
   });
 
   it('renders a section without an isEnabled predicate', async () => {
@@ -291,7 +289,7 @@ describe('ProjectDetails overview sections', () => {
   });
 
   it('renders a section when its isEnabled predicate resolves true', async () => {
-    const isEnabled = vi.fn().mockResolvedValue(true);
+    const isEnabled = testRunner.fn().mockResolvedValue(true);
     renderProjectOverview([
       {
         id: 'enabled',
@@ -305,7 +303,7 @@ describe('ProjectDetails overview sections', () => {
   });
 
   it('does not render a section when its isEnabled predicate resolves false', async () => {
-    const isEnabled = vi.fn().mockResolvedValue(false);
+    const isEnabled = testRunner.fn().mockResolvedValue(false);
     renderProjectOverview([
       {
         id: 'disabled',
@@ -319,9 +317,9 @@ describe('ProjectDetails overview sections', () => {
   });
 
   it('does not render a section when its isEnabled predicate rejects', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      const isEnabled = vi.fn().mockRejectedValue(new Error('predicate failed'));
+      const isEnabled = testRunner.fn().mockRejectedValue(new Error('predicate failed'));
       renderProjectOverview([
         {
           id: 'failed',
@@ -338,9 +336,9 @@ describe('ProjectDetails overview sections', () => {
   });
 
   it('continues evaluating sections when an isEnabled predicate throws', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      const isEnabled = vi.fn(() => {
+      const isEnabled = testRunner.fn(() => {
         throw new Error('predicate threw');
       });
       renderProjectOverview([
@@ -363,7 +361,7 @@ describe('ProjectDetails overview sections', () => {
   });
 
   it('rechecks conditional sections when the project changes', async () => {
-    const isEnabled = vi.fn().mockResolvedValue(true);
+    const isEnabled = testRunner.fn().mockResolvedValue(true);
     const store = configureStore({
       reducer: reducers,
       middleware: getDefaultMiddleware => getDefaultMiddleware({ serializableCheck: false }),
@@ -396,7 +394,7 @@ describe('ProjectDetails overview sections', () => {
 
   it('hides sections from the previous project while predicates are rechecked', async () => {
     let resolveNextProject: (enabled: boolean) => void = () => {};
-    const isEnabled = vi.fn(({ project: currentProject }: { project: ProjectDefinition }) =>
+    const isEnabled = testRunner.fn(({ project: currentProject }: { project: ProjectDefinition }) =>
       currentProject.id === overviewProject.id
         ? Promise.resolve(true)
         : new Promise<boolean>(resolve => {
@@ -435,7 +433,7 @@ describe('ProjectDetails overview sections', () => {
 
   it('ignores a predicate result from the previously rendered project', async () => {
     let resolveFirstPredicate: (enabled: boolean) => void = () => {};
-    const isEnabled = vi.fn(({ project: currentProject }: { project: ProjectDefinition }) =>
+    const isEnabled = testRunner.fn(({ project: currentProject }: { project: ProjectDefinition }) =>
       currentProject.id === overviewProject.id
         ? new Promise<boolean>(resolve => {
             resolveFirstPredicate = resolve;
@@ -477,7 +475,7 @@ describe('ProjectDetails overview sections', () => {
 
 describe('ProjectDetails tabs', () => {
   beforeEach(() => {
-    vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
+    testRunner.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
   });
 
   it('ignores a stale tab-enablement result after the registered tabs change', async () => {
@@ -489,13 +487,13 @@ describe('ProjectDetails tabs', () => {
     // that the SAME mounted ProjectDetailsContent instance reads, without
     // any remount.
     let resolveStaleCheck: (enabled: boolean) => void = () => {};
-    const staleIsEnabled = vi.fn(
+    const staleIsEnabled = testRunner.fn(
       () =>
         new Promise<boolean>(resolve => {
           resolveStaleCheck = resolve;
         })
     );
-    const freshIsEnabled = vi.fn().mockResolvedValue(true);
+    const freshIsEnabled = testRunner.fn().mockResolvedValue(true);
 
     const store = configureStore({
       reducer: reducers,
@@ -545,11 +543,11 @@ describe('ProjectDetails tabs', () => {
 
 describe('ProjectDetailsContent', () => {
   beforeEach(() => {
-    vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
+    testRunner.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   const actionProject: ProjectDefinition = {
@@ -614,7 +612,7 @@ describe('ProjectDetailsContent', () => {
 
   it('renders only header actions whose enablement check succeeds', async () => {
     const store = createStore();
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     store.dispatch(
       addHeaderAction({
@@ -686,7 +684,7 @@ describe('ProjectDetailsContent', () => {
 
 describe('ProjectDetails Access tab', () => {
   beforeEach(() => {
-    vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
+    testRunner.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
     lastResourceTablePropsListHolder.current = [];
   });
 
@@ -753,7 +751,7 @@ describe('ProjectDetails loading', () => {
 
   it('shows a loader while the project is loading', () => {
     useProjectMock.mockReturnValue({ project: undefined, isLoading: true });
-    vi.mocked(useProjectItems).mockClear();
+    testRunner.mocked(useProjectItems).mockClear();
 
     render(
       <TestContext routerMap={{ name: eventProject.id }}>
@@ -784,7 +782,7 @@ describe('ProjectDetails loading', () => {
   });
 
   it('shows a loader instead of the tabs while the project resources load', () => {
-    vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: true });
+    testRunner.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: true });
 
     renderContent();
 
@@ -793,7 +791,7 @@ describe('ProjectDetails loading', () => {
   });
 
   it('dispatches PROJECT_DETAILS_VIEW only once the resources have loaded', async () => {
-    vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: true });
+    testRunner.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: true });
     // Use the default store, which is the one recordHeadlampEvents() observes and
     // the only one wired up to run event callbacks.
     const events = recordHeadlampEvents();
@@ -810,7 +808,7 @@ describe('ProjectDetails loading', () => {
     expect(screen.getByRole('progressbar', { name: 'Loading' })).toBeInTheDocument();
     expect(viewEvents()).toEqual([]);
 
-    vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
+    testRunner.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
     rerender(tree);
 
     await waitFor(() => expect(viewEvents()).toHaveLength(1));
@@ -820,7 +818,7 @@ describe('ProjectDetails loading', () => {
 
 describe('ProjectDetails overview status', () => {
   beforeEach(() => {
-    vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
+    testRunner.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
   });
 
   it('shows the project id, the default tabs and the Overview tab first', async () => {
@@ -845,7 +843,7 @@ describe('ProjectDetails overview status', () => {
   });
 
   it('shows "Healthy" when every resource is healthy', async () => {
-    vi.mocked(useProjectItems).mockReturnValue({
+    testRunner.mocked(useProjectItems).mockReturnValue({
       items: [resource('ConfigMap', 'a'), resource('Secret', 'b')],
       errors: [],
       isLoading: false,
@@ -860,7 +858,7 @@ describe('ProjectDetails overview status', () => {
   });
 
   it('shows "Degraded" with a warning count when a resource has a warning', async () => {
-    vi.mocked(useProjectItems).mockReturnValue({
+    testRunner.mocked(useProjectItems).mockReturnValue({
       items: [resource('ConfigMap', 'a'), resource('Deployment', 'b', 'warning')],
       errors: [],
       isLoading: false,
@@ -875,7 +873,7 @@ describe('ProjectDetails overview status', () => {
   });
 
   it('shows "Unhealthy" when a resource has an error, even if others only warn', async () => {
-    vi.mocked(useProjectItems).mockReturnValue({
+    testRunner.mocked(useProjectItems).mockReturnValue({
       items: [
         resource('ConfigMap', 'a'),
         resource('Deployment', 'b', 'warning'),
@@ -906,7 +904,7 @@ describe('ProjectDetails overview status', () => {
   });
 
   it('opens the Resources tab when a resource category is clicked', async () => {
-    vi.mocked(useProjectItems).mockReturnValue({
+    testRunner.mocked(useProjectItems).mockReturnValue({
       items: [resource('ConfigMap', 'a')],
       errors: [],
       isLoading: false,
@@ -924,11 +922,11 @@ describe('ProjectDetails overview status', () => {
 
 describe('ProjectDetails resource quotas', () => {
   beforeEach(() => {
-    vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
+    testRunner.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('prompts to create a resource quota when the project has none', async () => {
@@ -943,8 +941,8 @@ describe('ProjectDetails resource quotas', () => {
   });
 
   it('launches the editor for a new quota in the first namespace and cluster', async () => {
-    const launch = vi.spyOn(Activity, 'launch').mockImplementation(() => {});
-    vi.spyOn(ResourceQuota, 'getBaseObject').mockReturnValue({ metadata: {} } as any);
+    const launch = testRunner.spyOn(Activity, 'launch').mockImplementation(() => {});
+    testRunner.spyOn(ResourceQuota, 'getBaseObject').mockReturnValue({ metadata: {} } as any);
     renderContent({ ...detailsProject, namespaces: ['ns-a', 'ns-b'], clusters: ['c-1', 'c-2'] });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Create resource quota' }));
@@ -968,8 +966,10 @@ describe('ProjectDetails resource quotas', () => {
       resourceStats: [],
       metadata: { name: 'compute-quota' },
     });
-    vi.spyOn(ResourceQuota, 'getBaseObject').mockReturnValue({ metadata: {} } as any);
-    vi.mocked(useProjectItems).mockReturnValue({ items: [quota], errors: [], isLoading: false });
+    testRunner.spyOn(ResourceQuota, 'getBaseObject').mockReturnValue({ metadata: {} } as any);
+    testRunner
+      .mocked(useProjectItems)
+      .mockReturnValue({ items: [quota], errors: [], isLoading: false });
 
     renderContent();
 
@@ -980,7 +980,7 @@ describe('ProjectDetails resource quotas', () => {
 
 describe('ProjectDetails Map tab', () => {
   beforeEach(() => {
-    vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
+    testRunner.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
     graphViewPropsHolder.current = [];
   });
 
@@ -1030,11 +1030,11 @@ describe('ProjectDetails Map tab', () => {
 
 describe('ProjectDetails custom delete button and tabs', () => {
   beforeEach(() => {
-    vi.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
+    testRunner.mocked(useProjectItems).mockReturnValue({ items: [], errors: [], isLoading: false });
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('uses a custom delete button without an isEnabled check', async () => {
@@ -1062,7 +1062,7 @@ describe('ProjectDetails custom delete button and tabs', () => {
 
   it('keeps the default delete button when the isEnabled check resolves false', async () => {
     const store = createDetailsStore();
-    const isEnabled = vi.fn().mockResolvedValue(false);
+    const isEnabled = testRunner.fn().mockResolvedValue(false);
     store.dispatch(
       setProjectDeleteButton({ component: () => <button>Custom delete</button>, isEnabled })
     );
@@ -1075,7 +1075,7 @@ describe('ProjectDetails custom delete button and tabs', () => {
 
   it('keeps the default delete button and logs when the isEnabled check rejects', async () => {
     const store = createDetailsStore();
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     store.dispatch(
       setProjectDeleteButton({
         component: () => <button>Custom delete</button>,
@@ -1098,7 +1098,7 @@ describe('ProjectDetails custom delete button and tabs', () => {
 
   it('adds an enabled custom tab and hides one whose isEnabled check rejects', async () => {
     const store = createDetailsStore();
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     store.dispatch(
       addDetailsTab({
         id: 'metrics',

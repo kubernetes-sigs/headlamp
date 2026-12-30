@@ -92,9 +92,45 @@ function testHeadlampPlugin() {
   // test AGENTS.md was created
   checkFileExists(join(PACKAGE_NAME, 'AGENTS.md'));
 
-  // test headlamp-plugin build
-  run('node', [join('..', 'bin', 'headlamp-plugin.js'), 'build']);
+  // Build and execute a fixture that exercises both legacy component imports and explicit URLs.
+  const svgTestSource = join(PACKAGE_NAME, 'src', 'index.tsx');
+  const svgTestAsset = join(PACKAGE_NAME, 'src', 'logo.svg');
+  const publicEnvironmentSentinel = 'headlamp-e2e-public-value';
+  const originalSource = fs.readFileSync(svgTestSource, 'utf8');
+  fs.writeFileSync(
+    svgTestSource,
+    `import Logo from './logo.svg';
+import logoUrl from './logo.svg?url';
+
+(globalThis as any).__headlampSvgComponent = Logo;
+(globalThis as any).__headlampSvgUrl = logoUrl;
+(globalThis as any).__headlampPublicEnvironment =
+  import.meta.env.REACT_APP_HEADLAMP_E2E_PUBLIC;
+`
+  );
+  fs.writeFileSync(svgTestAsset, '<svg viewBox="0 0 16 16"><title>Headlamp</title></svg>');
+  const previousPublicEnvironment = process.env.REACT_APP_HEADLAMP_E2E_PUBLIC;
+  process.env.REACT_APP_HEADLAMP_E2E_PUBLIC = publicEnvironmentSentinel;
+  try {
+    const buildOutput = runAndCaptureOutput('node', [
+      join('..', 'bin', 'headlamp-plugin.js'),
+      'build',
+    ]);
+    if (buildOutput.includes(publicEnvironmentSentinel)) {
+      throw new Error('The build log exposed an injected public environment value');
+    }
+  } finally {
+    if (previousPublicEnvironment === undefined) {
+      delete process.env.REACT_APP_HEADLAMP_E2E_PUBLIC;
+    } else {
+      process.env.REACT_APP_HEADLAMP_E2E_PUBLIC = previousPublicEnvironment;
+    }
+    fs.writeFileSync(svgTestSource, originalSource);
+    fs.rmSync(svgTestAsset);
+  }
   checkFileExists(join(PACKAGE_NAME, 'dist', 'main.js'));
+  checkSvgBundleCompatibility(join(PACKAGE_NAME, 'dist', 'main.js'));
+  checkFileContains(join(PACKAGE_NAME, 'dist', 'main.js'), publicEnvironmentSentinel);
   // brotli sidecar must be present alongside main.js
   checkFileExists(join(PACKAGE_NAME, 'dist', 'main.js.br'));
   console.log('✓ brotli sidecar main.js.br created after build (package dir)');
@@ -148,7 +184,7 @@ function testHeadlampPlugin() {
   // a type) from `@kinvolk/headlamp-plugin/lib/[Kk]8s/*` must resolve at test
   // time. The published tree has an extra `lib/` prefix (source at
   // `src/lib/**` emits to `lib/lib/**`), so without a resolve alias in the
-  // plugin's vite config, vitest can't load the module and fails at
+  // plugin's test config, rstest can't load the module and fails at
   // transform time. The test imports from `lib/[Kk]8s/patchUtils`, a leaf
   // module whose only runtime dependencies are external (`lodash`,
   // `fast-json-patch`). Importing from a file that transitively loads the
@@ -158,7 +194,7 @@ function testHeadlampPlugin() {
   const libImportTestPath = join(curDir, 'src', '__lib-import.test.ts');
   fs.writeFileSync(
     libImportTestPath,
-    `import { describe, expect, it } from 'vitest';
+    `
 import { computePatchOperations as fnLower } from '@kinvolk/headlamp-plugin/lib/k8s/patchUtils';
 import { computePatchOperations as fnUpper } from '@kinvolk/headlamp-plugin/lib/K8s/patchUtils';
 
@@ -177,8 +213,8 @@ describe('plugin lib/[Kk]8s value imports', () => {
 });
 `
   );
-  // `headlamp-plugin test` launches vitest without a single-run flag, and
-  // vitest only skips watch mode when it detects CI. Force CI for this one
+  // `headlamp-plugin test` launches rstest without a single-run flag, and
+  // rstest only skips watch mode when it detects CI. Force CI for this one
   // invocation so the script doesn't hang in watch mode when run locally.
   const prevCI = process.env.CI;
   process.env.CI = 'true';
@@ -284,6 +320,7 @@ export const Default: Story = {};
 const fs = require('fs');
 const child_process = require('child_process');
 const path = require('path');
+const vm = require('node:vm');
 const join = path.join;
 const resolve = path.resolve;
 let curDir;
@@ -310,8 +347,9 @@ function run(cmd, args) {
     )}"`
   );
   console.log('');
+  const invocation = resolveInvocation(cmd, args);
   try {
-    const res = child_process.spawnSync(cmd, args, {
+    const res = child_process.spawnSync(invocation.command, invocation.args, {
       stdio: 'inherit',
       cwd: curDir,
       env: process.env,
@@ -344,8 +382,9 @@ function runAndCaptureOutput(cmd, args) {
     )}" (capturing output)`
   );
   console.log('');
+  const invocation = resolveInvocation(cmd, args);
   try {
-    const res = child_process.spawnSync(cmd, args, {
+    const res = child_process.spawnSync(invocation.command, invocation.args, {
       cwd: curDir,
       env: process.env,
       encoding: 'utf8',
@@ -373,6 +412,21 @@ function runAndCaptureOutput(cmd, args) {
   }
 }
 
+/**
+ * Resolve npm through its JavaScript entry point on platforms where shell shims are not executable.
+ *
+ * @param {string} command - Requested command.
+ * @param {string[]} args - Requested arguments.
+ * @returns {{ command: string, args: string[] }} Process invocation.
+ */
+function resolveInvocation(command, args) {
+  if (command !== 'npm' || process.platform !== 'win32') return { command, args };
+  const npmCli =
+    process.env.npm_execpath ||
+    path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  return { command: process.execPath, args: [npmCli, ...args] };
+}
+
 function checkFileExists(fname) {
   if (!fs.existsSync(fname)) {
     exit(`Error: ${fname} does not exist.`);
@@ -383,6 +437,35 @@ function checkFileContains(fname, expectedContent) {
   if (!fs.readFileSync(fname, 'utf8').includes(expectedContent)) {
     exit(`Error: ${fname} does not export ${expectedContent}.`);
   }
+}
+
+/**
+ * Execute a production UMD bundle and verify the historical SVG import contracts.
+ *
+ * @param {string} bundlePath - Path to the generated plugin bundle.
+ */
+function checkSvgBundleCompatibility(bundlePath) {
+  const sandbox = {
+    console,
+    pluginLib: {
+      React: { createElement: () => ({}), forwardRef: component => component },
+      ReactJSX: { jsx: () => ({}), jsxs: () => ({}), Fragment: Symbol('Fragment') },
+    },
+  };
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+  sandbox.window = sandbox;
+  vm.runInNewContext(fs.readFileSync(bundlePath, 'utf8'), sandbox, { filename: bundlePath });
+  if (typeof sandbox.__headlampSvgComponent !== 'function') {
+    exit(`Error: a plain SVG import in ${bundlePath} is not a React component.`);
+  }
+  if (!sandbox.__headlampSvgComponent({ title: 'Headlamp' })) {
+    exit(`Error: the SVG component in ${bundlePath} is not renderable.`);
+  }
+  if (typeof sandbox.__headlampSvgUrl !== 'string') {
+    exit(`Error: an SVG ?url import in ${bundlePath} is not an asset URL.`);
+  }
+  console.log('✓ SVG component and URL import contracts are preserved');
 }
 /**
  * The template's package-lock.json is made from a local "npm pack", so it can't know the

@@ -68,6 +68,18 @@ func TestEmbeddedSpaHandler(t *testing.T) {
 		testHeadlampBaseURLWithBaseURL(t, rsbuildHTML)
 	})
 
+	t.Run("check_multiline_rsbuild_headlampBaseUrl_is_set_to_baseURL", func(t *testing.T) {
+		rsbuildHTML := strings.Replace(
+			testHTML,
+			"__baseUrl__ = './<%= BASE_URL %>'.replace('%BASE_' + 'URL%', '').replace('<' + '%= BASE_URL %>', '');",
+			`__baseUrl__ = '%BASE_URL%./'
+			.replace('%BASE_' + 'URL%', '')
+			.replace('<' + '%= BASE_URL %>', '');`,
+			1,
+		)
+		testHeadlampBaseURLWithBaseURL(t, rsbuildHTML)
+	})
+
 	t.Run("check_product_name_is_escaped_in_title", func(t *testing.T) {
 		testProductNameInTitle(t, testHTML)
 	})
@@ -114,8 +126,8 @@ func testHeadlampBaseURLWithBaseURL(t *testing.T, testHTML string) {
 
 	assert.Equal(t, http.StatusOK, rr.Code)
 	// Check that the __baseUrl__ assignment was replaced
-	assert.Contains(t, rr.Body.String(), "__baseUrl__ = '/headlamp';")
-	assert.Contains(t, rr.Body.String(), "headlampBaseUrl = __baseUrl__;")
+	assert.Contains(t, rr.Body.String(), "__baseUrl__ = '/headlamp'")
+	assert.Contains(t, rr.Body.String(), "headlampBaseUrl = '/headlamp';")
 	assert.Contains(t, rr.Body.String(), `<base href="/headlamp/">`)
 }
 
@@ -132,8 +144,8 @@ func testEmptyPathReturnsIndex(t *testing.T, testHTML string) {
 
 	assert.Equal(t, http.StatusOK, rr.Code)
 	// When baseURL is "/", the replacement should happen and __baseUrl__ should be set to "/"
-	assert.Contains(t, rr.Body.String(), "__baseUrl__ = '/';")
-	assert.Contains(t, rr.Body.String(), "headlampBaseUrl = __baseUrl__;")
+	assert.Contains(t, rr.Body.String(), "__baseUrl__ = '/'")
+	assert.Contains(t, rr.Body.String(), "headlampBaseUrl = '/';")
 }
 
 func testFileNotFound(t *testing.T, testHTML string) {
@@ -149,8 +161,8 @@ func testFileNotFound(t *testing.T, testHTML string) {
 
 	assert.Equal(t, http.StatusOK, rr.Code)
 	// Check that the __baseUrl__ assignment was replaced in fallback case
-	assert.Contains(t, rr.Body.String(), "__baseUrl__ = '/headlamp';")
-	assert.Contains(t, rr.Body.String(), "headlampBaseUrl = __baseUrl__;")
+	assert.Contains(t, rr.Body.String(), "__baseUrl__ = '/headlamp'")
+	assert.Contains(t, rr.Body.String(), "headlampBaseUrl = '/headlamp';")
 	assert.Contains(t, rr.Body.String(), `<base href="/headlamp/">`)
 }
 

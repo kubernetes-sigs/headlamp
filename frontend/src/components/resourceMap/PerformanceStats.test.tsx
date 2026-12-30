@@ -21,7 +21,7 @@ import {
   PerformanceStats,
 } from './PerformanceStats';
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options?: { count?: number }) =>
       options?.count === undefined ? key : key.replace('{{count}}', String(options.count)),
@@ -34,7 +34,7 @@ describe('PerformanceStats subscriptions', () => {
   });
 
   it('records metrics without dispatching DOM events when no panel is mounted', () => {
-    const dispatchEvent = vi.spyOn(window, 'dispatchEvent');
+    const dispatchEvent = testRunner.spyOn(window, 'dispatchEvent');
 
     addPerformanceMetric({ operation: 'filterGraph', duration: 12, timestamp: 1 });
 

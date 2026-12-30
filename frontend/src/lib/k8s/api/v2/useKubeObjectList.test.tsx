@@ -17,7 +17,6 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { setDiscoveredNamespaces } from '../../../../helpers/clusterSettings';
 import { resetAccessibleNamespaces } from '../../../queryClient';
 import { KubeObject } from '../../KubeObject';
@@ -37,25 +36,25 @@ import {
 import * as websocket from './webSocket';
 
 // Mock WebSocket functionality
-const mockUseWebSockets = vi.fn();
-const mockSubscribe = vi.fn().mockImplementation(() => Promise.resolve(() => {}));
-const mockResumeWatchAfterSnapshot = vi.fn();
-const mockClusterFetch = vi.mocked(clusterFetch);
+const mockUseWebSockets = testRunner.fn();
+const mockSubscribe = testRunner.fn().mockImplementation(() => Promise.resolve(() => {}));
+const mockResumeWatchAfterSnapshot = testRunner.fn();
+const mockClusterFetch = testRunner.mocked(clusterFetch);
 
-vi.mock('./webSocket', () => ({
+rs.mock('./webSocket', () => ({
   useWebSockets: (...args: any[]) => mockUseWebSockets(...args),
   BASE_WS_URL: 'http://localhost:3000',
 }));
 
-vi.mock('./multiplexer', () => ({
+rs.mock('./multiplexer', () => ({
   WebSocketManager: {
     subscribe: (...args: any[]) => mockSubscribe(...args),
     resumeWatchAfterSnapshot: (...args: any[]) => mockResumeWatchAfterSnapshot(...args),
   },
 }));
 
-vi.mock('./fetch', () => ({
-  clusterFetch: vi.fn(),
+rs.mock('./fetch', () => ({
+  clusterFetch: testRunner.fn(),
 }));
 
 describe('makeListRequests', () => {
@@ -318,12 +317,12 @@ describe('isWatchedListStillRequested', () => {
 
 describe('useWatchKubeObjectLists', () => {
   beforeEach(() => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
-    vi.clearAllMocks();
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+    testRunner.clearAllMocks();
   });
 
   it('should not be enabled when no endpoint is provided', () => {
-    const spy = vi.spyOn(websocket, 'useWebSockets');
+    const spy = testRunner.spyOn(websocket, 'useWebSockets');
     const queryClient = new QueryClient();
     renderHook(() => useWatchKubeObjectLists({ kubeObjectClass: mockClass, lists: [] }), {
       wrapper: ({ children }) => (
@@ -334,7 +333,7 @@ describe('useWatchKubeObjectLists', () => {
   });
 
   it('should call useWebSockets when endpoint and lists are provided', () => {
-    const spy = vi.spyOn(websocket, 'useWebSockets');
+    const spy = testRunner.spyOn(websocket, 'useWebSockets');
     const queryClient = new QueryClient();
 
     renderHook(
@@ -357,7 +356,7 @@ describe('useWatchKubeObjectLists', () => {
   });
 
   it('should call useWebSockets when endpoint and 2 lists are provided', () => {
-    const spy = vi.spyOn(websocket, 'useWebSockets');
+    const spy = testRunner.spyOn(websocket, 'useWebSockets');
     const queryClient = new QueryClient();
 
     renderHook(
@@ -390,7 +389,7 @@ describe('useWatchKubeObjectLists', () => {
   });
 
   it('should update query data on ADDED message', () => {
-    const useWebSocketSpy = vi.spyOn(websocket, 'useWebSockets');
+    const useWebSocketSpy = testRunner.spyOn(websocket, 'useWebSockets');
     const queryClient = new QueryClient();
 
     // Given
@@ -486,7 +485,7 @@ describe('useWatchKubeObjectLists', () => {
 
 describe('useKubeObjectList', () => {
   it('keeps legacy transport errors visible through successful LISTs until the watch opens', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     mockClusterFetch.mockImplementation(
       async () => new Response(JSON.stringify(makeListResponse({ items: [makePod('pod-1', '1')] })))
@@ -499,7 +498,7 @@ describe('useKubeObjectList', () => {
       hook.unmount();
       await client.cancelQueries();
       client.clear();
-      vi.unstubAllEnvs();
+      testRunner.unstubAllEnvs();
     });
     const config = () => mockUseWebSockets.mock.calls.at(-1)![0];
     const connection = () => config().connections[0];
@@ -541,7 +540,7 @@ describe('useKubeObjectList', () => {
   it.each([false, true])(
     'suspends an expired legacy list until a network snapshot succeeds (failure=%s)',
     async failure => {
-      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+      testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
       const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       mockClusterFetch.mockImplementation(
         async () =>
@@ -555,7 +554,7 @@ describe('useKubeObjectList', () => {
         hook.unmount();
         await client.cancelQueries();
         client.clear();
-        vi.unstubAllEnvs();
+        testRunner.unstubAllEnvs();
       });
       const connection = () => mockUseWebSockets.mock.calls.at(-1)![0].connections[0];
       await waitFor(() => expect(connection()).toBeDefined());
@@ -624,7 +623,7 @@ describe('useKubeObjectList', () => {
   );
 
   it('assigns independent recovery owners to list caches with different limits and the same watch URL', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     mockClusterFetch.mockImplementation(
       async () => new Response(JSON.stringify(makeListResponse({ items: [makePod('pod-1', '1')] })))
@@ -648,7 +647,7 @@ describe('useKubeObjectList', () => {
       hook.unmount();
       await client.cancelQueries();
       client.clear();
-      vi.unstubAllEnvs();
+      testRunner.unstubAllEnvs();
     });
     const connections = () =>
       mockUseWebSockets.mock.calls.slice(-2).map(([config]) => config.connections[0]);
@@ -678,7 +677,7 @@ describe('useKubeObjectList', () => {
   it.each(['success', 'failure', 'paginated'])(
     'refreshes the legacy list snapshot before retrying an opaque handshake failure (%s)',
     async outcome => {
-      vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+      testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
       const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       mockClusterFetch.mockResolvedValue({
         json: async () => makeListResponse({ items: [makePod('pod-1', '1')] }),
@@ -691,7 +690,7 @@ describe('useKubeObjectList', () => {
         hook.unmount();
         await client.cancelQueries();
         client.clear();
-        vi.unstubAllEnvs();
+        testRunner.unstubAllEnvs();
       });
       const connection = () => mockUseWebSockets.mock.calls.at(-1)![0].connections[0];
       await waitFor(() => expect(connection()?.onRecoveryNeeded).toBeTypeOf('function'));
@@ -734,8 +733,8 @@ describe('useKubeObjectList', () => {
   );
 
   beforeEach(() => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
-    vi.clearAllMocks();
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+    testRunner.clearAllMocks();
     localStorage.clear();
   });
 
@@ -1481,7 +1480,7 @@ describe('useKubeObjectList', () => {
   });
 
   it('recovers a mounted lookup after every forbidden namespace becomes readable', async () => {
-    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+    const setIntervalSpy = testRunner.spyOn(globalThis, 'setInterval');
     onTestFinished(() => {
       setIntervalSpy.mockRestore();
       mockClusterFetch.mockReset();
@@ -2208,7 +2207,7 @@ describe('useKubeObjectList', () => {
   });
 
   it('keeps a legacy watch suspended when a relist returns its expired cursor', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
     mockClusterFetch.mockClear();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const response = (resourceVersion: string) =>
@@ -2229,7 +2228,7 @@ describe('useKubeObjectList', () => {
       hook.unmount();
       await client.cancelQueries();
       client.clear();
-      vi.unstubAllEnvs();
+      testRunner.unstubAllEnvs();
     });
     const connection = () => mockUseWebSockets.mock.calls.at(-1)![0].connections[0];
     await waitFor(() => expect(connection()?.url).toContain('resourceVersion=1'));
@@ -2259,7 +2258,7 @@ describe('useKubeObjectList', () => {
   });
 
   it('opens a cached legacy selector with its own cursor without refetching', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
     mockClusterFetch.mockClear();
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: 180_000 } } });
     const cluster = 'default';
@@ -2286,7 +2285,7 @@ describe('useKubeObjectList', () => {
     onTestFinished(() => {
       hook.unmount();
       client.clear();
-      vi.unstubAllEnvs();
+      testRunner.unstubAllEnvs();
     });
     const latestUrl = () => mockUseWebSockets.mock.calls.at(-1)![0].connections[0]?.url;
     await waitFor(() => expect(latestUrl()).toContain('resourceVersion=100'));
@@ -2306,7 +2305,7 @@ describe('useKubeObjectList', () => {
   });
 
   it('pins the legacy opening cursor while reconnecting from the latest applied event', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'false');
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     mockClusterFetch.mockResolvedValue({
       json: () =>
@@ -2328,11 +2327,11 @@ describe('useKubeObjectList', () => {
     unmount();
     await client.cancelQueries();
     client.clear();
-    vi.unstubAllEnvs();
+    testRunner.unstubAllEnvs();
   });
 
   it('keeps an active list opening cursor stable across updates and renews it after relisting', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     mockSubscribe.mockClear();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     mockClusterFetch.mockResolvedValue({
@@ -2383,11 +2382,11 @@ describe('useKubeObjectList', () => {
     remount.unmount();
     await client.cancelQueries();
     client.clear();
-    vi.unstubAllEnvs();
+    testRunner.unstubAllEnvs();
   });
 
   it('retains list items and reports subscription errors until the watch recovers', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     const client = new QueryClient();
     mockClusterFetch.mockResolvedValue({
       json: async () => makeListResponse({ items: [makePod('pod-1', '1')], resourceVersion: '1' }),
@@ -2412,7 +2411,7 @@ describe('useKubeObjectList', () => {
   });
 
   it('preserves a failed relist and its invalidation when the last observer unmounts', async () => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     mockClusterFetch.mockResolvedValue({
       json: async () => makeListResponse({ items: [makePod('pod-1', '1')], resourceVersion: '1' }),
@@ -3005,7 +3004,7 @@ describe('useKubeObjectList', () => {
   });
 
   it('should call useKubeObjectList with 1 namespace after reducing amount of namespaces', async () => {
-    const spy = vi.spyOn(websocket, 'useWebSockets');
+    const spy = testRunner.spyOn(websocket, 'useWebSockets');
     const queryClient = new QueryClient();
 
     queryClient.setQueryData(['kubeObject', 'list', 'v1', 'pods', 'default', 'a', {}], {
@@ -3040,7 +3039,7 @@ describe('useKubeObjectList', () => {
   });
 
   it('should clean up cluster-scoped resources when cluster is removed', async () => {
-    const spy = vi.spyOn(websocket, 'useWebSockets');
+    const spy = testRunner.spyOn(websocket, 'useWebSockets');
     const queryClient = new QueryClient();
 
     queryClient.setQueryData(['kubeObject', 'list', 'v1', 'nodes', 'cluster-1', '', {}], {
@@ -3079,8 +3078,8 @@ describe('useKubeObjectList', () => {
 
 describe('useWatchKubeObjectLists (Multiplexer)', () => {
   beforeEach(() => {
-    vi.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
-    vi.clearAllMocks();
+    testRunner.stubEnv('REACT_APP_ENABLE_WEBSOCKET_MULTIPLEXER', 'true');
+    testRunner.clearAllMocks();
   });
 
   it('should subscribe using WebSocketManager when multiplexer is enabled', () => {
@@ -3118,7 +3117,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
           finish = resolve;
         })
     );
-    const cleanup = vi.fn();
+    const cleanup = testRunner.fn();
     const hook = renderHook(
       () =>
         useWatchKubeObjectLists({
@@ -3205,7 +3204,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
   });
 
   it('should not call legacy useWebSockets with connections when multiplexer is enabled', () => {
-    const spy = vi.spyOn(websocket, 'useWebSockets');
+    const spy = testRunner.spyOn(websocket, 'useWebSockets');
 
     renderHook(
       () =>
@@ -3232,7 +3231,7 @@ describe('useWatchKubeObjectLists (Multiplexer)', () => {
       list: { items: [], metadata: { resourceVersion: '1' } },
       cluster: 'default',
     });
-    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+    const invalidateSpy = testRunner.spyOn(queryClient, 'invalidateQueries');
 
     renderHook(
       () =>

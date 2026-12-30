@@ -170,7 +170,7 @@ const envContents = {
 };
 
 /**
- * Encodes a value for Vite's dotenv parser without variable expansion.
+ * Encodes a value for the frontend bundler's dotenv parser without variable expansion.
  *
  * The parser preserves quoted `#` characters, while dotenv-expand removes one
  * escaping backslash before each `$`. A quote delimiter absent from the value
@@ -202,7 +202,7 @@ function serializeEnvValue(value, key) {
 /**
  * Serializes the generated frontend environment as newline-delimited entries.
  *
- * @returns {string} Environment file contents suitable for Vite.
+ * @returns {string} Environment file contents suitable for the frontend bundler.
  */
 function createEnvText() {
   let text = '';

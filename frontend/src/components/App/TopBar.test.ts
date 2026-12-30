@@ -14,14 +14,13 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { handleLogoutPathUpdate } from './TopBar.utils';
 
 describe('handleLogoutPathUpdate', () => {
-  let historyPush: Mock;
+  let historyPush: TestMock;
 
   beforeEach(() => {
-    historyPush = vi.fn();
+    historyPush = testRunner.fn();
   });
 
   it('redirects to /?logout=true when no cluster is specified (logout from all)', () => {

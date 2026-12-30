@@ -16,29 +16,28 @@
 
 import { render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useClustersServing } from '../../lib/k8s/resourceAvailability';
 import { TestContext } from '../../test';
 import ClusterTrustBundleList from './List';
 
-const { mockListView } = vi.hoisted(() => ({ mockListView: vi.fn() }));
+const { mockListView } = rs.hoisted(() => ({ mockListView: testRunner.fn() }));
 
-vi.mock('../../lib/k8s/clusterTrustBundle', () => ({
+rs.mock('../../lib/k8s/clusterTrustBundle', () => ({
   default: { kind: 'ClusterTrustBundle', apiName: 'clustertrustbundles' },
 }));
 
-vi.mock('../../lib/k8s/resourceAvailability', () => ({
-  useClustersServing: vi.fn(),
+rs.mock('../../lib/k8s/resourceAvailability', () => ({
+  useClustersServing: testRunner.fn(),
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;
   },
 }));
 
-vi.mock('../common/SectionBox', () => ({
+rs.mock('../common/SectionBox', () => ({
   default: ({ children }: { children: ReactNode }) => children,
 }));
 
@@ -54,7 +53,7 @@ function renderList() {
 describe('ClusterTrustBundleList', () => {
   beforeEach(() => {
     mockListView.mockReset();
-    vi.mocked(useClustersServing).mockReturnValue(['ctb']);
+    testRunner.mocked(useClustersServing).mockReturnValue(['ctb']);
   });
 
   it('renders the expected columns', () => {
@@ -83,13 +82,13 @@ describe('ClusterTrustBundleList', () => {
   });
 
   it('asks only the clusters that serve the API, not every selected one', () => {
-    vi.mocked(useClustersServing).mockReturnValue(['ctb', 'other-ctb']);
+    testRunner.mocked(useClustersServing).mockReturnValue(['ctb', 'other-ctb']);
 
     expect(renderList().clusters).toEqual(['ctb', 'other-ctb']);
   });
 
   it('shows loading instead of querying or offering creation until discovery has answered', () => {
-    vi.mocked(useClustersServing).mockReturnValue(undefined);
+    testRunner.mocked(useClustersServing).mockReturnValue(undefined);
     render(
       <TestContext>
         <ClusterTrustBundleList />

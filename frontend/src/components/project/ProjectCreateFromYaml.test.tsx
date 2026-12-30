@@ -17,7 +17,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { onTestFinished, vi } from 'vitest';
 import { KubeObjectInterface } from '../../lib/k8s/KubeObject';
 import { setConfig, setStatelessClustersUnavailable } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
@@ -25,11 +24,11 @@ import { TestContext } from '../../test';
 import { CreateNew, splitKubernetesResources } from './ProjectCreateFromYaml';
 import { PROJECT_ID_LABEL } from './projectUtils';
 
-const { apply, push, namespaces, pendingClusters, capturedTableColumns } = vi.hoisted(() => ({
-  apply: vi.fn(),
-  push: vi.fn(),
-  namespaces: vi.fn(),
-  pendingClusters: vi.fn((): string[] => []),
+const { apply, push, namespaces, pendingClusters, capturedTableColumns } = rs.hoisted(() => ({
+  apply: testRunner.fn(),
+  push: testRunner.fn(),
+  namespaces: testRunner.fn(),
+  pendingClusters: testRunner.fn((): string[] => []),
   capturedTableColumns: [] as Array<{
     id: string;
     accessorFn?: (item: KubeObjectInterface) => unknown;
@@ -37,11 +36,12 @@ const { apply, push, namespaces, pendingClusters, capturedTableColumns } = vi.ho
   }>,
 }));
 
-vi.mock('../../lib/k8s', () => ({
+rs.mock('../../lib/k8s', () => ({
   useClustersConf: () => ({ 'cluster-a': { name: 'cluster-a' } }),
 }));
-vi.mock('../../lib/k8s/namespace', async importOriginal => {
-  const actual = await importOriginal<typeof import('../../lib/k8s/namespace')>();
+rs.mock('../../lib/k8s/namespace', () => {
+  const actual =
+    rs.requireActual<typeof import('../../lib/k8s/namespace')>('../../lib/k8s/namespace');
   return {
     ...actual,
     default: class extends actual.default {
@@ -49,26 +49,28 @@ vi.mock('../../lib/k8s/namespace', async importOriginal => {
     },
   };
 });
-vi.mock('../../lib/k8s/api/v1/apply', () => ({ apply }));
-vi.mock('../App/AllowedNamespacesSelectorGate', async importOriginal => ({
-  ...(await importOriginal<typeof import('../App/AllowedNamespacesSelectorGate')>()),
+rs.mock('../../lib/k8s/api/v1/apply', () => ({ apply }));
+rs.mock('../App/AllowedNamespacesSelectorGate', () => ({
+  ...rs.requireActual<typeof import('../App/AllowedNamespacesSelectorGate')>(
+    '../App/AllowedNamespacesSelectorGate'
+  ),
   useDiscoveryPendingClusters: pendingClusters,
 }));
-vi.mock('react-router', async importOriginal => ({
-  ...(await importOriginal<typeof import('react-router')>()),
+rs.mock('react-router', () => ({
+  ...rs.requireActual<typeof import('react-router')>('react-router'),
   useHistory: () => ({ push }),
 }));
-vi.mock('../../lib/router/createRouteURL', () => ({
+rs.mock('../../lib/router/createRouteURL', () => ({
   createRouteURL: (route: string, params?: { name: string }) =>
     params ? `/projects/${params.name}` : `/${route}`,
 }));
-vi.mock('../advancedSearch/ResourceSearch', () => ({
+rs.mock('../advancedSearch/ResourceSearch', () => ({
   ViewYaml: () => <span>View YAML</span>,
 }));
-vi.mock('../resourceMap/kubeIcon/KubeIcon', () => ({
+rs.mock('../resourceMap/kubeIcon/KubeIcon', () => ({
   KubeIcon: () => <span />,
 }));
-vi.mock('../common/Table', () => ({
+rs.mock('../common/Table', () => ({
   default: ({
     data,
     columns,
@@ -124,8 +126,8 @@ function fillProject() {
 }
 
 async function loadUrl(content = yaml) {
-  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(content));
-  vi.stubGlobal('fetch', fetch);
+  const fetch = testRunner.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(content));
+  testRunner.stubGlobal('fetch', fetch);
   fireEvent.click(screen.getByRole('tab', { name: 'Load from URL' }));
   fireEvent.change(screen.getByLabelText('YAML URL'), {
     target: { value: 'https://example.test/project.yaml' },
@@ -136,15 +138,15 @@ async function loadUrl(content = yaml) {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  testRunner.clearAllMocks();
   namespaces.mockReturnValue({ items: [], hasCompleteSnapshot: true });
   pendingClusters.mockReturnValue([]);
   apply.mockResolvedValue({});
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
+  testRunner.unstubAllGlobals();
+  testRunner.restoreAllMocks();
 });
 
 it('rejects an empty form and lets the user return to the chooser without creating resources', () => {
@@ -265,7 +267,7 @@ it.each([
   ],
   ['network failure', () => Promise.reject(new Error('offline')), 'offline'],
 ])('shows URL loading errors for %s', async (_name, response, message) => {
-  vi.stubGlobal('fetch', vi.fn().mockImplementation(response));
+  testRunner.stubGlobal('fetch', testRunner.fn().mockImplementation(response));
   renderForm();
   fireEvent.click(screen.getByRole('tab', { name: 'Load from URL' }));
   fireEvent.change(screen.getByLabelText('YAML URL'), {
@@ -360,7 +362,7 @@ resources: []
 });
 
 it('logs malformed YAML uploads without adding invalid resources', async () => {
-  const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const logError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
   renderForm();
   const file = new File(['invalid: [yaml'], 'invalid.yaml', { type: 'application/x-yaml' });
   fireEvent.change(screen.getByLabelText('Choose Files'), { target: { files: [file] } });
@@ -377,10 +379,12 @@ it('logs malformed YAML uploads without adding invalid resources', async () => {
 });
 
 it('reports file-reading failures without applying partial resources', async () => {
-  const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
-  vi.spyOn(FileReader.prototype, 'readAsText').mockImplementation(function (this: FileReader) {
-    this.dispatchEvent(new ProgressEvent('error'));
-  });
+  const logError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+  testRunner
+    .spyOn(FileReader.prototype, 'readAsText')
+    .mockImplementation(function (this: FileReader) {
+      this.dispatchEvent(new ProgressEvent('error'));
+    });
   renderForm();
   const file = new File([yaml], 'project.yaml', { type: 'application/x-yaml' });
   fireEvent.change(screen.getByLabelText('Choose Files'), { target: { files: [file] } });

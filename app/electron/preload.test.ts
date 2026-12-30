@@ -14,17 +14,15 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-const electronMocks = vi.hoisted(() => ({
-  exposeInMainWorld: vi.fn(),
-  invoke: vi.fn(),
-  on: vi.fn(),
-  removeListener: vi.fn(),
-  send: vi.fn(),
+const electronMocks = rs.hoisted(() => ({
+  exposeInMainWorld: testRunner.fn(),
+  invoke: testRunner.fn(),
+  on: testRunner.fn(),
+  removeListener: testRunner.fn(),
+  send: testRunner.fn(),
 }));
 
-vi.mock('electron', () => ({
+rs.mock('electron', () => ({
   contextBridge: {
     exposeInMainWorld: electronMocks.exposeInMainWorld,
   },
@@ -36,16 +34,22 @@ vi.mock('electron', () => ({
   },
 }));
 
-const originalElectronDev = process.env.ELECTRON_DEV;
-process.env.ELECTRON_DEV = 'true';
-await import('./preload');
-if (originalElectronDev === undefined) {
-  delete process.env.ELECTRON_DEV;
-} else {
-  process.env.ELECTRON_DEV = originalElectronDev;
-}
+let desktopApi: any;
 
-const desktopApi = electronMocks.exposeInMainWorld.mock.calls[0][1];
+beforeAll(async () => {
+  const originalElectronDev = process.env.ELECTRON_DEV;
+  process.env.ELECTRON_DEV = 'true';
+  try {
+    await import('./preload');
+    desktopApi = electronMocks.exposeInMainWorld.mock.calls[0][1];
+  } finally {
+    if (originalElectronDev === undefined) {
+      delete process.env.ELECTRON_DEV;
+    } else {
+      process.env.ELECTRON_DEV = originalElectronDev;
+    }
+  }
+});
 
 describe('desktop preload API', () => {
   beforeEach(() => {
@@ -116,7 +120,7 @@ describe('desktop preload API', () => {
   });
 
   it('receives messages only on allowed channels and strips the event', () => {
-    const listener = vi.fn();
+    const listener = testRunner.fn();
     const unsubscribe = desktopApi.receive('locale', listener);
     const wrappedListener = electronMocks.on.mock.calls[0][1];
 
@@ -129,7 +133,7 @@ describe('desktop preload API', () => {
   });
 
   it('removes the wrapped listener registered for a channel', () => {
-    const listener = vi.fn();
+    const listener = testRunner.fn();
     desktopApi.receive('locale', listener);
     const wrappedListener = electronMocks.on.mock.calls[0][1];
 
@@ -157,11 +161,11 @@ describe('desktop preload API', () => {
   });
 
   it('falls back to removing the provided listener', () => {
-    const listener = vi.fn();
+    const listener = testRunner.fn();
     desktopApi.receive('locale', listener);
 
     desktopApi.removeListener('currentMenu', listener);
-    desktopApi.removeListener('locale', vi.fn());
+    desktopApi.removeListener('locale', testRunner.fn());
 
     expect(electronMocks.removeListener).toHaveBeenNthCalledWith(1, 'currentMenu', listener);
     expect(electronMocks.removeListener).toHaveBeenNthCalledWith(2, 'locale', expect.any(Function));

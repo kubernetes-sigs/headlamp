@@ -14,17 +14,17 @@
  * limitations under the License.
  */
 
-const { mockDereference, mockRequest, parserLoaded } = vi.hoisted(() => ({
-  mockDereference: vi.fn((docs: unknown) => docs),
-  mockRequest: vi.fn(),
-  parserLoaded: vi.fn(),
+const { mockDereference, mockRequest, parserLoaded } = rs.hoisted(() => ({
+  mockDereference: testRunner.fn((docs: unknown) => docs),
+  mockRequest: testRunner.fn(),
+  parserLoaded: testRunner.fn(),
 }));
 
-vi.mock('./k8s/api/v1/clusterRequests', () => ({
+rs.mock('./k8s/api/v1/clusterRequests', () => ({
   request: mockRequest,
 }));
 
-vi.mock('@apidevtools/swagger-parser', () => {
+rs.mock('@apidevtools/swagger-parser', () => {
   parserLoaded();
   return {
     default: {
@@ -35,8 +35,8 @@ vi.mock('@apidevtools/swagger-parser', () => {
 
 describe('OpenAPI documentation loading', () => {
   beforeEach(() => {
-    vi.resetModules();
-    vi.clearAllMocks();
+    rs.resetModules();
+    testRunner.clearAllMocks();
   });
 
   it('does not load the parser when the documentation module is imported', async () => {

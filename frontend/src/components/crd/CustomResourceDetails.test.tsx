@@ -16,22 +16,21 @@
 
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import CustomResourceDefinition from '../../lib/k8s/crd';
 import { TestContext } from '../../test';
 import { CustomResourceDetails } from './CustomResourceDetails';
 
 // Mock the CRD hooks
-vi.mock('../../lib/k8s/crd', () => ({
+rs.mock('../../lib/k8s/crd', () => ({
   default: {
-    useGet: vi.fn(),
+    useGet: testRunner.fn(),
   },
 }));
 
 // Mock the translation hook correctly
-vi.mock('react-i18next', async importOriginal => {
-  const actual: any = await importOriginal();
+rs.mock('react-i18next', () => {
+  const actual: any = rs.requireActual<typeof import('react-i18next')>('react-i18next');
   return {
     ...actual,
     useTranslation: () => ({
@@ -41,8 +40,8 @@ vi.mock('react-i18next', async importOriginal => {
 });
 
 // Mock complex child components to isolate the test
-vi.mock('../common/Resource', async importOriginal => {
-  const actual: any = await importOriginal();
+rs.mock('../common/Resource', () => {
+  const actual: any = rs.requireActual<typeof import('../common/Resource')>('../common/Resource');
   return {
     ...actual,
     MainInfoSection: ({ resource, extraInfo }: any) => (
@@ -65,21 +64,21 @@ vi.mock('../common/Resource', async importOriginal => {
   };
 });
 
-vi.mock('../DetailsViewSection', () => ({
+rs.mock('../DetailsViewSection', () => ({
   default: () => <div data-testid="mock-details-view" />,
 }));
 
-vi.mock('../common/ObjectEventList', () => ({
+rs.mock('../common/ObjectEventList', () => ({
   default: () => <div data-testid="mock-event-list" />,
 }));
 
-vi.mock('../common/Loader', () => ({
+rs.mock('../common/Loader', () => ({
   default: ({ title }: { title: string }) => <div data-testid="mock-loader">{title}</div>,
 }));
 
 describe('CustomResourceDetails', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
   });
 
   const setupMocks = (
@@ -105,7 +104,7 @@ describe('CustomResourceDetails', () => {
         },
       },
       makeCRClassOrNull: () => ({
-        useGet: vi.fn(() => [
+        useGet: testRunner.fn(() => [
           {
             metadata: { name: 'my-resource', namespace: 'default' },
             jsonData: {

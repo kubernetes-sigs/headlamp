@@ -23,7 +23,7 @@ describe('tableSettings', () => {
 
   describe('storeTableSettings', () => {
     afterEach(() => {
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
     });
 
     it('stores column visibility settings in localStorage', () => {
@@ -69,8 +69,8 @@ describe('tableSettings', () => {
     });
 
     it('catches and logs errors when localStorage.setItem throws', () => {
-      const spyError = vi.spyOn(console, 'error').mockImplementation(() => {});
-      vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      const spyError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+      testRunner.spyOn(localStorage, 'setItem').mockImplementation(() => {
         throw new Error('Quota exceeded');
       });
 
@@ -83,8 +83,8 @@ describe('tableSettings', () => {
     });
 
     it('catches and logs errors when localStorage.removeItem throws', () => {
-      const spyError = vi.spyOn(console, 'error').mockImplementation(() => {});
-      vi.spyOn(localStorage, 'removeItem').mockImplementation(() => {
+      const spyError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+      testRunner.spyOn(localStorage, 'removeItem').mockImplementation(() => {
         throw new Error('Security error');
       });
 
@@ -99,7 +99,7 @@ describe('tableSettings', () => {
 
   describe('loadTableSettings', () => {
     afterEach(() => {
-      vi.restoreAllMocks();
+      testRunner.restoreAllMocks();
     });
 
     it('returns stored settings', () => {
@@ -127,7 +127,7 @@ describe('tableSettings', () => {
     });
 
     it('returns empty array and logs warning if JSON is malformed', () => {
-      const spyWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const spyWarn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
       localStorage.setItem('table_settings.test-table', '{ malformed json ]');
 
       const result = loadTableSettings('test-table');
@@ -140,8 +140,8 @@ describe('tableSettings', () => {
     });
 
     it('returns empty array and logs warning if localStorage.getItem throws', () => {
-      const spyWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+      const spyWarn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
+      testRunner.spyOn(localStorage, 'getItem').mockImplementation(() => {
         throw new Error('Security error');
       });
 
@@ -155,7 +155,7 @@ describe('tableSettings', () => {
     });
 
     it('returns empty array and logs warning if parsed JSON is not an array', () => {
-      const spyWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const spyWarn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
       localStorage.setItem('table_settings.test-table', JSON.stringify({ name: 'not-an-array' }));
 
       const result = loadTableSettings('test-table');
@@ -167,7 +167,7 @@ describe('tableSettings', () => {
     });
 
     it('returns empty array and logs warning if parsed JSON array contains invalid entries', () => {
-      const spyWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const spyWarn = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
       localStorage.setItem('table_settings.test-table', JSON.stringify([null, {}]));
 
       const result = loadTableSettings('test-table');

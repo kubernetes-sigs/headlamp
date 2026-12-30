@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from 'vitest';
 import type PersistentVolumeClaim from '../../lib/k8s/persistentVolumeClaim';
 import { compareCapacity, sortByCapacity } from './sortByCapacity';
 

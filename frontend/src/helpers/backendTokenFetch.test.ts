@@ -25,7 +25,7 @@ describe('createBackendTokenFetch', () => {
   const response = new Response();
 
   it('adds the backend token to local backend requests', async () => {
-    const fetchImplementation = vi.fn<typeof fetch>().mockResolvedValue(response);
+    const fetchImplementation = testRunner.fn<typeof fetch>().mockResolvedValue(response);
     const backendFetch = createBackendTokenFetch(
       fetchImplementation,
       () => ({ 'X-HEADLAMP_BACKEND-TOKEN': 'desktop-token' }),
@@ -43,7 +43,7 @@ describe('createBackendTokenFetch', () => {
   });
 
   it('directs the bundled App Catalog proxy to the confirmed port before authenticating', async () => {
-    const send = vi.fn<typeof fetch>().mockResolvedValue(response);
+    const send = testRunner.fn<typeof fetch>().mockResolvedValue(response);
     const backendFetch = createBackendTokenFetch(
       send,
       () => ({ 'X-HEADLAMP_BACKEND-TOKEN': 'desktop-token' }),
@@ -75,7 +75,7 @@ describe('createBackendTokenFetch', () => {
   });
 
   it('leaves the legacy port alone when Proxy-To overrides Forward-To', async () => {
-    const send = vi.fn<typeof fetch>().mockResolvedValue(response);
+    const send = testRunner.fn<typeof fetch>().mockResolvedValue(response);
     const backendFetch = createBackendTokenFetch(
       send,
       () => ({ 'X-HEADLAMP_BACKEND-TOKEN': 'desktop-token' }),
@@ -94,7 +94,7 @@ describe('createBackendTokenFetch', () => {
   });
 
   it('replaces stale tokens on Request objects', async () => {
-    const fetchImplementation = vi.fn<typeof fetch>().mockResolvedValue(response);
+    const fetchImplementation = testRunner.fn<typeof fetch>().mockResolvedValue(response);
     const backendFetch = createBackendTokenFetch(
       fetchImplementation,
       () => ({ 'X-HEADLAMP_BACKEND-TOKEN': 'desktop-token' }),
@@ -111,7 +111,7 @@ describe('createBackendTokenFetch', () => {
   });
 
   it('rewrites legacy loopback requests without exposing the token to other origins or ports', async () => {
-    const fetchImplementation = vi.fn<typeof fetch>().mockResolvedValue(response);
+    const fetchImplementation = testRunner.fn<typeof fetch>().mockResolvedValue(response);
     const backendFetch = createBackendTokenFetch(
       fetchImplementation,
       () => ({ 'X-HEADLAMP_BACKEND-TOKEN': 'desktop-token' }),
@@ -148,7 +148,7 @@ describe('createBackendTokenFetch', () => {
   });
 
   it('leaves requests unchanged until the backend token is available', async () => {
-    const fetchImplementation = vi.fn<typeof fetch>().mockResolvedValue(response);
+    const fetchImplementation = testRunner.fn<typeof fetch>().mockResolvedValue(response);
     const backendFetch = createBackendTokenFetch(
       fetchImplementation,
       () => ({}),
@@ -161,7 +161,7 @@ describe('createBackendTokenFetch', () => {
   });
 
   it('does not expose a token before the selected backend port is available', async () => {
-    const fetchImplementation = vi.fn<typeof fetch>().mockResolvedValue(response);
+    const fetchImplementation = testRunner.fn<typeof fetch>().mockResolvedValue(response);
     const backendFetch = createBackendTokenFetch(
       fetchImplementation,
       () => ({ 'X-HEADLAMP_BACKEND-TOKEN': 'desktop-token' }),
@@ -177,16 +177,16 @@ describe('createBackendTokenFetch', () => {
 describe('initializeDesktopBackend', () => {
   it('waits for both the selected port and token before allowing backend requests', () => {
     const callbacks: Record<string, (value: string | number) => void> = {};
-    const unsubscribers = [vi.fn(), vi.fn(), vi.fn()];
+    const unsubscribers = [testRunner.fn(), testRunner.fn(), testRunner.fn()];
     const api = {
-      send: vi.fn(),
-      receive: vi.fn((channel: string, callback: (value: string | number) => void) => {
+      send: testRunner.fn(),
+      receive: testRunner.fn((channel: string, callback: (value: string | number) => void) => {
         callbacks[channel] = callback;
         return unsubscribers[Object.keys(callbacks).length - 1];
       }),
     };
-    const onReady = vi.fn();
-    const onUnavailable = vi.fn();
+    const onReady = testRunner.fn();
+    const onUnavailable = testRunner.fn();
     window.headlampBackendPort = 4466;
     setBackendToken('stale-token');
 

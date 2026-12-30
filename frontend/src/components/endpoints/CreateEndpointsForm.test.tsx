@@ -16,9 +16,8 @@
 
 import '../../i18n/config';
 import { fireEvent, render } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../lib/k8s/namespace', () => ({
+rs.mock('../../lib/k8s/namespace', () => ({
   default: { useList: () => [[], null] },
 }));
 
@@ -144,19 +143,19 @@ describe('CreateEndpointsForm', () => {
   const validSubset = { addresses: [{ ip: '10.0.0.1' }], ports: [{ port: 80 }] };
 
   it('is invalid without a name', () => {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     renderForm({ subsets: [validSubset] }, onValidChange);
     expect(onValidChange).toHaveBeenLastCalledWith(false);
   });
 
   it('is invalid when a subset has no addresses', () => {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     renderForm({ metadata: { name: 'backend' }, subsets: [{}] }, onValidChange);
     expect(onValidChange).toHaveBeenLastCalledWith(false);
   });
 
   it('is invalid when an address has an empty IP', () => {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     renderForm(
       {
         metadata: { name: 'backend' },
@@ -170,7 +169,7 @@ describe('CreateEndpointsForm', () => {
   it.each(['not-an-ip', '127.0.0.1', '0.0.0.0', '169.254.1.1', '::ffff:203.0.113.5'])(
     'is invalid when an address IP is %s',
     ip => {
-      const onValidChange = vi.fn();
+      const onValidChange = testRunner.fn();
       renderForm(
         {
           metadata: { name: 'backend' },
@@ -186,7 +185,7 @@ describe('CreateEndpointsForm', () => {
     ['ready', 'addresses'],
     ['not-ready', 'notReadyAddresses'],
   ])('is invalid when a %s address has a non-DNS-1123 hostname', (_label, field) => {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     renderForm(
       {
         metadata: { name: 'backend' },
@@ -200,7 +199,7 @@ describe('CreateEndpointsForm', () => {
   });
 
   it.each(['', 'web-0'])('is valid when an address hostname is "%s"', hostname => {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     renderForm(
       {
         metadata: { name: 'backend' },
@@ -219,7 +218,7 @@ describe('CreateEndpointsForm', () => {
     ['multiple ports with a missing name', [{ name: 'http', port: 80 }, { port: 443 }]],
     ['an unsupported protocol', [{ port: 80, protocol: 'BOGUS' }]],
   ])('is invalid with %s', (_label, ports) => {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     renderForm(
       { metadata: { name: 'backend' }, subsets: [{ addresses: [{ ip: '10.0.0.1' }], ports }] },
       onValidChange
@@ -241,7 +240,7 @@ describe('CreateEndpointsForm', () => {
       ],
     ],
   ])('is valid with %s', (_label, ports) => {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     renderForm(
       { metadata: { name: 'backend' }, subsets: [{ addresses: [{ ip: '10.0.0.1' }], ports }] },
       onValidChange
@@ -250,7 +249,7 @@ describe('CreateEndpointsForm', () => {
   });
 
   it('is invalid when a present port has no port number', () => {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     renderForm(
       {
         metadata: { name: 'backend' },
@@ -262,13 +261,13 @@ describe('CreateEndpointsForm', () => {
   });
 
   it('is valid with a name and a fully-specified subset', () => {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     renderForm({ metadata: { name: 'backend' }, subsets: [validSubset] }, onValidChange);
     expect(onValidChange).toHaveBeenLastCalledWith(true);
   });
 
   it('is valid when only not-ready addresses are provided', () => {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     renderForm(
       {
         metadata: { name: 'backend' },
@@ -282,7 +281,7 @@ describe('CreateEndpointsForm', () => {
 
 describe('EndpointSubsetsField', () => {
   it('groups each subset and its address/port lists with distinct accessible names', () => {
-    const onChange = vi.fn();
+    const onChange = testRunner.fn();
     const value = [
       {
         addresses: [{ hostname: 'ready', ip: '10.0.0.1' }],
@@ -307,7 +306,7 @@ describe('EndpointSubsetsField', () => {
   });
 
   it('adds a subset with the same defaults as Endpoints.getBaseObject', () => {
-    const onChange = vi.fn();
+    const onChange = testRunner.fn();
     const { getByRole } = render(<EndpointSubsetsField value={undefined} onChange={onChange} />);
 
     fireEvent.click(getByRole('button', { name: 'Add subset' }));
@@ -321,7 +320,7 @@ describe('EndpointSubsetsField', () => {
   });
 
   it('updates ready and not-ready addresses independently', () => {
-    const onChange = vi.fn();
+    const onChange = testRunner.fn();
     const value = [
       {
         addresses: [{ hostname: 'ready', ip: '10.0.0.1' }],
@@ -343,7 +342,7 @@ describe('EndpointSubsetsField', () => {
   });
 
   it('tolerates partial YAML array entries', () => {
-    const onChange = vi.fn();
+    const onChange = testRunner.fn();
     const { getByRole } = render(
       <EndpointSubsetsField value={[undefined] as any} onChange={onChange} />
     );
@@ -354,7 +353,7 @@ describe('EndpointSubsetsField', () => {
   });
 
   it('ignores endpoint ports outside the Kubernetes range', () => {
-    const onChange = vi.fn();
+    const onChange = testRunner.fn();
     const { getByLabelText } = render(
       <EndpointSubsetsField
         value={[{ ports: [{ port: 80, protocol: 'TCP' }] }]}

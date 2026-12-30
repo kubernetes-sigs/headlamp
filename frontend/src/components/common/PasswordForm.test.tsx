@@ -16,7 +16,6 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import PasswordForm from './PasswordForm';
 
@@ -39,7 +38,7 @@ describe('PasswordForm', () => {
   });
 
   it('prevents default behavior and calls onSubmit', () => {
-    const onSubmitMock = vi.fn();
+    const onSubmitMock = testRunner.fn();
     render(
       <TestContext>
         <PasswordForm onSubmit={onSubmitMock} data-testid="password-form">

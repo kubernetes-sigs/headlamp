@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadClusterSettings, storeClusterSettings } from './clusterSettings';
 import {
   CLUSTER_TAGS_CHANGED_EVENT,
@@ -108,7 +107,7 @@ describe('clusterTags', () => {
 
   it('stores tags alongside other cluster settings and notifies listeners', () => {
     storeClusterSettings('prod', { appearance: { accentColor: '#ff0000' } });
-    const listener = vi.fn();
+    const listener = testRunner.fn();
     window.addEventListener(CLUSTER_TAGS_CHANGED_EVENT, listener);
 
     storeClusterTags('prod', { environment: 'production' });

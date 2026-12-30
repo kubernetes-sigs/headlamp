@@ -9,7 +9,7 @@
         <img
           alt=""
           class="css-8atqhb"
-          src="/src/assets/headlamp-broken.svg"
+          src="static/svg/headlamp-broken.[hash].svg"
         />
         <h1
           class="MuiTypography-root MuiTypography-h4 css-1nsdt9j-MuiTypography-root"

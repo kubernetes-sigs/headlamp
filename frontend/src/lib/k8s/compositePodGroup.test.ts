@@ -14,15 +14,14 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
 import type { KubeCompositePodGroup } from './compositePodGroup';
 import CompositePodGroup, { getCompositeDisruptionMode } from './compositePodGroup';
 
-const { mockRequest } = vi.hoisted(() => ({ mockRequest: vi.fn() }));
+const { mockRequest } = rs.hoisted(() => ({ mockRequest: testRunner.fn() }));
 
-vi.mock('./api/v1/clusterRequests', async importOriginal => ({
-  ...(await importOriginal<typeof import('./api/v1/clusterRequests')>()),
+rs.mock('./api/v1/clusterRequests', () => ({
+  ...rs.requireActual<typeof import('./api/v1/clusterRequests')>('./api/v1/clusterRequests'),
   request: mockRequest,
 }));
 

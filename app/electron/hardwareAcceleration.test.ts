@@ -15,7 +15,6 @@
  */
 
 import { Worker } from 'node:worker_threads';
-import { describe, expect, it, vi } from 'vitest';
 import {
   startWindowsVMDetection,
   waitForWindowsVMDetection,
@@ -28,15 +27,15 @@ function dependencies(
   return {
     platform: 'win32',
     systemRoot: 'C:\\Windows',
-    createWorker: vi.fn(() => ({ on: vi.fn(), unref: vi.fn() })),
+    createWorker: testRunner.fn(() => ({ on: testRunner.fn(), unref: testRunner.fn() })),
     ...overrides,
   };
 }
 
 describe('startWindowsVMDetection', () => {
   it('starts an unreferenced worker on Windows when no flag is set', () => {
-    const worker = { on: vi.fn(), unref: vi.fn() };
-    const createWorker = vi.fn(() => worker);
+    const worker = { on: testRunner.fn(), unref: testRunner.fn() };
+    const createWorker = testRunner.fn(() => worker);
 
     const detection = startWindowsVMDetection(undefined, dependencies({ createWorker }));
 
@@ -50,14 +49,14 @@ describe('startWindowsVMDetection', () => {
   });
 
   it.each([true, false])('skips detection when disable-gpu is %s', disableGPU => {
-    const createWorker = vi.fn(() => ({ on: vi.fn(), unref: vi.fn() }));
+    const createWorker = testRunner.fn(() => ({ on: testRunner.fn(), unref: testRunner.fn() }));
 
     expect(startWindowsVMDetection(disableGPU, dependencies({ createWorker }))).toBeNull();
     expect(createWorker).not.toHaveBeenCalled();
   });
 
   it('skips detection outside Windows', () => {
-    const createWorker = vi.fn(() => ({ on: vi.fn(), unref: vi.fn() }));
+    const createWorker = testRunner.fn(() => ({ on: testRunner.fn(), unref: testRunner.fn() }));
 
     expect(
       startWindowsVMDetection(undefined, dependencies({ createWorker, platform: 'linux' }))
@@ -66,7 +65,7 @@ describe('startWindowsVMDetection', () => {
   });
 
   it('falls back to the standard Windows directory for an invalid root', () => {
-    const createWorker = vi.fn(() => ({ on: vi.fn(), unref: vi.fn() }));
+    const createWorker = testRunner.fn(() => ({ on: testRunner.fn(), unref: testRunner.fn() }));
 
     startWindowsVMDetection(undefined, dependencies({ createWorker, systemRoot: 'relative' }));
 

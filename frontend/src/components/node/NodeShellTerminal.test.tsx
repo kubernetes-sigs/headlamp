@@ -15,7 +15,6 @@
  */
 
 import { render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Channel } from '../../lib/k8s/useTerminalStream';
 import store from '../../redux/stores/store';
 import { setAdminSettings } from '../../settings/adminSettingsSlice';
@@ -36,51 +35,55 @@ const {
   mockClear,
   terminalHookArgsRef,
   mockSocketRef,
-} = vi.hoisted(() => ({
-  mockEnqueueSnackbar: vi.fn(),
-  mockGetCluster: vi.fn(),
-  mockApply: vi.fn(),
-  mockRemove: vi.fn(),
-  mockStream: vi.fn(),
-  mockSend: vi.fn(),
-  mockCancel: vi.fn(),
-  mockWriteln: vi.fn(),
-  mockWrite: vi.fn(),
-  mockClear: vi.fn(),
+} = rs.hoisted(() => ({
+  mockEnqueueSnackbar: testRunner.fn(),
+  mockGetCluster: testRunner.fn(),
+  mockApply: testRunner.fn(),
+  mockRemove: testRunner.fn(),
+  mockStream: testRunner.fn(),
+  mockSend: testRunner.fn(),
+  mockCancel: testRunner.fn(),
+  mockWriteln: testRunner.fn(),
+  mockWrite: testRunner.fn(),
+  mockClear: testRunner.fn(),
   terminalHookArgsRef: { current: null as any },
   mockSocketRef: { current: null as any },
 }));
 
-vi.mock('notistack', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rs.mock('notistack', () => {
+  const actual = rs.requireActual<typeof import('notistack')>('notistack') as Record<string, any>;
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
   };
 });
 
-vi.mock('../../lib/cluster', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rs.mock('../../lib/cluster', () => {
+  const actual = rs.requireActual<typeof import('../../lib/cluster')>(
+    '../../lib/cluster'
+  ) as Record<string, any>;
   return {
     ...actual,
     getCluster: () => mockGetCluster(),
   };
 });
 
-vi.mock('../../lib/k8s/api/v1/apply', () => ({
+rs.mock('../../lib/k8s/api/v1/apply', () => ({
   apply: (...args: any[]) => mockApply(...args),
 }));
 
-vi.mock('../../lib/k8s/api/v1/clusterRequests', () => ({
+rs.mock('../../lib/k8s/api/v1/clusterRequests', () => ({
   remove: (...args: any[]) => mockRemove(...args),
 }));
 
-vi.mock('../../lib/k8s/api/v1/streamingApi', () => ({
+rs.mock('../../lib/k8s/api/v1/streamingApi', () => ({
   stream: (...args: any[]) => mockStream(...args),
 }));
 
-vi.mock('../../lib/k8s/useTerminalStream', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rs.mock('../../lib/k8s/useTerminalStream', () => {
+  const actual = rs.requireActual<typeof import('../../lib/k8s/useTerminalStream')>(
+    '../../lib/k8s/useTerminalStream'
+  ) as Record<string, any>;
   return {
     ...actual,
     useTerminalStream: (args: any) => {
@@ -113,7 +116,7 @@ const fakeNode = {
 
 describe('NodeShellTerminal', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     terminalHookArgsRef.current = null;
     mockSocketRef.current = null;
     mockGetCluster.mockReturnValue('test-cluster');
@@ -124,8 +127,8 @@ describe('NodeShellTerminal', () => {
   });
 
   afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
+    testRunner.useRealTimers();
+    testRunner.restoreAllMocks();
     store.dispatch(setAdminSettings(parseAdminSettings({})));
   });
 
@@ -145,7 +148,7 @@ describe('NodeShellTerminal', () => {
       </TestContext>
     );
 
-    const launch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
+    const launch = terminalHookArgsRef.current.connectStream(testRunner.fn(), testRunner.fn());
     await Promise.resolve();
     expect(mockApply).not.toHaveBeenCalled();
 
@@ -164,14 +167,14 @@ describe('NodeShellTerminal', () => {
         sources: {},
       })
     );
-    const onClose = vi.fn();
+    const onClose = testRunner.fn();
     render(
       <TestContext>
         <NodeShellTerminal item={fakeNode} onClose={onClose} />
       </TestContext>
     );
 
-    const launch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
+    const launch = terminalHookArgsRef.current.connectStream(testRunner.fn(), testRunner.fn());
     await Promise.resolve();
     expect(mockApply).not.toHaveBeenCalled();
 
@@ -192,7 +195,7 @@ describe('NodeShellTerminal', () => {
       </TestContext>
     );
 
-    const res = await terminalHookArgsRef.current.connectStream(vi.fn());
+    const res = await terminalHookArgsRef.current.connectStream(testRunner.fn());
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith('No cluster selected', { variant: 'error' });
     expect(res.stream).toBeNull();
     expect(res.initialMessage).toContain('No cluster selected');
@@ -220,7 +223,7 @@ describe('NodeShellTerminal', () => {
       </TestContext>
     );
 
-    await terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
+    await terminalHookArgsRef.current.connectStream(testRunner.fn(), testRunner.fn());
     expect(mockApply).not.toHaveBeenCalled();
     expect(mockStream).not.toHaveBeenCalled();
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
@@ -236,8 +239,8 @@ describe('NodeShellTerminal', () => {
       </TestContext>
     );
 
-    const onData = vi.fn();
-    const onConnect = vi.fn();
+    const onData = testRunner.fn();
+    const onConnect = testRunner.fn();
     const res = await terminalHookArgsRef.current.connectStream(onData, onConnect);
 
     expect(mockWriteln).toHaveBeenCalledWith('Trying to open a shell');
@@ -257,7 +260,7 @@ describe('NodeShellTerminal', () => {
   });
 
   it('handles pod creation error (Error and non-Error) in connectStream', async () => {
-    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     render(
       <TestContext>
@@ -266,14 +269,14 @@ describe('NodeShellTerminal', () => {
     );
 
     mockApply.mockRejectedValueOnce(new Error('RBAC denied'));
-    await terminalHookArgsRef.current.connectStream(vi.fn());
+    await terminalHookArgsRef.current.connectStream(testRunner.fn());
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith(expect.stringContaining('RBAC denied'), {
       variant: 'error',
     });
     expect(mockWriteln).toHaveBeenCalledWith(expect.stringContaining('RBAC denied'));
 
     mockApply.mockRejectedValueOnce('unknown-failure');
-    await terminalHookArgsRef.current.connectStream(vi.fn());
+    await terminalHookArgsRef.current.connectStream(testRunner.fn());
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
       expect.stringContaining('Failed to create node shell pod'),
       { variant: 'error' }
@@ -283,8 +286,8 @@ describe('NodeShellTerminal', () => {
   });
 
   it('sends exit on close when socket is open and queues exit when not connected', () => {
-    vi.useFakeTimers();
-    const onClose = vi.fn();
+    testRunner.useFakeTimers();
+    const onClose = testRunner.fn();
 
     render(
       <TestContext>
@@ -307,7 +310,7 @@ describe('NodeShellTerminal', () => {
     ).toBe(true);
     expect(mockSend).toHaveBeenCalledWith(Channel.StdIn, 'exit\r');
 
-    vi.advanceTimersByTime(1000);
+    testRunner.advanceTimersByTime(1000);
     expect(mockCancel).toHaveBeenCalledTimes(1);
 
     // Subsequent beforeunload is a no-op since exitSentRef is true
@@ -335,7 +338,7 @@ describe('NodeShellTerminal', () => {
   });
 
   it('keeps close idempotent without a caller callback', () => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     render(
       <TestContext>
         <NodeShellTerminal item={fakeNode} />
@@ -365,8 +368,11 @@ describe('NodeShellTerminal', () => {
       </TestContext>
     );
 
-    const pendingLaunch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
-    await vi.waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
+    const pendingLaunch = terminalHookArgsRef.current.connectStream(
+      testRunner.fn(),
+      testRunner.fn()
+    );
+    await testRunner.waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
     const firstPodName = mockApply.mock.calls[0][0].metadata.name;
     const firstNamespace = mockApply.mock.calls[0][0].metadata.namespace;
     terminalHookArgsRef.current.onClose();
@@ -391,12 +397,18 @@ describe('NodeShellTerminal', () => {
     );
     mockApply.mockResolvedValueOnce({});
 
-    const supersededLaunch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
-    await vi.waitFor(() => expect(mockApply).toHaveBeenCalledTimes(2));
+    const supersededLaunch = terminalHookArgsRef.current.connectStream(
+      testRunner.fn(),
+      testRunner.fn()
+    );
+    await testRunner.waitFor(() => expect(mockApply).toHaveBeenCalledTimes(2));
     const secondPodName = mockApply.mock.calls[1][0].metadata.name;
     const secondNamespace = mockApply.mock.calls[1][0].metadata.namespace;
 
-    const activeResult = await terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
+    const activeResult = await terminalHookArgsRef.current.connectStream(
+      testRunner.fn(),
+      testRunner.fn()
+    );
     expect(mockApply).toHaveBeenCalledTimes(3);
     expect(mockStream).toHaveBeenCalledTimes(1);
     expect(activeResult.stream).toBeDefined();
@@ -417,15 +429,15 @@ describe('NodeShellTerminal', () => {
           rejectApply = reject;
         })
     );
-    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     render(
       <TestContext>
         <NodeShellTerminal item={fakeNode} />
       </TestContext>
     );
 
-    const launch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
-    await vi.waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
+    const launch = terminalHookArgsRef.current.connectStream(testRunner.fn(), testRunner.fn());
+    await testRunner.waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
     terminalHookArgsRef.current.onClose();
     rejectApply(new Error('late RBAC failure'));
 
@@ -444,15 +456,15 @@ describe('NodeShellTerminal', () => {
         })
     );
     mockRemove.mockRejectedValueOnce(new Error('delete denied'));
-    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     render(
       <TestContext>
         <NodeShellTerminal item={fakeNode} />
       </TestContext>
     );
 
-    const launch = terminalHookArgsRef.current.connectStream(vi.fn(), vi.fn());
-    await vi.waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
+    const launch = terminalHookArgsRef.current.connectStream(testRunner.fn(), testRunner.fn());
+    await testRunner.waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1));
     terminalHookArgsRef.current.onClose();
     resolveApply();
 

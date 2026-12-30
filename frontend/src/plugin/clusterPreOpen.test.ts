@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClusterPreOpenHook } from '../redux/clusterProviderSlice';
 import {
   registerClusterPreOpenHook,
@@ -42,11 +41,11 @@ describe('cluster pre-open hook progress', () => {
       const bFinished = new Promise<void>(resolve => {
         finishB = resolve;
       });
-      const hookA = vi.fn<ClusterPreOpenHook>(async ({ reportProgress }) => {
+      const hookA = testRunner.fn<ClusterPreOpenHook>(async ({ reportProgress }) => {
         reportFromA = reportProgress!;
         reportFromA('A active');
       });
-      const hookB = vi.fn<ClusterPreOpenHook>(async ({ reportProgress }) => {
+      const hookB = testRunner.fn<ClusterPreOpenHook>(async ({ reportProgress }) => {
         reportFromB = reportProgress!;
         reportFromB('B active');
         startedB();
@@ -55,8 +54,8 @@ describe('cluster pre-open hook progress', () => {
       });
       registerClusterPreOpenHook(hookA);
       registerClusterPreOpenHook(hookB);
-      const reportProgress = vi.fn();
-      const beforeEach = vi.fn();
+      const reportProgress = testRunner.fn();
+      const beforeEach = testRunner.fn();
       const signal = withSignal ? new AbortController().signal : undefined;
       const preparation = runClusterPreOpenHooks(
         { ...context(signal), reportProgress },
@@ -82,8 +81,8 @@ describe('cluster pre-open hook progress', () => {
   );
 
   it('forwards the preparation run identity to each hook', async () => {
-    const first = vi.fn<ClusterPreOpenHook>(async () => {});
-    const second = vi.fn<ClusterPreOpenHook>(async () => {});
+    const first = testRunner.fn<ClusterPreOpenHook>(async () => {});
+    const second = testRunner.fn<ClusterPreOpenHook>(async () => {});
     registerClusterPreOpenHook(first);
     registerClusterPreOpenHook(second);
 
@@ -105,7 +104,7 @@ describe('cluster pre-open hook progress', () => {
       report('active');
       return pending;
     });
-    const reportProgress = vi.fn();
+    const reportProgress = testRunner.fn();
     const preparation = runClusterPreOpenHooks(
       { ...context(controller.signal), reportProgress },
       () => {}

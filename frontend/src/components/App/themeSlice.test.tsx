@@ -15,7 +15,6 @@
  */
 
 import React from 'react';
-import { vi } from 'vitest';
 import {
   AUTOMATIC_THEME_PREFERENCE_KEY,
   getThemeName,
@@ -132,7 +131,7 @@ describe('themeSlice', () => {
     it('should not store a backend default as a user preference', () => {
       // setupTests defines matchMedia with writable:true so direct assignment works;
       // Object.defineProperty with configurable:true would throw on a non-configurable property.
-      (window as any).matchMedia = vi.fn((query: string) => ({
+      (window as any).matchMedia = testRunner.fn((query: string) => ({
         matches: query === '(prefers-color-scheme: light)',
       }));
       const state = { ...initialState, name: 'old-theme' };
@@ -145,7 +144,7 @@ describe('themeSlice', () => {
     });
 
     it('should prefer a pending plugin default over a backend default', () => {
-      (window as any).matchMedia = vi.fn((query: string) => ({
+      (window as any).matchMedia = testRunner.fn((query: string) => ({
         matches: query === '(prefers-color-scheme: light)',
       }));
       const pending = themeReducer(initialState, setPluginDefaultTheme('product'));
@@ -172,7 +171,7 @@ describe('themeSlice', () => {
 
     beforeEach(() => {
       localStorage.clear();
-      (window as any).matchMedia = vi.fn((query: string) => ({
+      (window as any).matchMedia = testRunner.fn((query: string) => ({
         matches: query === '(prefers-color-scheme: dark)',
       }));
     });

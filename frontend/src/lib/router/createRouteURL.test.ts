@@ -18,13 +18,12 @@ import { fireEvent, render } from '@testing-library/react';
 import { createMemoryHistory } from 'history';
 import React from 'react';
 import { Link, NavLink, Router } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatClusterPathParam, getSelectedClusters } from '../cluster';
 import { createClusterHistory } from './clusterHistory';
 import { createRouteURL, generateClusterPath } from './createRouteURL';
 
-vi.mock('./getRoute', () => ({
-  getRoute: vi.fn((name?: string) => {
+rs.mock('./getRoute', () => ({
+  getRoute: testRunner.fn((name?: string) => {
     if (name === 'pluginParameterizedRoute') {
       return { path: '/plugin/:namespace/:name', useClusterURL: false };
     }
@@ -41,17 +40,19 @@ vi.mock('./getRoute', () => ({
   }),
 }));
 
-vi.mock('./getRoutePath', () => ({
-  getRoutePath: vi.fn((route: { path: string }) => route.path),
+rs.mock('./getRoutePath', () => ({
+  getRoutePath: testRunner.fn((route: { path: string }) => route.path),
 }));
 
-vi.mock('./getRouteUseClusterURL', () => ({
-  getRouteUseClusterURL: vi.fn((route: { useClusterURL?: boolean }) => !!route.useClusterURL),
+rs.mock('./getRouteUseClusterURL', () => ({
+  getRouteUseClusterURL: testRunner.fn(
+    (route: { useClusterURL?: boolean }) => !!route.useClusterURL
+  ),
 }));
 
 describe('createRouteURL', () => {
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('returns an empty string when no route name is provided', () => {
@@ -185,7 +186,7 @@ describe('createRouteURL', () => {
   });
 
   it('returns an empty string instead of throwing when required params are missing (#4863)', () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warnSpy = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
 
     expect(() => createRouteURL('pluginParameterizedRoute')).not.toThrow();
     expect(createRouteURL('pluginParameterizedRoute')).toBe('');

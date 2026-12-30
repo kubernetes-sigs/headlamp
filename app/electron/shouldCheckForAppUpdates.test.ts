@@ -17,7 +17,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import { shouldCheckForAppUpdates } from './shouldCheckForAppUpdates';
 
 const temporaryDirectories: string[] = [];
@@ -44,7 +43,9 @@ describe('shouldCheckForAppUpdates', () => {
 
   it('uses the environment setting when product metadata is unavailable', () => {
     expect(
-      shouldCheckForAppUpdates('/path/that/does/not/exist', { HEADLAMP_CHECK_FOR_UPDATES: 'false' })
+      shouldCheckForAppUpdates('/path/that/does/not/exist', {
+        HEADLAMP_CHECK_FOR_UPDATES: 'false',
+      })
     ).toBe(false);
   });
 

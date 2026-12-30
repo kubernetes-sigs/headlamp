@@ -14,17 +14,16 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
 import { jsonPatch } from './api/v1/clusterRequests';
 import ControllerRevision from './controllerRevision';
 import DaemonSet from './daemonSet';
 
-vi.mock('./api/v1/clusterRequests', () => ({
-  jsonPatch: vi.fn(),
+rs.mock('./api/v1/clusterRequests', () => ({
+  jsonPatch: testRunner.fn(),
 }));
 
-const mockedJsonPatch = vi.mocked(jsonPatch);
+const mockedJsonPatch = testRunner.mocked(jsonPatch);
 
 // cyclic imports fix
 // eslint-disable-next-line no-unused-vars
@@ -223,10 +222,12 @@ describe('DaemonSet class', () => {
 
     it('rolls back to the previous revision', async () => {
       const ds = makeDaemonSet();
-      vi.spyOn(ds as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3, makeTemplate('myapp:v3')),
-        makeRevision(2, makeTemplate('myapp:v2')),
-      ]);
+      testRunner
+        .spyOn(ds as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([
+          makeRevision(3, makeTemplate('myapp:v3')),
+          makeRevision(2, makeTemplate('myapp:v2')),
+        ]);
       mockedJsonPatch.mockResolvedValue({} as any);
 
       const result = await ds.rollback();
@@ -261,11 +262,13 @@ describe('DaemonSet class', () => {
 
     it('rolls back to a specific older revision', async () => {
       const ds = makeDaemonSet();
-      vi.spyOn(ds as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3, makeTemplate('myapp:v3')),
-        makeRevision(2, makeTemplate('myapp:v2')),
-        makeRevision(1, makeTemplate('myapp:v1')),
-      ]);
+      testRunner
+        .spyOn(ds as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([
+          makeRevision(3, makeTemplate('myapp:v3')),
+          makeRevision(2, makeTemplate('myapp:v2')),
+          makeRevision(1, makeTemplate('myapp:v1')),
+        ]);
       mockedJsonPatch.mockResolvedValue({} as any);
 
       const result = await ds.rollback(1);
@@ -280,7 +283,9 @@ describe('DaemonSet class', () => {
 
     it('returns failure when no previous revision is available', async () => {
       const ds = makeDaemonSet();
-      vi.spyOn(ds as any, 'getOwnedControllerRevisions').mockResolvedValue([makeRevision(3)]);
+      testRunner
+        .spyOn(ds as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3)]);
 
       const result = await ds.rollback();
 
@@ -293,10 +298,9 @@ describe('DaemonSet class', () => {
 
     it('returns failure when the target revision is not found', async () => {
       const ds = makeDaemonSet();
-      vi.spyOn(ds as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3),
-        makeRevision(2),
-      ]);
+      testRunner
+        .spyOn(ds as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3), makeRevision(2)]);
 
       const result = await ds.rollback(1);
 
@@ -309,10 +313,9 @@ describe('DaemonSet class', () => {
 
     it('returns failure when rolling back to the current revision', async () => {
       const ds = makeDaemonSet();
-      vi.spyOn(ds as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3),
-        makeRevision(2),
-      ]);
+      testRunner
+        .spyOn(ds as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3), makeRevision(2)]);
 
       const result = await ds.rollback(3);
 
@@ -325,10 +328,9 @@ describe('DaemonSet class', () => {
 
     it('returns failure when the target revision has no pod template', async () => {
       const ds = makeDaemonSet();
-      vi.spyOn(ds as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3),
-        makeRevision(2, null),
-      ]);
+      testRunner
+        .spyOn(ds as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3), makeRevision(2, null)]);
 
       const result = await ds.rollback();
 
@@ -342,10 +344,12 @@ describe('DaemonSet class', () => {
     it('supports dry run rollback', async () => {
       const ds = makeDaemonSet();
       const dryRunResult = { metadata: { name: 'test-daemonset' } };
-      vi.spyOn(ds as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3, makeTemplate('myapp:v3')),
-        makeRevision(2, makeTemplate('myapp:v2')),
-      ]);
+      testRunner
+        .spyOn(ds as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([
+          makeRevision(3, makeTemplate('myapp:v3')),
+          makeRevision(2, makeTemplate('myapp:v2')),
+        ]);
       mockedJsonPatch.mockResolvedValue(dryRunResult as any);
 
       const result = await ds.rollback({ dryRun: true });
@@ -369,10 +373,9 @@ describe('DaemonSet class', () => {
 
     it('returns failure when the patch request fails', async () => {
       const ds = makeDaemonSet();
-      vi.spyOn(ds as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3),
-        makeRevision(2),
-      ]);
+      testRunner
+        .spyOn(ds as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3), makeRevision(2)]);
       mockedJsonPatch.mockRejectedValue(new Error('patch failed'));
 
       const result = await ds.rollback();
@@ -385,7 +388,7 @@ describe('DaemonSet class', () => {
 
     it('returns failure when there are no revisions at all', async () => {
       const ds = makeDaemonSet();
-      vi.spyOn(ds as any, 'getOwnedControllerRevisions').mockResolvedValue([]);
+      testRunner.spyOn(ds as any, 'getOwnedControllerRevisions').mockResolvedValue([]);
 
       const result = await ds.rollback();
 
@@ -398,11 +401,9 @@ describe('DaemonSet class', () => {
 
     it('ignores revisions with revision number <= 0', async () => {
       const ds = makeDaemonSet();
-      vi.spyOn(ds as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(2),
-        makeRevision(0),
-        makeRevision(-1),
-      ]);
+      testRunner
+        .spyOn(ds as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(2), makeRevision(0), makeRevision(-1)]);
 
       const result = await ds.rollback();
 
@@ -415,11 +416,13 @@ describe('DaemonSet class', () => {
 
     it('correctly sorts unsorted revisions and picks the second highest', async () => {
       const ds = makeDaemonSet();
-      vi.spyOn(ds as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(1, makeTemplate('myapp:v1')),
-        makeRevision(3, makeTemplate('myapp:v3')),
-        makeRevision(2, makeTemplate('myapp:v2')),
-      ]);
+      testRunner
+        .spyOn(ds as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([
+          makeRevision(1, makeTemplate('myapp:v1')),
+          makeRevision(3, makeTemplate('myapp:v3')),
+          makeRevision(2, makeTemplate('myapp:v2')),
+        ]);
       mockedJsonPatch.mockResolvedValue({} as any);
 
       const result = await ds.rollback();
@@ -434,10 +437,9 @@ describe('DaemonSet class', () => {
 
     it('handles non-Error exceptions gracefully', async () => {
       const ds = makeDaemonSet();
-      vi.spyOn(ds as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3),
-        makeRevision(2),
-      ]);
+      testRunner
+        .spyOn(ds as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3), makeRevision(2)]);
       mockedJsonPatch.mockRejectedValue('string error');
 
       const result = await ds.rollback();
@@ -450,10 +452,9 @@ describe('DaemonSet class', () => {
 
     it('strips controller-revision-hash label from the patched template', async () => {
       const ds = makeDaemonSet();
-      vi.spyOn(ds as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3),
-        makeRevision(2),
-      ]);
+      testRunner
+        .spyOn(ds as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3), makeRevision(2)]);
       mockedJsonPatch.mockResolvedValue({} as any);
 
       await ds.rollback();
@@ -482,10 +483,9 @@ describe('DaemonSet class', () => {
     it('invalidates the revision history cache after a real rollback', async () => {
       const ds = makeDaemonSet();
       (ds as any).revisionHistoryCache = { resourceVersion: '456', history: [] };
-      vi.spyOn(ds as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3),
-        makeRevision(2),
-      ]);
+      testRunner
+        .spyOn(ds as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3), makeRevision(2)]);
       mockedJsonPatch.mockResolvedValue({} as any);
 
       await ds.rollback();
@@ -497,10 +497,9 @@ describe('DaemonSet class', () => {
       const ds = makeDaemonSet();
       const existingCache = { resourceVersion: '456', history: [] };
       (ds as any).revisionHistoryCache = existingCache;
-      vi.spyOn(ds as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3),
-        makeRevision(2),
-      ]);
+      testRunner
+        .spyOn(ds as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([makeRevision(3), makeRevision(2)]);
       mockedJsonPatch.mockResolvedValue({} as any);
 
       await ds.rollback({ dryRun: true });
@@ -510,11 +509,13 @@ describe('DaemonSet class', () => {
 
     it('accepts RollbackOptions object with toRevision', async () => {
       const ds = makeDaemonSet();
-      vi.spyOn(ds as any, 'getOwnedControllerRevisions').mockResolvedValue([
-        makeRevision(3, makeTemplate('myapp:v3')),
-        makeRevision(2, makeTemplate('myapp:v2')),
-        makeRevision(1, makeTemplate('myapp:v1')),
-      ]);
+      testRunner
+        .spyOn(ds as any, 'getOwnedControllerRevisions')
+        .mockResolvedValue([
+          makeRevision(3, makeTemplate('myapp:v3')),
+          makeRevision(2, makeTemplate('myapp:v2')),
+          makeRevision(1, makeTemplate('myapp:v1')),
+        ]);
       mockedJsonPatch.mockResolvedValue({} as any);
 
       const result = await ds.rollback({ toRevision: 1 });
@@ -529,9 +530,9 @@ describe('DaemonSet class', () => {
 
     it('returns failure when getOwnedControllerRevisions rejects', async () => {
       const ds = makeDaemonSet();
-      vi.spyOn(ds as any, 'getOwnedControllerRevisions').mockRejectedValue(
-        new Error('failed to list revisions')
-      );
+      testRunner
+        .spyOn(ds as any, 'getOwnedControllerRevisions')
+        .mockRejectedValue(new Error('failed to list revisions'));
 
       const result = await ds.rollback();
 
@@ -545,7 +546,7 @@ describe('DaemonSet class', () => {
 
   describe('rollback and revision history', () => {
     beforeEach(() => {
-      vi.clearAllMocks();
+      testRunner.clearAllMocks();
       mockedJsonPatch.mockResolvedValue({ kind: 'DaemonSet' } as any);
     });
 
@@ -558,8 +559,8 @@ describe('DaemonSet class', () => {
       const revOther = makeControllerRevision('r3', 'other-uid', 3);
       const revZero = makeControllerRevision('r4', 'ds-uid-123', 0);
 
-      const cancelFn = vi.fn();
-      const spy = vi.spyOn(ControllerRevision, 'apiList').mockImplementation((cb: any) => {
+      const cancelFn = testRunner.fn();
+      const spy = testRunner.spyOn(ControllerRevision, 'apiList').mockImplementation((cb: any) => {
         return async () => {
           setTimeout(() => cb([rev1, rev2, revOther, revZero]), 0);
           return cancelFn;
@@ -580,7 +581,7 @@ describe('DaemonSet class', () => {
     it('handles rollback error and validation cases', async () => {
       const ds = new DaemonSet(JSON.parse(JSON.stringify(mockDaemonSetData)));
       const rev2 = makeControllerRevision('r2', 'ds-uid-123', 2);
-      const spy = vi.spyOn(ControllerRevision, 'apiList').mockImplementation((cb: any) => {
+      const spy = testRunner.spyOn(ControllerRevision, 'apiList').mockImplementation((cb: any) => {
         return async () => {
           cb([rev2]);
           return () => {};
@@ -607,7 +608,7 @@ describe('DaemonSet class', () => {
       const rev1NoTpl = makeControllerRevision('r1', 'ds-uid-123', 1, false);
       const rev2 = makeControllerRevision('r2', 'ds-uid-123', 2);
 
-      const spy = vi.spyOn(ControllerRevision, 'apiList').mockImplementation((cb: any) => {
+      const spy = testRunner.spyOn(ControllerRevision, 'apiList').mockImplementation((cb: any) => {
         return async () => {
           cb([rev1NoTpl, rev2]);
           return () => {};
@@ -654,7 +655,7 @@ describe('DaemonSet class', () => {
         dryRunResult: undefined,
       });
 
-      vi.mocked(jsonPatch).mockRejectedValueOnce(new Error('denied'));
+      testRunner.mocked(jsonPatch).mockRejectedValueOnce(new Error('denied'));
       expect(await ds.rollback()).toEqual({
         success: false,
         message: 'Failed to rollback: denied',

@@ -16,7 +16,6 @@
 
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
 import type { ApiError } from '../../../lib/k8s/api/v2/ApiError';
 import type { KubeMetrics } from '../../../lib/k8s/cluster';
 import type Node from '../../../lib/k8s/node';
@@ -42,7 +41,7 @@ const availableGetter = (node: any) => Number(node.status.capacity.cpu);
 
 describe('CircularChart', () => {
   it('shows loading state when itemsMetrics is null without error or noMetrics', () => {
-    const getLegend = vi.fn((used, available) => `${used}/${available}`);
+    const getLegend = testRunner.fn((used, available) => `${used}/${available}`);
 
     const { container } = render(
       <TestContext>
@@ -65,7 +64,7 @@ describe('CircularChart', () => {
   });
 
   it('shows loading state when items is null', () => {
-    const getLegend = vi.fn((used, available) => `${used}/${available}`);
+    const getLegend = testRunner.fn((used, available) => `${used}/${available}`);
 
     render(
       <TestContext>

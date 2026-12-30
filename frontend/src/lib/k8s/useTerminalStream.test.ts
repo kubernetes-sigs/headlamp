@@ -16,50 +16,49 @@
 
 import { act, renderHook, screen, waitFor } from '@testing-library/react';
 import { SnackbarProvider } from 'notistack';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as xtermLoader from '../../components/common/loadXterm';
 import { Channel, useTerminalStream } from './useTerminalStream';
 
 const mockXtermInstances: any[] = [];
 const mockFitAddonInstances: any[] = [];
 
-vi.mock('@mui/material/styles', () => ({
+rs.mock('@mui/material/styles', () => ({
   useTheme: () => ({ palette: { mode: 'dark' } }),
 }));
 
-vi.mock('../../components/common/xtermTheme', () => ({
+rs.mock('../../components/common/xtermTheme', () => ({
   getXtermTheme: () => ({ background: '#000000' }),
 }));
 
-vi.mock('@xterm/xterm', () => ({
-  Terminal: vi.fn(function (this: any, opts: any) {
+rs.mock('@xterm/xterm', () => ({
+  Terminal: testRunner.fn(function (this: any, opts: any) {
     this.options = { ...opts };
     this.cols = 80;
     this.rows = 24;
-    this.loadAddon = vi.fn();
-    this.open = vi.fn();
-    this.focus = vi.fn();
-    this.clear = vi.fn();
-    this.write = vi.fn();
-    this.writeln = vi.fn();
-    this.dispose = vi.fn();
-    this.getSelection = vi.fn(() => '');
-    this.onData = vi.fn((cb: (data: string) => void) => {
+    this.loadAddon = testRunner.fn();
+    this.open = testRunner.fn();
+    this.focus = testRunner.fn();
+    this.clear = testRunner.fn();
+    this.write = testRunner.fn();
+    this.writeln = testRunner.fn();
+    this.dispose = testRunner.fn();
+    this.getSelection = testRunner.fn(() => '');
+    this.onData = testRunner.fn((cb: (data: string) => void) => {
       this._onDataCb = cb;
     });
-    this.onResize = vi.fn((cb: (size: { cols: number; rows: number }) => void) => {
+    this.onResize = testRunner.fn((cb: (size: { cols: number; rows: number }) => void) => {
       this._onResizeCb = cb;
     });
-    this.attachCustomKeyEventHandler = vi.fn((cb: (ev: KeyboardEvent) => boolean) => {
+    this.attachCustomKeyEventHandler = testRunner.fn((cb: (ev: KeyboardEvent) => boolean) => {
       this._keyHandler = cb;
     });
     mockXtermInstances.push(this);
   }),
 }));
 
-vi.mock('@xterm/addon-fit', () => ({
-  FitAddon: vi.fn(function (this: any) {
-    this.fit = vi.fn();
+rs.mock('@xterm/addon-fit', () => ({
+  FitAddon: testRunner.fn(function (this: any) {
+    this.fit = testRunner.fn();
     mockFitAddonInstances.push(this);
   }),
 }));
@@ -79,12 +78,12 @@ describe('useTerminalStream', () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
+    testRunner.restoreAllMocks();
+    testRunner.unstubAllGlobals();
   });
 
   it('does not initialize terminal when disabled or containerRef is null', () => {
-    const connectStream = vi.fn();
+    const connectStream = testRunner.fn();
     renderHook(() =>
       useTerminalStream({
         connectStream,
@@ -105,10 +104,10 @@ describe('useTerminalStream', () => {
   });
 
   it('tells the user when xterm fails to load, without connecting', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(xtermLoader, 'getLoadedXtermCore').mockReturnValue(null);
-    vi.spyOn(xtermLoader, 'loadXtermCore').mockRejectedValue(new Error('chunk failed'));
-    const connectStream = vi.fn();
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(xtermLoader, 'getLoadedXtermCore').mockReturnValue(null);
+    testRunner.spyOn(xtermLoader, 'loadXtermCore').mockRejectedValue(new Error('chunk failed'));
+    const connectStream = testRunner.fn();
     const containerRef = document.createElement('div');
 
     renderHook(() => useTerminalStream({ connectStream, containerRef }), {
@@ -122,9 +121,9 @@ describe('useTerminalStream', () => {
   it('does not connect when it is closed before xterm loads', async () => {
     const modules = await xtermLoader.loadXtermCore();
     const loading = Promise.withResolvers<xtermLoader.XtermCoreModules>();
-    vi.spyOn(xtermLoader, 'getLoadedXtermCore').mockReturnValue(null);
-    vi.spyOn(xtermLoader, 'loadXtermCore').mockReturnValue(loading.promise);
-    const connectStream = vi.fn();
+    testRunner.spyOn(xtermLoader, 'getLoadedXtermCore').mockReturnValue(null);
+    testRunner.spyOn(xtermLoader, 'loadXtermCore').mockReturnValue(loading.promise);
+    const connectStream = testRunner.fn();
     const containerRef = document.createElement('div');
 
     const { unmount } = renderHook(() => useTerminalStream({ connectStream, containerRef }));
@@ -136,25 +135,25 @@ describe('useTerminalStream', () => {
 
   it('connects stream, routes channels, handles resize/keys, and cleans up', async () => {
     const container = document.createElement('div');
-    const socket: { readyState: number; send: ReturnType<typeof vi.fn> } = {
+    const socket: { readyState: number; send: ReturnType<typeof testRunner.fn> } = {
       readyState: WebSocket.OPEN,
-      send: vi.fn(),
+      send: testRunner.fn(),
     };
     const streamMock = {
       getSocket: () => socket,
-      cancel: vi.fn(),
+      cancel: testRunner.fn(),
     };
 
     let onDataCb: ((data: ArrayBuffer) => void) | undefined;
-    const connectStream = vi.fn(async cb => {
+    const connectStream = testRunner.fn(async cb => {
       onDataCb = cb;
       return { stream: streamMock, initialMessage: 'Connecting...' };
     });
 
-    const onClose = vi.fn();
-    const onConnectionFailed = vi.fn();
-    const isSuccessfulExit = vi.fn((_ch, text) => text === 'EXIT_OK');
-    const isShellNotFound = vi.fn((_ch, text) => text === 'NO_SHELL');
+    const onClose = testRunner.fn();
+    const onConnectionFailed = testRunner.fn();
+    const isSuccessfulExit = testRunner.fn((_ch, text) => text === 'EXIT_OK');
+    const isShellNotFound = testRunner.fn((_ch, text) => text === 'NO_SHELL');
 
     const { result, unmount } = renderHook(() =>
       useTerminalStream({
@@ -251,9 +250,9 @@ describe('useTerminalStream', () => {
 
   it('decodes a character that is split across two messages', async () => {
     let onDataCb: ((data: ArrayBuffer) => void) | undefined;
-    const connectStream = vi.fn(async cb => {
+    const connectStream = testRunner.fn(async cb => {
       onDataCb = cb;
-      return { stream: { getSocket: () => null, cancel: vi.fn() } };
+      return { stream: { getSocket: () => null, cancel: testRunner.fn() } };
     });
 
     renderHook(() =>
@@ -271,9 +270,9 @@ describe('useTerminalStream', () => {
 
   it('does not carry an unfinished character over to the next connection', async () => {
     const onDataCbs: ((data: ArrayBuffer) => void)[] = [];
-    const connectStream = vi.fn(async cb => {
+    const connectStream = testRunner.fn(async cb => {
       onDataCbs.push(cb);
-      return { stream: { getSocket: () => null, cancel: vi.fn() } };
+      return { stream: { getSocket: () => null, cancel: testRunner.fn() } };
     });
 
     const { rerender } = renderHook(
@@ -297,11 +296,11 @@ describe('useTerminalStream', () => {
     let onDataCb: ((data: ArrayBuffer) => void) | undefined;
     let onConnectCb: (() => void) | undefined;
     // Like stream(), which calls its connectCb before the first connection and each retry.
-    const connectStream = vi.fn(async (cb, onConnect) => {
+    const connectStream = testRunner.fn(async (cb, onConnect) => {
       onDataCb = cb;
       onConnectCb = onConnect;
       onConnect();
-      return { stream: { getSocket: () => null, cancel: vi.fn() } };
+      return { stream: { getSocket: () => null, cancel: testRunner.fn() } };
     });
 
     renderHook(() =>
@@ -323,10 +322,10 @@ describe('useTerminalStream', () => {
 
   it('writes an unfinished last character as a replacement character when the shell exits', async () => {
     let onDataCb: ((data: ArrayBuffer) => void) | undefined;
-    const onClose = vi.fn();
-    const connectStream = vi.fn(async (cb: (data: ArrayBuffer) => void) => {
+    const onClose = testRunner.fn();
+    const connectStream = testRunner.fn(async (cb: (data: ArrayBuffer) => void) => {
       onDataCb = cb;
-      return { stream: { getSocket: () => null, cancel: vi.fn() } };
+      return { stream: { getSocket: () => null, cancel: testRunner.fn() } };
     });
 
     renderHook(() =>
@@ -357,10 +356,10 @@ describe('useTerminalStream', () => {
 
   it('ignores a replaced stream that calls back later, like from a retry it had scheduled', async () => {
     const streams: { onData: (data: ArrayBuffer) => void; onConnect: () => void }[] = [];
-    const connectStream = vi.fn(
+    const connectStream = testRunner.fn(
       async (onData: (data: ArrayBuffer) => void, onConnect: () => void) => {
         streams.push({ onData, onConnect });
-        return { stream: { getSocket: () => null, cancel: vi.fn() } };
+        return { stream: { getSocket: () => null, cancel: testRunner.fn() } };
       }
     );
 
@@ -387,7 +386,7 @@ describe('useTerminalStream', () => {
 
   it('cancels a stream that connects after the terminal was closed', async () => {
     let finish: (value: { stream: any }) => void = () => {};
-    const connectStream = vi.fn(
+    const connectStream = testRunner.fn(
       () =>
         new Promise<{ stream: any }>(resolve => {
           finish = resolve;
@@ -400,23 +399,23 @@ describe('useTerminalStream', () => {
     await waitFor(() => expect(connectStream).toHaveBeenCalled());
 
     unmount();
-    const stream = { getSocket: () => null, cancel: vi.fn() };
+    const stream = { getSocket: () => null, cancel: testRunner.fn() };
     finish({ stream });
     await waitFor(() => expect(stream.cancel).toHaveBeenCalled());
   });
 
   it('keeps the session when it re-renders with new callbacks, and uses the new ones', async () => {
     const container = document.createElement('div');
-    const stream = { getSocket: () => null, cancel: vi.fn() };
+    const stream = { getSocket: () => null, cancel: testRunner.fn() };
     let onDataCb: ((data: ArrayBuffer) => void) | undefined;
     const newCallbacks = () => ({
-      connectStream: vi.fn(async (cb: (data: ArrayBuffer) => void) => {
+      connectStream: testRunner.fn(async (cb: (data: ArrayBuffer) => void) => {
         onDataCb = cb;
         return { stream };
       }),
-      onClose: vi.fn(),
+      onClose: testRunner.fn(),
       errorHandlers: {
-        isSuccessfulExit: vi.fn((_channel: number, text: string) => text === 'EXIT_OK'),
+        isSuccessfulExit: testRunner.fn((_channel: number, text: string) => text === 'EXIT_OK'),
       },
     });
     const first = newCallbacks();
@@ -444,8 +443,8 @@ describe('useTerminalStream', () => {
 
   it('keeps the session when it re-renders with new xterm options, and uses them next time', async () => {
     const container = document.createElement('div');
-    const stream = { getSocket: () => null, cancel: vi.fn() };
-    const connectStream = vi.fn(async () => ({ stream }));
+    const stream = { getSocket: () => null, cancel: testRunner.fn() };
+    const connectStream = testRunner.fn(async () => ({ stream }));
     const { result, rerender } = renderHook(
       ({ enabled, scrollback }) =>
         useTerminalStream({
@@ -479,7 +478,7 @@ describe('useTerminalStream', () => {
   it('shows the terminal while it connects', async () => {
     const container = document.createElement('div');
     let finish: (value: { stream: any }) => void = () => {};
-    const connectStream = vi.fn(
+    const connectStream = testRunner.fn(
       () =>
         new Promise<{ stream: any }>(resolve => {
           finish = resolve;
@@ -491,24 +490,24 @@ describe('useTerminalStream', () => {
 
     // connectStream hasn't finished, and what it writes meanwhile can already be seen.
     expect(mockXtermInstances[0].open).toHaveBeenCalledWith(container);
-    finish({ stream: { getSocket: () => null, cancel: vi.fn() } });
+    finish({ stream: { getSocket: () => null, cancel: testRunner.fn() } });
   });
 
   it('fits the terminal when its element changes size', async () => {
     let onElementResize: (() => void) | undefined;
-    const observe = vi.fn();
-    const disconnect = vi.fn();
-    vi.stubGlobal(
+    const observe = testRunner.fn();
+    const disconnect = testRunner.fn();
+    testRunner.stubGlobal(
       'ResizeObserver',
-      vi.fn(function (this: any, callback: () => void) {
+      testRunner.fn(function (this: any, callback: () => void) {
         onElementResize = callback;
         this.observe = observe;
         this.disconnect = disconnect;
       })
     );
     const container = document.createElement('div');
-    const connectStream = vi.fn(async () => ({
-      stream: { getSocket: () => null, cancel: vi.fn() },
+    const connectStream = testRunner.fn(async () => ({
+      stream: { getSocket: () => null, cancel: testRunner.fn() },
     }));
 
     const { unmount } = renderHook(() =>

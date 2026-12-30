@@ -30,17 +30,21 @@ import {
 import { TestContext } from '../../test';
 import KubeConfigLoader, { PureKubeConfigLoader, Step } from './KubeConfigLoader';
 
-vi.mock('../../lib/k8s/api/v1/clusterApi', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../lib/k8s/api/v1/clusterApi')>()),
-  setCluster: vi.fn(),
+rs.mock('../../lib/k8s/api/v1/clusterApi', () => ({
+  ...rs.requireActual<typeof import('../../lib/k8s/api/v1/clusterApi')>(
+    '../../lib/k8s/api/v1/clusterApi'
+  ),
+  setCluster: testRunner.fn(),
 }));
 
-const { mockGetAccepted, mockRememberImported } = vi.hoisted(() => ({
-  mockGetAccepted: vi.fn(),
-  mockRememberImported: vi.fn(),
+const { mockGetAccepted, mockRememberImported } = rs.hoisted(() => ({
+  mockGetAccepted: testRunner.fn(),
+  mockRememberImported: testRunner.fn(),
 }));
-vi.mock('../../lib/preparedClusterConnection', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../lib/preparedClusterConnection')>()),
+rs.mock('../../lib/preparedClusterConnection', () => ({
+  ...rs.requireActual<typeof import('../../lib/preparedClusterConnection')>(
+    '../../lib/preparedClusterConnection'
+  ),
   getAcceptedStoredKubeconfigs: mockGetAccepted,
   rememberImportedStoredKubeconfig: mockRememberImported,
 }));
@@ -73,7 +77,7 @@ function renderLoader() {
 }
 
 function submittedConfig() {
-  const request = vi.mocked(setCluster).mock.lastCall?.[0];
+  const request = testRunner.mocked(setCluster).mock.lastCall?.[0];
   if (!request?.kubeconfig) {
     throw new Error('No kubeconfig submitted');
   }
@@ -87,8 +91,8 @@ async function importFiles(input: Element, files: File[]) {
 
 describe('KubeConfigLoader', () => {
   beforeEach(() => {
-    vi.mocked(setCluster).mockReset();
-    vi.mocked(setCluster).mockResolvedValue({ clusters: [] });
+    testRunner.mocked(setCluster).mockReset();
+    testRunner.mocked(setCluster).mockResolvedValue({ clusters: [] });
     mockGetAccepted.mockReset();
     mockGetAccepted.mockReturnValue([]);
     mockRememberImported.mockReset();
@@ -96,13 +100,13 @@ describe('KubeConfigLoader', () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('opens the multi-file picker only once per button click', () => {
     const { input } = renderLoader();
     expect(input).toHaveAttribute('multiple');
-    const click = vi.spyOn(input, 'click');
+    const click = testRunner.spyOn(input, 'click');
     fireEvent.click(
       screen.getByRole('button', { name: 'Drag & drop or choose kubeconfig files here' })
     );
@@ -126,7 +130,7 @@ describe('KubeConfigLoader', () => {
   it('publishes an imported kubeconfig snapshot before exposing the new cluster', async () => {
     const { input } = renderLoader();
     await importFiles(input, [file('imported.yaml', config('imported'))]);
-    vi.mocked(setCluster).mockImplementation(async () => ({
+    testRunner.mocked(setCluster).mockImplementation(async () => ({
       clusters: [{ name: 'imported', auth_type: '' }],
     }));
     const previousRevision = store.getState().config.statelessConfigRevision ?? 0;
@@ -134,7 +138,7 @@ describe('KubeConfigLoader', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await screen.findByText('Clusters successfully set up!');
 
-    const submittedKubeconfig = vi.mocked(setCluster).mock.lastCall?.[0].kubeconfig;
+    const submittedKubeconfig = testRunner.mocked(setCluster).mock.lastCall?.[0].kubeconfig;
     expect(submittedKubeconfig).toBeDefined();
     expect(mockRememberImported).toHaveBeenCalledWith(
       previousRevision,
@@ -159,7 +163,7 @@ describe('KubeConfigLoader', () => {
     );
     const { input } = renderLoader();
     await importFiles(input, [file('partial.yaml', config('partial'))]);
-    vi.mocked(setCluster).mockResolvedValue({
+    testRunner.mocked(setCluster).mockResolvedValue({
       clusters: [{ name: 'partial', auth_type: '' }],
     });
 
@@ -181,13 +185,15 @@ describe('KubeConfigLoader', () => {
     const { input } = renderLoader();
     await importFiles(input, [file('accepted.yaml', config('accepted'))]);
     let resolveImport!: (value: { clusters: { name: string; auth_type: string }[] }) => void;
-    vi.mocked(setCluster).mockReturnValueOnce(
-      new Promise(resolve => (resolveImport = resolve)) as ReturnType<typeof setCluster>
-    );
+    testRunner
+      .mocked(setCluster)
+      .mockReturnValueOnce(
+        new Promise(resolve => (resolveImport = resolve)) as ReturnType<typeof setCluster>
+      );
 
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => expect(setCluster).toHaveBeenCalledOnce());
-    const submittedKubeconfig = vi.mocked(setCluster).mock.lastCall?.[0].kubeconfig;
+    const submittedKubeconfig = testRunner.mocked(setCluster).mock.lastCall?.[0].kubeconfig;
     expect(submittedKubeconfig).toBeDefined();
     mockGetAccepted.mockReturnValue([submittedKubeconfig]);
     resolveImport({ clusters: [{ name: 'accepted', auth_type: '' }] });
@@ -220,12 +226,14 @@ describe('KubeConfigLoader', () => {
     const { input } = renderLoader();
     await importFiles(input, [file('race.yaml', config('race'))]);
     let resolveImport!: (value: { clusters: (typeof first)[] }) => void;
-    vi.mocked(setCluster).mockReturnValueOnce(
-      new Promise(resolve => (resolveImport = resolve)) as ReturnType<typeof setCluster>
-    );
+    testRunner
+      .mocked(setCluster)
+      .mockReturnValueOnce(
+        new Promise(resolve => (resolveImport = resolve)) as ReturnType<typeof setCluster>
+      );
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => expect(setCluster).toHaveBeenCalledOnce());
-    const submitted = vi.mocked(setCluster).mock.lastCall?.[0].kubeconfig;
+    const submitted = testRunner.mocked(setCluster).mock.lastCall?.[0].kubeconfig;
     expect(submitted).toBeDefined();
     const documentB = yaml.load(decodeBase64(submitted!)) as ReturnType<typeof config>;
     documentB.clusters[0].cluster.server = 'https://new.example.com';
@@ -282,12 +290,14 @@ describe('KubeConfigLoader', () => {
       const { input } = renderLoader();
       await importFiles(input, [file('race.yaml', config('race'))]);
       let resolveImport!: (value: { clusters: (typeof first)[] }) => void;
-      vi.mocked(setCluster).mockReturnValueOnce(
-        new Promise(resolve => (resolveImport = resolve)) as ReturnType<typeof setCluster>
-      );
+      testRunner
+        .mocked(setCluster)
+        .mockReturnValueOnce(
+          new Promise(resolve => (resolveImport = resolve)) as ReturnType<typeof setCluster>
+        );
       fireEvent.click(screen.getByRole('button', { name: 'Next' }));
       await waitFor(() => expect(setCluster).toHaveBeenCalledOnce());
-      const submitted = vi.mocked(setCluster).mock.lastCall?.[0].kubeconfig;
+      const submitted = testRunner.mocked(setCluster).mock.lastCall?.[0].kubeconfig;
       expect(submitted).toBeDefined();
       const documentB = yaml.load(decodeBase64(submitted!)) as ReturnType<typeof config>;
       documentB.clusters[0].cluster.server = 'https://new.example.com';
@@ -363,7 +373,7 @@ describe('KubeConfigLoader', () => {
   });
 
   it('loads valid files despite parse failures and clears warnings when proceeding', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const { input } = renderLoader();
     await importFiles(input, [new File(['['], 'broken.yaml'), file('valid.yaml', config('valid'))]);
     expect(screen.getByRole('alert')).toHaveTextContent('1 file could not be loaded');
@@ -381,7 +391,7 @@ describe('KubeConfigLoader', () => {
   });
 
   it('pluralizes multiple failed files while still submitting all valid contexts', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const { input } = renderLoader();
     await importFiles(input, [
       file('empty.yaml', {}),
@@ -413,7 +423,7 @@ describe('KubeConfigLoader', () => {
     { ...config('bad'), contexts: [{ name: 'bad', context: { cluster: 42 } }] },
     { ...config('bad'), contexts: [{ name: 'bad', context: { cluster: 'missing' } }] },
   ])('rejects malformed entries without contaminating valid imports: %j', async invalid => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const { input } = renderLoader();
     await importFiles(input, [file('invalid.yaml', invalid), file('valid.yaml', config('valid'))]);
     expect(screen.getAllByRole('checkbox')).toHaveLength(1);
@@ -422,7 +432,7 @@ describe('KubeConfigLoader', () => {
   });
 
   it('shows a contexts error and individual filenames when all files fail', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const { input } = renderLoader();
     fireEvent.change(input, {
       target: { files: [file('empty.yaml', {}), new File(['['], 'broken.yaml')] },
@@ -445,7 +455,7 @@ describe('KubeConfigLoader', () => {
   it.each([[], undefined, null, [{ name: 'other-user', user: { token: 'unrelated-token' } }]])(
     'rejects unresolved named users atomically before a valid conflicting file: %j',
     async users => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      testRunner.spyOn(console, 'error').mockImplementation(() => {});
       const invalid = {
         ...config('shared'),
         users,
@@ -468,9 +478,10 @@ describe('KubeConfigLoader', () => {
   );
 
   it('reports read failures without rejecting the remaining files', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const read = FileReader.prototype.readAsArrayBuffer;
-    vi.spyOn(FileReader.prototype, 'readAsArrayBuffer')
+    testRunner
+      .spyOn(FileReader.prototype, 'readAsArrayBuffer')
       .mockImplementationOnce(function (this: FileReader) {
         this.dispatchEvent(new ProgressEvent('error'));
       })
@@ -486,12 +497,12 @@ describe('KubeConfigLoader', () => {
   });
 
   it('reports aborted reads without leaving the import pending', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(FileReader.prototype, 'readAsArrayBuffer').mockImplementationOnce(function (
-      this: FileReader
-    ) {
-      this.dispatchEvent(new ProgressEvent('abort'));
-    });
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner
+      .spyOn(FileReader.prototype, 'readAsArrayBuffer')
+      .mockImplementationOnce(function (this: FileReader) {
+        this.dispatchEvent(new ProgressEvent('abort'));
+      });
     const { input } = renderLoader();
     fireEvent.change(input, { target: { files: [file('aborted.yaml', config('bad'))] } });
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -500,8 +511,8 @@ describe('KubeConfigLoader', () => {
   });
 
   it('clears a previous configuration error when retrying successfully', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.mocked(setCluster).mockRejectedValueOnce(new Error('Server unavailable'));
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.mocked(setCluster).mockRejectedValueOnce(new Error('Server unavailable'));
     const { input } = renderLoader();
     await importFiles(input, [file('valid.yaml', config('valid'))]);
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
@@ -596,7 +607,7 @@ describe('KubeConfigLoader', () => {
   });
 
   it('clears warnings when returning to choose another file', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const { input } = renderLoader();
     await importFiles(input, [file('empty.yaml', {}), file('valid.yaml', config('valid'))]);
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
@@ -615,12 +626,12 @@ describe('KubeConfigLoader', () => {
             warnings={[{ message: 'Import warning' }]}
             fileContent={{ ...config('valid'), currentContext: '' }}
             selectedClusters={['valid']}
-            onDrop={vi.fn()}
-            onCheckboxChange={vi.fn()}
-            onNext={vi.fn()}
-            onBack={vi.fn()}
-            onFinish={vi.fn()}
-            onCancel={vi.fn()}
+            onDrop={testRunner.fn()}
+            onCheckboxChange={testRunner.fn()}
+            onNext={testRunner.fn()}
+            onBack={testRunner.fn()}
+            onFinish={testRunner.fn()}
+            onCancel={testRunner.fn()}
           />
         </ThemeProvider>
       </TestContext>

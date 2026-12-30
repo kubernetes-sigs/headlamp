@@ -16,13 +16,12 @@
 
 import '../../../../i18n/config';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
 import type { FormSection } from './CreateResourceForm';
 
 // Avoid pulling the lib/k8s barrel (and its circular ResourceClasses chain) into
 // the test. ContainerTextField does not use Namespace, but CreateResourceForm
 // imports it for NamespaceTextField, which is enough to trigger the cycle.
-vi.mock('../../../../lib/k8s/namespace', () => ({
+rs.mock('../../../../lib/k8s/namespace', () => ({
   default: { useList: () => [[], null] },
 }));
 
@@ -41,7 +40,7 @@ describe('Container port validation feedback', () => {
     { name: 'boolean ports', ports: false },
     { name: 'null first port', ports: [null] },
   ])('rejects $name and displays a port error', ({ ports }) => {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     render(
       <CreatePodForm
         resource={{
@@ -67,10 +66,10 @@ describe('Container port validation feedback', () => {
       metadata: { name: 'port-validation', namespace: 'default' },
       spec: { containers: [{ name: 'app', image: 'nginx', ports }] },
     };
-    const onChange = vi.fn(next => {
+    const onChange = testRunner.fn(next => {
       resource = next;
     });
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     const form = () => (
       <CreatePodForm resource={resource} onChange={onChange} onValidChange={onValidChange} />
     );
@@ -134,7 +133,7 @@ describe('Container port validation feedback', () => {
     { name: 'valid first port', ports: [{ containerPort: 1 }] },
     { name: 'valid multiple ports', ports: [{ containerPort: 80 }, { containerPort: 65535 }] },
   ])('accepts $name without a port error', ({ ports }) => {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     render(
       <CreatePodForm
         resource={{
@@ -153,7 +152,7 @@ describe('Container port validation feedback', () => {
   });
 
   it('rejects whitespace-only required text fields', () => {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     render(
       <CreatePodForm
         resource={{
@@ -238,7 +237,7 @@ describe('ServicePortsTextField partial-input tolerance', () => {
   });
 
   it('emits a numeric port when the user edits the Port input', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     const { getAllByRole } = renderPorts(
       [{ name: '', nodePort: 30000, port: 80, protocol: 'TCP', targetPort: 80 }],
       handleChange
@@ -252,7 +251,7 @@ describe('ServicePortsTextField partial-input tolerance', () => {
   });
 
   it('preserves a named targetPort (string) instead of coercing to a number', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     const { getAllByRole } = renderPorts(
       [{ name: '', nodePort: 30000, port: 80, protocol: 'TCP', targetPort: 80 }],
       handleChange
@@ -266,7 +265,7 @@ describe('ServicePortsTextField partial-input tolerance', () => {
   });
 
   it('adds a new port row without nodePort by default (showNodePort defaults to true, but hidden case)', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     const { getByLabelText } = renderPorts([], handleChange, false);
     fireEvent.click(getByLabelText('Add port'));
     expect(handleChange).toHaveBeenCalledWith([
@@ -275,7 +274,7 @@ describe('ServicePortsTextField partial-input tolerance', () => {
   });
 
   it('leaves nodePort empty on a new port row so Kubernetes assigns one', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     const { getByLabelText } = renderPorts([], handleChange, true);
     fireEvent.click(getByLabelText('Add port'));
     expect(handleChange).toHaveBeenCalledWith([
@@ -293,7 +292,7 @@ describe('ServicePortsTextField partial-input tolerance', () => {
   });
 
   it('strips nodePort from ports when showNodePort is false', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     renderPorts(
       [{ name: '', nodePort: 30000, port: 80, protocol: 'TCP', targetPort: 80 }],
       handleChange,
@@ -358,7 +357,7 @@ describe('CreateResourceForm – select field', () => {
     });
 
     it('calls onChange with a string value when an option is selected', () => {
-      const onChange = vi.fn();
+      const onChange = testRunner.fn();
       render(
         <CreateResourceForm sections={makeSelectSections()} resource={{}} onChange={onChange} />
       );
@@ -396,7 +395,7 @@ describe('CreateResourceForm – select field', () => {
     });
 
     it('calls onChange with an array when an option is selected', () => {
-      const onChange = vi.fn();
+      const onChange = testRunner.fn();
       render(
         <CreateResourceForm sections={makeSelectSections(true)} resource={{}} onChange={onChange} />
       );
@@ -408,7 +407,7 @@ describe('CreateResourceForm – select field', () => {
     });
 
     it('wraps a single autofill string into a one-element array', () => {
-      const onChange = vi.fn();
+      const onChange = testRunner.fn();
       render(
         <CreateResourceForm sections={makeSelectSections(true)} resource={{}} onChange={onChange} />
       );
@@ -482,7 +481,7 @@ describe('ContainerTextField port edit preservation', () => {
   });
 
   it('preserves first-port metadata and the second port when editing containerPort', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     const initialContainers = [makeReproContainer()];
     render(<ContainerTextField value={initialContainers} onChange={handleChange} />);
 
@@ -515,7 +514,7 @@ describe('ContainerTextField port edit preservation', () => {
   });
 
   it('does not mutate the original input object or its nested arrays/objects', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     const initialContainers = [makeReproContainer()];
     const deepFreeze = (obj: any): any => {
       Object.freeze(obj);
@@ -545,7 +544,7 @@ describe('ContainerTextField port edit preservation', () => {
   });
 
   it('preserves other containers when editing a container port', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     const sidecar = {
       name: 'sidecar',
       image: 'envoyproxy/envoy',
@@ -570,7 +569,7 @@ describe('ContainerTextField port edit preservation', () => {
   });
 
   it('creates the expected port entry when container has no existing ports', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     const initialContainers = [{ name: 'app', image: 'nginx:alpine' }];
     render(<ContainerTextField value={initialContainers} onChange={handleChange} />);
 
@@ -587,7 +586,7 @@ describe('ContainerTextField port edit preservation', () => {
   });
 
   it('preserves first-port metadata and second port when input is cleared', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     const initialContainers = [makeReproContainer()];
     render(<ContainerTextField value={initialContainers} onChange={handleChange} />);
 
@@ -685,7 +684,7 @@ describe('ContainerTextField port edit preservation', () => {
   });
 
   it('removes ports property when clearing a bare container with only a single containerPort and no metadata', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     const initialContainers = [{ name: 'app', image: 'nginx', ports: [{ containerPort: 80 }] }];
     render(<ContainerTextField value={initialContainers} onChange={handleChange} />);
 
@@ -696,7 +695,7 @@ describe('ContainerTextField port edit preservation', () => {
   });
 
   it('tolerates editing name or port on a null container row (e.g. from partially typed YAML) without throwing', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     // Partially typed YAML: `containers:\n  -` parses to [null]
     render(<ContainerTextField value={[null as any]} onChange={handleChange} />);
 
@@ -714,7 +713,7 @@ describe('ContainerTextField port edit preservation', () => {
   });
 
   it('control test: editing container name preserves all ports and port metadata', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     const initialContainers = [makeReproContainer()];
     render(<ContainerTextField value={initialContainers} onChange={handleChange} />);
 
@@ -743,7 +742,7 @@ describe('ContainerTextField port edit preservation', () => {
   });
 
   it('displays field error and helper text when a container port entry is missing containerPort', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     const containerWithIncompletePort = {
       name: 'app',
       image: 'nginx',
@@ -758,7 +757,7 @@ describe('ContainerTextField port edit preservation', () => {
   });
 
   it('does not display field error for a bare container without ports', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     const bareContainer = {
       name: 'app',
       image: 'nginx',
@@ -772,7 +771,7 @@ describe('ContainerTextField port edit preservation', () => {
   });
 
   it('CreatePodForm workload form emits the complete resource preserving ports after port edit', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     const podResource = {
       apiVersion: 'v1',
       kind: 'Pod',
@@ -838,10 +837,10 @@ describe('ContainerTextField port edit preservation', () => {
         containers: [makeReproContainer()],
       },
     };
-    const handleChange = vi.fn((next: any) => {
+    const handleChange = testRunner.fn((next: any) => {
       currentResource = next;
     });
-    const handleValidChange = vi.fn();
+    const handleValidChange = testRunner.fn();
 
     const { rerender } = render(
       <CreatePodForm
@@ -896,7 +895,7 @@ describe('ContainerTextField port edit preservation', () => {
   });
 
   it('CreateDeploymentForm emits the complete resource preserving ports after port edit', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     const deploymentResource = {
       apiVersion: 'apps/v1',
       kind: 'Deployment',
@@ -977,7 +976,7 @@ describe('CreateResourceForm – validity', () => {
     ['an unset optional field passes its validate', {}, true],
     ['a failing optional validate makes the form invalid', { spec: { ports: [1, 2] } }, false],
   ])('%s', (_label, spec, expected) => {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     render(
       <CreateResourceForm
         sections={sections}
@@ -1030,7 +1029,7 @@ describe('Service port names', () => {
       false,
     ],
   ])('%s', (_label, ports, expected) => {
-    const onValidChange = vi.fn();
+    const onValidChange = testRunner.fn();
     render(
       <CreateResourceForm
         sections={portsSections}

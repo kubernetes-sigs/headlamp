@@ -13,7 +13,7 @@ For a package under `plugins/examples/<name>/`, run its local scripts:
 - `CI=true npm run test` only when the package has relevant test files
 - `npm run build`
 
-Run them from that package directory. The test wrapper launches Vitest; `CI=true`
+Run them from that package directory. The test wrapper launches Rstest; `CI=true`
 prevents watch mode. A testless example is not validated by running an empty
 suite; add a focused regression test when changing testable behavior.
 Preserve each example's existing `AGENTS.md`; these guides also ship with examples.

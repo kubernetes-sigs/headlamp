@@ -16,7 +16,6 @@
 
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { SelectedClustersContext } from '../../lib/k8s/SelectedClustersContext';
 import { TestContext } from '../../test';

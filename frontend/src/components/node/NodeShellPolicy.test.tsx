@@ -16,7 +16,6 @@
 
 import { act, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { storeClusterSettings } from '../../helpers/clusterSettings';
 import { apply } from '../../lib/k8s/api/v1/apply';
 import { stream } from '../../lib/k8s/api/v1/streamingApi';
@@ -34,25 +33,25 @@ import { AuthVisible } from '../common/Resource';
 import { NodeShellAction } from './NodeShellAction';
 import { NodeShellTerminal } from './NodeShellTerminal';
 
-const { enqueueSnackbar } = vi.hoisted(() => ({ enqueueSnackbar: vi.fn() }));
+const { enqueueSnackbar } = rs.hoisted(() => ({ enqueueSnackbar: testRunner.fn() }));
 
-vi.mock('../../lib/k8s/api/v1/apply', () => ({ apply: vi.fn() }));
-vi.mock('../../lib/k8s/api/v1/streamingApi', () => ({ stream: vi.fn() }));
-vi.mock('../../lib/k8s/useTerminalStream', () => ({
-  useTerminalStream: vi.fn(() => ({
+rs.mock('../../lib/k8s/api/v1/apply', () => ({ apply: testRunner.fn() }));
+rs.mock('../../lib/k8s/api/v1/streamingApi', () => ({ stream: testRunner.fn() }));
+rs.mock('../../lib/k8s/useTerminalStream', () => ({
+  useTerminalStream: testRunner.fn(() => ({
     xtermRef: { current: null },
     streamRef: { current: null },
-    send: vi.fn(),
+    send: testRunner.fn(),
   })),
 }));
-vi.mock('../common/Resource', () => ({
-  AuthVisible: vi.fn(({ children }: { children: ReactNode }) => <>{children}</>),
+rs.mock('../common/Resource', () => ({
+  AuthVisible: testRunner.fn(({ children }: { children: ReactNode }) => <>{children}</>),
 }));
-vi.mock('notistack', async importOriginal => ({
-  ...(await importOriginal<typeof import('notistack')>()),
+rs.mock('notistack', () => ({
+  ...rs.requireActual<typeof import('notistack')>('notistack'),
   useSnackbar: () => ({ enqueueSnackbar }),
 }));
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options?: Record<string, unknown>) =>
       (key.split('|')[1] || key).replace(/\{\{(\w+)\}\}/g, (match, name: string) =>
@@ -71,7 +70,7 @@ const item = new Node(
 );
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  testRunner.clearAllMocks();
   storeClusterSettings(cluster, {
     nodeShellTerminal: { namespace: 'user-shells', linuxImage: 'user-image', isEnabled: true },
   });
@@ -108,7 +107,7 @@ describe('node shell policy consumers', () => {
 
     expect(screen.getByRole('button', { name: 'Debug Node' })).toBeInTheDocument();
     expect(
-      vi.mocked(AuthVisible).mock.calls.map(([props]) => ({
+      testRunner.mocked(AuthVisible).mock.calls.map(([props]) => ({
         namespace: props.namespace,
         cluster: props.cluster,
       }))
@@ -207,8 +206,8 @@ describe('node shell policy consumers', () => {
         <NodeShellTerminal item={item} />
       </TestContext>
     );
-    const options = vi.mocked(useTerminalStream).mock.lastCall![0];
-    await act(() => options.connectStream(vi.fn(), vi.fn()));
+    const options = testRunner.mocked(useTerminalStream).mock.lastCall![0];
+    await act(() => options.connectStream(testRunner.fn(), testRunner.fn()));
 
     expect(apply).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -252,8 +251,8 @@ describe('node shell policy consumers', () => {
         <NodeShellTerminal item={item} />
       </TestContext>
     );
-    const options = vi.mocked(useTerminalStream).mock.lastCall![0];
-    const launch = options.connectStream(vi.fn(), vi.fn());
+    const options = testRunner.mocked(useTerminalStream).mock.lastCall![0];
+    const launch = options.connectStream(testRunner.fn(), testRunner.fn());
 
     expect(screen.queryByRole('button', { name: 'Debug Node' })).not.toBeInTheDocument();
     expect(apply).not.toHaveBeenCalled();
@@ -315,10 +314,10 @@ describe('node shell policy consumers', () => {
         <NodeShellTerminal item={item} />
       </TestContext>
     );
-    const options = vi.mocked(useTerminalStream).mock.lastCall![0];
+    const options = testRunner.mocked(useTerminalStream).mock.lastCall![0];
 
     expect(screen.getByRole('button', { name: 'Debug Node' })).toBeInTheDocument();
-    await act(() => options.connectStream(vi.fn(), vi.fn()));
+    await act(() => options.connectStream(testRunner.fn(), testRunner.fn()));
 
     expect(apply).toHaveBeenCalledWith(expect.any(Object), cluster);
   });
@@ -329,7 +328,7 @@ describe('node shell policy consumers', () => {
         <NodeShellTerminal item={item} />
       </TestContext>
     );
-    const options = vi.mocked(useTerminalStream).mock.lastCall![0];
+    const options = testRunner.mocked(useTerminalStream).mock.lastCall![0];
     act(() =>
       store.dispatch(
         setAdminSettings(
@@ -345,7 +344,7 @@ describe('node shell policy consumers', () => {
         )
       )
     );
-    await act(() => options.connectStream(vi.fn(), vi.fn()));
+    await act(() => options.connectStream(testRunner.fn(), testRunner.fn()));
 
     expect(apply).not.toHaveBeenCalled();
     expect(stream).not.toHaveBeenCalled();

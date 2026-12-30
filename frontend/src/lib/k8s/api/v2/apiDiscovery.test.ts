@@ -14,16 +14,6 @@
  * limitations under the License.
  */
 
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  MockedFunction,
-  MockInstance,
-  vi,
-} from 'vitest';
 import { apiDiscovery, MAX_SUMMARY_KEYS, type PayloadSummary } from './apiDiscovery';
 import { clusterFetch } from './fetch';
 
@@ -79,12 +69,12 @@ function isNumberSummary(value: unknown): value is { type: 'number'; value: unkn
 }
 
 // Mock the clusterFetch module
-vi.mock('./fetch', () => ({
-  clusterFetch: vi.fn(),
+rs.mock('./fetch', () => ({
+  clusterFetch: testRunner.fn(),
 }));
 
 // Type the mock for better autocompletion and type safety
-const mockClusterFetch = clusterFetch as MockedFunction<typeof clusterFetch>;
+const mockClusterFetch = clusterFetch as TestMocked<typeof clusterFetch>;
 
 // Helper to create a mock Response object
 const mockJsonResponse = (data: any) =>
@@ -712,12 +702,12 @@ describe('apiDiscovery', () => {
   describe('logs the cause of every fallback or skipped fetch (#4840)', () => {
     // One shared spy created in beforeEach and torn down in afterEach so the
     // cleanup runs even when an assertion throws. Restoring the single spy
-    // (rather than `vi.restoreAllMocks()`) leaves the file-level `vi.mock`
+    // (rather than `testRunner.restoreAllMocks()`) leaves the file-level `rs.mock`
     // for `./fetch` intact and avoids cross-test interference.
-    let debugSpy: MockInstance<Console['debug']>;
+    let debugSpy: TestMockInstance<Console['debug']>;
 
     beforeEach(() => {
-      debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});
+      debugSpy = testRunner.spyOn(console, 'debug').mockImplementation(() => {});
     });
 
     afterEach(() => {

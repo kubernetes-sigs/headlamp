@@ -17,7 +17,6 @@
 import { act, render } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter, useHistory } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as isElectronModule from '../../helpers/isElectron';
 import { isValidRedirectPath, RouteZoomSync } from './AppContainer';
 
@@ -132,24 +131,24 @@ describe('RouteZoomSync', () => {
     originalDesktopApi = window.desktopApi;
     rafCallbacks = {};
     nextRafId = 1;
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
+    testRunner.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
       const id = nextRafId++;
       rafCallbacks[id] = cb;
       return id;
     });
-    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(id => {
+    testRunner.spyOn(window, 'cancelAnimationFrame').mockImplementation(id => {
       delete rafCallbacks[id];
     });
   });
 
   afterEach(() => {
     window.desktopApi = originalDesktopApi;
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('should not request animation frames or send route-changed when not in Electron', () => {
-    vi.spyOn(isElectronModule, 'isElectron').mockReturnValue(false);
-    const sendSpy = vi.fn();
+    testRunner.spyOn(isElectronModule, 'isElectron').mockReturnValue(false);
+    const sendSpy = testRunner.fn();
     window.desktopApi = { send: sendSpy } as any;
 
     render(
@@ -164,7 +163,7 @@ describe('RouteZoomSync', () => {
   });
 
   it('should not request animation frames when desktopApi is missing', () => {
-    vi.spyOn(isElectronModule, 'isElectron').mockReturnValue(true);
+    testRunner.spyOn(isElectronModule, 'isElectron').mockReturnValue(true);
     delete (window as any).desktopApi;
 
     render(
@@ -178,8 +177,8 @@ describe('RouteZoomSync', () => {
   });
 
   it('should send route-changed after double requestAnimationFrame on mount', () => {
-    vi.spyOn(isElectronModule, 'isElectron').mockReturnValue(true);
-    const sendSpy = vi.fn();
+    testRunner.spyOn(isElectronModule, 'isElectron').mockReturnValue(true);
+    const sendSpy = testRunner.fn();
     window.desktopApi = { send: sendSpy } as any;
 
     render(
@@ -203,8 +202,8 @@ describe('RouteZoomSync', () => {
   });
 
   it('should send route-changed after route transitions', () => {
-    vi.spyOn(isElectronModule, 'isElectron').mockReturnValue(true);
-    const sendSpy = vi.fn();
+    testRunner.spyOn(isElectronModule, 'isElectron').mockReturnValue(true);
+    const sendSpy = testRunner.fn();
     window.desktopApi = { send: sendSpy } as any;
 
     let navigate: (path: string) => void = () => {};
@@ -233,8 +232,8 @@ describe('RouteZoomSync', () => {
   });
 
   it('should cancel outer frame on unmount to suppress stale sends', () => {
-    vi.spyOn(isElectronModule, 'isElectron').mockReturnValue(true);
-    const sendSpy = vi.fn();
+    testRunner.spyOn(isElectronModule, 'isElectron').mockReturnValue(true);
+    const sendSpy = testRunner.fn();
     window.desktopApi = { send: sendSpy } as any;
 
     const { unmount } = render(
@@ -249,8 +248,8 @@ describe('RouteZoomSync', () => {
   });
 
   it('should cancel inner frame on unmount to suppress stale sends', () => {
-    vi.spyOn(isElectronModule, 'isElectron').mockReturnValue(true);
-    const sendSpy = vi.fn();
+    testRunner.spyOn(isElectronModule, 'isElectron').mockReturnValue(true);
+    const sendSpy = testRunner.fn();
     window.desktopApi = { send: sendSpy } as any;
 
     const { unmount } = render(
@@ -266,8 +265,8 @@ describe('RouteZoomSync', () => {
   });
 
   it('should cancel pending frames and suppress stale sends on rapid route changes', () => {
-    vi.spyOn(isElectronModule, 'isElectron').mockReturnValue(true);
-    const sendSpy = vi.fn();
+    testRunner.spyOn(isElectronModule, 'isElectron').mockReturnValue(true);
+    const sendSpy = testRunner.fn();
     window.desktopApi = { send: sendSpy } as any;
 
     let navigate: (path: string) => void = () => {};

@@ -15,16 +15,15 @@
  */
 
 import { dialog } from 'electron';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { registerOAuthProvider } from './oauthProvider';
 import { createProtocolHandler } from './protocolHandler';
 
-const electronMocks = vi.hoisted(() => ({
+const electronMocks = rs.hoisted(() => ({
   listeners: new Map<string, (...args: any[]) => void>(),
-  on: vi.fn((event: string, listener: (...args: any[]) => void) => {
+  on: testRunner.fn((event: string, listener: (...args: any[]) => void) => {
     electronMocks.listeners.set(event, listener);
   }),
-  showErrorBox: vi.fn(),
+  showErrorBox: testRunner.fn(),
 }));
 
 function webContents() {
@@ -41,29 +40,29 @@ function webContents() {
   };
 }
 
-vi.mock('electron', () => ({
+rs.mock('electron', () => ({
   app: { on: electronMocks.on },
   dialog: { showErrorBox: electronMocks.showErrorBox },
 }));
 
 afterEach(() => {
   electronMocks.listeners.clear();
-  vi.clearAllMocks();
+  testRunner.clearAllMocks();
 });
 
 describe('createProtocolHandler', () => {
   it('buffers launch callbacks until providers are ready', () => {
-    const handleCallback = vi.fn();
-    const loadURL = vi.fn();
-    const focus = vi.fn();
+    const handleCallback = testRunner.fn();
+    const loadURL = testRunner.fn();
+    const focus = testRunner.fn();
     const protocolHandler = createProtocolHandler({
       protocolScheme: 'headlamp',
       startUrl: 'file:///headlamp/index.html',
       getMainWindow: () =>
-        ({ focus, isMinimized: () => false, loadURL, restore: vi.fn() } as never),
+        ({ focus, isMinimized: () => false, loadURL, restore: testRunner.fn() } as never),
     });
     const callbackUrl = 'headlamp://oauth/callback?code=code&state=state';
-    const event = { preventDefault: vi.fn() };
+    const event = { preventDefault: testRunner.fn() };
 
     electronMocks.listeners.get('open-url')?.(event, callbackUrl);
     expect(handleCallback).not.toHaveBeenCalled();
@@ -87,12 +86,17 @@ describe('createProtocolHandler', () => {
   it.each(['not a URL', 'other-app://oauth/callback', 'headlamp:cluster'])(
     'rejects an invalid product callback: %s',
     value => {
-      const loadURL = vi.fn();
+      const loadURL = testRunner.fn();
       const protocolHandler = createProtocolHandler({
         protocolScheme: 'headlamp',
         startUrl: 'file:///headlamp/index.html',
         getMainWindow: () =>
-          ({ focus: vi.fn(), isMinimized: () => false, loadURL, restore: vi.fn() } as never),
+          ({
+            focus: testRunner.fn(),
+            isMinimized: () => false,
+            loadURL,
+            restore: testRunner.fn(),
+          } as never),
       });
 
       protocolHandler.setReady([]);
@@ -104,12 +108,17 @@ describe('createProtocolHandler', () => {
   );
 
   it('forwards an unclaimed product callback to the deep-link handler', () => {
-    const loadURL = vi.fn();
+    const loadURL = testRunner.fn();
     const protocolHandler = createProtocolHandler({
       protocolScheme: 'headlamp',
       startUrl: 'file:///headlamp/index.html/',
       getMainWindow: () =>
-        ({ focus: vi.fn(), isMinimized: () => false, loadURL, restore: vi.fn() } as never),
+        ({
+          focus: testRunner.fn(),
+          isMinimized: () => false,
+          loadURL,
+          restore: testRunner.fn(),
+        } as never),
     });
     const callbackUrl = new URL('headlamp://cluster?name=local');
 
@@ -136,7 +145,7 @@ describe('createProtocolHandler', () => {
         throw error;
       },
     });
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
     protocolHandler.setReady([]);
 
     protocolHandler.handle('headlamp://oauth/callback');
@@ -166,7 +175,7 @@ describe('createProtocolHandler', () => {
       startUrl: 'file:///headlamp/index.html',
       getMainWindow: () => null,
     });
-    const event = { preventDefault: vi.fn() };
+    const event = { preventDefault: testRunner.fn() };
 
     electronMocks.listeners.get('open-url')?.(event, 'headlamp://cluster?name=local');
     protocolHandler.setReady([]);
@@ -175,15 +184,20 @@ describe('createProtocolHandler', () => {
   });
 
   it('drains buffered callbacks after the main renderer fails to load', () => {
-    const focus = vi.fn();
-    const handleCallback = vi.fn();
+    const focus = testRunner.fn();
+    const handleCallback = testRunner.fn();
     const renderer = webContents();
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const protocolHandler = createProtocolHandler({
       protocolScheme: 'headlamp',
       startUrl: 'file:///headlamp/index.html',
       getMainWindow: () =>
-        ({ focus, isMinimized: () => false, loadURL: vi.fn(), restore: vi.fn() } as never),
+        ({
+          focus,
+          isMinimized: () => false,
+          loadURL: testRunner.fn(),
+          restore: testRunner.fn(),
+        } as never),
     });
     const unregister = registerOAuthProvider({
       id: 'failed-load',
@@ -206,7 +220,7 @@ describe('createProtocolHandler', () => {
   });
 
   it('waits for the main frame when a subframe fails to load', () => {
-    const handleCallback = vi.fn();
+    const handleCallback = testRunner.fn();
     const renderer = webContents();
     const protocolHandler = createProtocolHandler({
       protocolScheme: 'headlamp',
@@ -230,7 +244,7 @@ describe('createProtocolHandler', () => {
   });
 
   it('buffers callbacks while a replacement window loads', () => {
-    const handleCallback = vi.fn();
+    const handleCallback = testRunner.fn();
     const firstRenderer = webContents();
     const replacementRenderer = webContents();
     const originalArgv = process.argv;
@@ -268,7 +282,7 @@ describe('createProtocolHandler', () => {
   });
 
   it('dispatches a startup callback on non-macOS platforms', () => {
-    const handleCallback = vi.fn();
+    const handleCallback = testRunner.fn();
     const protocolHandler = createProtocolHandler({
       protocolScheme: 'headlamp',
       startUrl: 'file:///headlamp/index.html',
@@ -320,13 +334,14 @@ describe('createProtocolHandler', () => {
   });
 
   it('focuses and restores the window for a second-instance callback', () => {
-    const focus = vi.fn();
-    const restore = vi.fn();
-    const handleCallback = vi.fn();
+    const focus = testRunner.fn();
+    const restore = testRunner.fn();
+    const handleCallback = testRunner.fn();
     const protocolHandler = createProtocolHandler({
       protocolScheme: 'headlamp',
       startUrl: 'file:///headlamp/index.html',
-      getMainWindow: () => ({ focus, isMinimized: () => true, loadURL: vi.fn(), restore } as never),
+      getMainWindow: () =>
+        ({ focus, isMinimized: () => true, loadURL: testRunner.fn(), restore } as never),
     });
     const unregister = registerOAuthProvider({
       id: 'second-instance',
@@ -357,13 +372,13 @@ describe('createProtocolHandler', () => {
   });
 
   it('focuses a non-minimized second-instance window without restoring it', () => {
-    const focus = vi.fn();
-    const restore = vi.fn();
+    const focus = testRunner.fn();
+    const restore = testRunner.fn();
     createProtocolHandler({
       protocolScheme: 'headlamp',
       startUrl: 'file:///headlamp/index.html',
       getMainWindow: () =>
-        ({ focus, isMinimized: () => false, loadURL: vi.fn(), restore } as never),
+        ({ focus, isMinimized: () => false, loadURL: testRunner.fn(), restore } as never),
     });
 
     electronMocks.listeners.get('second-instance')?.({}, ['electron']);

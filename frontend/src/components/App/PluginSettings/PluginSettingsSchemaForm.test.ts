@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from 'vitest';
 import type { PluginSettingsValidationError } from '../../../settings/pluginSettingsValidation';
 import {
   createErrorsByField,

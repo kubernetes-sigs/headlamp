@@ -15,7 +15,6 @@
  */
 
 import { render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Pod from '../../lib/k8s/pod';
 import { Channel } from '../../lib/k8s/useTerminalStream';
 import { TestContext } from '../../test';
@@ -33,54 +32,62 @@ const {
   terminalHookArgsRef,
   mockSocketRef,
   mockClusterRequest,
-} = vi.hoisted(() => ({
-  mockEnqueueSnackbar: vi.fn(),
-  mockGetCluster: vi.fn(),
-  mockLoadClusterSettings: vi.fn(),
-  mockSend: vi.fn(),
-  mockCancel: vi.fn(),
-  mockWriteln: vi.fn(),
-  mockWrite: vi.fn(),
-  mockClear: vi.fn(),
+} = rs.hoisted(() => ({
+  mockEnqueueSnackbar: testRunner.fn(),
+  mockGetCluster: testRunner.fn(),
+  mockLoadClusterSettings: testRunner.fn(),
+  mockSend: testRunner.fn(),
+  mockCancel: testRunner.fn(),
+  mockWriteln: testRunner.fn(),
+  mockWrite: testRunner.fn(),
+  mockClear: testRunner.fn(),
   terminalHookArgsRef: { current: null as any },
   mockSocketRef: { current: null as any },
-  mockClusterRequest: vi.fn(),
+  mockClusterRequest: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/api/v1/clusterRequests', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rs.mock('../../lib/k8s/api/v1/clusterRequests', () => {
+  const actual = rs.requireActual<typeof import('../../lib/k8s/api/v1/clusterRequests')>(
+    '../../lib/k8s/api/v1/clusterRequests'
+  ) as Record<string, any>;
   return {
     ...actual,
     clusterRequest: (...args: any[]) => mockClusterRequest(...args),
   };
 });
 
-vi.mock('notistack', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rs.mock('notistack', () => {
+  const actual = rs.requireActual<typeof import('notistack')>('notistack') as Record<string, any>;
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
   };
 });
 
-vi.mock('../../lib/cluster', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rs.mock('../../lib/cluster', () => {
+  const actual = rs.requireActual<typeof import('../../lib/cluster')>(
+    '../../lib/cluster'
+  ) as Record<string, any>;
   return {
     ...actual,
     getCluster: () => mockGetCluster(),
   };
 });
 
-vi.mock('../../helpers/clusterSettings', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rs.mock('../../helpers/clusterSettings', () => {
+  const actual = rs.requireActual<typeof import('../../helpers/clusterSettings')>(
+    '../../helpers/clusterSettings'
+  ) as Record<string, any>;
   return {
     ...actual,
     loadClusterSettings: (...args: any[]) => mockLoadClusterSettings(...args),
   };
 });
 
-vi.mock('../../lib/k8s/useTerminalStream', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rs.mock('../../lib/k8s/useTerminalStream', () => {
+  const actual = rs.requireActual<typeof import('../../lib/k8s/useTerminalStream')>(
+    '../../lib/k8s/useTerminalStream'
+  ) as Record<string, any>;
   return {
     ...actual,
     useTerminalStream: (args: any) => {
@@ -120,15 +127,17 @@ function makePod(overrides: any = {}) {
     status: {
       ephemeralContainerStatuses: [],
     },
-    addEphemeralContainer: vi.fn().mockResolvedValue({}),
-    attach: vi.fn().mockReturnValue({ getSocket: () => mockSocketRef.current, cancel: mockCancel }),
+    addEphemeralContainer: testRunner.fn().mockResolvedValue({}),
+    attach: testRunner
+      .fn()
+      .mockReturnValue({ getSocket: () => mockSocketRef.current, cancel: mockCancel }),
     ...overrides,
   } as any;
 }
 
 describe('PodDebugTerminal', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     terminalHookArgsRef.current = null;
     mockSocketRef.current = null;
     mockGetCluster.mockReturnValue('test-cluster');
@@ -136,9 +145,9 @@ describe('PodDebugTerminal', () => {
   });
 
   afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
+    testRunner.useRealTimers();
+    testRunner.unstubAllGlobals();
+    testRunner.restoreAllMocks();
   });
 
   it('returns null stream when no cluster is selected or pod debug is disabled', async () => {
@@ -150,12 +159,12 @@ describe('PodDebugTerminal', () => {
     );
 
     mockGetCluster.mockReturnValueOnce(null);
-    let res = await terminalHookArgsRef.current.connectStream(vi.fn());
+    let res = await terminalHookArgsRef.current.connectStream(testRunner.fn());
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith('No cluster selected', { variant: 'error' });
     expect(res.stream).toBeNull();
 
     mockLoadClusterSettings.mockReturnValueOnce({ podDebugTerminal: { isEnabled: false } });
-    res = await terminalHookArgsRef.current.connectStream(vi.fn());
+    res = await terminalHookArgsRef.current.connectStream(testRunner.fn());
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith('Pod debug is disabled in settings', {
       variant: 'error',
     });
@@ -180,8 +189,8 @@ describe('PodDebugTerminal', () => {
       </TestContext>
     );
 
-    const onData = vi.fn();
-    const onConnect = vi.fn();
+    const onData = testRunner.fn();
+    const onConnect = testRunner.fn();
     const res = await terminalHookArgsRef.current.connectStream(onData, onConnect);
     expect(pod.addEphemeralContainer).not.toHaveBeenCalled();
     expect(pod.attach).toHaveBeenCalledWith('headlamp-debug', onData, { connectCb: onConnect });
@@ -190,7 +199,7 @@ describe('PodDebugTerminal', () => {
   });
 
   it('creates an ephemeral container, polls until running, and attaches', async () => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     const pod = makePod({
       jsonData: {
         spec: {
@@ -200,7 +209,7 @@ describe('PodDebugTerminal', () => {
       },
     });
 
-    vi.spyOn(Pod, 'apiGet').mockImplementation((cb: any) => {
+    testRunner.spyOn(Pod, 'apiGet').mockImplementation((cb: any) => {
       return async () => {
         cb({
           status: {
@@ -222,10 +231,10 @@ describe('PodDebugTerminal', () => {
       </TestContext>
     );
 
-    const onData = vi.fn();
-    const onConnect = vi.fn();
+    const onData = testRunner.fn();
+    const onConnect = testRunner.fn();
     const connectPromise = terminalHookArgsRef.current.connectStream(onData, onConnect);
-    await vi.advanceTimersByTimeAsync(1000);
+    await testRunner.advanceTimersByTimeAsync(1000);
     const res = await connectPromise;
 
     expect(pod.addEphemeralContainer).toHaveBeenCalledWith(
@@ -248,12 +257,12 @@ describe('PodDebugTerminal', () => {
   ])(
     'reads the pod once per poll and leaves no watch open when the container $name',
     async ({ finalState, polls }) => {
-      vi.useFakeTimers();
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      const WebSocketMock = vi.fn(function () {
-        return { addEventListener: vi.fn(), binaryType: '', close: vi.fn() };
+      testRunner.useFakeTimers();
+      testRunner.spyOn(console, 'error').mockImplementation(() => {});
+      const WebSocketMock = testRunner.fn(function () {
+        return { addEventListener: testRunner.fn(), binaryType: '', close: testRunner.fn() };
       });
-      vi.stubGlobal('WebSocket', WebSocketMock);
+      testRunner.stubGlobal('WebSocket', WebSocketMock);
       mockClusterRequest.mockImplementation(async () => {
         // Respond after a tick, like a network request.
         await new Promise(resolve => setTimeout(resolve, 0));
@@ -277,10 +286,10 @@ describe('PodDebugTerminal', () => {
 
       let isDone = false;
       const connectPromise = terminalHookArgsRef.current
-        .connectStream(vi.fn())
+        .connectStream(testRunner.fn())
         .finally(() => (isDone = true));
       for (let seconds = 0; !isDone && seconds < 40; seconds++) {
-        await vi.advanceTimersByTimeAsync(1000);
+        await testRunner.advanceTimersByTimeAsync(1000);
       }
       await connectPromise;
 
@@ -290,11 +299,11 @@ describe('PodDebugTerminal', () => {
   );
 
   it('reports error when ephemeral container terminates or creation fails', async () => {
-    vi.useFakeTimers();
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.useFakeTimers();
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const pod = makePod();
 
-    vi.spyOn(Pod, 'apiGet').mockImplementation((cb: any) => {
+    testRunner.spyOn(Pod, 'apiGet').mockImplementation((cb: any) => {
       return async () => {
         cb({
           status: {
@@ -316,8 +325,8 @@ describe('PodDebugTerminal', () => {
       </TestContext>
     );
 
-    const p1 = terminalHookArgsRef.current.connectStream(vi.fn());
-    await vi.advanceTimersByTimeAsync(1000);
+    const p1 = terminalHookArgsRef.current.connectStream(testRunner.fn());
+    await testRunner.advanceTimersByTimeAsync(1000);
     const res1 = await p1;
     expect(res1.stream).toBeNull();
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith(expect.stringContaining('OOMKilled'), {
@@ -325,7 +334,7 @@ describe('PodDebugTerminal', () => {
     });
 
     pod.addEphemeralContainer.mockRejectedValueOnce(new Error('Forbidden'));
-    const res2 = await terminalHookArgsRef.current.connectStream(vi.fn());
+    const res2 = await terminalHookArgsRef.current.connectStream(testRunner.fn());
     expect(res2.stream).toBeNull();
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith(expect.stringContaining('Forbidden'), {
       variant: 'error',
@@ -333,8 +342,8 @@ describe('PodDebugTerminal', () => {
   });
 
   it('handles close and error handlers', () => {
-    vi.useFakeTimers();
-    const onClose = vi.fn();
+    testRunner.useFakeTimers();
+    const onClose = testRunner.fn();
 
     const pod = makePod({
       jsonData: {
@@ -364,7 +373,7 @@ describe('PodDebugTerminal', () => {
       isSuccessfulExit(Channel.ServerError, JSON.stringify({ metadata: {}, status: 'Success' }))
     ).toBe(true);
     expect(mockSend).toHaveBeenCalledWith(Channel.StdIn, 'exit\r');
-    vi.advanceTimersByTime(1000);
+    testRunner.advanceTimersByTime(1000);
     expect(mockCancel).toHaveBeenCalledTimes(1);
 
     expect(isSuccessfulExit(Channel.ServerError, 'bad-json')).toBe(false);
@@ -399,7 +408,7 @@ describe('PodDebugTerminal', () => {
 
     render(
       <TestContext>
-        <PodDebugTerminal item={pod} onClose={vi.fn()} />
+        <PodDebugTerminal item={pod} onClose={testRunner.fn()} />
       </TestContext>
     );
 
@@ -408,7 +417,7 @@ describe('PodDebugTerminal', () => {
   });
 
   it('logs warning on unmount when debug container was created and exit was not sent', async () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warnSpy = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
     mockGetCluster.mockReturnValue('test-cluster');
     mockLoadClusterSettings.mockReturnValue({});
     mockSocketRef.current = { readyState: WebSocket.CLOSED };
@@ -424,11 +433,11 @@ describe('PodDebugTerminal', () => {
 
     const { unmount } = render(
       <TestContext>
-        <PodDebugTerminal item={pod} onClose={vi.fn()} />
+        <PodDebugTerminal item={pod} onClose={testRunner.fn()} />
       </TestContext>
     );
 
-    await terminalHookArgsRef.current.connectStream(vi.fn());
+    await terminalHookArgsRef.current.connectStream(testRunner.fn());
     unmount();
 
     expect(warnSpy).toHaveBeenCalledWith(

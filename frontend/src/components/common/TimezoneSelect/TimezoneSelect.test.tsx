@@ -16,12 +16,11 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TimezoneSelect from './TimezoneSelect';
 
 let currentLanguage = 'en';
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key.split('|')[1] || key,
     i18n: { language: currentLanguage },
@@ -31,15 +30,15 @@ vi.mock('react-i18next', () => ({
 describe('TimezoneSelect', () => {
   beforeEach(() => {
     currentLanguage = 'en';
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('renders autocomplete input with helper text and empty initial value when initialTimezone is omitted', () => {
-    render(<TimezoneSelect onChange={vi.fn()} />);
+    render(<TimezoneSelect onChange={testRunner.fn()} />);
 
     const input = screen.getByRole('combobox');
     expect(input).toBeInTheDocument();
@@ -49,23 +48,25 @@ describe('TimezoneSelect', () => {
   });
 
   it('renders with pre-selected value matching initialTimezone', () => {
-    render(<TimezoneSelect initialTimezone="UTC" onChange={vi.fn()} />);
+    render(<TimezoneSelect initialTimezone="UTC" onChange={testRunner.fn()} />);
 
     const input = screen.getByRole('combobox');
     expect(input).toHaveValue('(UTC+0) UTC');
   });
 
   it('renders with pre-selected positive offset timezone', () => {
-    render(<TimezoneSelect initialTimezone="Asia/Tokyo" onChange={vi.fn()} />);
+    render(<TimezoneSelect initialTimezone="Asia/Tokyo" onChange={testRunner.fn()} />);
 
     const input = screen.getByRole('combobox');
     expect(input).toHaveValue('(UTC+9) Asia/Tokyo');
   });
 
   it('keeps a valid saved fixed-offset zone that Intl does not enumerate', () => {
-    const { rerender } = render(<TimezoneSelect initialTimezone="UTC" onChange={vi.fn()} />);
+    const { rerender } = render(
+      <TimezoneSelect initialTimezone="UTC" onChange={testRunner.fn()} />
+    );
 
-    rerender(<TimezoneSelect initialTimezone="Etc/GMT+5" onChange={vi.fn()} />);
+    rerender(<TimezoneSelect initialTimezone="Etc/GMT+5" onChange={testRunner.fn()} />);
 
     const input = screen.getByRole('combobox');
     expect(input).toHaveValue('(UTC-5) Etc/GMT+5');
@@ -74,7 +75,7 @@ describe('TimezoneSelect', () => {
   });
 
   it('renders with empty value if initialTimezone does not match any option', () => {
-    render(<TimezoneSelect initialTimezone="Invalid/Non_Existent" onChange={vi.fn()} />);
+    render(<TimezoneSelect initialTimezone="Invalid/Non_Existent" onChange={testRunner.fn()} />);
 
     const input = screen.getByRole('combobox');
     expect(input).toHaveValue('');
@@ -82,12 +83,12 @@ describe('TimezoneSelect', () => {
 
   it("leaves out zones that the browser's timezone data does not include", () => {
     const { DateTimeFormat } = Intl;
-    vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locales, options) {
+    testRunner.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locales, options) {
       if (options?.timeZone === 'Europe/Kyiv') throw new RangeError('Invalid time zone');
       return new DateTimeFormat(locales, options);
     } as typeof Intl.DateTimeFormat);
 
-    render(<TimezoneSelect initialTimezone="Europe/Kyiv" onChange={vi.fn()} />);
+    render(<TimezoneSelect initialTimezone="Europe/Kyiv" onChange={testRunner.fn()} />);
     fireEvent.mouseDown(screen.getByRole('combobox'));
 
     expect(screen.getByRole('option', { name: '(UTC+5:30) Asia/Kolkata' })).toBeVisible();
@@ -95,7 +96,7 @@ describe('TimezoneSelect', () => {
   });
 
   it('sets aria-label fallback when nameLabelID is not provided', () => {
-    render(<TimezoneSelect onChange={vi.fn()} />);
+    render(<TimezoneSelect onChange={testRunner.fn()} />);
 
     const input = screen.getByRole('combobox');
     expect(input).toHaveAttribute('aria-label', 'Timezone');
@@ -103,7 +104,7 @@ describe('TimezoneSelect', () => {
   });
 
   it('sets aria-labelledby and omits aria-label when nameLabelID is provided', () => {
-    render(<TimezoneSelect nameLabelID="custom-timezone-label-id" onChange={vi.fn()} />);
+    render(<TimezoneSelect nameLabelID="custom-timezone-label-id" onChange={testRunner.fn()} />);
 
     const input = screen.getByRole('combobox');
     expect(input).toHaveAttribute('aria-labelledby', 'custom-timezone-label-id');
@@ -111,7 +112,7 @@ describe('TimezoneSelect', () => {
   });
 
   it('calls onChange with selected timezone name on user selection via keyboard', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     render(<TimezoneSelect onChange={handleChange} />);
 
     const input = screen.getByRole('combobox');
@@ -124,7 +125,7 @@ describe('TimezoneSelect', () => {
   });
 
   it('calls onChange when selecting an option from dropdown click', () => {
-    const handleChange = vi.fn();
+    const handleChange = testRunner.fn();
     render(<TimezoneSelect onChange={handleChange} />);
 
     const input = screen.getByRole('combobox');
@@ -137,28 +138,30 @@ describe('TimezoneSelect', () => {
   });
 
   it('renders with pre-selected half-hour offset alias timezone', () => {
-    render(<TimezoneSelect initialTimezone="Asia/Kolkata" onChange={vi.fn()} />);
+    render(<TimezoneSelect initialTimezone="Asia/Kolkata" onChange={testRunner.fn()} />);
 
     const input = screen.getByRole('combobox');
     expect(input).toHaveValue('(UTC+5:30) Asia/Kolkata');
   });
 
   it('memoizes timezone options on same-language rerenders and recalculates when language changes', () => {
-    const timezonesSpy = vi.spyOn(Intl, 'supportedValuesOf');
+    const timezonesSpy = testRunner.spyOn(Intl, 'supportedValuesOf');
     timezonesSpy.mockClear();
 
-    const { rerender } = render(<TimezoneSelect initialTimezone="UTC" onChange={vi.fn()} />);
+    const { rerender } = render(
+      <TimezoneSelect initialTimezone="UTC" onChange={testRunner.fn()} />
+    );
 
     expect(timezonesSpy).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('combobox')).toHaveValue('(UTC+0) UTC');
 
     // Rerender with unchanged language - should reuse memoized options
-    rerender(<TimezoneSelect initialTimezone="UTC" onChange={vi.fn()} />);
+    rerender(<TimezoneSelect initialTimezone="UTC" onChange={testRunner.fn()} />);
     expect(timezonesSpy).toHaveBeenCalledTimes(1);
 
     // Language change - should regenerate options
     currentLanguage = 'fr';
-    rerender(<TimezoneSelect initialTimezone="UTC" onChange={vi.fn()} />);
+    rerender(<TimezoneSelect initialTimezone="UTC" onChange={testRunner.fn()} />);
     expect(timezonesSpy).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('combobox')).toHaveValue('(UTC+0) UTC');
 

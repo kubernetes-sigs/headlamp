@@ -14,21 +14,24 @@
  * limitations under the License.
  */
 
-vi.mock('../../lib/k8s/event', () => ({
+rs.mock('../../lib/k8s/event', () => ({
   default: class Event {
-    static objectEvents = vi.fn();
+    static objectEvents: ReturnType<typeof testRunner.fn> = testRunner.fn();
   },
   __esModule: true,
 }));
 
-vi.mock('../../lib/k8s/pod', () => ({
+rs.mock('../../lib/k8s/pod', () => ({
   default: class Pod {
-    static useList = vi.fn(() => ({ items: [], errors: [] }));
+    static useList: ReturnType<typeof testRunner.fn> = testRunner.fn(() => ({
+      items: [],
+      errors: [],
+    }));
   },
   __esModule: true,
 }));
 
-vi.mock('../common/Link', () => ({
+rs.mock('../common/Link', () => ({
   default: ({ children }: any) => children,
   __esModule: true,
 }));

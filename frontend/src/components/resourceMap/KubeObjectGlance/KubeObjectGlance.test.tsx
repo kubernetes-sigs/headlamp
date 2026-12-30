@@ -17,35 +17,37 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { KubeObjectGlance } from './KubeObjectGlance';
 
-const mocks = vi.hoisted(() => ({
-  objectEvents: vi.fn(),
-  isClassOf: (kind: string) => vi.fn((resource: any) => resource.matches?.includes(kind)),
+const mocks = rs.hoisted(() => ({
+  objectEvents: testRunner.fn(),
+  isClassOf: (kind: string) => testRunner.fn((resource: any) => resource.matches?.includes(kind)),
 }));
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key.split('|').at(-1) }),
 }));
-vi.mock('@iconify/react', () => ({ Icon: ({ icon }: { icon: string }) => <span>{icon}</span> }));
-vi.mock('../../../lib/k8s/deployment', () => ({
+rs.mock('@iconify/react', () => ({
+  Icon: ({ icon }: { icon: string }) => <span>{icon}</span>,
+}));
+rs.mock('../../../lib/k8s/deployment', () => ({
   default: { isClassOf: mocks.isClassOf('Deployment') },
 }));
-vi.mock('../../../lib/k8s/endpoints', () => ({
+rs.mock('../../../lib/k8s/endpoints', () => ({
   default: { isClassOf: mocks.isClassOf('Endpoints') },
 }));
-vi.mock('../../../lib/k8s/hpa', () => ({
+rs.mock('../../../lib/k8s/hpa', () => ({
   default: { isClassOf: mocks.isClassOf('HorizontalPodAutoscaler') },
 }));
-vi.mock('../../../lib/k8s/pod', () => ({ default: { isClassOf: mocks.isClassOf('Pod') } }));
-vi.mock('../../../lib/k8s/replicaSet', () => ({
+rs.mock('../../../lib/k8s/pod', () => ({ default: { isClassOf: mocks.isClassOf('Pod') } }));
+rs.mock('../../../lib/k8s/replicaSet', () => ({
   default: { isClassOf: mocks.isClassOf('ReplicaSet') },
 }));
-vi.mock('../../../lib/k8s/service', () => ({
+rs.mock('../../../lib/k8s/service', () => ({
   default: { isClassOf: mocks.isClassOf('Service') },
 }));
-vi.mock('../../../lib/k8s/statefulSet', () => ({
+rs.mock('../../../lib/k8s/statefulSet', () => ({
   default: { isClassOf: mocks.isClassOf('StatefulSet') },
 }));
-vi.mock('../../../lib/k8s/event', () => ({
+rs.mock('../../../lib/k8s/event', () => ({
   default: class MockEvent {
     static objectEvents = mocks.objectEvents;
     message: string;
@@ -57,30 +59,30 @@ vi.mock('../../../lib/k8s/event', () => ({
     }
   },
 }));
-vi.mock('../../common/Label', () => ({
+rs.mock('../../common/Label', () => ({
   DateLabel: ({ date, format }: { date: string; format: string }) => `${date}:${format}`,
 }));
-vi.mock('../../common/Tooltip', () => ({
+rs.mock('../../common/Tooltip', () => ({
   LightTooltip: ({ title, children }: any) => <span aria-label={title}>{children}</span>,
 }));
-vi.mock('./DeploymentGlance', () => ({
+rs.mock('./DeploymentGlance', () => ({
   DeploymentGlance: () => <div>deployment-glance</div>,
 }));
-vi.mock('./EndpointsGlance', () => ({ EndpointsGlance: () => <div>endpoints-glance</div> }));
-vi.mock('./HorizontalPodAutoscalerGlance', () => ({
+rs.mock('./EndpointsGlance', () => ({ EndpointsGlance: () => <div>endpoints-glance</div> }));
+rs.mock('./HorizontalPodAutoscalerGlance', () => ({
   HorizontalPodAutoscalerGlance: () => <div>hpa-glance</div>,
 }));
-vi.mock('./PodGlance', () => ({ PodGlance: () => <div>pod-glance</div> }));
-vi.mock('./ReplicaSetGlance', () => ({ ReplicaSetGlance: () => <div>set-glance</div> }));
-vi.mock('./ServiceGlance', () => ({ ServiceGlance: () => <div>service-glance</div> }));
+rs.mock('./PodGlance', () => ({ PodGlance: () => <div>pod-glance</div> }));
+rs.mock('./ReplicaSetGlance', () => ({ ReplicaSetGlance: () => <div>set-glance</div> }));
+rs.mock('./ServiceGlance', () => ({ ServiceGlance: () => <div>service-glance</div> }));
 
 describe('KubeObjectGlance', () => {
-  let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
+  let consoleErrorSpy: ReturnType<typeof testRunner.spyOn>;
 
   beforeEach(() => {
     mocks.objectEvents.mockReset();
     mocks.objectEvents.mockReturnValue(new Promise(() => {}));
-    consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    consoleErrorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
   });
 
   afterEach(() => {

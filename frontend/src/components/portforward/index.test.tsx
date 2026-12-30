@@ -18,22 +18,22 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { TestContext } from '../../test';
 import PortForwardingList from './index';
-vi.mock('react-i18next', async importOriginal => {
-  const actual: any = await importOriginal();
+rs.mock('react-i18next', () => {
+  const actual: any = rs.requireActual<typeof import('react-i18next')>('react-i18next');
   const t = (key: string) => key;
   return {
     ...actual,
     useTranslation: () => ({
       t,
       i18n: {
-        changeLanguage: vi.fn(),
+        changeLanguage: testRunner.fn(),
       },
     }),
     Trans: ({ children }: { children: React.ReactNode }) => children,
   };
 });
 
-// vi.hoisted runs before imports so mock fns are available in vi.mock factories
+// rs.hoisted runs before imports so mock fns are available in rs.mock factories
 const {
   mockListPortForward,
   mockStartPortForward,
@@ -41,35 +41,35 @@ const {
   mockGetCluster,
   mockTable,
   mockEnqueueSnackbar,
-} = vi.hoisted(() => ({
-  mockListPortForward: vi.fn(),
-  mockStartPortForward: vi.fn(),
-  mockStopOrDeletePortForward: vi.fn(),
-  mockGetCluster: vi.fn((): string | null => 'test-cluster'),
-  mockTable: vi.fn(),
-  mockEnqueueSnackbar: vi.fn(),
+} = rs.hoisted(() => ({
+  mockListPortForward: testRunner.fn(),
+  mockStartPortForward: testRunner.fn(),
+  mockStopOrDeletePortForward: testRunner.fn(),
+  mockGetCluster: testRunner.fn((): string | null => 'test-cluster'),
+  mockTable: testRunner.fn(),
+  mockEnqueueSnackbar: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/api/v1/portForward', () => ({
+rs.mock('../../lib/k8s/api/v1/portForward', () => ({
   listPortForward: (...args: any[]) => mockListPortForward(...args),
   startPortForward: (...args: any[]) => mockStartPortForward(...args),
   stopOrDeletePortForward: (...args: any[]) => mockStopOrDeletePortForward(...args),
 }));
 
-vi.mock('../../lib/util', async importOriginal => {
-  const actual = (await importOriginal()) as any;
+rs.mock('../../lib/util', () => {
+  const actual = rs.requireActual<typeof import('../../lib/util')>('../../lib/util') as any;
   return {
     ...actual,
     getCluster: () => mockGetCluster(),
   };
 });
 
-vi.mock('../../helpers/isDockerDesktop', () => ({
+rs.mock('../../helpers/isDockerDesktop', () => ({
   isDockerDesktop: () => false,
 }));
 
-vi.mock('notistack', async importOriginal => {
-  const actual: any = await importOriginal();
+rs.mock('notistack', () => {
+  const actual: any = rs.requireActual<typeof import('notistack')>('notistack');
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
@@ -78,7 +78,7 @@ vi.mock('notistack', async importOriginal => {
 
 // Mock the Table component to avoid theme-dependent rendering (tables.head.borderColor)
 // while still exposing the data passed to it for assertions.
-vi.mock('../common/Table', () => ({
+rs.mock('../common/Table', () => ({
   default: (props: any) => {
     mockTable(props);
     const filteredData = props.data || [];
@@ -103,7 +103,7 @@ vi.mock('../common/Table', () => ({
 }));
 
 // Mock SectionBox to avoid SectionHeader theme dependency (palette.headerStyle)
-vi.mock('../common/SectionBox', () => ({
+rs.mock('../common/SectionBox', () => ({
   default: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   __esModule: true,
 }));
@@ -143,7 +143,7 @@ function renderList() {
 
 describe('PortForwardingList', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     mockGetCluster.mockReturnValue('test-cluster');
     localStorage.clear();
   });
@@ -226,7 +226,7 @@ describe('PortForwardingList', () => {
   });
 
   it('does not update state after unmount (isMountedRef guard)', async () => {
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleErrorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     // Create a deferred promise so we can control when listPortForward resolves
     let resolveList!: (value: any) => void;
@@ -372,7 +372,7 @@ describe('PortForwardingList', () => {
   it('logs error but suppresses snackbar when listPortForward rejects on initial mount', async () => {
     // On initial mount, fetchPortForwardList() is called without showError,
     // so a rejection should log the error but NOT trigger a snackbar.
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleErrorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     mockListPortForward.mockRejectedValue(new Error('Network error'));
     mockEnqueueSnackbar.mockClear();
 
@@ -397,7 +397,7 @@ describe('PortForwardingList', () => {
   it('opens running port forward with noopener,noreferrer in window.open', async () => {
     const pf = makePortForward({ status: PORT_FORWARD_RUNNING_STATUS, port: '8080' });
     mockListPortForward.mockResolvedValue([pf]);
-    const windowOpenSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const windowOpenSpy = testRunner.spyOn(window, 'open').mockImplementation(() => null);
 
     renderList();
 
@@ -478,7 +478,7 @@ describe('PortForwardingList', () => {
 
   it('reports start failures through the snackbar', async () => {
     const error = new Error('address already in use');
-    const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const logError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     mockListPortForward.mockResolvedValue([makePortForward({ status: PORT_FORWARD_STOP_STATUS })]);
     mockStartPortForward.mockRejectedValue(error);
     renderList();

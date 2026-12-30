@@ -26,18 +26,18 @@ import {
 } from './cluster';
 import { registerClusterLocation } from './router/clusterLocation';
 
-vi.mock('../helpers/getBaseUrl', () => ({
-  getBaseUrl: vi.fn(),
+rs.mock('../helpers/getBaseUrl', () => ({
+  getBaseUrl: testRunner.fn(),
 }));
 
-vi.mock('../helpers/isElectron', () => ({
-  isElectron: vi.fn(),
+rs.mock('../helpers/isElectron', () => ({
+  isElectron: testRunner.fn(),
 }));
 
 describe('getClusterGroup', () => {
   beforeEach(() => {
-    vi.mocked(getBaseUrl.getBaseUrl).mockReturnValue('');
-    vi.mocked(isElectron.isElectron).mockReturnValue(false);
+    testRunner.mocked(getBaseUrl.getBaseUrl).mockReturnValue('');
+    testRunner.mocked(isElectron.isElectron).mockReturnValue(false);
   });
 
   it('returns all selected clusters in browser URL order', () => {
@@ -67,13 +67,13 @@ describe('getClusterGroup', () => {
   });
 
   it('retains all clusters with a deployment base URL', () => {
-    vi.mocked(getBaseUrl.getBaseUrl).mockReturnValue('/headlamp');
+    testRunner.mocked(getBaseUrl.getBaseUrl).mockReturnValue('/headlamp');
     window.history.replaceState({}, '', '/headlamp/c/west+east/nodes');
     expect(getClusterGroup()).toEqual(['west', 'east']);
   });
 
   it('returns all selected clusters from the desktop hash', () => {
-    vi.mocked(isElectron.isElectron).mockReturnValue(true);
+    testRunner.mocked(isElectron.isElectron).mockReturnValue(true);
     window.history.replaceState({}, '', '/#/c/east+west/pods');
     expect(getClusterGroup()).toEqual(['east', 'west']);
   });
@@ -91,7 +91,7 @@ describe('getCluster', () => {
   const originalWindow = { ...window };
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
 
     window.location = {
       ...originalWindow.location,
@@ -106,11 +106,11 @@ describe('getCluster', () => {
 
   describe('Browser Environment', () => {
     beforeEach(() => {
-      vi.mocked(isElectron.isElectron).mockReturnValue(false);
+      testRunner.mocked(isElectron.isElectron).mockReturnValue(false);
     });
 
     it('uses the committed app selection during POP, without changing explicit path parsing', () => {
-      vi.mocked(getBaseUrl.getBaseUrl).mockReturnValue('/base');
+      testRunner.mocked(getBaseUrl.getBaseUrl).mockReturnValue('/base');
       window.location.pathname = '/base/c/destination/pods';
       const unregister = registerClusterLocation(() => '/c/current+second/pods');
       try {
@@ -125,42 +125,42 @@ describe('getCluster', () => {
     });
 
     it('should extract cluster name from pathname without base URL', () => {
-      vi.mocked(getBaseUrl.getBaseUrl).mockReturnValue('');
+      testRunner.mocked(getBaseUrl.getBaseUrl).mockReturnValue('');
       window.location.pathname = '/c/test-cluster/workloads';
 
       expect(getCluster()).toBe('test-cluster');
     });
 
     it('should extract cluster name from pathname with base URL', () => {
-      vi.mocked(getBaseUrl.getBaseUrl).mockReturnValue('/base');
+      testRunner.mocked(getBaseUrl.getBaseUrl).mockReturnValue('/base');
       window.location.pathname = '/base/c/test-cluster/workloads';
 
       expect(getCluster()).toBe('test-cluster');
     });
 
     it('should return null for non-cluster path', () => {
-      vi.mocked(getBaseUrl.getBaseUrl).mockReturnValue('');
+      testRunner.mocked(getBaseUrl.getBaseUrl).mockReturnValue('');
       window.location.pathname = '/workloads';
 
       expect(getCluster()).toBeNull();
     });
 
     it('should handle trailing slashes correctly', () => {
-      vi.mocked(getBaseUrl.getBaseUrl).mockReturnValue('');
+      testRunner.mocked(getBaseUrl.getBaseUrl).mockReturnValue('');
       window.location.pathname = '/c/test-cluster/';
 
       expect(getCluster()).toBe('test-cluster');
     });
 
     it('should decode an opaque logout landing path without normalizing the cluster', () => {
-      vi.mocked(getBaseUrl.getBaseUrl).mockReturnValue('/base');
+      testRunner.mocked(getBaseUrl.getBaseUrl).mockReturnValue('/base');
       window.location.pathname = '/base/encoded-clusters/dGVhbS8uLi9wcm9k/login';
 
       expect(getCluster()).toBe('team/../prod');
     });
 
     it('should reject a malformed opaque logout landing path', () => {
-      vi.mocked(getBaseUrl.getBaseUrl).mockReturnValue('');
+      testRunner.mocked(getBaseUrl.getBaseUrl).mockReturnValue('');
       window.location.pathname = '/encoded-clusters/not+base64/login';
 
       expect(getCluster()).toBeNull();
@@ -169,7 +169,7 @@ describe('getCluster', () => {
 
   describe('Electron Environment', () => {
     beforeEach(() => {
-      vi.mocked(isElectron.isElectron).mockReturnValue(true);
+      testRunner.mocked(isElectron.isElectron).mockReturnValue(true);
     });
 
     it('should extract cluster name from hash', () => {

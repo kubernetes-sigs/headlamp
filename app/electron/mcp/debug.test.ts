@@ -14,16 +14,15 @@
  * limitations under the License.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mcpDebugLog, redactMCPLogValue } from './debug';
 
 beforeEach(() => {
-  vi.stubEnv('HEADLAMP_MCP_DEBUG', undefined);
+  testRunner.stubEnv('HEADLAMP_MCP_DEBUG', undefined);
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllEnvs();
+  testRunner.restoreAllMocks();
+  testRunner.unstubAllEnvs();
 });
 
 describe('redactMCPLogValue', () => {
@@ -39,7 +38,7 @@ describe('redactMCPLogValue', () => {
 
   it('does not throw when debug redaction fails', () => {
     process.env.HEADLAMP_MCP_DEBUG = 'true';
-    const consoleLogSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const consoleLogSpy = testRunner.spyOn(console, 'log').mockImplementation(() => {});
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
 

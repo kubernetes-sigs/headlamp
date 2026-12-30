@@ -15,17 +15,16 @@
  */
 
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import CertificateSigningRequestList from './List';
 
-const { mockListView } = vi.hoisted(() => ({ mockListView: vi.fn() }));
+const { mockListView } = rs.hoisted(() => ({ mockListView: testRunner.fn() }));
 
-vi.mock('../../lib/k8s/certificateSigningRequest', () => ({
+rs.mock('../../lib/k8s/certificateSigningRequest', () => ({
   default: { kind: 'CertificateSigningRequest', apiName: 'certificatesigningrequests' },
 }));
 
-vi.mock('../common/Resource/ResourceListView', () => ({
+rs.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
     return null;

@@ -18,7 +18,6 @@ import '@testing-library/jest-dom';
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { I18nextProvider } from 'react-i18next';
-import { describe, expect, test, vi } from 'vitest';
 import i18n from '../../../i18n/config';
 import ColorPicker from './ColorPicker';
 
@@ -26,9 +25,9 @@ const renderComponent = (props = {}) => {
   const defaultProps = {
     open: true,
     currentColor: '',
-    onClose: vi.fn(),
-    onSelectColor: vi.fn(),
-    onError: vi.fn(),
+    onClose: testRunner.fn(),
+    onSelectColor: testRunner.fn(),
+    onError: testRunner.fn(),
   };
 
   return render(
@@ -45,8 +44,8 @@ describe('ColorPicker', () => {
   });
 
   test('selects preset color and closes dialog', () => {
-    const onSelectColor = vi.fn();
-    const onClose = vi.fn();
+    const onSelectColor = testRunner.fn();
+    const onClose = testRunner.fn();
 
     renderComponent({ onSelectColor, onClose });
 
@@ -90,8 +89,8 @@ describe('ColorPicker', () => {
   });
 
   test('applies valid hex custom color and closes dialog', () => {
-    const onSelectColor = vi.fn();
-    const onClose = vi.fn();
+    const onSelectColor = testRunner.fn();
+    const onClose = testRunner.fn();
 
     renderComponent({ onSelectColor, onClose });
 
@@ -108,9 +107,9 @@ describe('ColorPicker', () => {
   });
 
   test('calls onClose when Cancel is clicked without selecting color', () => {
-    const onSelectColor = vi.fn();
-    const onClose = vi.fn();
-    const onError = vi.fn();
+    const onSelectColor = testRunner.fn();
+    const onClose = testRunner.fn();
+    const onError = testRunner.fn();
 
     renderComponent({ onSelectColor, onClose, onError });
 
@@ -123,8 +122,8 @@ describe('ColorPicker', () => {
   });
 
   test('highlights preset color when it matches currentColor', () => {
-    const onClose = vi.fn();
-    const onSelectColor = vi.fn();
+    const onClose = testRunner.fn();
+    const onSelectColor = testRunner.fn();
 
     const { rerender } = render(
       <I18nextProvider i18n={i18n}>
@@ -161,8 +160,8 @@ describe('ColorPicker', () => {
   });
 
   test('applies valid rgb custom color and closes dialog', () => {
-    const onSelectColor = vi.fn();
-    const onClose = vi.fn();
+    const onSelectColor = testRunner.fn();
+    const onClose = testRunner.fn();
 
     renderComponent({ onSelectColor, onClose });
 
@@ -181,8 +180,8 @@ describe('ColorPicker', () => {
   });
 
   test('applies valid rgba custom color and closes dialog', () => {
-    const onSelectColor = vi.fn();
-    const onClose = vi.fn();
+    const onSelectColor = testRunner.fn();
+    const onClose = testRunner.fn();
 
     renderComponent({ onSelectColor, onClose });
 

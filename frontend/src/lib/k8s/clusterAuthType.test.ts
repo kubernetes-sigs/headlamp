@@ -30,7 +30,6 @@
  * limitations under the License.
  */
 
-import { describe, expect, it, vi } from 'vitest';
 import store from '../../redux/stores/store';
 import {
   canLogoutFromProvider,
@@ -43,7 +42,7 @@ describe('getClusterAuthType', () => {
     'recognizes OIDC authentication from %s',
     key => {
       const state = store.getState();
-      const spy = vi.spyOn(store, 'getState').mockReturnValue({
+      const spy = testRunner.spyOn(store, 'getState').mockReturnValue({
         ...state,
         config: { ...state.config, [key]: { sample: { name: 'sample', auth_type: 'oidc' } } },
       });
@@ -54,7 +53,7 @@ describe('getClusterAuthType', () => {
   );
   it('preserves stateless override precedence for a shared cluster name', () => {
     const state = store.getState();
-    const spy = vi.spyOn(store, 'getState').mockReturnValue({
+    const spy = testRunner.spyOn(store, 'getState').mockReturnValue({
       ...state,
       config: {
         ...state.config,
@@ -67,7 +66,7 @@ describe('getClusterAuthType', () => {
   });
   it('keeps a stateless OIDC override local-only even with a same-named global provider', () => {
     const state = store.getState();
-    const spy = vi.spyOn(store, 'getState').mockReturnValue({
+    const spy = testRunner.spyOn(store, 'getState').mockReturnValue({
       ...state,
       config: {
         ...state.config,

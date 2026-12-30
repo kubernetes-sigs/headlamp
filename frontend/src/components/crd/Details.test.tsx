@@ -15,13 +15,12 @@
  */
 
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import CustomResourceDefinitionDetails from './Details';
 import { mockCRD } from './storyHelper';
 
-vi.mock('react-i18next', async importOriginal => {
-  const actual: any = await importOriginal();
+rs.mock('react-i18next', () => {
+  const actual: any = rs.requireActual<typeof import('react-i18next')>('react-i18next');
 
   return {
     ...actual,
@@ -31,15 +30,15 @@ vi.mock('react-i18next', async importOriginal => {
   };
 });
 
-const { mockDetailsGrid } = vi.hoisted(() => ({
-  mockDetailsGrid: vi.fn(),
+const { mockDetailsGrid } = rs.hoisted(() => ({
+  mockDetailsGrid: testRunner.fn(),
 }));
 
-vi.mock('../../lib/k8s/crd', () => ({
+rs.mock('../../lib/k8s/crd', () => ({
   default: { kind: 'CustomResourceDefinition' },
 }));
 
-vi.mock('../common/Resource', () => ({
+rs.mock('../common/Resource', () => ({
   DetailsGrid: (props: any) => {
     mockDetailsGrid(props);
     return null;

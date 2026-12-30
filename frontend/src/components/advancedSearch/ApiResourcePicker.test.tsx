@@ -17,17 +17,16 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiResource, apiResourceId } from '../../lib/k8s/api/v2/ApiResource';
 import { TestContext } from '../../test';
 import { ApiResourcesView } from './ApiResourcePicker';
 
-const mockCallbacks = vi.hoisted(() => ({
-  setSelectedResources: vi.fn(),
-  kubeIconRender: vi.fn(),
+const mockCallbacks = rs.hoisted(() => ({
+  setSelectedResources: testRunner.fn(),
+  kubeIconRender: testRunner.fn(),
 }));
 
-vi.mock('../resourceMap/kubeIcon/KubeIcon', () => ({
+rs.mock('../resourceMap/kubeIcon/KubeIcon', () => ({
   KubeIcon: ({ kind }: { kind: string }) => {
     mockCallbacks.kubeIconRender(kind);
     return <span data-testid={`icon-${kind}`} />;
@@ -139,7 +138,7 @@ describe('ApiResourcesView', () => {
       const { user } = renderPicker();
       await openPicker(user);
       await user.keyboard('{Escape}');
-      await vi.waitFor(() => expect(screen.queryByRole('textbox')).not.toBeInTheDocument());
+      await testRunner.waitFor(() => expect(screen.queryByRole('textbox')).not.toBeInTheDocument());
     });
   });
 

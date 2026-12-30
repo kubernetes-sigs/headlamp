@@ -16,51 +16,51 @@
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
 import { IDENTITY_RESET_EVENT, resetAccessibleNamespaces } from '../../../lib/queryClient';
 import store from '../../../redux/stores/store';
 import { TestContext } from '../../../test';
 import EditButton from './EditButton';
 
-const mockEnqueueSnackbar = vi.fn();
-const mockDispatchEvent = vi.fn();
-const mockFetchLatestKubeObject = vi.fn();
-const mockActivityClose = vi.fn();
-const mockActivityLaunch = vi.fn();
-const mockActivityUpdate = vi.fn();
+const mockEnqueueSnackbar = testRunner.fn();
+const mockDispatchEvent = testRunner.fn();
+const mockFetchLatestKubeObject = testRunner.fn();
+const mockActivityClose = testRunner.fn();
+const mockActivityLaunch = testRunner.fn();
+const mockActivityUpdate = testRunner.fn();
 
 let authProps: any = {};
 let mockWatchedItem: any = null;
 
-vi.mock('notistack', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rs.mock('notistack', () => {
+  const actual = rs.requireActual<typeof import('notistack')>('notistack') as Record<string, any>;
   return {
     ...actual,
     useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }),
   };
 });
 
-vi.mock('../../../redux/headlampEventSlice', async () => {
-  const actual = (await vi.importActual('../../../redux/headlampEventSlice')) as Record<
-    string,
-    any
-  >;
+rs.mock('../../../redux/headlampEventSlice', () => {
+  const actual = rs.requireActual<typeof import('../../../redux/headlampEventSlice')>(
+    '../../../redux/headlampEventSlice'
+  ) as Record<string, any>;
   return {
     ...actual,
     useEventCallback: () => mockDispatchEvent,
   };
 });
 
-vi.mock('../../../redux/clusterActionSlice', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rs.mock('../../../redux/clusterActionSlice', () => {
+  const actual = rs.requireActual<typeof import('../../../redux/clusterActionSlice')>(
+    '../../../redux/clusterActionSlice'
+  ) as Record<string, any>;
   return {
     ...actual,
     clusterAction: (fn: () => Promise<void>, opts: any) => ({ type: 'CLUSTER_ACTION', fn, opts }),
   };
 });
 
-vi.mock('../../activity/Activity', () => ({
+rs.mock('../../activity/Activity', () => ({
   Activity: {
     close: (...args: any[]) => mockActivityClose(...args),
     launch: (...args: any[]) => mockActivityLaunch(...args),
@@ -68,18 +68,18 @@ vi.mock('../../activity/Activity', () => ({
   },
 }));
 
-vi.mock('./AuthVisible', () => ({
+rs.mock('./AuthVisible', () => ({
   default: (props: any) => {
     authProps = props;
     return <div data-testid="auth-visible">{props.children}</div>;
   },
 }));
 
-vi.mock('./ViewButton', () => ({
+rs.mock('./ViewButton', () => ({
   default: ({ item }: any) => <button data-testid="view-button">View {item.metadata.name}</button>,
 }));
 
-vi.mock('./EditorDialog', () => ({
+rs.mock('./EditorDialog', () => ({
   default: (props: any) => {
     return (
       <div data-testid="editor-dialog">
@@ -119,16 +119,18 @@ vi.mock('./EditorDialog', () => ({
   },
 }));
 
-vi.mock('./fetchLatestKubeObject', () => ({
+rs.mock('./fetchLatestKubeObject', () => ({
   fetchLatestKubeObject: (...args: any[]) => mockFetchLatestKubeObject(...args),
 }));
 
-const { mockUnverifiedNamespaces } = vi.hoisted(() => ({
+const { mockUnverifiedNamespaces } = rs.hoisted(() => ({
   mockUnverifiedNamespaces: new WeakSet<object>(),
 }));
 
-vi.mock('../../../lib/k8s/api/v2/useKubeObjectList', async importOriginal => ({
-  ...((await importOriginal()) as Record<string, any>),
+rs.mock('../../../lib/k8s/api/v2/useKubeObjectList', () => ({
+  ...(rs.requireActual<typeof import('../../../lib/k8s/api/v2/useKubeObjectList')>(
+    '../../../lib/k8s/api/v2/useKubeObjectList'
+  ) as Record<string, any>),
   isUnverifiedNamespace: (item: object) => mockUnverifiedNamespaces.has(item),
 }));
 
@@ -140,13 +142,17 @@ const compactSecretItem = {
 } as unknown as KubeObject;
 
 describe('EditButton compact Secrets', () => {
-  beforeEach(() => vi.clearAllMocks());
-  afterEach(() => vi.restoreAllMocks());
+  beforeEach(() => {
+    testRunner.clearAllMocks();
+  });
+  afterEach(() => {
+    testRunner.restoreAllMocks();
+  });
 
   it.each([401, 403, 500])(
     'does not edit a partial Secret when fetching fails with %i',
     async status => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      testRunner.spyOn(console, 'error').mockImplementation(() => {});
       mockFetchLatestKubeObject.mockRejectedValue({ status });
       render(
         <TestContext>
@@ -176,7 +182,7 @@ describe('EditButton compact Secrets', () => {
   });
 
   it('keeps the authorization fallback for an ordinary full resource', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const full = { ...compactSecretItem, jsonData: { data: { token: 'YQ==' } } } as KubeObject;
     mockFetchLatestKubeObject.mockRejectedValue({ status: 403 });
     render(
@@ -191,13 +197,17 @@ describe('EditButton compact Secrets', () => {
 });
 
 describe('EditButton unverified namespaces', () => {
-  beforeEach(() => vi.clearAllMocks());
-  afterEach(() => vi.restoreAllMocks());
+  beforeEach(() => {
+    testRunner.clearAllMocks();
+  });
+  afterEach(() => {
+    testRunner.restoreAllMocks();
+  });
 
   it.each([401, 403])(
     'does not edit a namespace placeholder when fetching fails with %i',
     async status => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      testRunner.spyOn(console, 'error').mockImplementation(() => {});
       // Name-only: its real labels are unknown, so an editor based on it would drop them.
       const placeholder = {
         kind: 'Namespace',
@@ -255,7 +265,7 @@ describe('EditButton unverified namespaces', () => {
 });
 
 function makeItem(resourceVersion = '10', extra: Record<string, any> = {}) {
-  const patchUpdate = vi.fn().mockResolvedValue({});
+  const patchUpdate = testRunner.fn().mockResolvedValue({});
   class FakeKubeObject {
     kind = 'ConfigMap';
     cluster = 'minikube';
@@ -281,14 +291,14 @@ function makeItem(resourceVersion = '10', extra: Record<string, any> = {}) {
 }
 
 describe('EditButton', () => {
-  let mockDispatch: ReturnType<typeof vi.spyOn>;
-  let consoleSpy: ReturnType<typeof vi.spyOn> | undefined;
+  let mockDispatch: ReturnType<typeof testRunner.spyOn>;
+  let consoleSpy: ReturnType<typeof testRunner.spyOn> | undefined;
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     mockWatchedItem = null;
     authProps = {};
-    mockDispatch = vi.spyOn(store, 'dispatch').mockImplementation((action: any) => action);
+    mockDispatch = testRunner.spyOn(store, 'dispatch').mockImplementation((action: any) => action);
   });
 
   afterEach(() => {
@@ -319,7 +329,7 @@ describe('EditButton', () => {
     expect(screen.queryByTestId('view-button')).not.toBeInTheDocument();
 
     // Re-render and simulate auth error
-    consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    consoleSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     render(
       <TestContext>
         <EditButton item={item} />
@@ -347,7 +357,7 @@ describe('EditButton', () => {
   it('fetches latest object and launches editor activity on click', async () => {
     const item = makeItem('10');
     const latestItem = makeItem('12');
-    const afterConfirm = vi.fn();
+    const afterConfirm = testRunner.fn();
     mockFetchLatestKubeObject.mockResolvedValue(latestItem);
 
     render(
@@ -381,7 +391,7 @@ describe('EditButton', () => {
   });
 
   it('handles 401/403 with warning and falls back to item, and blocks on 409/500/unknown errors', async () => {
-    consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    consoleSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const item = makeItem('10');
 
     render(
@@ -430,7 +440,7 @@ describe('EditButton', () => {
 
   it('handles save, patchUpdate failure, error clearing, and baseline rebase in EditorActivityContent', async () => {
     const item = makeItem('10');
-    const afterConfirm = vi.fn();
+    const afterConfirm = testRunner.fn();
     mockFetchLatestKubeObject.mockResolvedValue(item);
 
     render(
@@ -449,7 +459,7 @@ describe('EditButton', () => {
     fireEvent.click(screen.getByTestId('editor-save'));
     expect(mockActivityUpdate).toHaveBeenCalledWith('edit-uid-cm-1', { minimized: true });
     expect(mockDispatch).toHaveBeenCalledTimes(1);
-    const action = mockDispatch.mock.calls[0][0];
+    const action = mockDispatch.mock.calls[0][0] as any;
     mockActivityClose.mockClear();
     await action.fn();
     expect(item.patchUpdate).toHaveBeenCalledTimes(1);
@@ -463,7 +473,7 @@ describe('EditButton', () => {
     // Rebase baseline and save single item
     fireEvent.click(screen.getByTestId('editor-rebase'));
     fireEvent.click(screen.getByTestId('editor-save-single'));
-    const action2 = mockDispatch.mock.calls[1][0];
+    const action2 = mockDispatch.mock.calls[1][0] as any;
     await action2.fn();
     expect(item.patchUpdate).toHaveBeenLastCalledWith(
       expect.objectContaining({ metadata: expect.objectContaining({ resourceVersion: '99' }) }),
@@ -473,7 +483,7 @@ describe('EditButton', () => {
     // Failed patchUpdate sets errorMessage and un-minimizes activity
     item.patchUpdate.mockRejectedValueOnce(new Error('boom'));
     fireEvent.click(screen.getByTestId('editor-save'));
-    const action3 = mockDispatch.mock.calls[2][0];
+    const action3 = mockDispatch.mock.calls[2][0] as any;
     await expect(action3.fn()).rejects.toThrow('boom');
     expect(mockActivityUpdate).toHaveBeenLastCalledWith('edit-uid-cm-1', { minimized: false });
     await waitFor(() => {
@@ -562,7 +572,7 @@ describe('EditButton', () => {
     render(<TestContext>{content}</TestContext>);
 
     fireEvent.click(screen.getByTestId('editor-save'));
-    const queuedSave = mockDispatch.mock.calls[0][0];
+    const queuedSave = mockDispatch.mock.calls[0][0] as any;
     resetAccessibleNamespaces(item.cluster);
 
     await expect(queuedSave.fn()).rejects.toThrow('identity changed');

@@ -35,7 +35,7 @@ const {
   mockOnChangeRef,
   MockYAMLException,
   capturedAction,
-} = vi.hoisted(() => {
+} = rs.hoisted(() => {
   const textarea = document.createElement('textarea');
   class YAMLException extends Error {
     reason: string;
@@ -48,16 +48,16 @@ const {
     }
   }
   return {
-    mockApply: vi.fn(),
-    mockClusterAction: vi.fn((action: () => Promise<void>) => {
+    mockApply: testRunner.fn(),
+    mockClusterAction: testRunner.fn((action: () => Promise<void>) => {
       capturedAction.current = action;
       return { type: 'clusterAction/test' };
     }),
-    mockDispatchCreateEvent: vi.fn(),
-    mockGetCluster: vi.fn(() => 'url-cluster'),
-    mockLoadAll: vi.fn(),
-    mockSetModelMarkers: vi.fn(),
-    mockGetModel: vi.fn(() => ({})),
+    mockDispatchCreateEvent: testRunner.fn(),
+    mockGetCluster: testRunner.fn(() => 'url-cluster'),
+    mockLoadAll: testRunner.fn(),
+    mockSetModelMarkers: testRunner.fn(),
+    mockGetModel: testRunner.fn(() => ({})),
     mockTextarea: textarea,
     mockEditorInstance: {
       getDomNode: () => ({
@@ -69,11 +69,11 @@ const {
         },
         closest: () => null,
       }),
-      getScrollTop: vi.fn(() => 123),
-      getPosition: vi.fn(() => ({ lineNumber: 5, column: 10 })),
-      setScrollTop: vi.fn(),
-      setPosition: vi.fn(),
-      addCommand: vi.fn(),
+      getScrollTop: testRunner.fn(() => 123),
+      getPosition: testRunner.fn(() => ({ lineNumber: 5, column: 10 })),
+      setScrollTop: testRunner.fn(),
+      setPosition: testRunner.fn(),
+      addCommand: testRunner.fn(),
     },
     mockOnChangeRef: { current: undefined as ((value: string | undefined) => void) | undefined },
     MockYAMLException: YAMLException,
@@ -81,39 +81,41 @@ const {
   };
 });
 
-vi.mock('js-yaml', () => {
+rs.mock('js-yaml', () => {
   return {
     YAMLException: MockYAMLException,
-    dump: vi.fn((value: unknown) => JSON.stringify(value, null, 2)),
+    dump: testRunner.fn((value: unknown) => JSON.stringify(value, null, 2)),
     loadAll: mockLoadAll,
   };
 });
 
-vi.mock('../../../lib/cluster', () => ({
+rs.mock('../../../lib/cluster', () => ({
   getCluster: mockGetCluster,
 }));
 
-vi.mock('../../../lib/k8s/api/v1/apply', () => ({
+rs.mock('../../../lib/k8s/api/v1/apply', () => ({
   apply: mockApply,
 }));
 
-vi.mock('../../../redux/clusterActionSlice', async importOriginal => {
-  type ClusterActionModule = typeof import('../../../redux/clusterActionSlice');
+rs.mock('../../../redux/clusterActionSlice', () => {
   return {
-    ...(await importOriginal<ClusterActionModule>()),
+    ...rs.requireActual<typeof import('../../../redux/clusterActionSlice')>(
+      '../../../redux/clusterActionSlice'
+    ),
     clusterAction: mockClusterAction,
   };
 });
 
-vi.mock('../../../redux/headlampEventSlice', async importOriginal => {
-  type HeadlampEventModule = typeof import('../../../redux/headlampEventSlice');
+rs.mock('../../../redux/headlampEventSlice', () => {
   return {
-    ...(await importOriginal<HeadlampEventModule>()),
+    ...rs.requireActual<typeof import('../../../redux/headlampEventSlice')>(
+      '../../../redux/headlampEventSlice'
+    ),
     useEventCallback: () => mockDispatchCreateEvent,
   };
 });
 
-vi.mock('@monaco-editor/react', () => {
+rs.mock('@monaco-editor/react', () => {
   return {
     Monaco: {} as any,
     Editor: ({ onChange, onMount }: any) => {
@@ -145,13 +147,13 @@ vi.mock('@monaco-editor/react', () => {
   };
 });
 
-vi.mock('./DocsViewer', () => ({
+rs.mock('./DocsViewer', () => ({
   default: ({ docSpecs }: any) => (
     <div data-testid="mock-docs-viewer">{JSON.stringify(docSpecs)}</div>
   ),
 }));
 
-vi.mock('../ConfirmButton', () => ({
+rs.mock('../ConfirmButton', () => ({
   default: ({
     children,
     onConfirm,
@@ -185,7 +187,7 @@ vi.mock('../ConfirmButton', () => ({
 
 describe('EditorDialog', () => {
   beforeEach(() => {
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
     localStorage.setItem('useSimpleEditor', 'true');
     capturedAction.current = undefined;
     mockApply.mockResolvedValue({});
@@ -198,16 +200,16 @@ describe('EditorDialog', () => {
     mockTextarea.id = '';
     // jsdom doesn't implement requestAnimationFrame; run callbacks
     // synchronously so the scroll/cursor restore is deterministic in tests.
-    vi.stubGlobal('requestAnimationFrame', (cb: (time: number) => void) => {
+    testRunner.stubGlobal('requestAnimationFrame', (cb: (time: number) => void) => {
       cb(0);
       return 0;
     });
   });
 
   afterEach(() => {
-    vi.useRealTimers();
-    vi.clearAllMocks();
-    vi.unstubAllGlobals();
+    testRunner.useRealTimers();
+    testRunner.clearAllMocks();
+    testRunner.unstubAllGlobals();
   });
 
   function renderEditorDialog(props: Partial<EditorDialogProps> = {}) {
@@ -218,7 +220,7 @@ describe('EditorDialog', () => {
           keepMounted
           noDialog
           item={{ apiVersion: 'v1', kind: 'Node', metadata: { name: 'node-1' } }}
-          onClose={vi.fn()}
+          onClose={testRunner.fn()}
           {...props}
         />
       </TestContext>
@@ -232,7 +234,7 @@ describe('EditorDialog', () => {
     fireEvent.change(editor, { target: { value: 'invalid' } });
 
     act(() => {
-      vi.advanceTimersByTime(500);
+      testRunner.advanceTimersByTime(500);
     });
 
     expect(screen.getByText('Invalid YAML')).toBeInTheDocument();
@@ -256,8 +258,8 @@ describe('EditorDialog', () => {
           keepMounted
           noDialog
           item={initialItem}
-          onClose={vi.fn()}
-          onSave={vi.fn<(...args: any[]) => void>()}
+          onClose={testRunner.fn()}
+          onSave={testRunner.fn<(...args: any[]) => void>()}
         />
       </TestContext>
     );
@@ -268,7 +270,7 @@ describe('EditorDialog', () => {
     fireEvent.change(editor, { target: { value: 'user-edited-content' } });
 
     act(() => {
-      vi.advanceTimersByTime(500);
+      testRunner.advanceTimersByTime(500);
     });
 
     // Re-render with updated resourceVersion simulating an external modification
@@ -284,8 +286,8 @@ describe('EditorDialog', () => {
               kind: 'ConfigMap',
               metadata: { name: 'my-config', resourceVersion: '2' },
             }}
-            onClose={vi.fn()}
-            onSave={vi.fn<(...args: any[]) => void>()}
+            onClose={testRunner.fn()}
+            onSave={testRunner.fn<(...args: any[]) => void>()}
           />
         </TestContext>
       );
@@ -319,8 +321,8 @@ describe('EditorDialog', () => {
           keepMounted
           noDialog
           item={initialItem}
-          onClose={vi.fn()}
-          onSave={vi.fn<(...args: any[]) => void>()}
+          onClose={testRunner.fn()}
+          onSave={testRunner.fn<(...args: any[]) => void>()}
         />
       </TestContext>
     );
@@ -342,8 +344,8 @@ describe('EditorDialog', () => {
               metadata: { name: 'my-config', resourceVersion: '2' },
               data: { key1: 'updated-value' },
             }}
-            onClose={vi.fn()}
-            onSave={vi.fn<(...args: any[]) => void>()}
+            onClose={testRunner.fn()}
+            onSave={testRunner.fn<(...args: any[]) => void>()}
           />
         </TestContext>
       );
@@ -359,7 +361,7 @@ describe('EditorDialog', () => {
   });
 
   it('calls onBaselineAccepted with the latest server version when Undo discards a conflicting edit', () => {
-    const onBaselineAccepted = vi.fn();
+    const onBaselineAccepted = testRunner.fn();
     const initialItem = {
       apiVersion: 'v1',
       kind: 'ConfigMap',
@@ -373,8 +375,8 @@ describe('EditorDialog', () => {
           keepMounted
           noDialog
           item={initialItem}
-          onClose={vi.fn()}
-          onSave={vi.fn<(...args: any[]) => void>()}
+          onClose={testRunner.fn()}
+          onSave={testRunner.fn<(...args: any[]) => void>()}
           onBaselineAccepted={onBaselineAccepted}
         />
       </TestContext>
@@ -384,7 +386,7 @@ describe('EditorDialog', () => {
     fireEvent.change(editor, { target: { value: 'user-edited-content' } });
 
     act(() => {
-      vi.advanceTimersByTime(500);
+      testRunner.advanceTimersByTime(500);
     });
 
     const externallyModifiedItem = {
@@ -402,8 +404,8 @@ describe('EditorDialog', () => {
             keepMounted
             noDialog
             item={externallyModifiedItem}
-            onClose={vi.fn()}
-            onSave={vi.fn<(...args: any[]) => void>()}
+            onClose={testRunner.fn()}
+            onSave={testRunner.fn<(...args: any[]) => void>()}
             onBaselineAccepted={onBaselineAccepted}
           />
         </TestContext>
@@ -431,14 +433,14 @@ describe('EditorDialog', () => {
   });
 
   it('does not call onBaselineAccepted when Undo discards a plain edit with no external conflict', () => {
-    const onBaselineAccepted = vi.fn();
-    renderEditorDialog({ onSave: vi.fn<(...args: any[]) => void>(), onBaselineAccepted });
+    const onBaselineAccepted = testRunner.fn();
+    renderEditorDialog({ onSave: testRunner.fn<(...args: any[]) => void>(), onBaselineAccepted });
 
     const editor = screen.getByRole('textbox', { name: /code$/i });
     fireEvent.change(editor, { target: { value: 'just my own edit, no conflict involved' } });
 
     act(() => {
-      vi.advanceTimersByTime(500);
+      testRunner.advanceTimersByTime(500);
     });
 
     fireEvent.click(screen.getByRole('button', { name: /undo/i }));
@@ -461,8 +463,8 @@ describe('EditorDialog', () => {
           keepMounted
           noDialog
           item={initialItem}
-          onClose={vi.fn()}
-          onSave={vi.fn<(...args: any[]) => void>()}
+          onClose={testRunner.fn()}
+          onSave={testRunner.fn<(...args: any[]) => void>()}
         />
       </TestContext>
     );
@@ -479,7 +481,7 @@ describe('EditorDialog', () => {
     fireEvent.change(editor, { target: { value: JSON.stringify(newItem) } });
 
     act(() => {
-      vi.advanceTimersByTime(500);
+      testRunner.advanceTimersByTime(500);
     });
 
     // Re-render under a new resourceVersion, with the same content the user already has.
@@ -491,8 +493,8 @@ describe('EditorDialog', () => {
             keepMounted
             noDialog
             item={newItem}
-            onClose={vi.fn()}
-            onSave={vi.fn<(...args: any[]) => void>()}
+            onClose={testRunner.fn()}
+            onSave={testRunner.fn<(...args: any[]) => void>()}
           />
         </TestContext>
       );
@@ -512,7 +514,7 @@ describe('EditorDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: /undo/i }));
 
     act(() => {
-      vi.advanceTimersByTime(500);
+      testRunner.advanceTimersByTime(500);
     });
 
     expect(screen.queryByText('Invalid YAML')).not.toBeInTheDocument();
@@ -527,7 +529,7 @@ describe('EditorDialog', () => {
     // Simulate invalid yaml
     fireEvent.change(editor, { target: { value: 'invalid' } });
     act(() => {
-      vi.advanceTimersByTime(500);
+      testRunner.advanceTimersByTime(500);
     });
 
     expect(mockSetModelMarkers).toHaveBeenCalledWith(expect.any(Object), 'headlamp-yaml-parse', [
@@ -544,7 +546,7 @@ describe('EditorDialog', () => {
     // Simulate valid yaml
     fireEvent.change(editor, { target: { value: 'valid' } });
     act(() => {
-      vi.advanceTimersByTime(500);
+      testRunner.advanceTimersByTime(500);
     });
 
     expect(mockSetModelMarkers).toHaveBeenCalledWith(expect.any(Object), 'headlamp-yaml-parse', []);
@@ -552,7 +554,7 @@ describe('EditorDialog', () => {
     // Ensure Undo also clears markers
     fireEvent.change(editor, { target: { value: 'invalid' } });
     act(() => {
-      vi.advanceTimersByTime(500);
+      testRunner.advanceTimersByTime(500);
     });
 
     fireEvent.click(screen.getByRole('button', { name: /undo/i }));
@@ -635,7 +637,7 @@ describe('EditorDialog', () => {
     });
 
     act(() => {
-      vi.advanceTimersByTime(500);
+      testRunner.advanceTimersByTime(500);
     });
 
     expect(mockEditorInstance.setScrollTop).toHaveBeenCalledWith(123);
@@ -656,7 +658,7 @@ describe('EditorDialog', () => {
     });
 
     act(() => {
-      vi.advanceTimersByTime(500);
+      testRunner.advanceTimersByTime(500);
     });
 
     expect(mockEditorInstance.setScrollTop).not.toHaveBeenCalled();
@@ -681,7 +683,7 @@ describe('EditorDialog', () => {
 
     rerender(
       <TestContext>
-        <EditorDialog open keepMounted noDialog item={{}} onClose={vi.fn()} />
+        <EditorDialog open keepMounted noDialog item={{}} onClose={testRunner.fn()} />
       </TestContext>
     );
     expect(screen.getByRole('textbox', { name: /code/i })).toHaveValue(
@@ -690,7 +692,7 @@ describe('EditorDialog', () => {
 
     rerender(
       <TestContext>
-        <EditorDialog open={false} item={{}} onClose={vi.fn()} />
+        <EditorDialog open={false} item={{}} onClose={testRunner.fn()} />
       </TestContext>
     );
     expect(screen.queryByRole('textbox', { name: /code/i })).not.toBeInTheDocument();
@@ -704,7 +706,7 @@ describe('EditorDialog', () => {
           keepMounted
           noDialog
           item={{ apiVersion: 'v1', kind: 'Node', metadata: { name: 'node-1' } }}
-          onClose={vi.fn()}
+          onClose={testRunner.fn()}
         />
       </TestContext>
     );
@@ -724,8 +726,8 @@ describe('EditorDialog', () => {
     ],
     ['array', '[{"kind":"Pod"},{"kind":"Service"}]', [{ kind: 'Pod' }, { kind: 'Service' }]],
   ])('saves a JSON %s through a custom callback', (_type, value, expected) => {
-    const onSave = vi.fn();
-    const onEditorChanged = vi.fn();
+    const onSave = testRunner.fn();
+    const onEditorChanged = testRunner.fn();
     renderEditorDialog({ onSave, onEditorChanged, saveLabel: 'Apply Object' });
 
     fireEvent.change(screen.getByRole('textbox', { name: /code/i }), {
@@ -829,7 +831,7 @@ describe('EditorDialog', () => {
   });
 
   it('applies valid YAML and records the create event', async () => {
-    const onClose = vi.fn();
+    const onClose = testRunner.fn();
     renderEditorDialog({ onClose });
     fireEvent.change(screen.getByRole('textbox', { name: /code/i }), {
       target: { value: 'valid yaml' },
@@ -867,7 +869,7 @@ describe('EditorDialog', () => {
   });
 
   it('shows an apply error and reopens the dialog', async () => {
-    const setOpen = vi.fn();
+    const setOpen = testRunner.fn();
     mockApply.mockRejectedValueOnce(new Error('API unavailable'));
     renderEditorDialog({ setOpen });
     fireEvent.change(screen.getByRole('textbox', { name: /code/i }), {
@@ -903,7 +905,7 @@ describe('EditorDialog', () => {
   });
 
   it('shows an apply error when a manifest has no metadata block', async () => {
-    const setOpen = vi.fn();
+    const setOpen = testRunner.fn();
     mockLoadAll.mockReturnValueOnce([{ apiVersion: 'v1', kind: 'ConfigMap' }]);
     mockApply.mockRejectedValueOnce(new Error('metadata.name is required'));
     renderEditorDialog({ setOpen });
@@ -920,7 +922,7 @@ describe('EditorDialog', () => {
   });
 
   it('uses metadata.generateName in the fallback error when metadata.name is omitted', async () => {
-    const setOpen = vi.fn();
+    const setOpen = testRunner.fn();
     mockLoadAll.mockReturnValueOnce([
       { apiVersion: 'batch/v1', kind: 'Job', metadata: { generateName: 'job-' } },
     ]);
@@ -956,7 +958,7 @@ describe('EditorDialog', () => {
     }
 
     it('closes immediately from the Close button when there are no unsaved changes', () => {
-      const onClose = vi.fn();
+      const onClose = testRunner.fn();
       renderEditorDialog({ noDialog: false, onClose });
 
       fireEvent.click(getFooterCloseButton());
@@ -966,8 +968,8 @@ describe('EditorDialog', () => {
     });
 
     it('closes without confirmation once a server update matches the edits', () => {
-      const onClose = vi.fn();
-      const onSave = vi.fn<(...args: any[]) => void>();
+      const onClose = testRunner.fn();
+      const onSave = testRunner.fn<(...args: any[]) => void>();
       const initialItem = {
         apiVersion: 'v1',
         kind: 'ConfigMap',
@@ -991,7 +993,7 @@ describe('EditorDialog', () => {
         target: { value: JSON.stringify(newItem) },
       });
       act(() => {
-        vi.advanceTimersByTime(500);
+        testRunner.advanceTimersByTime(500);
       });
 
       // The baseline is rebased onto content identical to the editor's, so
@@ -1006,7 +1008,7 @@ describe('EditorDialog', () => {
     });
 
     it('asks for confirmation from the Close button and closes on confirm', () => {
-      const onClose = vi.fn();
+      const onClose = testRunner.fn();
       renderEditorDialog({ noDialog: false, onClose });
       makeEdit();
 
@@ -1020,7 +1022,7 @@ describe('EditorDialog', () => {
     });
 
     it('keeps the editor open with its edits when the confirmation is cancelled', () => {
-      const onClose = vi.fn();
+      const onClose = testRunner.fn();
       renderEditorDialog({ noDialog: false, onClose });
       makeEdit();
 
@@ -1028,7 +1030,7 @@ describe('EditorDialog', () => {
       fireEvent.click(screen.getByTestId('cancel-button'));
 
       act(() => {
-        vi.advanceTimersByTime(1000); // let the confirm dialog's exit transition finish
+        testRunner.advanceTimersByTime(1000); // let the confirm dialog's exit transition finish
       });
 
       expect(onClose).not.toHaveBeenCalled();
@@ -1037,7 +1039,7 @@ describe('EditorDialog', () => {
     });
 
     it('guards the Escape key when there are unsaved changes', () => {
-      const onClose = vi.fn();
+      const onClose = testRunner.fn();
       renderEditorDialog({ noDialog: false, onClose });
       makeEdit();
 
@@ -1048,7 +1050,7 @@ describe('EditorDialog', () => {
     });
 
     it('closes on Escape without confirmation when there are no unsaved changes', () => {
-      const onClose = vi.fn();
+      const onClose = testRunner.fn();
       renderEditorDialog({ noDialog: false, onClose });
 
       fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
@@ -1057,7 +1059,7 @@ describe('EditorDialog', () => {
     });
 
     it('guards backdrop clicks when there are unsaved changes', () => {
-      const onClose = vi.fn();
+      const onClose = testRunner.fn();
       renderEditorDialog({ noDialog: false, onClose });
       makeEdit();
 
@@ -1068,7 +1070,7 @@ describe('EditorDialog', () => {
     });
 
     it('guards the title-bar close button when there are unsaved changes', () => {
-      const onClose = vi.fn();
+      const onClose = testRunner.fn();
       renderEditorDialog({ noDialog: false, onClose });
       makeEdit();
 
@@ -1080,7 +1082,7 @@ describe('EditorDialog', () => {
     });
 
     it('closes without confirmation again after Undo restores the original content', () => {
-      const onClose = vi.fn();
+      const onClose = testRunner.fn();
       renderEditorDialog({ noDialog: false, onClose });
       makeEdit();
       fireEvent.click(screen.getByRole('button', { name: /undo/i }));
@@ -1124,7 +1126,7 @@ describe('EditorDialog', () => {
     }
 
     it('guards the activity title-bar X when there are unsaved changes', () => {
-      const onClose = vi.fn();
+      const onClose = testRunner.fn();
       launchEditorActivity(onClose);
 
       fireEvent.change(screen.getByRole('textbox', { name: /code$/i }), {
@@ -1141,7 +1143,7 @@ describe('EditorDialog', () => {
     });
 
     it('registers a close guard without activating an initially minimized editor', () => {
-      const onClose = vi.fn();
+      const onClose = testRunner.fn();
       Activity.launch({ id: 'other', title: 'Other', location: 'full', content: 'Other' });
       const rendered = launchEditorActivity(onClose, true);
 
@@ -1168,7 +1170,7 @@ describe('EditorDialog', () => {
     });
 
     it('closes the activity immediately from the X when there are no unsaved changes', () => {
-      const onClose = vi.fn();
+      const onClose = testRunner.fn();
       launchEditorActivity(onClose);
 
       fireEvent.click(screen.getByTitle('Close'));
@@ -1178,7 +1180,7 @@ describe('EditorDialog', () => {
     });
 
     it('keeps a minimized editor minimized when the confirmation is cancelled', () => {
-      const onClose = vi.fn();
+      const onClose = testRunner.fn();
       launchEditorActivity(onClose);
       Activity.launch({ id: 'other', title: 'Other', location: 'full', content: 'Other' });
 
@@ -1205,7 +1207,7 @@ describe('EditorDialog', () => {
     });
 
     it('re-registers the guard when the same activity ID is closed and relaunched', () => {
-      const onClose = vi.fn();
+      const onClose = testRunner.fn();
       launchEditorActivity(onClose);
 
       // Mirrors EditButton: close and relaunch under the same ID in one batch,
@@ -1267,9 +1269,9 @@ describe('EditorDialog', () => {
     };
 
     it('clears a stale parse error, clears markers, and re-enables actions after uploading valid YAML', async () => {
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       try {
-        const onEditorChanged = vi.fn();
+        const onEditorChanged = testRunner.fn();
         mockLoadAll.mockImplementation((input: string) => {
           if (input.includes('invalid')) {
             throw new MockYAMLException('duplicated mapping key', { line: 0, column: 0 });
@@ -1284,7 +1286,7 @@ describe('EditorDialog', () => {
           target: { value: 'invalid: [' },
         });
         act(() => {
-          vi.advanceTimersByTime(500);
+          testRunner.advanceTimersByTime(500);
         });
 
         expect(screen.getByText(/duplicated mapping key/i)).toBeInTheDocument();
@@ -1294,7 +1296,7 @@ describe('EditorDialog', () => {
         mockSetModelMarkers.mockClear();
         const validYaml = 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: valid-cm';
 
-        vi.useRealTimers();
+        testRunner.useRealTimers();
         await uploadYamlFile(validYaml, 'valid-cm.yaml');
 
         expect(screen.queryByText(/duplicated mapping key/i)).not.toBeInTheDocument();
@@ -1307,7 +1309,7 @@ describe('EditorDialog', () => {
         );
         expect(onEditorChanged).toHaveBeenLastCalledWith(validYaml);
       } finally {
-        vi.useRealTimers();
+        testRunner.useRealTimers();
       }
     });
 
@@ -1329,7 +1331,7 @@ describe('EditorDialog', () => {
     });
 
     it('cancels a pending invalid-code check timer when valid YAML is uploaded', async () => {
-      vi.useFakeTimers();
+      testRunner.useFakeTimers();
       try {
         mockLoadAll.mockImplementation((input: string) => {
           if (input.includes('invalid')) {
@@ -1347,7 +1349,7 @@ describe('EditorDialog', () => {
 
         const validYaml = 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: valid-cm';
         // Read file synchronously via mocked FileReader so fake timers stay active.
-        const readAsTextSpy = vi
+        const readAsTextSpy = testRunner
           .spyOn(FileReader.prototype, 'readAsText')
           .mockImplementation(function (this: FileReader) {
             Object.defineProperty(this, 'result', { value: validYaml });
@@ -1362,14 +1364,14 @@ describe('EditorDialog', () => {
 
         // Advance past the 500ms debounce window; the cancelled timer must not set an error.
         act(() => {
-          vi.advanceTimersByTime(600);
+          testRunner.advanceTimersByTime(600);
         });
 
         expect(screen.queryByText(/bad indentation/i)).not.toBeInTheDocument();
         expect(screen.getByRole('button', { name: /dry run/i })).toBeEnabled();
         expect(screen.getByRole('button', { name: /save & apply/i })).toBeEnabled();
       } finally {
-        vi.useRealTimers();
+        testRunner.useRealTimers();
       }
     });
   });

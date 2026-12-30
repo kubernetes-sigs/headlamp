@@ -5,8 +5,8 @@
   "main": "index.js",
   "scripts": {
     "test:base-url": "playwright test --config playwright.base-url.config.ts --project=chromium",
-    "test:unit": "vitest run",
-    "test:unit:coverage": "vitest run --coverage",
+    "test:unit": "rstest run",
+    "test:unit:coverage": "rstest run --coverage",
     "test:storybook": "playwright test --config playwright.storybook.config.ts"
   },
   "keywords": [],
@@ -16,9 +16,8 @@
     "@axe-core/playwright": "^4.10.1",
     "@playwright/test": "^1.42.1",
     "@types/node": "^20.12.2",
-    "@vitest/coverage-istanbul": "4.1.12",
-    "vite": "6.4.6",
-    "vitest": "4.1.12"
+    "@rstest/core": "1.0.0-rc.0",
+    "@rstest/coverage-istanbul": "1.0.0-rc.0"
   },
   "dependencies": {
     "yaml": "^2.3.4"

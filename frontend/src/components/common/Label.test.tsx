@@ -15,17 +15,16 @@
  */
 
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
 import { timeAgo } from '../../lib/util';
 import { TestContext } from '../../test';
 import { DateLabel } from './Label';
 
-vi.mock('../../lib/util', async importOriginal => {
-  const actual = await importOriginal<typeof import('../../lib/util')>();
+rs.mock('../../lib/util', () => {
+  const actual = rs.requireActual<typeof import('../../lib/util')>('../../lib/util');
 
   return {
     ...actual,
-    timeAgo: vi.fn((date: string) => `time ago for ${date}`),
+    timeAgo: testRunner.fn((date: string) => `time ago for ${date}`),
   };
 });
 

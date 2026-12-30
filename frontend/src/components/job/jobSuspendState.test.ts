@@ -20,11 +20,11 @@ import { jobSuspendKey, resetJobSuspendState, useJobSuspendState } from './jobSu
 describe('jobSuspendState', () => {
   beforeEach(() => {
     resetJobSuspendState();
-    vi.useFakeTimers();
+    testRunner.useFakeTimers();
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    testRunner.useRealTimers();
   });
 
   it('scopes the key by cluster so identical Job UIDs across clusters do not collide', () => {
@@ -60,7 +60,7 @@ describe('jobSuspendState', () => {
 
     // Still within the bounded window: a remount should see the optimistic value.
     act(() => {
-      vi.advanceTimersByTime(29_000);
+      testRunner.advanceTimersByTime(29_000);
     });
     const { result: remounted, unmount: unmountRemounted } = renderHook(() =>
       useJobSuspendState('job-x')
@@ -70,7 +70,7 @@ describe('jobSuspendState', () => {
 
     // Past the bounded window with nobody watching: the entry is garbage collected.
     act(() => {
-      vi.advanceTimersByTime(31_000);
+      testRunner.advanceTimersByTime(31_000);
     });
     const { result: afterCleanup } = renderHook(() => useJobSuspendState('job-x'));
     expect(afterCleanup.current[0].optimisticSuspended).toBeNull();
@@ -90,14 +90,14 @@ describe('jobSuspendState', () => {
 
     // Still within the bounded window: the optimistic value is retained.
     act(() => {
-      vi.advanceTimersByTime(29_000);
+      testRunner.advanceTimersByTime(29_000);
     });
     expect(result.current[0].optimisticSuspended).toBe(true);
 
     // Past the bounded window: it expires and falls back to the watched value, notifying
     // this still-mounted observer.
     act(() => {
-      vi.advanceTimersByTime(2_000);
+      testRunner.advanceTimersByTime(2_000);
     });
     expect(result.current[0].optimisticSuspended).toBeNull();
   });
@@ -116,7 +116,7 @@ describe('jobSuspendState', () => {
     // Before A's timer fires, action B reuses the same entry (menu reopened, new action),
     // then also settles and goes unobserved again (scheduling its own, later timer).
     act(() => {
-      vi.advanceTimersByTime(10_000);
+      testRunner.advanceTimersByTime(10_000);
     });
     const second = renderHook(() => useJobSuspendState('job-z'));
     act(() => {
@@ -129,7 +129,7 @@ describe('jobSuspendState', () => {
 
     // Advance to when A's original (stale) timer would fire. It must not delete B's value.
     act(() => {
-      vi.advanceTimersByTime(20_000);
+      testRunner.advanceTimersByTime(20_000);
     });
     const afterStaleTimer = renderHook(() => useJobSuspendState('job-z'));
     expect(afterStaleTimer.result.current[0].optimisticSuspended).toBe(false);
@@ -137,7 +137,7 @@ describe('jobSuspendState', () => {
 
     // B's own bounded window eventually cleans it up too.
     act(() => {
-      vi.advanceTimersByTime(30_000);
+      testRunner.advanceTimersByTime(30_000);
     });
     const afterOwnTimer = renderHook(() => useJobSuspendState('job-z'));
     expect(afterOwnTimer.result.current[0].optimisticSuspended).toBeNull();

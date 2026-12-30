@@ -98,7 +98,7 @@ it('shows configured writable-cgroup and OCI seccomp options', () => {
   expect(screen.getByText('OCI: registry.example.com/security/app@sha256:abc')).toBeVisible();
 });
 
-vi.mock('@monaco-editor/react', () => ({
+rs.mock('@monaco-editor/react', () => ({
   default: ({
     value,
     language,
@@ -257,7 +257,9 @@ function resourceResponse<T extends KubeObject>(
 }
 
 describe('environment variable resolution', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    testRunner.restoreAllMocks();
+  });
 
   it.each(['secret', 'configMap', 'secretRef', 'configMapRef'] as const)(
     'retains usable %s values when a recovery error accompanies the resource',
@@ -297,8 +299,10 @@ describe('environment variable resolution', () => {
     });
     const configMap = new ConfigMap({ kind: 'ConfigMap', metadata, data: { mode: 'cached-mode' } });
     const warning = new ApiError('Watch recovery failed', { status: 403 });
-    const getSecret = vi.spyOn(Secret, 'useGet').mockReturnValue(resourceResponse(secret, warning));
-    const getConfigMap = vi
+    const getSecret = testRunner
+      .spyOn(Secret, 'useGet')
+      .mockReturnValue(resourceResponse(secret, warning));
+    const getConfigMap = rs
       .spyOn(ConfigMap, 'useGet')
       .mockReturnValue(resourceResponse(configMap, warning));
     const envContainer: KubeContainer = {
@@ -344,8 +348,10 @@ describe('environment variable resolution', () => {
       metadata,
       data: { mode: 'old-mode' },
     });
-    const getSecret = vi.spyOn(Secret, 'useGet').mockReturnValue(resourceResponse(secret));
-    const getConfigMap = vi.spyOn(ConfigMap, 'useGet').mockReturnValue(resourceResponse(configMap));
+    const getSecret = testRunner.spyOn(Secret, 'useGet').mockReturnValue(resourceResponse(secret));
+    const getConfigMap = testRunner
+      .spyOn(ConfigMap, 'useGet')
+      .mockReturnValue(resourceResponse(configMap));
     const envContainer: KubeContainer = {
       ...container,
       env: [
@@ -711,8 +717,8 @@ describe('environment variable resolution', () => {
 
 describe('DataField', () => {
   it('updates and saves JSON text, ignoring undefined editor loading events', () => {
-    const onChange = vi.fn();
-    const onSave = vi.fn();
+    const onChange = testRunner.fn();
+    const onSave = testRunner.fn();
     render(
       <TestContext>
         <DataField label="settings.json" value="{}" onChange={onChange} onSave={onSave} />
@@ -770,11 +776,15 @@ describe('DetailsGrid', () => {
     return <output aria-label="Current path">{useLocation().pathname}</output>;
   }
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    testRunner.restoreAllMocks();
+  });
 
   it('updates the caller once per resource version or error, not once per wrapper instance', () => {
-    const get = vi.spyOn(ConfigMap, 'useGet').mockReturnValue(resourceResponse(makeResource()));
-    const onResourceUpdate = vi.fn();
+    const get = testRunner
+      .spyOn(ConfigMap, 'useGet')
+      .mockReturnValue(resourceResponse(makeResource()));
+    const onResourceUpdate = testRunner.fn();
     const store = makeStore();
     const content = () => (
       <TestContext store={store}>
@@ -813,11 +823,11 @@ describe('DetailsGrid', () => {
 
   it('keeps processing sections after a plugin throws and renders component, node and empty sections', async () => {
     const resource = makeResource();
-    vi.spyOn(ConfigMap, 'useGet').mockReturnValue(resourceResponse(resource));
-    vi.spyOn(Event, 'objectEvents').mockResolvedValue([]);
-    const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const logInfo = vi.spyOn(console, 'info').mockImplementation(() => {});
-    const extraSections = vi.fn(() => [{ id: 'extra', section: <div>Extra details</div> }]);
+    testRunner.spyOn(ConfigMap, 'useGet').mockReturnValue(resourceResponse(resource));
+    testRunner.spyOn(Event, 'objectEvents').mockResolvedValue([]);
+    const logError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    const logInfo = testRunner.spyOn(console, 'info').mockImplementation(() => {});
+    const extraSections = testRunner.fn(() => [{ id: 'extra', section: <div>Extra details</div> }]);
     const store = makeStore({
       detailsViewSections: [{ id: 'plugin', section: <div>Plugin section</div> }],
       detailsViewSectionsProcessors: [
@@ -878,7 +888,7 @@ describe('DetailsGrid', () => {
   });
 
   it('uses an explicit back link, and suppresses back navigation when rendered in a side panel', () => {
-    vi.spyOn(ConfigMap, 'useGet').mockReturnValue(resourceResponse(makeResource()));
+    testRunner.spyOn(ConfigMap, 'useGet').mockReturnValue(resourceResponse(makeResource()));
     const store = makeStore();
     const view = render(
       <TestContext store={store}>
@@ -914,7 +924,7 @@ describe('DetailsGrid', () => {
   });
 
   it('shows loading and fetch errors without a resource, and tolerates a false extra-sections result', () => {
-    const get = vi.spyOn(ConfigMap, 'useGet').mockReturnValue(resourceResponse(null));
+    const get = testRunner.spyOn(ConfigMap, 'useGet').mockReturnValue(resourceResponse(null));
     const store = makeStore();
     const content = () => (
       <TestContext store={store}>
@@ -939,15 +949,15 @@ describe('DetailsGrid', () => {
 
 describe('SecretField', () => {
   afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
+    testRunner.useRealTimers();
+    testRunner.unstubAllGlobals();
+    testRunner.restoreAllMocks();
   });
 
   it('reveals UTF-8 data on demand and copies the decoded value without exposing it by default', async () => {
-    vi.useFakeTimers();
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    testRunner.useFakeTimers();
+    const writeText = testRunner.fn().mockResolvedValue(undefined);
+    testRunner.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
     const secret = 'pässword 🔑';
     render(
       <TestContext>
@@ -965,17 +975,17 @@ describe('SecretField', () => {
     await act(async () => fireEvent.click(copy));
     expect(writeText).toHaveBeenCalledWith(secret);
     fireEvent.mouseOver(copy);
-    await act(async () => vi.advanceTimersByTime(200));
+    await act(async () => testRunner.advanceTimersByTime(200));
     expect(screen.getByRole('tooltip')).toHaveTextContent('Copied');
-    await act(async () => vi.advanceTimersByTime(1200));
+    await act(async () => testRunner.advanceTimersByTime(1200));
     expect(screen.getByRole('tooltip')).toHaveTextContent('Copy to clipboard');
     expect(screen.getByDisplayValue('••••••••')).toBeInTheDocument();
   });
 
   it('disables copying empty secrets and reports clipboard rejection without exposing the value', async () => {
-    const writeText = vi.fn().mockRejectedValue(new Error('clipboard denied'));
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const writeText = testRunner.fn().mockRejectedValue(new Error('clipboard denied'));
+    testRunner.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const log = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const view = render(<SecretField value="" />);
     expect(screen.getByRole('button', { name: 'Copy to clipboard' })).toBeDisabled();
     view.rerender(<SecretField value={Base64.encode('private')} />);

@@ -26,7 +26,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as tar from 'tar';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyBuildResources,
   applyBuildTargets,
@@ -209,14 +208,16 @@ describe('build resource validation', () => {
   });
 
   describe('when Windows signing is configured', () => {
-    afterEach(() => vi.unstubAllEnvs());
+    afterEach(() => {
+      testRunner.unstubAllEnvs();
+    });
 
     it.each([
       ['HEADLAMP_WINDOWS_SIGNER', 'win', { from: './tools/windows.exe', to: 'tools/tool.exe' }],
       ['HEADLAMP_WINDOWS_SIGNER', 'win', { from: './tools/windows-amd64', to: 'tools/tool.exe' }],
       ['ESRP_PATH', 'common', { from: './tools/WINDOWS.EXE' }],
     ])('with %s, rejects a %s executable that would skip it: %j', (signer, group, resource) => {
-      vi.stubEnv(signer, '/signing/tool');
+      testRunner.stubEnv(signer, '/signing/tool');
 
       expect(() => applyBuildResources({}, { resources: { [group]: [resource] } })).toThrow(
         `Build manifest resources.${group}[0] would ship an unsigned executable`
@@ -224,7 +225,7 @@ describe('build resource validation', () => {
     });
 
     it('accepts an executable listed through its directory', () => {
-      vi.stubEnv('HEADLAMP_WINDOWS_SIGNER', '/signing/tool');
+      testRunner.stubEnv('HEADLAMP_WINDOWS_SIGNER', '/signing/tool');
       const win = [{ from: './tools', to: 'tools', filter: ['tool.exe'] }];
 
       expect(() => applyBuildResources({}, { resources: { win } })).not.toThrow();
@@ -455,7 +456,7 @@ describe('platform metadata', () => {
       './fixtures/platform-build-manifest.json'
     );
 
-    vi.resetModules();
+    rs.resetModules();
     const { default: config } = await import('../electron-builder.config.ts');
 
     expect(config.linux).toMatchObject({
@@ -478,14 +479,14 @@ describe('platform metadata', () => {
     const { createBuildTimingHooks } = await import('../electron-builder.config.ts');
     let now = Date.parse('2026-10-07T10:00:00.000Z');
     let finishBackend!: () => void;
-    const existingBeforeBuild = vi.fn(
+    const existingBeforeBuild = testRunner.fn(
       () =>
         new Promise<void>(resolve => {
           finishBackend = resolve;
         })
     );
-    const existingAfterPack = vi.fn(async () => {});
-    const log = vi.fn();
+    const existingAfterPack = testRunner.fn(async () => {});
+    const log = testRunner.fn();
     const hooks = createBuildTimingHooks({
       existingBeforeBuild,
       existingAfterPack,
@@ -524,10 +525,10 @@ describe('platform metadata', () => {
   it('reports only paired artifact completions and consumes their timing', async () => {
     const { createBuildTimingHooks } = await import('../electron-builder.config.ts');
     let now = Date.parse('2026-10-07T10:00:00.000Z');
-    const log = vi.fn();
+    const log = testRunner.fn();
     const hooks = createBuildTimingHooks({
-      existingBeforeBuild: vi.fn(),
-      existingAfterPack: vi.fn(),
+      existingBeforeBuild: testRunner.fn(),
+      existingAfterPack: testRunner.fn(),
       now: () => now,
       log,
     });
@@ -551,10 +552,10 @@ describe('platform metadata', () => {
   it('completes Linux post-pack timing when each architecture starts its first artifact', async () => {
     const { createBuildTimingHooks } = await import('../electron-builder.config.ts');
     let now = Date.parse('2026-10-07T10:00:00.000Z');
-    const log = vi.fn();
+    const log = testRunner.fn();
     const hooks = createBuildTimingHooks({
-      existingBeforeBuild: vi.fn(),
-      existingAfterPack: vi.fn(),
+      existingBeforeBuild: testRunner.fn(),
+      existingAfterPack: testRunner.fn(),
       now: () => now,
       log,
     });
@@ -592,10 +593,10 @@ describe('platform metadata', () => {
 
   it('does not start post-pack timing for a directory-only build', async () => {
     const { createBuildTimingHooks } = await import('../electron-builder.config.ts');
-    const log = vi.fn();
+    const log = testRunner.fn();
     const hooks = createBuildTimingHooks({
-      existingBeforeBuild: vi.fn(),
-      existingAfterPack: vi.fn(),
+      existingBeforeBuild: testRunner.fn(),
+      existingAfterPack: testRunner.fn(),
       log,
     });
     const context = {
@@ -1124,7 +1125,7 @@ describe('packaged resource verification', () => {
     const resourcesDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-resources-'));
     temporaryDirectories.push(resourcesDirectory);
     fs.writeFileSync(path.join(resourcesDirectory, 'tool'), contents);
-    const readFileSync = vi.spyOn(fs, 'readFileSync');
+    const readFileSync = testRunner.spyOn(fs, 'readFileSync');
 
     try {
       expect(() =>
@@ -1568,7 +1569,7 @@ describe('build manifest selection', () => {
   });
 
   it('warns when production managed-plugin policies omit recommended UUID pins', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = testRunner.spyOn(console, 'warn').mockImplementation(() => undefined);
 
     validateBuildManifest({
       runCommands: [
@@ -1609,7 +1610,7 @@ describe('build manifest selection', () => {
     { environment: 'production', pluginLocation: 'development' },
     { environment: 'production', pluginLocation: 'shipped' },
   ])('warns when $environment $pluginLocation policies include UUID pins', policy => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = testRunner.spyOn(console, 'warn').mockImplementation(() => undefined);
 
     validateBuildManifest({
       runCommands: [
@@ -2098,7 +2099,7 @@ describe('build manifest selection', () => {
     const manifestFile = temporaryFile('{"plugins":[]}');
     process.env.HEADLAMP_BUILD_MANIFEST = manifestFile;
 
-    vi.resetModules();
+    rs.resetModules();
     const { default: config } = await import('../electron-builder.config.ts');
     expect(config.extraResources).toContainEqual({
       from: manifestFile,
@@ -2114,7 +2115,7 @@ describe('build manifest selection', () => {
     const manifestFile = temporaryFile('{"proxy-urls":["file:///etc/passwd"]}');
     process.env.HEADLAMP_BUILD_MANIFEST = manifestFile;
 
-    vi.resetModules();
+    rs.resetModules();
     await expect(import('../electron-builder.config.ts')).rejects.toThrow('proxy-urls');
   });
 
@@ -2411,7 +2412,7 @@ describe('plugin archive integrity', () => {
   it('accepts matching digests and manifests without digests', () => {
     const archive = temporaryFile('plugin archive');
     const digest = crypto.createHash('sha256').update('plugin archive').digest('hex');
-    const readFile = vi.spyOn(fs, 'readFileSync');
+    const readFile = testRunner.spyOn(fs, 'readFileSync');
 
     expect(() => verifyArchiveDigest(archive, digest.toUpperCase())).not.toThrow();
     expect(readFile).not.toHaveBeenCalled();
@@ -2538,7 +2539,7 @@ describe('bundled plugin default metadata', () => {
     const { pluginRoot, packageJsonPath } = pluginPackage(
       '{"name":"example","headlamp":{"i18n":["en"]}}'
     );
-    const rename = vi.spyOn(fs, 'renameSync');
+    const rename = testRunner.spyOn(fs, 'renameSync');
 
     applyEnabledByDefault(pluginRoot, 'example', false);
 
@@ -2609,7 +2610,7 @@ describe('plugin archive download', () => {
 
   it('uses one timeout budget across redirects', async () => {
     const destination = temporaryFile('');
-    const now = vi.spyOn(Date, 'now').mockReturnValueOnce(1_000).mockReturnValue(1_000);
+    const now = testRunner.spyOn(Date, 'now').mockReturnValueOnce(1_000).mockReturnValue(1_000);
     nock('https://plugins.example').get('/latest').reply(302, undefined, {
       Location: '/plugin.tar.gz',
     });

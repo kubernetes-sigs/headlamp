@@ -17,6 +17,20 @@
 import fs from 'fs';
 import * as AllComps from '.';
 
+const modules = import.meta.glob<Record<string, unknown>>(
+  [
+    './*.ts',
+    './*.tsx',
+    './*/index.ts',
+    './*/index.tsx',
+    '!./*.test.ts',
+    '!./*.test.tsx',
+    '!./*.stories.ts',
+    '!./*.stories.tsx',
+  ],
+  { eager: true }
+);
+
 const avoidCheck = [
   '.stories',
   '.test',
@@ -106,7 +120,13 @@ describe('Import tests', () => {
 
   test('Check imports', async () => {
     for (const file of filesToVerify) {
-      const r = await import(`./${file}`);
+      const r =
+        modules[`./${file}.ts`] ||
+        modules[`./${file}.tsx`] ||
+        modules[`./${file}/index.ts`] ||
+        modules[`./${file}/index.tsx`];
+      expect(r).toBeDefined();
+      if (!r) continue;
 
       // Check that all components are exported.
       for (const key in r) {

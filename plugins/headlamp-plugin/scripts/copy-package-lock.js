@@ -19,6 +19,35 @@ const path = require('path');
 const child_process = require('child_process');
 
 /**
+ * Run a required maintenance command and stop if it does not complete successfully.
+ *
+ * @param {string} command - Executable name.
+ * @param {string[]} args - Command arguments.
+ * @param {import('child_process').SpawnSyncOptions} [options] - Optional process settings.
+ */
+function run(command, args, options = {}) {
+  const result = child_process.spawnSync(command, args, { stdio: 'inherit', ...options });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`${command} ${args.join(' ')} failed with exit code ${result.status}.`);
+  }
+}
+
+/**
+ * Run npm through its JavaScript entry point to avoid platform-specific shell wrappers.
+ *
+ * @param {string[]} args - npm arguments.
+ * @param {import('child_process').SpawnSyncOptions} [options] - Optional process settings.
+ */
+function runNpm(args, options = {}) {
+  if (process.env.npm_execpath) {
+    run(process.execPath, [process.env.npm_execpath, ...args], options);
+  } else {
+    run('npm', args, options);
+  }
+}
+
+/**
  * Copies the package-lock.json file to the template folder and modifies its contents.
  */
 function copyPackageLock() {
@@ -31,12 +60,8 @@ function copyPackageLock() {
 
   // Build a .tgz package. "npm run build && npm pack"
   console.log('copy_package_lock: Building kinvolk-headlamp-plugin package...');
-  child_process.spawnSync('npm', ['run', 'build'], {
-    stdio: 'inherit',
-  });
-  child_process.spawnSync('npm', ['pack'], {
-    stdio: 'inherit',
-  });
+  runNpm(['run', 'build']);
+  runNpm(['pack']);
 
   // Get filename of new kinvolk-headlamp-plugin*.tgz
   const tgzFiles = fs.readdirSync('.').filter(file => file.startsWith('kinvolk-headlamp-plugin') && file.endsWith('.tgz'));
@@ -53,33 +78,22 @@ function copyPackageLock() {
   if (fs.existsSync(packageName)) {
     fs.rmSync(packageName, { recursive: true, force: true });
   }
-  child_process.spawnSync('node', ['bin/headlamp-plugin.js', 'create', packageName, '--noinstall'], {
-    stdio: 'inherit',
-  });
+  run(process.execPath, ['bin/headlamp-plugin.js', 'create', packageName, '--noinstall']);
 
   // npm i the .tgz into mypkgtmp
   console.log(`copy_package_lock: Installing package ${tgzFile} into temporary folder...`);
-  child_process.spawnSync('npm', ['install', path.join('..', tgzFile)], {
-    cwd: packageName,
-    stdio: 'inherit',
-  });
+  runNpm(['install', path.join('..', tgzFile)], { cwd: packageName });
 
   // Remove the node_modules inside packageName, and run npm install again.
   // This is necessary to ensure that the package-lock.json file is stabalized.
   console.log('copy_package_lock: Removing node_modules and reinstalling to stabalize packages...');
   fs.rmSync(path.join(packageName, 'node_modules'), { recursive: true, force: true });
-  child_process.spawnSync('npm', ['install'], {
-    cwd: packageName,
-    stdio: 'inherit',
-  });
+  runNpm(['install'], { cwd: packageName });
 
   // Remove the node_modules and run "npm ci" to confirm it's ok.
   console.log('copy_package_lock: Removing node_modules and running "npm ci" to confirm it is ok...');
   fs.rmSync(path.join(packageName, 'node_modules'), { recursive: true, force: true });
-  child_process.spawnSync('npm', ['ci'], {
-    cwd: packageName,
-    stdio: 'inherit',
-  });
+  runNpm(['ci'], { cwd: packageName });
 
   // copy mypkgtmp/package-lock.json into template/package-lock.json
   fs.copyFileSync(`${packageName}/package-lock.json`, 'template/package-lock.json');

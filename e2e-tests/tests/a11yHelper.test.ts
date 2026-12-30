@@ -16,17 +16,17 @@
 
 import type { Page } from '@playwright/test';
 import type { Result } from 'axe-core';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+
 import { runA11yScan } from './a11yHelper';
 
-const { analyze, disableRules, exclude, withRules } = vi.hoisted(() => ({
-  analyze: vi.fn(),
-  disableRules: vi.fn(),
-  exclude: vi.fn(),
-  withRules: vi.fn(),
+const { analyze, disableRules, exclude, withRules } = rs.hoisted(() => ({
+  analyze: testRunner.fn(),
+  disableRules: testRunner.fn(),
+  exclude: testRunner.fn(),
+  withRules: testRunner.fn(),
 }));
 
-vi.mock('@axe-core/playwright', () => ({
+rs.mock('@axe-core/playwright', () => ({
   AxeBuilder: class {
     analyze = analyze;
     disableRules = disableRules.mockReturnValue(this);
@@ -84,8 +84,8 @@ describe('runA11yScan', () => {
         makeViolation('unknown-rule', null),
       ],
     });
-    const toEqual = vi.fn();
-    const expectFn = vi.fn(() => ({ toEqual }));
+    const toEqual = testRunner.fn();
+    const expectFn = testRunner.fn(() => ({ toEqual }));
 
     await runA11yScan({} as Page, expectFn as unknown as typeof import('@playwright/test').expect);
 
@@ -100,8 +100,8 @@ describe('runA11yScan', () => {
 
   test('accepts a scan without violations', async () => {
     analyze.mockResolvedValue({ violations: [] });
-    const toEqual = vi.fn();
-    const expectFn = vi.fn(() => ({ toEqual }));
+    const toEqual = testRunner.fn();
+    const expectFn = testRunner.fn(() => ({ toEqual }));
 
     await runA11yScan({} as Page, expectFn as unknown as typeof import('@playwright/test').expect);
 
@@ -120,8 +120,8 @@ describe('runA11yScan', () => {
         violations: [nonRegionViolation, makeViolation('minor-rule', 'minor')],
       })
       .mockResolvedValueOnce({ violations: [regionViolation] });
-    const toEqual = vi.fn();
-    const expectFn = vi.fn(() => ({ toEqual }));
+    const toEqual = testRunner.fn();
+    const expectFn = testRunner.fn(() => ({ toEqual }));
 
     await runA11yScan({} as Page, expectFn as unknown as typeof import('@playwright/test').expect, [
       '[role="tooltip"]',
@@ -147,8 +147,8 @@ describe('runA11yScan', () => {
     analyze
       .mockResolvedValueOnce({ violations: [] })
       .mockResolvedValueOnce({ violations: [regionViolation] });
-    const toEqual = vi.fn();
-    const expectFn = vi.fn(() => ({ toEqual }));
+    const toEqual = testRunner.fn();
+    const expectFn = testRunner.fn(() => ({ toEqual }));
 
     await runA11yScan({} as Page, expectFn as unknown as typeof import('@playwright/test').expect, [
       '[role="tooltip"]',

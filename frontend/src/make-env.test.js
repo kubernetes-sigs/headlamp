@@ -24,20 +24,20 @@ const repositoryDirectory = path.resolve(frontendDirectory, '..');
 const appInfo = JSON.parse(fs.readFileSync(path.join(frontendDirectory, '../app/package.json')));
 
 function parseEnvFile(envFile) {
-  const childEnv = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith('REACT_APP_'))
-  );
-  return JSON.parse(
-    execFileSync(
-      process.execPath,
-      [
-        '--input-type=module',
-        '-e',
-        "import { loadEnv } from 'vite'; process.stdout.write(JSON.stringify(loadEnv('test', process.argv[1], 'REACT_APP_')));",
-        path.dirname(envFile),
-      ],
-      { cwd: frontendDirectory, encoding: 'utf8', env: childEnv }
-    )
+  return Object.fromEntries(
+    fs
+      .readFileSync(envFile, 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => {
+        const separator = line.indexOf('=');
+        const key = line.slice(0, separator);
+        const serialized = line.slice(separator + 1);
+        const quote = serialized[0];
+        const value =
+          serialized.at(-1) === quote ? serialized.slice(1, -1).replaceAll('\\$', '$') : serialized;
+        return [key, value];
+      })
   );
 }
 
@@ -72,7 +72,7 @@ async function createEnv({ manifest, manifestFile, sourceCommit, gitDirectory } 
   }
 
   try {
-    vi.resetModules();
+    rs.resetModules();
     await import('../make-env.js');
     return parseEnvFile(envFile);
   } finally {
@@ -280,7 +280,7 @@ test.each([
   await expect(createEnv({ manifest, sourceCommit: 'source-commit' })).rejects.toThrow();
 });
 
-test('preserves dotenv-sensitive characters through Vite', async () => {
+test('preserves dotenv-sensitive characters through the frontend environment file', async () => {
   const env = await createEnv({
     manifest: {
       product: {

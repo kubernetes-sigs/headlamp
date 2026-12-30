@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   rememberClusterConnectionCapability,
   resetPreparedClusterConnections,
@@ -25,8 +24,8 @@ import {
 } from './connectionCapability';
 import { clusterFetch } from './fetch';
 
-vi.mock('./fetch', () => ({
-  clusterFetch: vi.fn(),
+rs.mock('./fetch', () => ({
+  clusterFetch: testRunner.fn(),
 }));
 
 describe('ensureClusterConnectionCapability', () => {
@@ -35,14 +34,14 @@ describe('ensureClusterConnectionCapability', () => {
   const capability = `connection-${'a'.repeat(64)}`;
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     resetPreparedClusterConnections();
     resetConnectionCapabilityBootstrapForTesting();
   });
 
   it('revalidates an accepted capability before reuse', async () => {
     rememberClusterConnectionCapability(cluster, kubeconfig, capability);
-    vi.mocked(clusterFetch).mockResolvedValue(
+    testRunner.mocked(clusterFetch).mockResolvedValue(
       new Response(null, {
         headers: { 'X-Headlamp-Multiplexer-Auth': 'cookie' },
       })
@@ -53,7 +52,7 @@ describe('ensureClusterConnectionCapability', () => {
   });
 
   it('bootstraps the capability for the exact accepted kubeconfig', async () => {
-    vi.mocked(clusterFetch).mockImplementation(async () => {
+    testRunner.mocked(clusterFetch).mockImplementation(async () => {
       rememberClusterConnectionCapability(cluster, kubeconfig, capability);
       return new Response(null, {
         headers: { 'X-Headlamp-Multiplexer-Auth': 'cookie' },
@@ -68,7 +67,7 @@ describe('ensureClusterConnectionCapability', () => {
   });
 
   it('fails closed when a shared stored connection is not assigned a capability', async () => {
-    vi.mocked(clusterFetch).mockResolvedValue(
+    testRunner.mocked(clusterFetch).mockResolvedValue(
       new Response(null, {
         headers: {
           'X-Headlamp-Multiplexer-Auth': 'cookie',
@@ -83,7 +82,7 @@ describe('ensureClusterConnectionCapability', () => {
   });
 
   it('retains local token-cookie routing without a shared capability', async () => {
-    vi.mocked(clusterFetch).mockResolvedValue(
+    testRunner.mocked(clusterFetch).mockResolvedValue(
       new Response(null, {
         headers: { 'X-Headlamp-Multiplexer-Auth': 'cookie' },
       })
@@ -93,7 +92,7 @@ describe('ensureClusterConnectionCapability', () => {
   });
 
   it('retains legacy desktop routing when the bootstrap did not select cookies', async () => {
-    vi.mocked(clusterFetch).mockResolvedValue(
+    testRunner.mocked(clusterFetch).mockResolvedValue(
       new Response(null, {
         headers: { 'X-Headlamp-Multiplexer-Auth': 'backend' },
       })
@@ -106,9 +105,11 @@ describe('ensureClusterConnectionCapability', () => {
 
   it('coalesces concurrent bootstraps for the same accepted connection', async () => {
     let resolveBootstrap!: (value: Response) => void;
-    vi.mocked(clusterFetch).mockReturnValueOnce(
-      new Promise(resolve => (resolveBootstrap = resolve)) as Promise<Response>
-    );
+    testRunner
+      .mocked(clusterFetch)
+      .mockReturnValueOnce(
+        new Promise(resolve => (resolveBootstrap = resolve)) as Promise<Response>
+      );
 
     const first = ensureClusterConnectionCapability(cluster, kubeconfig);
     const second = ensureClusterConnectionCapability(cluster, kubeconfig);
@@ -123,7 +124,7 @@ describe('ensureClusterConnectionCapability', () => {
   });
 
   it('invalidates cached bootstrap resolution after a credential change', async () => {
-    vi.mocked(clusterFetch).mockResolvedValue(
+    testRunner.mocked(clusterFetch).mockResolvedValue(
       new Response(null, {
         headers: { 'X-Headlamp-Multiplexer-Auth': 'backend' },
       })
@@ -139,7 +140,7 @@ describe('ensureClusterConnectionCapability', () => {
   it('invalidates a cached accepted capability after the owner changes', async () => {
     const oldCapability = `connection-${'b'.repeat(64)}`;
     rememberClusterConnectionCapability(cluster, kubeconfig, oldCapability);
-    vi.mocked(clusterFetch).mockResolvedValueOnce(
+    testRunner.mocked(clusterFetch).mockResolvedValueOnce(
       new Response(null, {
         headers: { 'X-Headlamp-Multiplexer-Auth': 'cookie' },
       })
@@ -148,7 +149,7 @@ describe('ensureClusterConnectionCapability', () => {
       oldCapability
     );
     expect(clusterFetch).toHaveBeenCalledOnce();
-    vi.mocked(clusterFetch).mockImplementation(async () => {
+    testRunner.mocked(clusterFetch).mockImplementation(async () => {
       rememberClusterConnectionCapability(cluster, kubeconfig, capability);
       return new Response(null, {
         headers: { 'X-Headlamp-Multiplexer-Auth': 'cookie' },

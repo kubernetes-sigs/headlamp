@@ -17,12 +17,12 @@
 import { getGraphCacheKey, hashString } from './graphLayout';
 import { GraphEdge, GraphNode } from './graphModel';
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   constructorError: undefined as Error | undefined,
-  layout: vi.fn(),
+  layout: testRunner.fn(),
 }));
 
-vi.mock('elkjs/lib/elk-api', () => ({
+rs.mock('elkjs/lib/elk-api', () => ({
   default: class MockELK {
     constructor(options: unknown) {
       if (mocks.constructorError) throw mocks.constructorError;
@@ -33,12 +33,12 @@ vi.mock('elkjs/lib/elk-api', () => ({
   },
 }));
 
-vi.mock('elkjs/lib/elk-worker.min.js?url', () => ({ default: 'mock-worker-url' }));
+rs.mock('elkjs/lib/elk-worker.min.js?url', () => ({ default: 'mock-worker-url' }));
 
 describe('applyGraphLayout', () => {
   beforeEach(() => {
-    vi.resetModules();
-    vi.clearAllMocks();
+    rs.resetModules();
+    testRunner.clearAllMocks();
     mocks.constructorError = undefined;
   });
 
@@ -268,7 +268,7 @@ describe('applyGraphLayout', () => {
   });
 
   it('returns an empty graph when ELK construction fails', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const constructorError = new Error('worker unavailable');
     mocks.constructorError = constructorError;
     const { applyGraphLayout } = await import('./graphLayout');

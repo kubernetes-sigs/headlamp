@@ -18,7 +18,6 @@ import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { waitFor } from '@testing-library/react';
 import { IDBDatabase } from 'fake-indexeddb';
 import * as jsyaml from 'js-yaml';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clusterPreOpenOptions } from '../lib/clusterPreOpen';
 import type { Cluster } from '../lib/k8s/cluster';
 import { getRequestKubeconfig, observeDiscoveryRouteChanges } from '../lib/k8s/discoveryOrigin';
@@ -55,14 +54,16 @@ import {
 } from './index';
 import { updateStatelessClusterKubeconfig } from './updateStatelessClusterKubeconfig';
 
-vi.mock('../lib/k8s/api/v1/clusterRequests', async importOriginal => {
-  const actual = (await importOriginal()) as any;
-  return { ...actual, request: vi.fn() };
+rs.mock('../lib/k8s/api/v1/clusterRequests', () => {
+  const actual = rs.requireActual<typeof import('../lib/k8s/api/v1/clusterRequests')>(
+    '../lib/k8s/api/v1/clusterRequests'
+  ) as any;
+  return { ...actual, request: testRunner.fn() };
 });
 
-vi.mock('../plugin/clusterPreOpen', () => ({
-  hasClusterPreOpenHooks: vi.fn(() => false),
-  runClusterPreOpenHooks: vi.fn(),
+rs.mock('../plugin/clusterPreOpen', () => ({
+  hasClusterPreOpenHooks: testRunner.fn(() => false),
+  runClusterPreOpenHooks: testRunner.fn(),
 }));
 import { request } from '../lib/k8s/api/v1/clusterRequests';
 
@@ -77,12 +78,12 @@ async function failNextDatabaseOpen() {
     opening.onerror = () => reject(opening.error);
   });
   const open = indexedDB.open.bind(indexedDB);
-  return vi.spyOn(indexedDB, 'open').mockImplementationOnce(() => open(name, 1));
+  return testRunner.spyOn(indexedDB, 'open').mockImplementationOnce(() => open(name, 1));
 }
 
 describe('IndexedDB failures', () => {
   afterEach(async () => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
     indexedDB.deleteDatabase('tag-read-error');
     await new Promise<void>((resolve, reject) => {
       const opening = indexedDB.open('kubeconfigs', 1);
@@ -114,14 +115,14 @@ describe('IndexedDB failures', () => {
     await storeStatelessClusterKubeconfig(original);
     completeClusterConnectionPreparation('cluster-a', { stored: true, kubeconfig: original });
     const transaction = IDBDatabase.prototype.transaction;
-    const spy = vi
+    const spy = rs
       .spyOn(IDBDatabase.prototype, 'transaction')
       .mockImplementation(function (this: IDBDatabase, ...args) {
         const tx = transaction.apply(this, args);
         if (args[1] === 'readwrite') {
           const objectStore = tx.objectStore('kubeconfigStore');
           const add = objectStore.add.bind(objectStore);
-          vi.spyOn(objectStore, 'add').mockImplementation(value => {
+          testRunner.spyOn(objectStore, 'add').mockImplementation(value => {
             const request = add(value);
             request.addEventListener('success', () => tx.abort());
             return request;
@@ -146,14 +147,14 @@ describe('IndexedDB failures', () => {
     ['rename', () => updateStatelessClusterKubeconfig('', 'new', 'test')],
   ] as const)('rejects a failed %s open with the original error', async (_, operation) => {
     await failNextDatabaseOpen();
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const logged = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     await expect(operation()).rejects.toMatchObject({ name: 'VersionError' });
     expect(logged).toHaveBeenCalledWith(expect.objectContaining({ name: 'VersionError' }));
   });
 
   it('rejects a synchronous open failure instead of leaving an async executor pending', async () => {
     const error = new Error('IndexedDB unavailable');
-    vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+    testRunner.spyOn(indexedDB, 'open').mockImplementation(() => {
       throw error;
     });
     await expect(getStatelessClusterKubeConfigs()).rejects.toBe(error);
@@ -172,7 +173,7 @@ contexts:
       kubeconfig: null,
     });
     await failNextDatabaseOpen();
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const logged = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     await expect(storeStatelessClusterKubeconfig(kubeconfig)).rejects.toMatchObject({
       name: 'VersionError',
@@ -193,7 +194,7 @@ contexts:
       stored: false,
       kubeconfig: null,
     });
-    vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementationOnce(() => {
+    testRunner.spyOn(IDBDatabase.prototype, 'transaction').mockImplementationOnce(() => {
       throw error;
     });
 
@@ -204,8 +205,8 @@ contexts:
   it('rejects an aborted read transaction and allows a subsequent read', async () => {
     await getStatelessClusterKubeConfigs();
     const transaction = IDBDatabase.prototype.transaction;
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const abort = vi
+    const logged = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    const abort = rs
       .spyOn(IDBDatabase.prototype, 'transaction')
       .mockImplementationOnce(function (this: IDBDatabase, ...args) {
         const reading = transaction.apply(this, args);
@@ -224,10 +225,10 @@ contexts:
       error: null,
       objectStore: () => ({ openCursor: () => cursorRequest }),
     } as unknown as IDBTransaction;
-    const close = vi.fn();
+    const close = testRunner.fn();
     const openRequest = {} as IDBOpenDBRequest;
-    const open = vi.spyOn(indexedDB, 'open').mockReturnValue(openRequest);
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const open = testRunner.spyOn(indexedDB, 'open').mockReturnValue(openRequest);
+    const error = testRunner.spyOn(console, 'error').mockImplementation(() => {});
 
     try {
       const result = getStatelessClusterKubeConfigs();
@@ -250,8 +251,8 @@ contexts:
   it('rejects a failed transaction start instead of stalling a read', async () => {
     await getStatelessClusterKubeConfigs();
     const error = new Error('transaction unavailable');
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementationOnce(() => {
+    testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.spyOn(IDBDatabase.prototype, 'transaction').mockImplementationOnce(() => {
       throw error;
     });
     await expect(getStatelessClusterKubeConfigs()).rejects.toBe(error);
@@ -265,8 +266,8 @@ contexts:
     'rejects %s cursor processing errors and releases the queue',
     async (kind, operation) => {
       await storeStatelessClusterKubeconfig(btoa(`contexts: [invalid yaml\n# ${kind}`));
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      testRunner.spyOn(console, 'error').mockImplementation(() => {});
+      const warning = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
       if (kind === 'lookup' || kind === 'delete') {
         await expect(enqueueConfigOperation<unknown>(operation)).resolves.toBeNull();
         expect(warning).toHaveBeenCalled();
@@ -287,8 +288,10 @@ contexts:
       onsuccess?: (event: any) => void;
       onerror?: (event: Event) => void;
     } = {};
-    const openSpy = vi.spyOn(indexedDB, 'open').mockReturnValue(openRequest as IDBOpenDBRequest);
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const openSpy = testRunner
+      .spyOn(indexedDB, 'open')
+      .mockReturnValue(openRequest as IDBOpenDBRequest);
+    const errorSpy = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     const cursorError = new DOMException('Cursor failed', 'UnknownError');
 
     try {
@@ -296,7 +299,7 @@ contexts:
       openRequest.onsuccess?.({
         target: {
           result: {
-            close: vi.fn(),
+            close: testRunner.fn(),
             transaction: () => ({
               objectStore: () => ({ openCursor: () => cursorRequest }),
             }),
@@ -320,7 +323,7 @@ describe('findAndReplaceKubeconfig', () => {
     // Clear any existing data
     localStorage.clear();
     resetPreparedClusterConnections();
-    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+    testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
   });
 
   afterEach(async () => {
@@ -354,14 +357,14 @@ describe('findAndReplaceKubeconfig', () => {
     const controller = new AbortController();
     const run = beginClusterPreparationRun('active', controller.signal);
     const transaction = IDBDatabase.prototype.transaction;
-    const spy = vi
+    const spy = rs
       .spyOn(IDBDatabase.prototype, 'transaction')
       .mockImplementation(function (this: IDBDatabase, ...args) {
         const tx = transaction.apply(this, args);
         if (args[1] === 'readwrite') {
           const objectStore = tx.objectStore('kubeconfigStore');
           const add = objectStore.add.bind(objectStore);
-          vi.spyOn(objectStore, 'add').mockImplementation(value => {
+          testRunner.spyOn(objectStore, 'add').mockImplementation(value => {
             const request = add(value);
             request.addEventListener('success', () => controller.abort());
             return request;
@@ -409,7 +412,7 @@ describe('findAndReplaceKubeconfig', () => {
       const original = replacementDocument(['cluster-a', 'sibling']);
       const unrelated = replacementDocument(['unrelated']);
       const replacement = replacementDocument(['cluster-a'], 'https://replacement.example');
-      vi.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
+      testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
       await storeStatelessClusterKubeconfig(original);
       await storeStatelessClusterKubeconfig(unrelated);
       completeClusterConnectionPreparation('cluster-a', { stored: true, kubeconfig: original });
@@ -417,7 +420,7 @@ describe('findAndReplaceKubeconfig', () => {
       const run = beginClusterPreparationRun('cluster-a', controller.signal);
       const transaction = IDBDatabase.prototype.transaction;
       let insertions = 0;
-      const spy = vi
+      const spy = rs
         .spyOn(IDBDatabase.prototype, 'transaction')
         .mockImplementation(function (this: IDBDatabase, ...args) {
           const tx = transaction.apply(this, args);
@@ -426,7 +429,7 @@ describe('findAndReplaceKubeconfig', () => {
           } else if (timing === 'insertion' && args[1] === 'readwrite') {
             const objectStore = tx.objectStore('kubeconfigStore');
             const add = objectStore.add.bind(objectStore);
-            vi.spyOn(objectStore, 'add').mockImplementation(value => {
+            testRunner.spyOn(objectStore, 'add').mockImplementation(value => {
               const request = add(value);
               insertions++;
               request.addEventListener('success', () => controller.abort(), { once: true });
@@ -435,7 +438,7 @@ describe('findAndReplaceKubeconfig', () => {
           }
           return tx;
         });
-      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const log = testRunner.spyOn(console, 'error').mockImplementation(() => {});
       try {
         await expect(
           findAndReplaceKubeconfig(
@@ -455,7 +458,7 @@ describe('findAndReplaceKubeconfig', () => {
       await expect(getStatelessClusterKubeConfigs()).resolves.toEqual([original, unrelated]);
       await expect(findKubeconfigByClusterName('cluster-a')).resolves.toBe(original);
       await expect(findKubeconfigByClusterName('sibling')).resolves.toBe(original);
-      vi.mocked(request).mockResolvedValueOnce({ clusters: [] });
+      testRunner.mocked(request).mockResolvedValueOnce({ clusters: [] });
       await fetchStatelessClusterKubeConfigs(store.dispatch);
       expect(request).toHaveBeenLastCalledWith(
         '/parseKubeConfig',
@@ -472,7 +475,7 @@ describe('findAndReplaceKubeconfig', () => {
       const original = replacementDocument(['cluster-a', 'sibling']);
       const unrelated = replacementDocument(['unrelated']);
       const replacement = replacementDocument(['cluster-a'], 'https://replacement.example');
-      vi.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
+      testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
       await storeStatelessClusterKubeconfig(original);
       await storeStatelessClusterKubeconfig(unrelated);
       const controller = new AbortController();
@@ -528,7 +531,7 @@ contexts:
     });
     const transaction = IDBDatabase.prototype.transaction;
     const failure = new Error('replacement storage failed');
-    const transactionSpy = vi
+    const transactionSpy = rs
       .spyOn(IDBDatabase.prototype, 'transaction')
       .mockImplementation(function (this: IDBDatabase, ...args) {
         if (args[1] === 'readwrite') {
@@ -1006,7 +1009,7 @@ users:
   user:
     token: refreshed
 `);
-    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
+    testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
     await storeStatelessClusterKubeconfig(original);
     completeClusterConnectionPreparation('backstage', {
       stored: true,
@@ -1118,7 +1121,7 @@ users:
   user:
     token: replacement
 `);
-    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
+    testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
     await storeStatelessClusterKubeconfig(original);
     completeClusterConnectionPreparation('backstage', {
       stored: true,
@@ -1164,7 +1167,7 @@ users:
     const replacement = btoa(
       atob(original).replace('https://a-old.example', 'https://a-new.example')
     );
-    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
+    testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
     await storeStatelessClusterKubeconfig(original);
     completeClusterConnectionPreparation('cluster-a', {
       stored: true,
@@ -1411,7 +1414,7 @@ describe('fetchStatelessClusterKubeConfigs', () => {
           },
         })
       );
-      const reset = vi.fn();
+      const reset = testRunner.fn();
       const stop = observeDiscoveryRouteChanges(reset);
       try {
         // A backend restart can disable browser routes while leaving the kubeconfig in IndexedDB.
@@ -1450,9 +1453,9 @@ describe('fetchStatelessClusterKubeConfigs', () => {
       const clusters = { management: hub };
       store.dispatch(setConfig({ clusters, isDynamicClusterEnabled: true }));
       store.dispatch(setStatelessConfig({ statelessClusters: {} }));
-      const reset = vi.fn();
+      const reset = testRunner.fn();
       const stop = observeDiscoveryRouteChanges(reset);
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const logged = testRunner.spyOn(console, 'error').mockImplementation(() => {});
       const open = await failNextDatabaseOpen();
       try {
         store.dispatch(setConfig({ clusters: { ...clusters, member } }));
@@ -1578,7 +1581,7 @@ describe('fetchStatelessClusterKubeConfigs', () => {
     );
     expect(store.getState().config.statelessClusters).not.toBeNull();
 
-    const dispatch = vi.fn();
+    const dispatch = testRunner.fn();
     // IndexedDB is empty — fetchStatelessClusterKubeConfigs should clear stale state
     await fetchStatelessClusterKubeConfigs(dispatch);
 
@@ -1629,7 +1632,9 @@ describe('fetchStatelessClusterKubeConfigs', () => {
     beginPreparationOwnedKubeconfigMutation(document, 'cluster-a').commit();
     await storeStatelessClusterKubeconfig(other);
     await deleteClusterKubeconfig('cluster-a');
-    vi.mocked(request).mockResolvedValueOnce({ clusters: [{ name: 'cluster-b', auth_type: '' }] });
+    testRunner
+      .mocked(request)
+      .mockResolvedValueOnce({ clusters: [{ name: 'cluster-b', auth_type: '' }] });
     await fetchStatelessClusterKubeConfigs(store.dispatch);
     expect(store.getState().config.statelessClusters).toHaveProperty('cluster-b');
     await expect(resolveClusterRequestKubeconfig('cluster-a')).resolves.toBeNull();
@@ -1639,7 +1644,7 @@ describe('fetchStatelessClusterKubeConfigs', () => {
     // statelessClusters is null in the store: not loaded yet
     expect(store.getState().config.statelessClusters).toBeNull();
 
-    const dispatch = vi.fn((action: ReturnType<typeof setStatelessConfig>) =>
+    const dispatch = testRunner.fn((action: ReturnType<typeof setStatelessConfig>) =>
       store.dispatch(action)
     );
     await fetchStatelessClusterKubeConfigs(dispatch);
@@ -1662,13 +1667,13 @@ describe('fetchStatelessClusterKubeConfigs', () => {
 
   it('keeps a loading failure when IndexedDB fails to open', async () => {
     const openError = new Error('IndexedDB unavailable');
-    const open = vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+    const open = testRunner.spyOn(indexedDB, 'open').mockImplementation(() => {
       const request = {} as IDBOpenDBRequest;
       queueMicrotask(() => request.onerror?.call(request, { target: { error: openError } } as any));
       return request;
     });
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const dispatch = vi.fn();
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    const dispatch = testRunner.fn();
 
     try {
       await fetchStatelessClusterKubeConfigs(dispatch);
@@ -1684,12 +1689,12 @@ describe('fetchStatelessClusterKubeConfigs', () => {
 
   it('keeps a loading failure when IndexedDB open throws synchronously', async () => {
     const openError = new DOMException('IndexedDB blocked', 'SecurityError');
-    const open = vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+    const open = testRunner.spyOn(indexedDB, 'open').mockImplementation(() => {
       throw openError;
     });
 
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const dispatch = vi.fn();
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    const dispatch = testRunner.fn();
 
     try {
       await fetchStatelessClusterKubeConfigs(dispatch);
@@ -1712,7 +1717,7 @@ describe('fetchStatelessClusterKubeConfigs', () => {
         failurePoint === 'missing store'
           ? new DOMException('kubeconfigStore not found', 'NotFoundError')
           : new Error('openCursor failed');
-      const close = vi.fn();
+      const close = testRunner.fn();
       const db = {
         close,
         transaction: () => {
@@ -1726,12 +1731,12 @@ describe('fetchStatelessClusterKubeConfigs', () => {
           };
         },
       };
-      const open = vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+      const open = testRunner.spyOn(indexedDB, 'open').mockImplementation(() => {
         const request = {} as IDBOpenDBRequest;
         queueMicrotask(() => request.onsuccess?.call(request, { target: { result: db } } as any));
         return request;
       });
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
       try {
         await expect(getStatelessClusterKubeConfigs()).rejects.toBe(failure);
         expect(close).toHaveBeenCalledOnce();
@@ -1870,7 +1875,7 @@ describe('fetchStatelessClusterKubeConfigs corner cases', () => {
     store.dispatch(setStatelessConfig({ statelessClusters: null }));
     store.dispatch(setStatelessClustersUnavailable(false));
     store.dispatch(setStatelessConfigError(null));
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
   });
 
   afterEach(async () => {
@@ -1892,14 +1897,14 @@ describe('fetchStatelessClusterKubeConfigs corner cases', () => {
       })
     );
 
-    vi.mocked(request).mockResolvedValue({
+    testRunner.mocked(request).mockResolvedValue({
       clusters: [
         { name: 'alpha', meta_data: {} },
         { name: 'gamma', meta_data: {} }, // 'beta' replaced by 'gamma'
       ],
     });
 
-    const dispatch = vi.fn();
+    const dispatch = testRunner.fn();
     await fetchStatelessClusterKubeConfigs(dispatch);
 
     expect(dispatch).toHaveBeenCalled();
@@ -1920,15 +1925,15 @@ describe('fetchStatelessClusterKubeConfigs corner cases', () => {
     const pendingPoll = new Promise<{ clusters: Cluster[] }>(resolve => {
       completePoll = resolve;
     });
-    vi.mocked(request).mockReturnValueOnce(pendingPoll);
-    const dispatch = vi.fn((action: ReturnType<typeof setStatelessConfig>) =>
+    testRunner.mocked(request).mockReturnValueOnce(pendingPoll);
+    const dispatch = testRunner.fn((action: ReturnType<typeof setStatelessConfig>) =>
       store.dispatch(action)
     );
     const polling = fetchStatelessClusterKubeConfigs(dispatch, {
       coalesce: true,
     });
     await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
-    const save = vi.fn(async () => {
+    const save = testRunner.fn(async () => {
       await clearIndexedDB();
       await storeStatelessClusterKubeconfig('new-kubeconfig');
       dispatch(setStatelessConfig({ statelessClusters: { test: savedCluster } }));
@@ -1949,11 +1954,11 @@ describe('fetchStatelessClusterKubeConfigs corner cases', () => {
       oldCluster,
       savedCluster,
     ]);
-    vi.mocked(request).mockResolvedValueOnce({ clusters: [savedCluster] });
+    testRunner.mocked(request).mockResolvedValueOnce({ clusters: [savedCluster] });
     await fetchStatelessClusterKubeConfigs(dispatch);
-    expect(JSON.parse(vi.mocked(request).mock.calls[1][1]!.body as string).kubeconfigs).toEqual([
-      'new-kubeconfig',
-    ]);
+    expect(
+      JSON.parse(testRunner.mocked(request).mock.calls[1][1]!.body as string).kubeconfigs
+    ).toEqual(['new-kubeconfig']);
     expect(store.getState().config.statelessClusters?.test).toEqual(savedCluster);
   });
 
@@ -1964,9 +1969,9 @@ describe('fetchStatelessClusterKubeConfigs corner cases', () => {
       () => new Promise<void>(resolve => (releaseSave = resolve))
     );
     await waitFor(() => expect(releaseSave).toBeDefined());
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.mocked(request).mockRejectedValueOnce(new Error('parse unavailable'));
-    const dispatch = vi.fn();
+    const logged = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.mocked(request).mockRejectedValueOnce(new Error('parse unavailable'));
+    const dispatch = testRunner.fn();
     try {
       const polling = fetchStatelessClusterKubeConfigs(dispatch, {
         coalesce: true,
@@ -1978,7 +1983,7 @@ describe('fetchStatelessClusterKubeConfigs corner cases', () => {
       await polling;
       expect(request).toHaveBeenCalledTimes(1);
       expect(logged).toHaveBeenCalledWith('Error getting config:', expect.any(Error));
-      vi.mocked(request).mockResolvedValueOnce({ clusters: [] });
+      testRunner.mocked(request).mockResolvedValueOnce({ clusters: [] });
       await fetchStatelessClusterKubeConfigs(dispatch);
       expect(request).toHaveBeenCalledTimes(2);
     } finally {
@@ -2000,12 +2005,12 @@ users:
     token: token
 `);
     await storeStatelessClusterKubeconfig(kubeconfig);
-    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
-    vi.mocked(request).mockRejectedValueOnce(new Error('parse failed'));
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+    testRunner.mocked(request).mockRejectedValueOnce(new Error('parse failed'));
+    const logged = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     try {
       await fetchStatelessClusterKubeConfigs(store.dispatch);
-      vi.mocked(request).mockResolvedValueOnce({
+      testRunner.mocked(request).mockResolvedValueOnce({
         clusters: [{ name: 'imported', auth_type: '' }],
       });
       await fetchStatelessClusterKubeConfigs(store.dispatch);
@@ -2018,9 +2023,9 @@ users:
 
   it('keeps failed browser-cluster loading gated while retaining known clusters', async () => {
     await storeStatelessClusterKubeconfig('dummy-kubeconfig');
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.mocked(request).mockRejectedValue(new Error('parse unavailable'));
-    const dispatch = vi.fn((action: ReturnType<typeof setStatelessConfig>) =>
+    const logged = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.mocked(request).mockRejectedValue(new Error('parse unavailable'));
+    const dispatch = testRunner.fn((action: ReturnType<typeof setStatelessConfig>) =>
       store.dispatch(action)
     );
     try {
@@ -2030,7 +2035,7 @@ users:
       expect(store.getState().config.statelessConfigError).toBe('parse unavailable');
 
       // A later success makes them known again.
-      vi.mocked(request).mockResolvedValueOnce({
+      testRunner.mocked(request).mockResolvedValueOnce({
         clusters: [{ name: 'alpha', meta_data: {} }],
       });
       await fetchStatelessClusterKubeConfigs(dispatch);
@@ -2052,10 +2057,10 @@ users:
 
   it('flags browser clusters as unavailable when changed kubeconfigs cannot be loaded', async () => {
     await storeStatelessClusterKubeconfig('first-kubeconfig');
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const dispatch = vi.fn((action: any) => store.dispatch(action));
+    const logged = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    const dispatch = testRunner.fn((action: any) => store.dispatch(action));
     try {
-      vi.mocked(request).mockResolvedValueOnce({
+      testRunner.mocked(request).mockResolvedValueOnce({
         clusters: [{ name: 'alpha', meta_data: {} }],
       });
       await fetchStatelessClusterKubeConfigs(dispatch);
@@ -2064,14 +2069,14 @@ users:
 
       // A newly imported kubeconfig is stored before it is parsed, and the parse fails
       await storeStatelessClusterKubeconfig('second-kubeconfig');
-      vi.mocked(request).mockRejectedValueOnce(new Error('parse unavailable'));
+      testRunner.mocked(request).mockRejectedValueOnce(new Error('parse unavailable'));
       await fetchStatelessClusterKubeConfigs(dispatch);
 
       // The clusters loaded before stay shown, but they are no longer the whole inventory
       expect(Object.keys(store.getState().config.statelessClusters ?? {})).toEqual(['alpha']);
       expect(store.getState().config.statelessClustersUnavailable).toBe(true);
 
-      vi.mocked(request).mockResolvedValueOnce({
+      testRunner.mocked(request).mockResolvedValueOnce({
         clusters: [
           { name: 'alpha', meta_data: {} },
           { name: 'beta', meta_data: {} },
@@ -2092,10 +2097,10 @@ users:
     const { fetchClusterConfig } = await import('../components/App/fetchClusterConfig');
     const { updateClusterTags } = await import('../lib/k8s/api/v1/clusterApi');
     const open = await failNextDatabaseOpen();
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.mocked(request).mockResolvedValue({ clusters: [] });
+    const logged = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    testRunner.mocked(request).mockResolvedValue({ clusters: [] });
     try {
-      const polling = fetchStatelessClusterKubeConfigs(vi.fn());
+      const polling = fetchStatelessClusterKubeConfigs(testRunner.fn());
       const serverPolling = fetchClusterConfig(store.dispatch);
       const saving = enqueueConfigOperation(() => updateClusterTags('server', { env: 'prod' }));
       await polling;
@@ -2105,11 +2110,11 @@ users:
         'Error getting config:',
         expect.objectContaining({ name: 'VersionError' })
       );
-      expect(vi.mocked(request).mock.calls.map(([url]) => url)).toEqual([
+      expect(testRunner.mocked(request).mock.calls.map(([url]) => url)).toEqual([
         '/config',
         '/cluster/server/tags',
       ]);
-      await fetchStatelessClusterKubeConfigs(vi.fn());
+      await fetchStatelessClusterKubeConfigs(testRunner.fn());
     } finally {
       open.mockRestore();
       logged.mockRestore();
@@ -2125,8 +2130,8 @@ users:
         '../lib/k8s/api/v1/clusterApi'
       );
       const open = await failNextDatabaseOpen();
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-      vi.mocked(request).mockResolvedValue({ clusters: [] });
+      const logged = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+      testRunner.mocked(request).mockResolvedValue({ clusters: [] });
       try {
         const mutation = enqueueConfigOperation(() =>
           operation === 'delete'
@@ -2141,7 +2146,7 @@ users:
         await failed;
         await polling;
         await saving;
-        expect(vi.mocked(request).mock.calls.map(([url]) => url)).toEqual([
+        expect(testRunner.mocked(request).mock.calls.map(([url]) => url)).toEqual([
           '/config',
           '/cluster/server/tags',
         ]);
@@ -2156,8 +2161,8 @@ users:
   it('does not publish a parse snapshot invalidated by an independent replacement', async () => {
     await storeStatelessClusterKubeconfig('old-document');
     let finish!: (value: { clusters: Cluster[] }) => void;
-    vi.mocked(request).mockReturnValueOnce(new Promise(resolve => (finish = resolve)));
-    const dispatch = vi.fn();
+    testRunner.mocked(request).mockReturnValueOnce(new Promise(resolve => (finish = resolve)));
+    const dispatch = testRunner.fn();
     const polling = fetchStatelessClusterKubeConfigs(dispatch);
     await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
     await clearIndexedDB();
@@ -2184,9 +2189,9 @@ users:
       resolveRequest = resolve;
     });
 
-    vi.mocked(request).mockReturnValue(pendingRequest as any);
+    testRunner.mocked(request).mockReturnValue(pendingRequest as any);
 
-    const dispatch = vi.fn();
+    const dispatch = testRunner.fn();
     const inFlight = fetchStatelessClusterKubeConfigs(dispatch);
 
     // State changes while /parseKubeConfig is still in-flight.
@@ -2238,7 +2243,7 @@ users:
       })
     );
 
-    vi.mocked(request).mockResolvedValue({
+    testRunner.mocked(request).mockResolvedValue({
       clusters: [
         {
           name: 'alpha',
@@ -2248,7 +2253,7 @@ users:
       ],
     });
 
-    const dispatch = vi.fn();
+    const dispatch = testRunner.fn();
     await fetchStatelessClusterKubeConfigs(dispatch);
 
     // Same key set, but payload differs, so redux state must still update.
@@ -2276,8 +2281,8 @@ users: []
         .replace('http://127.0.0.1:9000', 'http://127.0.0.1:9001')
     );
     const parsed = { name: 'unchanged', auth_type: '' };
-    vi.mocked(request).mockResolvedValue({ clusters: [parsed] });
-    const dispatch = vi.fn(store.dispatch);
+    testRunner.mocked(request).mockResolvedValue({ clusters: [parsed] });
+    const dispatch = testRunner.fn(store.dispatch);
     await storeStatelessClusterKubeconfig(original);
 
     await fetchStatelessClusterKubeConfigs(dispatch);
@@ -2312,8 +2317,8 @@ users: []
       atob(original).replace('https://cluster.example', 'https://tunnel.example')
     );
     const parsed = { name: 'unchanged', auth_type: '' };
-    vi.mocked(request).mockResolvedValue({ clusters: [parsed] });
-    const dispatch = vi.fn(store.dispatch);
+    testRunner.mocked(request).mockResolvedValue({ clusters: [parsed] });
+    const dispatch = testRunner.fn(store.dispatch);
     await storeStatelessClusterKubeconfig(original);
     await fetchStatelessClusterKubeConfigs(dispatch);
     const revision = store.getState().config.statelessConfigRevision ?? 0;
@@ -2344,16 +2349,18 @@ users: []
     const original = document('https://original.example');
     const published = document('https://endpoint.example');
     const parsed = { name: 'live', auth_type: '' };
-    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
-    vi.mocked(request).mockResolvedValue({ clusters: [parsed] });
+    testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
+    testRunner.mocked(request).mockResolvedValue({ clusters: [parsed] });
     let finishHook!: () => void;
     let hookSignal: AbortSignal | undefined;
     let hookRun: number | undefined;
-    vi.mocked(runClusterPreOpenHooks).mockImplementationOnce(({ signal, preparationRunId }) => {
-      hookSignal = signal;
-      hookRun = preparationRunId;
-      return new Promise(resolve => (finishHook = resolve));
-    });
+    testRunner
+      .mocked(runClusterPreOpenHooks)
+      .mockImplementationOnce(({ signal, preparationRunId }) => {
+        hookSignal = signal;
+        hookRun = preparationRunId;
+        return new Promise(resolve => (finishHook = resolve));
+      });
     const client = new QueryClient();
     const dispatch = store.dispatch;
     await storeStatelessClusterKubeconfig(original);
@@ -2394,8 +2401,8 @@ users: []
       finishHook?.();
       stop();
       client.clear();
-      vi.mocked(runClusterPreOpenHooks).mockReset();
-      vi.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
+      testRunner.mocked(runClusterPreOpenHooks).mockReset();
+      testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(false);
     }
   });
 
@@ -2417,13 +2424,13 @@ users: []
     const originalB = document('cluster-b', 'https://b.example');
     const ownedA = document('cluster-a', 'https://a-tunnel.example');
     const externalB = document('cluster-b', 'https://b-external.example');
-    vi.mocked(request).mockResolvedValue({
+    testRunner.mocked(request).mockResolvedValue({
       clusters: [
         { name: 'cluster-a', auth_type: '' },
         { name: 'cluster-b', auth_type: '' },
       ],
     });
-    const dispatch = vi.fn(store.dispatch);
+    const dispatch = testRunner.fn(store.dispatch);
     await storeStatelessClusterKubeconfig(originalA);
     await storeStatelessClusterKubeconfig(originalB);
     await fetchStatelessClusterKubeConfigs(dispatch);
@@ -2463,8 +2470,8 @@ users:
 `);
     const refreshed = btoa(atob(original).replace('token: original', 'token: refreshed'));
     const parsed = { name: 'unchanged', auth_type: '' };
-    vi.mocked(request).mockResolvedValue({ clusters: [parsed] });
-    const dispatch = vi.fn(store.dispatch);
+    testRunner.mocked(request).mockResolvedValue({ clusters: [parsed] });
+    const dispatch = testRunner.fn(store.dispatch);
     await storeStatelessClusterKubeconfig(original);
     await fetchStatelessClusterKubeConfigs(dispatch);
     const state = store.getState().config;
@@ -2487,10 +2494,10 @@ contexts:
 - name: unchanged
   context: {}
 `);
-    vi.mocked(request).mockResolvedValue({
+    testRunner.mocked(request).mockResolvedValue({
       clusters: [{ name: 'unchanged', auth_type: '' }],
     });
-    const dispatch = vi.fn(store.dispatch);
+    const dispatch = testRunner.fn(store.dispatch);
     await storeStatelessClusterKubeconfig(kubeconfig);
     await fetchStatelessClusterKubeConfigs(dispatch);
     store.dispatch(
@@ -2524,9 +2531,9 @@ users:
 `);
     const refreshed = btoa(atob(original).replace('token: original', 'token: refreshed'));
     const parsed = { name: 'unchanged', auth_type: '' };
-    vi.mocked(request).mockResolvedValue({ clusters: [parsed] });
-    vi.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
-    const dispatch = vi.fn(store.dispatch);
+    testRunner.mocked(request).mockResolvedValue({ clusters: [parsed] });
+    testRunner.mocked(hasClusterPreOpenHooks).mockReturnValue(true);
+    const dispatch = testRunner.fn(store.dispatch);
     await storeStatelessClusterKubeconfig(original);
     await fetchStatelessClusterKubeConfigs(dispatch);
     const connectionRevision = store.getState().config.statelessConfigRevision ?? 0;
@@ -2547,11 +2554,11 @@ users:
 
   it('fingerprints stored inputs when Web Crypto subtle is unavailable', async () => {
     await storeStatelessClusterKubeconfig('a'.repeat(200));
-    vi.mocked(request).mockResolvedValue({
+    testRunner.mocked(request).mockResolvedValue({
       clusters: [{ name: 'insecure-http-cluster', auth_type: '' }],
     });
-    vi.stubGlobal('crypto', { subtle: undefined });
-    const dispatch = vi.fn(store.dispatch);
+    testRunner.stubGlobal('crypto', { subtle: undefined });
+    const dispatch = testRunner.fn(store.dispatch);
 
     await fetchStatelessClusterKubeConfigs(dispatch);
 
@@ -2559,7 +2566,7 @@ users:
     expect(store.getState().config.statelessConfigFingerprint).toBe(
       '14bee5e9dffe85d3f991def05a348b6ddcbb4c78129b4492f1d86c2d378a3d39'
     );
-    vi.unstubAllGlobals();
+    testRunner.unstubAllGlobals();
   });
 
   it('does not resolve before parse request settles', async () => {
@@ -2570,10 +2577,10 @@ users:
       resolveRequest = resolve;
     });
 
-    vi.mocked(request).mockReturnValue(pendingRequest as any);
+    testRunner.mocked(request).mockReturnValue(pendingRequest as any);
 
-    const dispatch = vi.fn();
-    const settled = vi.fn();
+    const dispatch = testRunner.fn();
+    const settled = testRunner.fn();
     const inFlight = fetchStatelessClusterKubeConfigs(dispatch).then(settled);
 
     // Flush microtasks and verify the function is still waiting for request.
@@ -2594,7 +2601,7 @@ users:
       const existing = { name: 'existing', auth_type: '' };
       if (hasStoredConfig) {
         await storeStatelessClusterKubeconfig('dummy-kubeconfig');
-        vi.mocked(request).mockResolvedValue({ clusters: [existing] });
+        testRunner.mocked(request).mockResolvedValue({ clusters: [existing] });
       }
       store.dispatch(
         setStatelessConfig({
@@ -2602,7 +2609,7 @@ users:
         })
       );
       store.dispatch(setStatelessConfigError('previous full load failed'));
-      const dispatch = vi.fn(store.dispatch);
+      const dispatch = testRunner.fn(store.dispatch);
 
       await fetchStatelessClusterKubeConfigs(dispatch);
 
@@ -2620,13 +2627,15 @@ users:
     const next = btoa('apiVersion: v1\nkind: Config\ncontexts:\n- name: current\n  context: {}');
     await storeStatelessClusterKubeconfig(first);
     let reject!: (error: Error) => void;
-    vi.mocked(request).mockImplementationOnce(
+    testRunner.mocked(request).mockImplementationOnce(
       () =>
         new Promise((_resolve, fail) => {
           reject = fail;
         })
     );
-    vi.mocked(request).mockResolvedValueOnce({ clusters: [{ name: 'current', auth_type: '' }] });
+    testRunner
+      .mocked(request)
+      .mockResolvedValueOnce({ clusters: [{ name: 'current', auth_type: '' }] });
     const loading = fetchStatelessClusterKubeConfigs(store.dispatch);
     await waitFor(() => expect(request).toHaveBeenCalledOnce());
     await clearIndexedDB();
@@ -2648,7 +2657,7 @@ users:
     const invalid = btoa(invalidYaml);
     await storeStatelessClusterKubeconfig(valid);
     await storeStatelessClusterKubeconfig(invalid);
-    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warning = testRunner.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       await expect(findKubeconfigByClusterName('valid')).resolves.toBe(valid);
       await expect(findKubeconfigByClusterName('missing')).resolves.toBeNull();
@@ -2663,9 +2672,9 @@ users:
   it('preserves parse failures and stored kubeconfigs until a successful retry', async () => {
     await storeStatelessClusterKubeconfig('dummy-kubeconfig');
     const parseError = new Error('parse failed');
-    vi.mocked(request).mockRejectedValue(parseError);
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const dispatch = vi.fn(store.dispatch);
+    testRunner.mocked(request).mockRejectedValue(parseError);
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    const dispatch = testRunner.fn(store.dispatch);
 
     try {
       await fetchStatelessClusterKubeConfigs(dispatch);
@@ -2688,7 +2697,7 @@ users:
       expect(store.getState().config.statelessClusters).toHaveProperty('existing');
       expect(store.getState().config.statelessConfigError).toBe('parse failed');
 
-      vi.mocked(request).mockResolvedValue({
+      testRunner.mocked(request).mockResolvedValue({
         clusters: [{ name: 'destination', auth_type: '' }],
       });
       await fetchStatelessClusterKubeConfigs(dispatch);
@@ -2712,7 +2721,8 @@ users:
     let rejectOlder!: (error: Error) => void;
     let resolveNewer!: (value: object) => void;
     let rejectNewer!: (error: Error) => void;
-    vi.mocked(request)
+    testRunner
+      .mocked(request)
       .mockImplementationOnce(
         () =>
           new Promise((resolve, reject) => {
@@ -2727,15 +2737,15 @@ users:
             rejectNewer = reject;
           })
       );
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const dispatch = vi.fn(store.dispatch);
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+    const dispatch = testRunner.fn(store.dispatch);
     try {
       const older = fetchStatelessClusterKubeConfigs(dispatch, {
         coalesce: true,
       });
-      await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+      await testRunner.waitFor(() => expect(request).toHaveBeenCalledOnce());
       const newer = fetchStatelessClusterKubeConfigs(dispatch);
-      await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+      await testRunner.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
       expect(fetchStatelessClusterKubeConfigs(dispatch, { coalesce: true })).toBe(newer);
       if (newerResult === 'success') resolveNewer({ clusters: [newCluster] });
       else rejectNewer(new Error('newer failure'));
@@ -2766,7 +2776,8 @@ users:
       const cluster = { name: 'slow-cluster', auth_type: '' };
       let resolveParse!: (value: object) => void;
       let rejectParse!: (error: Error) => void;
-      vi.mocked(request)
+      testRunner
+        .mocked(request)
         .mockResolvedValue({ clusters: [cluster] })
         .mockImplementationOnce(
           () =>
@@ -2775,17 +2786,19 @@ users:
               rejectParse = reject;
             })
         );
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const dispatch = vi.fn(store.dispatch);
-      const poll = vi.fn(() => fetchStatelessClusterKubeConfigs(dispatch, { coalesce: true }));
+      const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
+      const dispatch = testRunner.fn(store.dispatch);
+      const poll = testRunner.fn(() =>
+        fetchStatelessClusterKubeConfigs(dispatch, { coalesce: true })
+      );
       const first = poll();
-      await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
-      vi.useFakeTimers({
+      await testRunner.waitFor(() => expect(request).toHaveBeenCalledOnce());
+      testRunner.useFakeTimers({
         toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
       });
       const interval = setInterval(poll, 10_000);
       try {
-        await vi.advanceTimersByTimeAsync(35_000);
+        await testRunner.advanceTimersByTimeAsync(35_000);
         expect(poll).toHaveBeenCalledTimes(4);
         expect(request).toHaveBeenCalledOnce();
         expect(poll.mock.results.every(result => result.value === first)).toBe(true);
@@ -2800,7 +2813,7 @@ users:
           outcome === 'success' ? null : 'slow parse failed'
         );
         clearInterval(interval);
-        vi.useRealTimers();
+        testRunner.useRealTimers();
 
         await fetchStatelessClusterKubeConfigs(dispatch);
         expect(request).toHaveBeenCalledTimes(2);
@@ -2810,7 +2823,7 @@ users:
         expect(store.getState().config.statelessConfigError).toBeNull();
       } finally {
         clearInterval(interval);
-        vi.useRealTimers();
+        testRunner.useRealTimers();
         resolveParse({ clusters: [] });
         await first;
         consoleError.mockRestore();

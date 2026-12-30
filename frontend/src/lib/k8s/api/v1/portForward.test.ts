@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, Mock, vi } from 'vitest';
 import { setConfig, setStatelessConfig } from '../../../../redux/configSlice';
 import store from '../../../../redux/stores/store';
 import { findKubeconfigByClusterName } from '../../../../stateless/findKubeconfigByClusterName';
@@ -22,23 +21,23 @@ import { getUserIdFromLocalStorage } from '../../../../stateless/getUserIdFromLo
 import { clusterFetch } from '../v2/fetch';
 import { listPortForward, startPortForward, stopOrDeletePortForward } from './portForward';
 
-vi.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
-  findKubeconfigByClusterName: vi.fn(),
+rs.mock('../../../../stateless/findKubeconfigByClusterName', () => ({
+  findKubeconfigByClusterName: testRunner.fn(),
 }));
 
-vi.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
-  getUserIdFromLocalStorage: vi.fn(),
+rs.mock('../../../../stateless/getUserIdFromLocalStorage', () => ({
+  getUserIdFromLocalStorage: testRunner.fn(),
 }));
 
-vi.mock('../v2/fetch', () => ({
-  clusterFetch: vi.fn(),
+rs.mock('../v2/fetch', () => ({
+  clusterFetch: testRunner.fn(),
 }));
 
 describe('portForward discovery server-context pinning', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    (findKubeconfigByClusterName as Mock).mockResolvedValue('browser-kubeconfig');
-    (getUserIdFromLocalStorage as Mock).mockReturnValue('browser-user');
+    testRunner.clearAllMocks();
+    (findKubeconfigByClusterName as TestMock).mockResolvedValue('browser-kubeconfig');
+    (getUserIdFromLocalStorage as TestMock).mockReturnValue('browser-user');
   });
 
   it('omits X-HEADLAMP-USER-ID for discovery-pinned clusters across start, stop, and list', async () => {
@@ -70,7 +69,7 @@ describe('portForward discovery server-context pinning', () => {
     );
     store.dispatch(setStatelessConfig({ statelessClusters: {} }));
 
-    (clusterFetch as Mock)
+    (clusterFetch as TestMock)
       .mockResolvedValueOnce(Response.json({ id: 'pf-1' }))
       .mockResolvedValueOnce(new Response('stopped'))
       .mockResolvedValueOnce(Response.json([]));
@@ -81,7 +80,7 @@ describe('portForward discovery server-context pinning', () => {
       await listPortForward('management');
 
       expect(clusterFetch).toHaveBeenCalledTimes(3);
-      for (const [, options] of (clusterFetch as Mock).mock.calls) {
+      for (const [, options] of (clusterFetch as TestMock).mock.calls) {
         expect(new Headers(options.headers).get('X-HEADLAMP-USER-ID')).toBeNull();
       }
       expect(findKubeconfigByClusterName).not.toHaveBeenCalled();
@@ -97,7 +96,7 @@ describe('portForward discovery server-context pinning', () => {
   });
 
   it('sends the stopOrDelete body flag for stop and delete', async () => {
-    (clusterFetch as Mock)
+    (clusterFetch as TestMock)
       .mockResolvedValueOnce(new Response('stopped'))
       .mockResolvedValueOnce(new Response('deleted'));
 
@@ -105,11 +104,11 @@ describe('portForward discovery server-context pinning', () => {
     await stopOrDeletePortForward('management', 'pf-1', false);
 
     expect(clusterFetch).toHaveBeenCalledTimes(2);
-    expect(JSON.parse((clusterFetch as Mock).mock.calls[0][1].body)).toEqual({
+    expect(JSON.parse((clusterFetch as TestMock).mock.calls[0][1].body)).toEqual({
       id: 'pf-1',
       stopOrDelete: true,
     });
-    expect(JSON.parse((clusterFetch as Mock).mock.calls[1][1].body)).toEqual({
+    expect(JSON.parse((clusterFetch as TestMock).mock.calls[1][1].body)).toEqual({
       id: 'pf-1',
       stopOrDelete: false,
     });

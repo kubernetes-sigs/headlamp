@@ -19,49 +19,49 @@ import { KubeObject } from '../../../lib/k8s/cluster';
 import ViewButton from './ViewButton';
 
 const { mockActivityClose, mockActivityLaunch, mockFetchLatestKubeObject, mockEnqueueSnackbar } =
-  vi.hoisted(() => ({
-    mockActivityClose: vi.fn(),
-    mockActivityLaunch: vi.fn(),
-    mockFetchLatestKubeObject: vi.fn(),
-    mockEnqueueSnackbar: vi.fn(),
+  rs.hoisted(() => ({
+    mockActivityClose: testRunner.fn(),
+    mockActivityLaunch: testRunner.fn(),
+    mockFetchLatestKubeObject: testRunner.fn(),
+    mockEnqueueSnackbar: testRunner.fn(),
   }));
 
-const { mockUnverifiedNamespaces } = vi.hoisted(() => ({
+const { mockUnverifiedNamespaces } = rs.hoisted(() => ({
   mockUnverifiedNamespaces: new WeakSet<object>(),
 }));
 
-vi.mock('../../../lib/k8s/api/v2/useKubeObjectList', () => ({
+rs.mock('../../../lib/k8s/api/v2/useKubeObjectList', () => ({
   isUnverifiedNamespace: (item: object) => mockUnverifiedNamespaces.has(item),
 }));
 
-vi.mock('notistack', () => ({ useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }) }));
+rs.mock('notistack', () => ({ useSnackbar: () => ({ enqueueSnackbar: mockEnqueueSnackbar }) }));
 
-vi.mock('../../activity/Activity', () => ({
+rs.mock('../../activity/Activity', () => ({
   Activity: {
     close: (...args: unknown[]) => mockActivityClose(...args),
     launch: (...args: unknown[]) => mockActivityLaunch(...args),
   },
 }));
 
-vi.mock('./fetchLatestKubeObject', () => ({
+rs.mock('./fetchLatestKubeObject', () => ({
   fetchLatestKubeObject: (...args: unknown[]) => mockFetchLatestKubeObject(...args),
 }));
 
-vi.mock('../ActionButton', () => ({
+rs.mock('../ActionButton', () => ({
   default: ({ onClick }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
     <button onClick={onClick}>View</button>
   ),
 }));
 
-vi.mock('./EditorDialog', () => ({
+rs.mock('./EditorDialog', () => ({
   default: () => null,
 }));
 
-vi.mock('@iconify/react', () => ({
+rs.mock('@iconify/react', () => ({
   Icon: () => null,
 }));
 
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
@@ -145,7 +145,7 @@ describe('ViewButton', () => {
 
   it('falls back to the supplied resource when fetching fails', async () => {
     const error = new Error('request failed');
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     mockFetchLatestKubeObject.mockRejectedValue(error);
 
     render(<ViewButton item={item} />);
@@ -170,7 +170,7 @@ describe('ViewButton', () => {
   it.each([0, 2])(
     'does not view a partial Secret with %i keys after a failed fetch',
     async dataCount => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
       mockFetchLatestKubeObject.mockRejectedValue({ status: 403 });
       const partialSecret = {
         ...item,
@@ -186,7 +186,7 @@ describe('ViewButton', () => {
   );
 
   it('does not view a namespace placeholder after a failed fetch', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const consoleError = testRunner.spyOn(console, 'error').mockImplementation(() => {});
     mockFetchLatestKubeObject.mockRejectedValue({ status: 403 });
     const placeholder = {
       cluster: 'test-cluster',

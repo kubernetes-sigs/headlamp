@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCluster } from '../../../cluster';
 import { clusterRequest, jsonPatch, patch, post, put, remove } from './clusterRequests';
 import {
@@ -27,31 +26,31 @@ import {
 import { apiScaleFactory } from './scaleApi';
 import { streamResult, streamResultsForCluster } from './streamingApi';
 
-vi.mock('../../../cluster', () => ({
-  getCluster: vi.fn(() => 'default-cluster'),
+rs.mock('../../../cluster', () => ({
+  getCluster: testRunner.fn(() => 'default-cluster'),
 }));
 
-vi.mock('./clusterRequests', () => ({
-  clusterRequest: vi.fn(),
-  post: vi.fn().mockResolvedValue({ ok: 'post' }),
-  put: vi.fn().mockResolvedValue({ ok: 'put' }),
-  patch: vi.fn().mockResolvedValue({ ok: 'patch' }),
-  jsonPatch: vi.fn().mockResolvedValue({ ok: 'jsonPatch' }),
-  remove: vi.fn().mockResolvedValue({ ok: 'delete' }),
+rs.mock('./clusterRequests', () => ({
+  clusterRequest: testRunner.fn(),
+  post: testRunner.fn().mockResolvedValue({ ok: 'post' }),
+  put: testRunner.fn().mockResolvedValue({ ok: 'put' }),
+  patch: testRunner.fn().mockResolvedValue({ ok: 'patch' }),
+  jsonPatch: testRunner.fn().mockResolvedValue({ ok: 'jsonPatch' }),
+  remove: testRunner.fn().mockResolvedValue({ ok: 'delete' }),
 }));
 
-vi.mock('./streamingApi', () => ({
-  streamResult: vi.fn(),
-  streamResultsForCluster: vi.fn(),
+rs.mock('./streamingApi', () => ({
+  streamResult: testRunner.fn(),
+  streamResultsForCluster: testRunner.fn(),
 }));
 
-vi.mock('./scaleApi', () => ({
-  apiScaleFactory: vi.fn(() => ({ get: vi.fn(), put: vi.fn() })),
+rs.mock('./scaleApi', () => ({
+  apiScaleFactory: testRunner.fn(() => ({ get: testRunner.fn(), put: testRunner.fn() })),
 }));
 
 describe('v1 api factories', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
   });
 
   it('singleApiFactory builds cluster-scoped CRUD and streaming methods', async () => {
@@ -59,8 +58,8 @@ describe('v1 api factories', () => {
     expect(client.isNamespaced).toBe(false);
     expect(client.apiInfo).toEqual([{ group: '', version: 'v1', resource: 'nodes' }]);
 
-    const cb = vi.fn();
-    const errCb = vi.fn();
+    const cb = testRunner.fn();
+    const errCb = testRunner.fn();
     client.list(cb, errCb, { labelSelector: 'a=b' }, 'c1');
     expect(streamResultsForCluster).toHaveBeenCalledWith(
       'api/v1/nodes',
@@ -118,20 +117,24 @@ describe('v1 api factories', () => {
     expect(multi.apiInfo).toHaveLength(2);
 
     // repeatFactoryMethod: 404 on first endpoint falls back to second
-    vi.mocked(post)
+    testRunner
+      .mocked(post)
       .mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }))
       .mockResolvedValueOnce({ ok: 'v1beta1' });
     expect(await multi.post({ metadata: { name: 'ing' } })).toEqual({ ok: 'v1beta1' });
     expect(post).toHaveBeenCalledTimes(2);
 
     // Non-404 error does not retry
-    vi.mocked(post).mockRejectedValueOnce(Object.assign(new Error('forbidden'), { status: 403 }));
+    testRunner
+      .mocked(post)
+      .mockRejectedValueOnce(Object.assign(new Error('forbidden'), { status: 403 }));
     await expect(multi.post({ metadata: { name: 'ing' } })).rejects.toThrow('forbidden');
 
     // repeatStreamFunc: 404 triggers next endpoint, non-404 calls errCb
-    const cancelFirst = vi.fn();
-    const cancelSecond = vi.fn();
-    vi.mocked(streamResultsForCluster)
+    const cancelFirst = testRunner.fn();
+    const cancelSecond = testRunner.fn();
+    testRunner
+      .mocked(streamResultsForCluster)
       .mockImplementationOnce(async (_url, { errCb: innerErrCb }) => {
         queueMicrotask(() =>
           innerErrCb(Object.assign(new Error('404'), { status: 404 }), cancelFirst)
@@ -140,8 +143,8 @@ describe('v1 api factories', () => {
       })
       .mockResolvedValueOnce(cancelSecond);
 
-    const errCb = vi.fn();
-    const cancelAll = await multi.list(vi.fn(), errCb);
+    const errCb = testRunner.fn();
+    const cancelAll = await multi.list(testRunner.fn(), errCb);
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(cancelFirst).toHaveBeenCalled();
     expect(streamResultsForCluster).toHaveBeenCalledTimes(2);
@@ -149,11 +152,11 @@ describe('v1 api factories', () => {
     expect(cancelSecond).toHaveBeenCalled();
 
     // Non-404 error forwards to caller errCb
-    vi.mocked(streamResult).mockImplementationOnce(async (_url, _name, _cb, innerErrCb) => {
+    testRunner.mocked(streamResult).mockImplementationOnce(async (_url, _name, _cb, innerErrCb) => {
       innerErrCb(Object.assign(new Error('500'), { status: 500 }));
       return () => {};
     });
-    await multi.get('ing', vi.fn(), errCb);
+    await multi.get('ing', testRunner.fn(), errCb);
     expect(errCb).toHaveBeenCalledWith(
       expect.objectContaining({ status: 500 }),
       expect.any(Function)
@@ -209,7 +212,7 @@ describe('v1 api factories', () => {
     );
     expect(multiNs.isNamespaced).toBe(true);
     expect(multiNs.apiInfo).toHaveLength(2);
-    await multiNs.list('ns1', vi.fn(), vi.fn());
+    await multiNs.list('ns1', testRunner.fn(), testRunner.fn());
     expect(streamResultsForCluster).toHaveBeenCalledWith(
       '/apis/networking.k8s.io/v1/namespaces/ns1/ingresses',
       expect.any(Object),
@@ -231,17 +234,17 @@ describe('v1 api factories', () => {
       'apiVersion has no version string'
     );
 
-    vi.mocked(clusterRequest).mockResolvedValueOnce(null);
+    testRunner.mocked(clusterRequest).mockResolvedValueOnce(null);
     await expect(resourceDefToApiFactory({ kind: 'Pod', apiVersion: 'v1' } as any)).rejects.toThrow(
       'Unkown apiVersion: v1'
     );
 
-    vi.mocked(clusterRequest).mockResolvedValueOnce({ resources: [] });
+    testRunner.mocked(clusterRequest).mockResolvedValueOnce({ resources: [] });
     await expect(resourceDefToApiFactory({ kind: 'Pod', apiVersion: 'v1' } as any)).rejects.toThrow(
       'Unkown resource kind: Pod'
     );
 
-    vi.mocked(clusterRequest).mockResolvedValueOnce({
+    testRunner.mocked(clusterRequest).mockResolvedValueOnce({
       resources: [{ kind: 'Pod', namespaced: true, name: 'pods', singularName: 'pod' }],
     });
     const podClient = await resourceDefToApiFactory({ kind: 'Pod', apiVersion: 'v1' } as any);
@@ -251,8 +254,8 @@ describe('v1 api factories', () => {
     });
     expect(podClient.isNamespaced).toBe(true);
 
-    vi.mocked(getCluster).mockReturnValue('');
-    vi.mocked(clusterRequest).mockResolvedValueOnce({
+    testRunner.mocked(getCluster).mockReturnValue('');
+    testRunner.mocked(clusterRequest).mockResolvedValueOnce({
       resources: [
         { kind: 'ClusterRole', namespaced: false, name: 'clusterroles', singularName: '' },
       ],

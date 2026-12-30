@@ -17,7 +17,6 @@
 import { createTheme, ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../../test';
 
 const testTheme = createTheme({
@@ -37,28 +36,31 @@ function renderWithTheme(ui: React.ReactElement) {
   );
 }
 
-const { mockActivityLaunch, mockActivityClose, mockUseSelectedClusters } = vi.hoisted(() => ({
-  mockActivityLaunch: vi.fn(),
-  mockActivityClose: vi.fn(),
-  mockUseSelectedClusters: vi.fn(() => ['main']),
+const { mockActivityLaunch, mockActivityClose, mockUseSelectedClusters } = rs.hoisted(() => ({
+  mockActivityLaunch: testRunner.fn(),
+  mockActivityClose: testRunner.fn(),
+  mockUseSelectedClusters: testRunner.fn(() => ['main']),
 }));
 
-vi.mock('../../../lib/k8s', async importOriginal => {
-  const actual = (await importOriginal()) as Record<string, any>;
+rs.mock('../../../lib/k8s', () => {
+  const actual = rs.requireActual<typeof import('../../../lib/k8s')>('../../../lib/k8s') as Record<
+    string,
+    any
+  >;
   return {
     ...actual,
     useSelectedClusters: () => mockUseSelectedClusters(),
   };
 });
 
-vi.mock('../../activity/Activity', () => ({
+rs.mock('../../activity/Activity', () => ({
   Activity: {
     launch: (...args: any[]) => mockActivityLaunch(...args),
     close: (...args: any[]) => mockActivityClose(...args),
   },
 }));
 
-vi.mock('../../pod/CreatePodForm', () => ({
+rs.mock('../../pod/CreatePodForm', () => ({
   default: (props: any) => (
     <div data-testid="create-pod-form">
       <span data-testid="form-resource-name">{props.resource?.metadata?.name ?? ''}</span>
@@ -76,7 +78,7 @@ vi.mock('../../pod/CreatePodForm', () => ({
 }));
 
 let capturedEditorProps: any = null;
-vi.mock('./EditorDialog', () => ({
+rs.mock('./EditorDialog', () => ({
   default: (props: any) => {
     capturedEditorProps = props;
     return (
@@ -131,13 +133,13 @@ describe('parseEditorObject', () => {
 
 describe('CreateButton', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    testRunner.clearAllMocks();
     capturedEditorProps = null;
     mockUseSelectedClusters.mockReturnValue(['main']);
   });
 
   it('renders Create button in wide mode and launches Activity on click', () => {
-    const onClickExtra = vi.fn();
+    const onClickExtra = testRunner.fn();
     renderWithTheme(<CreateButton onClickExtra={onClickExtra} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));

@@ -14,38 +14,37 @@
  * limitations under the License.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCluster } from '../../../cluster';
 import { clusterRequest } from './clusterRequests';
 import { metrics } from './metricsApi';
 
-vi.mock('../../../cluster', () => ({ getCluster: vi.fn() }));
-vi.mock('./clusterRequests', () => ({ clusterRequest: vi.fn() }));
+rs.mock('../../../cluster', () => ({ getCluster: testRunner.fn() }));
+rs.mock('./clusterRequests', () => ({ clusterRequest: testRunner.fn() }));
 
 const url = '/apis/metrics.k8s.io/v1beta1/nodes';
 const nodeMetrics = [{ metadata: { name: 'node-1' }, usage: { cpu: '100m', memory: '1Gi' } }];
 
 describe('metrics', () => {
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    vi.mocked(getCluster).mockReturnValue('current-cluster');
-    vi.mocked(clusterRequest).mockResolvedValue({ items: nodeMetrics });
+    testRunner.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    testRunner.mocked(getCluster).mockReturnValue('current-cluster');
+    testRunner.mocked(clusterRequest).mockResolvedValue({ items: nodeMetrics });
   });
 
   afterEach(() => {
-    vi.useRealTimers();
-    vi.resetAllMocks();
+    testRunner.useRealTimers();
+    testRunner.resetAllMocks();
   });
 
   it('requests metrics immediately and then every 10 seconds', async () => {
-    const onMetrics = vi.fn();
+    const onMetrics = testRunner.fn();
     const cancel = await metrics(url, onMetrics);
     expect(clusterRequest).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(9999);
+    await testRunner.advanceTimersByTimeAsync(9999);
     expect(clusterRequest).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(1);
+    await testRunner.advanceTimersByTimeAsync(1);
     expect(clusterRequest).toHaveBeenCalledTimes(2);
     expect(onMetrics).toHaveBeenCalledTimes(2);
 
@@ -53,28 +52,28 @@ describe('metrics', () => {
   });
 
   it('stops polling after it is cancelled', async () => {
-    const cancel = await metrics(url, vi.fn());
-    await vi.advanceTimersByTimeAsync(10000);
+    const cancel = await metrics(url, testRunner.fn());
+    await testRunner.advanceTimersByTimeAsync(10000);
     expect(clusterRequest).toHaveBeenCalledTimes(2);
 
     cancel();
-    await vi.advanceTimersByTimeAsync(30000);
+    await testRunner.advanceTimersByTimeAsync(30000);
 
     expect(clusterRequest).toHaveBeenCalledTimes(2);
   });
 
   it('keeps polling after a request fails', async () => {
     const error = new Error('metrics unavailable');
-    vi.mocked(clusterRequest).mockRejectedValueOnce(error);
-    const onMetrics = vi.fn();
-    const onError = vi.fn();
+    testRunner.mocked(clusterRequest).mockRejectedValueOnce(error);
+    const onMetrics = testRunner.fn();
+    const onError = testRunner.fn();
 
     const cancel = await metrics(url, onMetrics, onError);
-    await vi.advanceTimersByTimeAsync(0);
+    await testRunner.advanceTimersByTimeAsync(0);
     expect(onError).toHaveBeenCalledExactlyOnceWith(error);
     expect(onMetrics).not.toHaveBeenCalled();
 
-    await vi.advanceTimersByTimeAsync(10000);
+    await testRunner.advanceTimersByTimeAsync(10000);
     expect(onMetrics).toHaveBeenCalledExactlyOnceWith(nodeMetrics);
     expect(onError).toHaveBeenCalledTimes(1);
 
@@ -82,22 +81,22 @@ describe('metrics', () => {
   });
 
   it('passes on the whole response when it has no items', async () => {
-    vi.mocked(clusterRequest).mockResolvedValue(nodeMetrics[0]);
-    const onMetrics = vi.fn();
+    testRunner.mocked(clusterRequest).mockResolvedValue(nodeMetrics[0]);
+    const onMetrics = testRunner.fn();
 
     const cancel = await metrics(url, onMetrics);
-    await vi.advanceTimersByTimeAsync(0);
+    await testRunner.advanceTimersByTimeAsync(0);
 
     expect(onMetrics).toHaveBeenCalledExactlyOnceWith(nodeMetrics[0]);
     cancel();
   });
 
   it('uses the given cluster, or the current cluster by default', async () => {
-    const cancelGiven = await metrics(url, vi.fn(), undefined, 'other-cluster');
+    const cancelGiven = await metrics(url, testRunner.fn(), undefined, 'other-cluster');
     expect(clusterRequest).toHaveBeenLastCalledWith(url, { cluster: 'other-cluster' });
     cancelGiven();
 
-    const cancelDefault = await metrics(url, vi.fn());
+    const cancelDefault = await metrics(url, testRunner.fn());
     expect(clusterRequest).toHaveBeenLastCalledWith(url, { cluster: 'current-cluster' });
     cancelDefault();
   });

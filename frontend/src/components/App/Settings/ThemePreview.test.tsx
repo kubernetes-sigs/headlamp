@@ -15,7 +15,6 @@
  */
 
 import { render } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
 import { AppTheme } from '../../../lib/AppTheme';
 import { createMuiTheme } from '../../../lib/themes';
 import { darkTheme, headlampClassicLightTheme, lightTheme } from '../defaultAppThemes';

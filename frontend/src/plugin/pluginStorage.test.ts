@@ -14,20 +14,18 @@
  * limitations under the License.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
 // These tests exercise the module-load path of the plugin slices: the initial
 // state is computed when the module is first imported, so we seed localStorage
 // (or remove it) and use a fresh module registry for each case.
 describe('plugin slices module-load state', () => {
   beforeEach(() => {
-    vi.resetModules();
+    rs.resetModules();
     localStorage.clear();
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    testRunner.spyOn(console, 'warn').mockImplementation(() => {});
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    testRunner.restoreAllMocks();
   });
 
   it('pluginsSlice falls back to an empty array when stored settings are invalid JSON', async () => {
@@ -84,7 +82,7 @@ describe('plugin slices module-load state', () => {
     // Simulate a non-browser / pre-render environment where localStorage is missing.
     // Stubbing is more reliable than `delete` since jsdom's localStorage can be
     // non-configurable.
-    vi.stubGlobal('localStorage', undefined);
+    testRunner.stubGlobal('localStorage', undefined);
 
     try {
       const { default: pluginsReducer } = await import('./pluginsSlice');
@@ -93,14 +91,14 @@ describe('plugin slices module-load state', () => {
       expect(pluginsReducer(undefined, { type: '@@INIT' }).pluginSettings).toEqual([]);
       expect(pluginConfigReducer(undefined, { type: '@@INIT' })).toEqual({});
     } finally {
-      vi.unstubAllGlobals();
+      testRunner.unstubAllGlobals();
     }
   });
 
   it('slices fall back to defaults when accessing localStorage throws', async () => {
     // Restricted/privacy contexts can throw (e.g. SecurityError) on any
     // localStorage access, including the availability check itself.
-    vi.stubGlobal('localStorage', {
+    testRunner.stubGlobal('localStorage', {
       getItem: () => {
         throw new Error('SecurityError');
       },
@@ -115,7 +113,7 @@ describe('plugin slices module-load state', () => {
       expect(pluginConfigReducer(undefined, { type: '@@INIT' })).toEqual({});
       expect(console.warn).toHaveBeenCalled();
     } finally {
-      vi.unstubAllGlobals();
+      testRunner.unstubAllGlobals();
     }
   });
 });

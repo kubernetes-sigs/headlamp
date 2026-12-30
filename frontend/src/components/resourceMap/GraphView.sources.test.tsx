@@ -24,22 +24,22 @@ import filterReducer, { initialState as FILTER_INITIAL_STATE } from '../../redux
 import { GraphSource } from './graph/graphModel';
 import { GraphView } from './GraphView';
 
-const mocks = vi.hoisted(() => ({ shownSourceIds: [] as string[] }));
+const mocks = rs.hoisted(() => ({ shownSourceIds: [] as string[] }));
 
-vi.mock('../../lib/k8s/namespace', () => ({ default: { useList: () => [[], null] } }));
-vi.mock('../../lib/k8s/node', () => ({ default: { useList: () => [[], null] } }));
-vi.mock('../../settings/useAdminSettings', () => ({
+rs.mock('../../lib/k8s/namespace', () => ({ default: { useList: () => [[], null] } }));
+rs.mock('../../lib/k8s/node', () => ({ default: { useList: () => [[], null] } }));
+rs.mock('../../settings/useAdminSettings', () => ({
   selectEffectiveSettings: () => ({ expandLargeGraph: false }),
 }));
-vi.mock('./GraphRenderer', () => ({ GraphRenderer: () => <div data-testid="renderer" /> }));
-vi.mock('../common/NamespacesAutocomplete', () => ({ NamespacesAutocomplete: () => null }));
-vi.mock('./sources/GraphSourcesView', () => ({
+rs.mock('./GraphRenderer', () => ({ GraphRenderer: () => <div data-testid="renderer" /> }));
+rs.mock('../common/NamespacesAutocomplete', () => ({ NamespacesAutocomplete: () => null }));
+rs.mock('./sources/GraphSourcesView', () => ({
   GraphSourcesView: ({ sources }: { sources: GraphSource[] }) => {
     mocks.shownSourceIds = sources.map(it => it.id);
     return null;
   },
 }));
-vi.mock('react-i18next', () => ({
+rs.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 

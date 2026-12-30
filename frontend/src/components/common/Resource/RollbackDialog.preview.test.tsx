@@ -15,14 +15,13 @@
  */
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
 import type { RevisionInfo, RollbackResult } from '../../../lib/k8s/rollback';
 import { TestContext } from '../../../test';
 import type { RollbackableResource } from './RollbackButton';
 import RollbackDialog from './RollbackDialog';
 
 // The preview window shows the YAML in Monaco, which doesn't run in jsdom. Its title is enough here.
-vi.mock('./DryRunPreviewDialog', () => ({
+rs.mock('./DryRunPreviewDialog', () => ({
   default: ({ open, title }: { open: boolean; title: string }) =>
     open ? <div>{title}</div> : null,
 }));
@@ -34,7 +33,7 @@ const revisions: RevisionInfo[] = [
 
 function setup() {
   let resolvePreview: (result: RollbackResult) => void = () => {};
-  const rollback = vi.fn(
+  const rollback = testRunner.fn(
     () =>
       new Promise<RollbackResult>(resolve => {
         resolvePreview = resolve;
