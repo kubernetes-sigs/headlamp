@@ -433,6 +433,24 @@ describe('ProjectDeleteDialog', () => {
     expect(screen.queryByText(/This action cannot be undone/i)).not.toBeInTheDocument();
   });
 
+  test('disables deleting but not cancelling while permissions are checked again', () => {
+    render(
+      <TestContext>
+        <ProjectDeleteDialog
+          open
+          project={mockProject}
+          onClose={mockOnClose}
+          namespaces={makeMockNamespaces()}
+          canDeleteNamespaces
+          isRefreshing
+        />
+      </TestContext>
+    );
+
+    expect(screen.getByRole('button', { name: 'Delete Project' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /cancel/i })).toBeEnabled();
+  });
+
   test('hides namespace deletion option when not authorized for every namespace', () => {
     render(
       <TestContext>

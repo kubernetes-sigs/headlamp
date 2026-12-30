@@ -41,6 +41,8 @@ interface ProjectDeleteDialogProps {
   onClose: () => void;
   namespaces: Namespace[];
   canDeleteNamespaces: boolean;
+  /** Whether the namespaces or permissions are being checked again. Disables deleting. */
+  isRefreshing?: boolean;
 }
 
 export function ProjectDeleteDialog({
@@ -49,6 +51,7 @@ export function ProjectDeleteDialog({
   onClose,
   namespaces,
   canDeleteNamespaces,
+  isRefreshing = false,
 }: ProjectDeleteDialogProps) {
   const { t } = useTranslation();
   const dispatch: AppDispatch = useDispatch();
@@ -191,6 +194,7 @@ export function ProjectDeleteDialog({
         </Button>
         <Button
           onClick={handleDelete}
+          disabled={isRefreshing}
           color="primary"
           variant="contained"
           sx={{ minWidth: '200px' }} // Fixed width to prevent button resize

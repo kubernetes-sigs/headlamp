@@ -51,12 +51,17 @@ vi.mock('./ProjectDeleteDialog', () => ({
   ProjectDeleteDialog: ({
     open,
     canDeleteNamespaces,
+    isRefreshing,
   }: {
     open: boolean;
     canDeleteNamespaces: boolean;
+    isRefreshing: boolean;
   }) =>
     open ? (
-      <div data-testid="delete-dialog" data-can-delete-namespaces={canDeleteNamespaces} />
+      <div data-testid="delete-dialog" data-can-delete-namespaces={canDeleteNamespaces}>
+        {canDeleteNamespaces && <input type="checkbox" />}
+        <button disabled={isRefreshing}>Confirm</button>
+      </div>
     ) : null,
 }));
 
@@ -114,20 +119,31 @@ function renderButton(
     })),
   } satisfies React.ComponentProps<typeof ProjectDeleteButton>['project'];
 
-  mockUseList.mockReturnValue({
-    items: namespaces,
-    isLoading: false,
-    isFetching: false,
-    isError: false,
-    isSuccess: true,
-    ...listState,
-  });
-
-  render(
+  const setListState = (state: RenderButtonOptions['listState']) =>
+    mockUseList.mockReturnValue({
+      items: namespaces,
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      isSuccess: true,
+      ...state,
+    });
+  const makeUi = (projectState = {}) => (
     <QueryClientProvider client={queryClient}>
-      <ProjectDeleteButton project={project ?? defaultProject} />
+      <ProjectDeleteButton project={{ ...(project ?? defaultProject), ...projectState }} />
     </QueryClientProvider>
   );
+
+  setListState(listState);
+  const { rerender } = render(makeUi());
+
+  return {
+    // The project page marks its project as incomplete while it refreshes.
+    setRefreshing: (isFetching: boolean) => {
+      setListState({ isFetching });
+      rerender(makeUi({ namespaceDiscoveryComplete: isFetching ? false : undefined }));
+    },
+  };
 }
 
 describe('ProjectDeleteButton', () => {
@@ -459,5 +475,41 @@ describe('ProjectDeleteButton', () => {
       'data-can-delete-namespaces',
       'false'
     );
+  });
+
+  it('keeps the open dialog and its checkbox while the namespaces refresh', async () => {
+    const namespace = makeNamespace('ns1', { update: true, delete: true });
+    const { setRefreshing } = renderButton([namespace]);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete project' }));
+    const checkbox = await screen.findByRole('checkbox');
+    fireEvent.click(checkbox);
+    namespace.getAuthorization.mockClear();
+
+    setRefreshing(true);
+    expect(screen.getByRole('checkbox')).toBe(checkbox);
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled();
+
+    setRefreshing(false);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled());
+
+    expect(namespace.getAuthorization).toHaveBeenCalledWith('update');
+    expect(namespace.getAuthorization).toHaveBeenCalledWith('delete');
+    expect(screen.getByRole('checkbox')).toBe(checkbox);
+    expect(checkbox).toBeChecked();
+  });
+
+  it('closes the open dialog when a refresh finds that updates are no longer allowed', async () => {
+    const permissions = { update: true, delete: true };
+    const { setRefreshing } = renderButton([makeNamespace('ns1', permissions)]);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete project' }));
+    await screen.findByRole('checkbox');
+
+    permissions.update = false;
+    setRefreshing(true);
+    setRefreshing(false);
+
+    await waitFor(() => expect(screen.queryByTestId('delete-dialog')).not.toBeInTheDocument());
   });
 });
