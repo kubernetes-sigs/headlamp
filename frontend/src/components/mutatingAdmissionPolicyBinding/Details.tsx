@@ -28,7 +28,7 @@ type ParamRef = NonNullable<
   InstanceType<typeof MutatingAdmissionPolicyBinding>['spec']['paramRef']
 >;
 
-function formatSelector(selector: ParamRef['selector']) {
+function formatSelector(selector: ParamRef['selector'], allLabel: string) {
   if (!selector) {
     return '-';
   }
@@ -40,7 +40,8 @@ function formatSelector(selector: ParamRef['selector']) {
     [expression.key, expression.operator, expression.values?.join(', ')].filter(Boolean).join(' ')
   );
 
-  return [...labels, ...expressions].join(', ') || '-';
+  // An empty selector ({}) matches every param resource, unlike an unset one.
+  return [...labels, ...expressions].join(', ') || allLabel;
 }
 
 // The API server defaults both selectors to {}, which matches everything, so
@@ -96,7 +97,7 @@ export default function MutatingAdmissionPolicyBindingDetails(props: {
           },
           {
             name: t('translation|Param Selector'),
-            value: formatSelector(item.spec?.paramRef?.selector),
+            value: formatSelector(item.spec?.paramRef?.selector, t('translation|All')),
           },
           {
             name: t('translation|Parameter Not Found Action'),

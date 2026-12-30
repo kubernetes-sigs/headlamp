@@ -108,4 +108,23 @@ describe('MutatingAdmissionPolicyBindingDetails', () => {
     expect(rows['Namespace Selector'].hide).toBe(false);
     expect(rows['Object Selector'].hide).toBe(false);
   });
+
+  it('tells an empty param selector, which matches every param, from an unset one', () => {
+    render(
+      <TestContext routerMap={{ name: 'my-binding' }}>
+        <MutatingAdmissionPolicyBindingDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const paramSelector = (paramRef: any) =>
+      props
+        .extraInfo({ metadata: { name: 'my-binding' }, spec: { policyName: 'p', paramRef } })
+        .find((row: any) => row.name === 'Param Selector').value;
+
+    expect(paramSelector({ selector: {} })).toBe('All');
+    expect(paramSelector({ selector: { matchLabels: { env: 'prod' } } })).toBe('env=prod');
+    expect(paramSelector({ name: 'settings' })).toBe('-');
+    expect(paramSelector(undefined)).toBe('-');
+  });
 });
