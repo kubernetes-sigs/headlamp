@@ -872,7 +872,7 @@
                     class="MuiTableCell-root MuiTableCell-alignLeft MuiTableCell-sizeMedium css-xwte0g-MuiTableCell-root"
                   >
                     <span
-                      aria-label="default"
+                      aria-label="default (ci)"
                       class=""
                       data-mui-internal-clone-element="true"
                     >
@@ -880,7 +880,7 @@
                         class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-2ugbm1-MuiTypography-root-MuiLink-root"
                         href="/"
                       >
-                        default
+                        default (ci)
                       </a>
                     </span>
                   </td>
