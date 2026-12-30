@@ -1,0 +1,784 @@
+<body>
+  <div>
+    <div
+      class="MuiContainer-root MuiContainer-maxWidthXl css-1l2h60-MuiContainer-root"
+    >
+      <div
+        class="MuiBox-root css-16xddcs"
+      >
+        <div
+          class="MuiGrid-root MuiGrid-container MuiGrid-spacing-xs-2 css-1ts0dnm-MuiGrid-root"
+        >
+          <div
+            class="MuiGrid-root MuiGrid-item css-13i4rnv-MuiGrid-root"
+          >
+            <div
+              class="MuiBox-root css-70qvj9"
+            >
+              <h1
+                class="MuiTypography-root MuiTypography-h1 MuiTypography-noWrap css-yeaech-MuiTypography-root"
+              >
+                RBAC Dependency Visualizer
+              </h1>
+              <div
+                class="MuiBox-root css-ldp2l3"
+              />
+            </div>
+            <p
+              class="MuiTypography-root MuiTypography-h6 css-1fggqnx-MuiTypography-root"
+            >
+              Trace and visualize access dependencies connecting Subjects to RoleBindings, Roles, and permitted API rules.
+            </p>
+          </div>
+        </div>
+        <div
+          class="MuiPaper-root MuiPaper-outlined MuiPaper-rounded css-1xrbozq-MuiPaper-root"
+        >
+          <div
+            class="MuiAutocomplete-root MuiAutocomplete-hasClearIcon css-ka7ti6-MuiAutocomplete-root"
+          >
+            <div
+              class="MuiFormControl-root MuiFormControl-fullWidth MuiTextField-root css-hcbq3y-MuiFormControl-root-MuiTextField-root"
+            >
+              <label
+                class="MuiFormLabel-root MuiInputLabel-root MuiInputLabel-formControl MuiInputLabel-animated MuiInputLabel-shrink MuiInputLabel-sizeSmall MuiInputLabel-standard MuiFormLabel-colorPrimary MuiFormLabel-filled MuiInputLabel-root MuiInputLabel-formControl MuiInputLabel-animated MuiInputLabel-shrink MuiInputLabel-sizeSmall MuiInputLabel-standard css-1xqhkuv-MuiFormLabel-root-MuiInputLabel-root"
+                data-shrink="true"
+                for="rbac-subject-select"
+                id="rbac-subject-select-label"
+              >
+                Select Subject (ServiceAccount, User, Group)
+              </label>
+              <div
+                class="MuiInputBase-root MuiInput-root MuiInput-underline MuiInputBase-colorPrimary MuiInputBase-fullWidth MuiInputBase-formControl MuiInputBase-sizeSmall MuiInputBase-adornedEnd MuiAutocomplete-inputRoot css-kefb05-MuiInputBase-root-MuiInput-root"
+              >
+                <input
+                  aria-autocomplete="list"
+                  aria-expanded="false"
+                  aria-invalid="false"
+                  autocapitalize="none"
+                  autocomplete="off"
+                  class="MuiInputBase-input MuiInput-input MuiInputBase-inputSizeSmall MuiInputBase-inputAdornedEnd MuiAutocomplete-input MuiAutocomplete-inputFocused css-nz481w-MuiInputBase-input-MuiInput-input"
+                  id="rbac-subject-select"
+                  placeholder="Type or select a subject..."
+                  role="combobox"
+                  spellcheck="false"
+                  type="text"
+                  value="jane"
+                />
+                <div
+                  class="MuiAutocomplete-endAdornment css-p1olib-MuiAutocomplete-endAdornment"
+                >
+                  <button
+                    aria-label="Clear"
+                    class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeMedium MuiAutocomplete-clearIndicator css-1ihl7t8-MuiButtonBase-root-MuiIconButton-root-MuiAutocomplete-clearIndicator"
+                    tabindex="-1"
+                    title="Clear"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="MuiSvgIcon-root MuiSvgIcon-fontSizeSmall css-ptiqhd-MuiSvgIcon-root"
+                      data-testid="CloseIcon"
+                      focusable="false"
+                      viewBox="0 0 24 24"
+                    >
+                      <path
+                        d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"
+                      />
+                    </svg>
+                    <span
+                      class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+                    />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div
+            class="MuiFormControl-root css-dru9rs-MuiFormControl-root"
+          >
+            <label
+              class="MuiFormLabel-root MuiInputLabel-root MuiInputLabel-formControl MuiInputLabel-animated MuiInputLabel-sizeSmall MuiInputLabel-standard MuiFormLabel-colorPrimary MuiInputLabel-root MuiInputLabel-formControl MuiInputLabel-animated MuiInputLabel-sizeSmall MuiInputLabel-standard css-164d6nr-MuiFormLabel-root-MuiInputLabel-root"
+              data-shrink="false"
+              id="rbac-namespace-filter-label"
+            >
+              Namespace Filter
+            </label>
+            <div
+              class="MuiInputBase-root MuiInput-root MuiInput-underline MuiInputBase-colorPrimary MuiInputBase-formControl MuiInputBase-sizeSmall css-m7fptp-MuiInputBase-root-MuiInput-root-MuiSelect-root"
+            >
+              <div
+                aria-controls=":mock-test-id:"
+                aria-expanded="false"
+                aria-haspopup="listbox"
+                aria-labelledby="rbac-namespace-filter-label rbac-namespace-filter"
+                class="MuiSelect-select MuiSelect-standard MuiInputBase-input MuiInput-input MuiInputBase-inputSizeSmall css-1q7gfwb-MuiSelect-select-MuiInputBase-input-MuiInput-input"
+                id="rbac-namespace-filter"
+                role="combobox"
+                tabindex="0"
+              >
+                <span
+                  class="notranslate"
+                >
+                  ​
+                </span>
+              </div>
+              <input
+                aria-hidden="true"
+                aria-invalid="false"
+                class="MuiSelect-nativeInput css-yf8vq0-MuiSelect-nativeInput"
+                tabindex="-1"
+                value=""
+              />
+              <svg
+                aria-hidden="true"
+                class="MuiSvgIcon-root MuiSvgIcon-fontSizeMedium MuiSelect-icon MuiSelect-iconStandard css-pqjvzy-MuiSvgIcon-root-MuiSelect-icon"
+                data-testid="ArrowDropDownIcon"
+                focusable="false"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  d="M7 10l5 5 5-5z"
+                />
+              </svg>
+            </div>
+          </div>
+          <button
+            class="MuiButtonBase-root MuiButton-root MuiButton-outlined MuiButton-outlinedPrimary MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorPrimary MuiButton-disableElevation MuiButton-root MuiButton-outlined MuiButton-outlinedPrimary MuiButton-sizeSmall MuiButton-outlinedSizeSmall MuiButton-colorPrimary MuiButton-disableElevation css-irzb5y-MuiButtonBase-root-MuiButton-root"
+            tabindex="0"
+            type="button"
+          >
+            <span
+              class="MuiButton-icon MuiButton-startIcon MuiButton-iconSizeSmall css-y6rp3m-MuiButton-startIcon"
+            />
+            Clear
+            <span
+              class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
+            />
+          </button>
+          <div
+            class="MuiBox-root css-yn447q"
+          >
+            <div
+              class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorDefault MuiChip-outlinedDefault css-p0ts6b-MuiChip-root"
+            >
+              <span
+                class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
+              >
+                1 Bindings
+              </span>
+            </div>
+            <div
+              class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorDefault MuiChip-outlinedDefault css-p0ts6b-MuiChip-root"
+            >
+              <span
+                class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
+              >
+                1 Roles
+              </span>
+            </div>
+            <div
+              class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorDefault MuiChip-outlinedDefault css-p0ts6b-MuiChip-root"
+            >
+              <span
+                class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
+              >
+                2 Rules
+              </span>
+            </div>
+          </div>
+        </div>
+        <div
+          class="MuiBox-root css-1galtz4"
+        >
+          <div
+            class="react-flow light"
+            data-testid="rf__wrapper"
+            role="application"
+            style="width: 100%; height: 100%; overflow: hidden; position: relative; z-index: 0;"
+          >
+            <div
+              class="react-flow__renderer"
+              style="position: absolute; width: 100%; height: 100%; top: 0px; left: 0px; -webkit-tap-highlight-color: rgba(0, 0, 0, 0);"
+            >
+              <div
+                class="react-flow__pane draggable"
+                style="position: absolute; width: 100%; height: 100%; top: 0px; left: 0px;"
+              >
+                <div
+                  class="react-flow__viewport xyflow__viewport react-flow__container"
+                  style="transform: translate(0px,0px) scale(1);"
+                >
+                  <div
+                    class="react-flow__edges"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="react-flow__marker"
+                    >
+                      <defs>
+                        <marker
+                          class="react-flow__arrowhead"
+                          id="1__color=#0288d1&type=arrowclosed"
+                          markerHeight="12.5"
+                          markerUnits="strokeWidth"
+                          markerWidth="12.5"
+                          orient="auto-start-reverse"
+                          refX="0"
+                          refY="0"
+                          viewBox="-10 -10 20 20"
+                        >
+                          <polyline
+                            class="arrowclosed"
+                            points="-5,-4 0,0 -5,4 -5,-4"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            style="stroke-width: 1; stroke: #0288d1; fill: #0288d1;"
+                          />
+                        </marker>
+                        <marker
+                          class="react-flow__arrowhead"
+                          id="1__color=#2e7d32&type=arrowclosed"
+                          markerHeight="12.5"
+                          markerUnits="strokeWidth"
+                          markerWidth="12.5"
+                          orient="auto-start-reverse"
+                          refX="0"
+                          refY="0"
+                          viewBox="-10 -10 20 20"
+                        >
+                          <polyline
+                            class="arrowclosed"
+                            points="-5,-4 0,0 -5,4 -5,-4"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            style="stroke-width: 1; stroke: #2e7d32; fill: #2e7d32;"
+                          />
+                        </marker>
+                        <marker
+                          class="react-flow__arrowhead"
+                          id="1__color=#757575&type=arrowclosed"
+                          markerHeight="12.5"
+                          markerUnits="strokeWidth"
+                          markerWidth="12.5"
+                          orient="auto-start-reverse"
+                          refX="0"
+                          refY="0"
+                          viewBox="-10 -10 20 20"
+                        >
+                          <polyline
+                            class="arrowclosed"
+                            points="-5,-4 0,0 -5,4 -5,-4"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            style="stroke-width: 1; stroke: #757575; fill: #757575;"
+                          />
+                        </marker>
+                      </defs>
+                    </svg>
+                  </div>
+                  <div
+                    class="react-flow__edgelabel-renderer"
+                  />
+                  <div
+                    class="react-flow__nodes"
+                    style="position: absolute; width: 100%; height: 100%; top: 0px; left: 0px;"
+                  >
+                    <div
+                      aria-describedby="react-flow__node-desc-1"
+                      aria-roledescription="node"
+                      class="react-flow__node react-flow__node-subjectNode selectable"
+                      data-id="subject:User:_:jane"
+                      data-testid="rf__node-subject:User:_:jane"
+                      role="group"
+                      style="z-index: 0; transform: translate(50px,159px); pointer-events: all; visibility: hidden;"
+                      tabindex="0"
+                    >
+                      <div
+                        class="MuiPaper-root MuiPaper-outlined MuiPaper-rounded css-1eb5hgz-MuiPaper-root"
+                      >
+                        <div
+                          class="MuiBox-root css-1tmeuk7"
+                        >
+                          <div
+                            class="MuiBox-root css-1078ms0"
+                          />
+                          <div
+                            class="MuiBox-root css-1g68m89"
+                          >
+                            <span
+                              class="MuiTypography-root MuiTypography-caption css-1brh6sb-MuiTypography-root"
+                            >
+                              User
+                            </span>
+                            <h6
+                              class="MuiTypography-root MuiTypography-subtitle2 MuiTypography-noWrap css-yktia4-MuiTypography-root"
+                              title="jane"
+                            >
+                              jane
+                            </h6>
+                          </div>
+                        </div>
+                        <div
+                          class="react-flow__handle react-flow__handle-right nodrag nopan source connectable connectablestart connectableend connectionindicator"
+                          data-handlepos="right"
+                          data-id="1-subject:User:_:jane-null-source"
+                          data-nodeid="subject:User:_:jane"
+                          style="width: 10px; height: 10px; background-color: rgb(25, 118, 210); border: 2px solid rgb(255, 255, 255);"
+                        />
+                      </div>
+                    </div>
+                    <div
+                      aria-describedby="react-flow__node-desc-1"
+                      aria-roledescription="node"
+                      class="react-flow__node react-flow__node-bindingNode selectable"
+                      data-id="binding:RoleBinding:default:read-pods"
+                      data-testid="rf__node-binding:RoleBinding:default:read-pods"
+                      role="group"
+                      style="z-index: 0; transform: translate(400px,50px); pointer-events: all; visibility: hidden;"
+                      tabindex="0"
+                    >
+                      <div
+                        class="MuiPaper-root MuiPaper-outlined MuiPaper-rounded css-1l0z754-MuiPaper-root"
+                      >
+                        <div
+                          class="react-flow__handle react-flow__handle-left nodrag nopan target connectable connectablestart connectableend connectionindicator"
+                          data-handlepos="left"
+                          data-id="1-binding:RoleBinding:default:read-pods-null-target"
+                          data-nodeid="binding:RoleBinding:default:read-pods"
+                          style="width: 9px; height: 9px; background-color: rgb(2, 136, 209); border: 2px solid rgb(255, 255, 255);"
+                        />
+                        <div
+                          class="MuiBox-root css-1w4vxup"
+                        >
+                          <div
+                            class="MuiBox-root css-1g68m89"
+                          >
+                            <span
+                              class="MuiTypography-root MuiTypography-caption css-79ilda-MuiTypography-root"
+                            >
+                              RoleBinding
+                            </span>
+                            <p
+                              class="MuiTypography-root MuiTypography-body2 MuiTypography-noWrap css-hsl2df-MuiTypography-root"
+                              title="read-pods"
+                            >
+                              <a
+                                class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-uxs8y4-MuiTypography-root-MuiLink-root"
+                                href="/"
+                              >
+                                read-pods
+                              </a>
+                            </p>
+                          </div>
+                        </div>
+                        <div
+                          class="MuiBox-root css-qlst63"
+                        >
+                          <div
+                            class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorDefault MuiChip-outlinedDefault css-kczq27-MuiChip-root"
+                          >
+                            <span
+                              class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
+                            >
+                              ns: default
+                            </span>
+                          </div>
+                          <div
+                            class="MuiChip-root MuiChip-filled MuiChip-sizeSmall MuiChip-colorDefault MuiChip-filledDefault css-1vblh6z-MuiChip-root"
+                          >
+                            <span
+                              class="MuiChip-label MuiChip-labelSmall css-wjsjww-MuiChip-label"
+                            >
+                              -&gt; Role: pod-reader
+                            </span>
+                          </div>
+                        </div>
+                        <div
+                          class="react-flow__handle react-flow__handle-right nodrag nopan source connectable connectablestart connectableend connectionindicator"
+                          data-handlepos="right"
+                          data-id="1-binding:RoleBinding:default:read-pods-null-source"
+                          data-nodeid="binding:RoleBinding:default:read-pods"
+                          style="width: 9px; height: 9px; background-color: rgb(2, 136, 209); border: 2px solid rgb(255, 255, 255);"
+                        />
+                      </div>
+                    </div>
+                    <div
+                      aria-describedby="react-flow__node-desc-1"
+                      aria-roledescription="node"
+                      class="react-flow__node react-flow__node-roleNode selectable"
+                      data-id="role:Role:default:pod-reader"
+                      data-testid="rf__node-role:Role:default:pod-reader"
+                      role="group"
+                      style="z-index: 0; transform: translate(750px,164.5px); pointer-events: all; visibility: hidden;"
+                      tabindex="0"
+                    >
+                      <div
+                        class="MuiPaper-root MuiPaper-outlined MuiPaper-rounded css-weq22z-MuiPaper-root"
+                      >
+                        <div
+                          class="react-flow__handle react-flow__handle-left nodrag nopan target connectable connectablestart connectableend connectionindicator"
+                          data-handlepos="left"
+                          data-id="1-role:Role:default:pod-reader-null-target"
+                          data-nodeid="role:Role:default:pod-reader"
+                          style="width: 9px; height: 9px; background-color: rgb(46, 125, 50); border: 2px solid rgb(255, 255, 255);"
+                        />
+                        <div
+                          class="MuiBox-root css-1w4vxup"
+                        >
+                          <div
+                            class="MuiBox-root css-1g68m89"
+                          >
+                            <span
+                              class="MuiTypography-root MuiTypography-caption css-79ilda-MuiTypography-root"
+                            >
+                              Role
+                            </span>
+                            <p
+                              class="MuiTypography-root MuiTypography-body2 MuiTypography-noWrap css-hsl2df-MuiTypography-root"
+                              title="pod-reader"
+                            >
+                              <a
+                                class="MuiTypography-root MuiTypography-inherit MuiLink-root MuiLink-underlineHover css-uxs8y4-MuiTypography-root-MuiLink-root"
+                                href="/"
+                              >
+                                pod-reader
+                              </a>
+                            </p>
+                          </div>
+                        </div>
+                        <div
+                          class="MuiBox-root css-qlst63"
+                        >
+                          <div
+                            class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorDefault MuiChip-outlinedDefault css-kczq27-MuiChip-root"
+                          >
+                            <span
+                              class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
+                            >
+                              ns: default
+                            </span>
+                          </div>
+                          <div
+                            class="MuiChip-root MuiChip-filled MuiChip-sizeSmall MuiChip-colorDefault MuiChip-filledDefault css-xby0rx-MuiChip-root"
+                          >
+                            <span
+                              class="MuiChip-label MuiChip-labelSmall css-wjsjww-MuiChip-label"
+                            >
+                              2 rules
+                            </span>
+                          </div>
+                        </div>
+                        <div
+                          class="react-flow__handle react-flow__handle-right nodrag nopan source connectable connectablestart connectableend connectionindicator"
+                          data-handlepos="right"
+                          data-id="1-role:Role:default:pod-reader-null-source"
+                          data-nodeid="role:Role:default:pod-reader"
+                          style="width: 9px; height: 9px; background-color: rgb(46, 125, 50); border: 2px solid rgb(255, 255, 255);"
+                        />
+                      </div>
+                    </div>
+                    <div
+                      aria-describedby="react-flow__node-desc-1"
+                      aria-roledescription="node"
+                      class="react-flow__node react-flow__node-ruleNode selectable"
+                      data-id="rule:role:Role:default:pod-reader:idx:0"
+                      data-testid="rf__node-rule:role:Role:default:pod-reader:idx:0"
+                      role="group"
+                      style="z-index: 0; transform: translate(1100px,50px); pointer-events: all; visibility: hidden;"
+                      tabindex="0"
+                    >
+                      <div
+                        class="MuiBox-root css-79elbk"
+                      >
+                        <div
+                          class="react-flow__handle react-flow__handle-left nodrag nopan target connectable connectablestart connectableend connectionindicator"
+                          data-handlepos="left"
+                          data-id="1-rule:role:Role:default:pod-reader:idx:0-null-target"
+                          data-nodeid="rule:role:Role:default:pod-reader:idx:0"
+                          style="width: 9px; height: 9px; background-color: rgb(117, 117, 117); border: 2px solid rgb(255, 255, 255);"
+                        />
+                        <div
+                          aria-label="Rule details: pod-reader #1"
+                          class="MuiPaper-root MuiPaper-outlined MuiPaper-rounded nowheel css-1ktxjmr-MuiPaper-root"
+                          role="group"
+                          tabindex="0"
+                        >
+                          <div
+                            class="MuiBox-root css-jmbq56"
+                          >
+                            <span
+                              class="MuiTypography-root MuiTypography-caption css-1x3mdu8-MuiTypography-root"
+                            >
+                              API Group
+                              : 
+                              core
+                            </span>
+                            <span
+                              class="MuiTypography-root MuiTypography-caption css-1imddaz-MuiTypography-root"
+                            >
+                              Scope
+                              : 
+                              Unknown
+                            </span>
+                            <div
+                              class="MuiBox-root css-12r6izk"
+                            >
+                              <div
+                                class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorDefault MuiChip-outlinedDefault css-1jay5sk-MuiChip-root"
+                              >
+                                <span
+                                  class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
+                                >
+                                  pods
+                                </span>
+                              </div>
+                              <div
+                                class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorDefault MuiChip-outlinedDefault css-1jay5sk-MuiChip-root"
+                              >
+                                <span
+                                  class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
+                                >
+                                  pods/log
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                          <div
+                            class="MuiBox-root css-qlst63"
+                          >
+                            <div
+                              class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorPrimary MuiChip-outlinedPrimary css-14fe1ca-MuiChip-root"
+                            >
+                              <span
+                                class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
+                              >
+                                get
+                              </span>
+                            </div>
+                            <div
+                              class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorPrimary MuiChip-outlinedPrimary css-14fe1ca-MuiChip-root"
+                            >
+                              <span
+                                class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
+                              >
+                                list
+                              </span>
+                            </div>
+                            <div
+                              class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorPrimary MuiChip-outlinedPrimary css-14fe1ca-MuiChip-root"
+                            >
+                              <span
+                                class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
+                              >
+                                watch
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <div
+                      aria-describedby="react-flow__node-desc-1"
+                      aria-roledescription="node"
+                      class="react-flow__node react-flow__node-ruleNode selectable"
+                      data-id="rule:role:Role:default:pod-reader:idx:1"
+                      data-testid="rf__node-rule:role:Role:default:pod-reader:idx:1"
+                      role="group"
+                      style="z-index: 0; transform: translate(1100px,224px); pointer-events: all; visibility: hidden;"
+                      tabindex="0"
+                    >
+                      <div
+                        class="MuiBox-root css-79elbk"
+                      >
+                        <div
+                          class="react-flow__handle react-flow__handle-left nodrag nopan target connectable connectablestart connectableend connectionindicator"
+                          data-handlepos="left"
+                          data-id="1-rule:role:Role:default:pod-reader:idx:1-null-target"
+                          data-nodeid="rule:role:Role:default:pod-reader:idx:1"
+                          style="width: 9px; height: 9px; background-color: rgb(117, 117, 117); border: 2px solid rgb(255, 255, 255);"
+                        />
+                        <div
+                          aria-label="Rule details: pod-reader #2"
+                          class="MuiPaper-root MuiPaper-outlined MuiPaper-rounded nowheel css-1ktxjmr-MuiPaper-root"
+                          role="group"
+                          tabindex="0"
+                        >
+                          <div
+                            class="MuiBox-root css-jmbq56"
+                          >
+                            <span
+                              class="MuiTypography-root MuiTypography-caption css-1x3mdu8-MuiTypography-root"
+                            >
+                              API Group
+                              : 
+                              core
+                            </span>
+                            <span
+                              class="MuiTypography-root MuiTypography-caption css-1imddaz-MuiTypography-root"
+                            >
+                              Scope
+                              : 
+                              Unknown
+                            </span>
+                            <div
+                              class="MuiBox-root css-12r6izk"
+                            >
+                              <div
+                                class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorDefault MuiChip-outlinedDefault css-1jay5sk-MuiChip-root"
+                              >
+                                <span
+                                  class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
+                                >
+                                  configmaps
+                                </span>
+                              </div>
+                            </div>
+                            <span
+                              class="MuiTypography-root MuiTypography-caption css-vdd82g-MuiTypography-root"
+                            >
+                              Resource names
+                              : 
+                              app-config
+                            </span>
+                          </div>
+                          <div
+                            class="MuiBox-root css-qlst63"
+                          >
+                            <div
+                              class="MuiChip-root MuiChip-outlined MuiChip-sizeSmall MuiChip-colorPrimary MuiChip-outlinedPrimary css-14fe1ca-MuiChip-root"
+                            >
+                              <span
+                                class="MuiChip-label MuiChip-labelSmall css-rrn746-MuiChip-label"
+                              >
+                                get
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div
+                    class="react-flow__viewport-portal"
+                  />
+                </div>
+              </div>
+            </div>
+            <svg
+              class="react-flow__background"
+              data-testid="rf__background"
+              style="position: absolute; width: 100%; height: 100%; top: 0px; left: 0px; --xy-background-pattern-color-props: #ccc;"
+            >
+              <pattern
+                height="16"
+                id="pattern-1"
+                patternTransform="translate(-9,-9)"
+                patternUnits="userSpaceOnUse"
+                width="16"
+                x="0"
+                y="0"
+              >
+                <circle
+                  class="react-flow__background-pattern dots"
+                  cx="0.5"
+                  cy="0.5"
+                  r="0.5"
+                />
+              </pattern>
+              <rect
+                fill="url(#pattern-1)"
+                height="100%"
+                width="100%"
+                x="0"
+                y="0"
+              />
+            </svg>
+            <div
+              aria-label="Control Panel"
+              class="react-flow__panel react-flow__controls vertical bottom left"
+              data-testid="rf__controls"
+            >
+              <button
+                aria-label="Zoom In"
+                class="react-flow__controls-button react-flow__controls-zoomin"
+                title="Zoom In"
+                type="button"
+              >
+                <svg
+                  viewBox="0 0 32 32"
+                  xmlns="http://www.w3.org/2000/svg"
+                >
+                  <path
+                    d="M32 18.133H18.133V32h-4.266V18.133H0v-4.266h13.867V0h4.266v13.867H32z"
+                  />
+                </svg>
+              </button>
+              <button
+                aria-label="Zoom Out"
+                class="react-flow__controls-button react-flow__controls-zoomout"
+                title="Zoom Out"
+                type="button"
+              >
+                <svg
+                  viewBox="0 0 32 5"
+                  xmlns="http://www.w3.org/2000/svg"
+                >
+                  <path
+                    d="M0 0h32v4.2H0z"
+                  />
+                </svg>
+              </button>
+              <button
+                aria-label="Fit View"
+                class="react-flow__controls-button react-flow__controls-fitview"
+                title="Fit View"
+                type="button"
+              >
+                <svg
+                  viewBox="0 0 32 30"
+                  xmlns="http://www.w3.org/2000/svg"
+                >
+                  <path
+                    d="M3.692 4.63c0-.53.4-.938.939-.938h5.215V0H4.708C2.13 0 0 2.054 0 4.63v5.216h3.692V4.631zM27.354 0h-5.2v3.692h5.17c.53 0 .984.4.984.939v5.215H32V4.631A4.624 4.624 0 0027.354 0zm.954 24.83c0 .532-.4.94-.939.94h-5.215v3.768h5.215c2.577 0 4.631-2.13 4.631-4.707v-5.139h-3.692v5.139zm-23.677.94c-.531 0-.939-.4-.939-.94v-5.138H0v5.139c0 2.577 2.13 4.707 4.708 4.707h5.138V25.77H4.631z"
+                  />
+                </svg>
+              </button>
+            </div>
+            <div
+              class="react-flow__panel react-flow__attribution bottom right"
+              data-message="Please only hide this attribution when you are subscribed to React Flow Pro: https://pro.reactflow.dev"
+            >
+              <a
+                aria-label="React Flow attribution"
+                href="https://reactflow.dev"
+                rel="noopener noreferrer"
+                target="_blank"
+              >
+                React Flow
+              </a>
+            </div>
+            <div
+              id="react-flow__node-desc-1"
+              style="display: none;"
+            >
+              Press enter or space to select a node. You can then use the arrow keys to move the node around. Press delete to remove it and escape to cancel.
+            </div>
+            <div
+              id="react-flow__edge-desc-1"
+              style="display: none;"
+            >
+              Press enter or space to select an edge. You can then press delete to remove it or escape to cancel.
+            </div>
+            <div
+              aria-atomic="true"
+              aria-live="assertive"
+              id="react-flow__aria-live-1"
+              style="position: absolute; width: 1px; height: 1px; margin: -1px; border: 0px; padding: 0px; overflow: hidden; clip: rect(0px, 0px, 0px, 0px); clip-path: inset(100%);"
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>

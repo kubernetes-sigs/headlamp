@@ -42,6 +42,9 @@
   "Cluster IPs": "",
   "Cluster Trust Bundles": "",
   "Cluster selector": "Pemilih kluster",
+  "Cluster-wide": "",
+  "ClusterRole": "",
+  "ClusterRoleBinding": "",
   "Command": "Perintah",
   "Completed Indexes": "",
   "Completion Mode": "",
@@ -238,6 +241,7 @@
   "Protocol": "Protokol",
   "Provisioner": "Penyedia",
   "QoS Class": "Kelas QoS",
+  "RBAC Visualizer": "",
   "Readiness Gates": "Gerbang Kesiapan",
   "Ready": "Siap",
   "Reclaim Policy": "Kebijakan Klaim Ulang",
@@ -264,6 +268,7 @@
   "Revision History Limit": "",
   "Role": "Peran",
   "Role Bindings": "Pengikatan Peran",
+  "RoleBinding": "",
   "Roles": "Peran",
   "RollingUpdate. Max unavailable: {{ maxUnavailable }}, max surge: {{ maxSurge }}": "RollingUpdate. Maks tidak tersedia: {{ maxUnavailable }}, lonjakan maks: {{ maxSurge }}",
   "Rules": "Aturan",
@@ -359,5 +364,7 @@
   "toggle field visibility": "hidupkan/matikan visibilitas bidang",
   "{{ loaded }} loaded": "",
   "{{ loaded }} of ~{{ total }}": "",
-  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} yang lalu)"
+  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} yang lalu)",
+  "{{count}} rules_other": "",
+  "{{count}} rules_zero": ""
 }

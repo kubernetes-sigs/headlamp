@@ -42,6 +42,9 @@
   "Cluster IPs": "",
   "Cluster Trust Bundles": "",
   "Cluster selector": "クラスターセレクター",
+  "Cluster-wide": "",
+  "ClusterRole": "",
+  "ClusterRoleBinding": "",
   "Command": "コマンド",
   "Completed Indexes": "",
   "Completion Mode": "",
@@ -238,6 +241,7 @@
   "Protocol": "プロトコル",
   "Provisioner": "プロビジョナー",
   "QoS Class": "QoS クラス",
+  "RBAC Visualizer": "",
   "Readiness Gates": "準備ゲート",
   "Ready": "",
   "Reclaim Policy": "再利用ポリシー",
@@ -264,6 +268,7 @@
   "Revision History Limit": "",
   "Role": "ロール",
   "Role Bindings": "ロールバインディング",
+  "RoleBinding": "",
   "Roles": "ロール",
   "RollingUpdate. Max unavailable: {{ maxUnavailable }}, max surge: {{ maxSurge }}": "ローリングアップデート。最大利用不可: {{ maxUnavailable }}, 最大サージ: {{ maxSurge }}",
   "Rules": "ルール",
@@ -359,5 +364,7 @@
   "toggle field visibility": "フィールド表示の切り替え",
   "{{ loaded }} loaded": "",
   "{{ loaded }} of ~{{ total }}": "",
-  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} 前)"
+  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} 前)",
+  "{{count}} rules_other": "",
+  "{{count}} rules_zero": ""
 }

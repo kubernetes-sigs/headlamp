@@ -42,6 +42,9 @@
   "Cluster IPs": "",
   "Cluster Trust Bundles": "",
   "Cluster selector": "Küme seçici",
+  "Cluster-wide": "",
+  "ClusterRole": "",
+  "ClusterRoleBinding": "",
   "Command": "Komut",
   "Completed Indexes": "",
   "Completion Mode": "",
@@ -238,6 +241,7 @@
   "Protocol": "Protokol",
   "Provisioner": "Sağlayıcı",
   "QoS Class": "QoS Sınıfı",
+  "RBAC Visualizer": "",
   "Readiness Gates": "Hazırlık Geçitleri",
   "Ready": "Hazır",
   "Reclaim Policy": "Geri Kazanma İlkesi",
@@ -264,6 +268,7 @@
   "Revision History Limit": "",
   "Role": "Rol",
   "Role Bindings": "Rol Bağlamaları",
+  "RoleBinding": "",
   "Roles": "Roller",
   "RollingUpdate. Max unavailable: {{ maxUnavailable }}, max surge: {{ maxSurge }}": "RollingUpdate. Maksimum kullanılamayan: {{ maxUnavailable }}, maksimum aşırı yük: {{ maxSurge }}",
   "Rules": "Kurallar",
@@ -359,5 +364,8 @@
   "toggle field visibility": "alan görünürlüğünü aç/kapat",
   "{{ loaded }} loaded": "",
   "{{ loaded }} of ~{{ total }}": "",
-  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} önce)"
+  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} önce)",
+  "{{count}} rules_one": "",
+  "{{count}} rules_other": "",
+  "{{count}} rules_zero": ""
 }

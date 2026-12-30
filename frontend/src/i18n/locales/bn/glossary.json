@@ -42,6 +42,9 @@
   "Cluster IPs": "Cluster IP সমূহ",
   "Cluster Trust Bundles": "",
   "Cluster selector": "Cluster নির্বাচক",
+  "Cluster-wide": "",
+  "ClusterRole": "",
+  "ClusterRoleBinding": "",
   "Command": "কমান্ড",
   "Completed Indexes": "সম্পন্ন ইনডেক্স",
   "Completion Mode": "সম্পন্নতার Mode",
@@ -238,6 +241,7 @@
   "Protocol": "প্রোটোকল",
   "Provisioner": "Provisioner",
   "QoS Class": "QoS ক্লাস",
+  "RBAC Visualizer": "",
   "Readiness Gates": "রেডিনেস গেট",
   "Ready": "প্রস্তুত",
   "Reclaim Policy": "রিক্লেইম পলিসি",
@@ -264,6 +268,7 @@
   "Revision History Limit": "রিভিশন ইতিহাস সীমা",
   "Role": "রোল",
   "Role Bindings": "রোল বাইন্ডিং",
+  "RoleBinding": "",
   "Roles": "রোল",
   "RollingUpdate. Max unavailable: {{ maxUnavailable }}, max surge: {{ maxSurge }}": "RollingUpdate। সর্বোচ্চ অনুপলব্ধ: {{ maxUnavailable }}, সর্বোচ্চ বাড়তি: {{ maxSurge }}",
   "Rules": "নিয়ম",
@@ -359,5 +364,8 @@
   "toggle field visibility": "ফিল্ড দৃশ্যমানতা Toggle করুন",
   "{{ loaded }} loaded": "",
   "{{ loaded }} of ~{{ total }}": "",
-  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} আগে)"
+  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} আগে)",
+  "{{count}} rules_one": "",
+  "{{count}} rules_other": "",
+  "{{count}} rules_zero": ""
 }

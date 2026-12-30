@@ -42,6 +42,9 @@
   "Cluster IPs": "클러스터 IP",
   "Cluster Trust Bundles": "클러스터 트러스트 번들",
   "Cluster selector": "클러스터 선택",
+  "Cluster-wide": "",
+  "ClusterRole": "",
+  "ClusterRoleBinding": "",
   "Command": "명령어",
   "Completed Indexes": "완료된 인덱스",
   "Completion Mode": "완료 모드",
@@ -238,6 +241,7 @@
   "Protocol": "프로토콜",
   "Provisioner": "프로비저너",
   "QoS Class": "QoS 클래스",
+  "RBAC Visualizer": "",
   "Readiness Gates": "준비 상태 게이트",
   "Ready": "준비됨",
   "Reclaim Policy": "복구 정책",
@@ -264,6 +268,7 @@
   "Revision History Limit": "리비전 기록 제한",
   "Role": "역할",
   "Role Bindings": "역할 바인딩",
+  "RoleBinding": "",
   "Roles": "역할",
   "RollingUpdate. Max unavailable: {{ maxUnavailable }}, max surge: {{ maxSurge }}": "롤링 업데이트. 최대 사용 불가: {{ maxUnavailable }}, 최대 급증: {{ maxSurge }}",
   "Rules": "규칙",
@@ -359,5 +364,7 @@
   "toggle field visibility": "필드 가시성 전환",
   "{{ loaded }} loaded": "{{ loaded }}개 로드됨",
   "{{ loaded }} of ~{{ total }}": "약 {{ total }}개 중 {{ loaded }}개",
-  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} 전)"
+  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} 전)",
+  "{{count}} rules_other": "",
+  "{{count}} rules_zero": ""
 }

@@ -42,6 +42,9 @@
   "Cluster IPs": "",
   "Cluster Trust Bundles": "",
   "Cluster selector": "क्लस्टर चयनकर्ता",
+  "Cluster-wide": "",
+  "ClusterRole": "",
+  "ClusterRoleBinding": "",
   "Command": "कमांड",
   "Completed Indexes": "",
   "Completion Mode": "",
@@ -238,6 +241,7 @@
   "Protocol": "प्रोटोकॉल",
   "Provisioner": "प्रोविजनर",
   "QoS Class": "QoS क्लास",
+  "RBAC Visualizer": "",
   "Readiness Gates": "रेडीनेस गेट्स",
   "Ready": "",
   "Reclaim Policy": "रिक्लेम पॉलिसी",
@@ -264,6 +268,7 @@
   "Revision History Limit": "",
   "Role": "रोल",
   "Role Bindings": "रोल बाइंडिंग्स",
+  "RoleBinding": "",
   "Roles": "भूमिकाएँ",
   "RollingUpdate. Max unavailable: {{ maxUnavailable }}, max surge: {{ maxSurge }}": "रोलिंगअपडेट। अधिकतम अनुपलब्ध: {{ maxUnavailable }}, अधिकतम वृद्धि: {{ maxSurge }}",
   "Rules": "रूल्स",
@@ -359,5 +364,8 @@
   "toggle field visibility": "फ़ील्ड दृश्यता टॉगल करें",
   "{{ loaded }} loaded": "",
   "{{ loaded }} of ~{{ total }}": "",
-  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} पहले)"
+  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} पहले)",
+  "{{count}} rules_one": "",
+  "{{count}} rules_other": "",
+  "{{count}} rules_zero": ""
 }

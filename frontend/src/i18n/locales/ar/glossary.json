@@ -42,6 +42,9 @@
   "Cluster IPs": "عناوين IP للعنقود",
   "Cluster Trust Bundles": "حزم الثقة للعنقود",
   "Cluster selector": "محدد المجموعة",
+  "Cluster-wide": "",
+  "ClusterRole": "",
+  "ClusterRoleBinding": "",
   "Command": "الأمر",
   "Completed Indexes": "الفهارس المكتملة",
   "Completion Mode": "وضع الإكمال",
@@ -238,6 +241,7 @@
   "Protocol": "البروتوكول",
   "Provisioner": "المزوّد",
   "QoS Class": "فئة QoS",
+  "RBAC Visualizer": "",
   "Readiness Gates": "بوابات الجاهزية",
   "Ready": "جاهز",
   "Reclaim Policy": "سياسة الاسترجاع",
@@ -264,6 +268,7 @@
   "Revision History Limit": "حد سجل المراجعات",
   "Role": "الدور",
   "Role Bindings": "ربط الأدوار",
+  "RoleBinding": "",
   "Roles": "الأدوار",
   "RollingUpdate. Max unavailable: {{ maxUnavailable }}, max surge: {{ maxSurge }}": "RollingUpdate. الحد الأقصى غير المتاح: {{ maxUnavailable }}, الحد الأقصى للزيادة: {{ maxSurge }}",
   "Rules": "القواعد",
@@ -359,5 +364,11 @@
   "toggle field visibility": "تبديل رؤية الحقل",
   "{{ loaded }} loaded": "تم تحميل {{ loaded }}",
   "{{ loaded }} of ~{{ total }}": "{{ loaded }} من أصل ~{{ total }}",
-  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} (منذ {{ abbrevTime }})"
+  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} (منذ {{ abbrevTime }})",
+  "{{count}} rules_few": "",
+  "{{count}} rules_many": "",
+  "{{count}} rules_one": "",
+  "{{count}} rules_other": "",
+  "{{count}} rules_two": "",
+  "{{count}} rules_zero": ""
 }

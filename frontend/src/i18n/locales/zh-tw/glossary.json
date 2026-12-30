@@ -42,6 +42,9 @@
   "Cluster IPs": "",
   "Cluster Trust Bundles": "",
   "Cluster selector": "叢集選擇器",
+  "Cluster-wide": "",
+  "ClusterRole": "",
+  "ClusterRoleBinding": "",
   "Command": "命令",
   "Completed Indexes": "",
   "Completion Mode": "",
@@ -238,6 +241,7 @@
   "Protocol": "通訊協定",
   "Provisioner": "供應商",
   "QoS Class": "QoS 類別",
+  "RBAC Visualizer": "",
   "Readiness Gates": "就緒閘道",
   "Ready": "已就緒",
   "Reclaim Policy": "回收策略",
@@ -264,6 +268,7 @@
   "Revision History Limit": "",
   "Role": "角色",
   "Role Bindings": "角色繫結",
+  "RoleBinding": "",
   "Roles": "角色",
   "RollingUpdate. Max unavailable: {{ maxUnavailable }}, max surge: {{ maxSurge }}": "滾動更新. 最大不可用: {{ maxUnavailable }}, 最大突增: {{ maxSurge }}",
   "Rules": "規則",
@@ -359,5 +364,7 @@
   "toggle field visibility": "切換欄位可見性",
   "{{ loaded }} loaded": "",
   "{{ loaded }} of ~{{ total }}": "",
-  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} 前)"
+  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} 前)",
+  "{{count}} rules_other": "",
+  "{{count}} rules_zero": ""
 }

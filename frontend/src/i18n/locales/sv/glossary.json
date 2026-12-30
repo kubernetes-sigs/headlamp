@@ -42,6 +42,9 @@
   "Cluster IPs": "",
   "Cluster Trust Bundles": "",
   "Cluster selector": "Klusterväljare",
+  "Cluster-wide": "",
+  "ClusterRole": "",
+  "ClusterRoleBinding": "",
   "Command": "Kommando",
   "Completed Indexes": "",
   "Completion Mode": "",
@@ -238,6 +241,7 @@
   "Protocol": "Protokoll",
   "Provisioner": "Etablerare",
   "QoS Class": "QoS-klass",
+  "RBAC Visualizer": "",
   "Readiness Gates": "Beredskapsgrindar",
   "Ready": "Klart",
   "Reclaim Policy": "Återtagningsprincip",
@@ -264,6 +268,7 @@
   "Revision History Limit": "",
   "Role": "Roll",
   "Role Bindings": "Rollbindningar",
+  "RoleBinding": "",
   "Roles": "Roller",
   "RollingUpdate. Max unavailable: {{ maxUnavailable }}, max surge: {{ maxSurge }}": "RollingUpdate. Maximalt otillgängligt: {{ maxUnavailable }}, maximal ökning: {{ maxSurge }}",
   "Rules": "Regler",
@@ -359,5 +364,8 @@
   "toggle field visibility": "växla fältsynlighet",
   "{{ loaded }} loaded": "",
   "{{ loaded }} of ~{{ total }}": "",
-  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} sedan)"
+  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} sedan)",
+  "{{count}} rules_one": "",
+  "{{count}} rules_other": "",
+  "{{count}} rules_zero": ""
 }
