@@ -386,7 +386,27 @@ describe('getDisplayMode and isSettingClusterDefined for cluster-scoped settings
       },
     });
     expect(isSettingClusterDefined(admin, 'clusters.*.allowedNamespaces', 'prod')).toBe(true);
-    expect(isSettingClusterDefined(admin, 'allowedNamespaces', 'prod')).toBe(true);
+    expect(isSettingClusterDefined(admin, 'allowedNamespaces', 'prod')).toBe(false);
+  });
+
+  it.each(['*', 'prod'])('keeps the %s cluster wrapper scoped to cluster settings', wrapper => {
+    const admin = applyAdminSettings(
+      parseAdminSettings({
+        clusterDefinedSettings: ['*'],
+        defaults: {
+          clusters: {
+            [wrapper]: {
+              $clusterDefined: [],
+              $value: { allowedNamespaces: ['admin'] },
+            },
+          },
+        },
+      })
+    );
+
+    expect(isSettingClusterDefined(admin, 'clusters.*.allowedNamespaces', 'prod')).toBe(false);
+    expect(isSettingClusterDefined(admin, 'timezone', 'prod')).toBe(true);
+    expect(isSettingClusterDefined(admin, 'plugins.example.address', 'prod')).toBe(true);
   });
 
   it.each([

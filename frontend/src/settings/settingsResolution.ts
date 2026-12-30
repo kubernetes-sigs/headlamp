@@ -63,25 +63,21 @@ export function isSettingClusterDefined(
 ): boolean {
   const clusterPath = stripClusterPrefix(path, clusterName);
   const relative = splitSettingsPath(clusterPath);
-  for (let i = relative.length; i >= 0; i--) {
+  const isClusterPath = clusterPath !== path;
+  for (let i = relative.length; i >= (isClusterPath ? 0 : 1); i--) {
     const parts = relative.slice(0, i);
-    const candidates = [
-      joinSettingsPath('clusters', clusterName, ...parts),
-      joinSettingsPath('clusters', '*', ...parts),
-      joinSettingsPath(...parts),
-    ];
+    const candidates = isClusterPath
+      ? [
+          joinSettingsPath('clusters', clusterName, ...parts),
+          joinSettingsPath('clusters', '*', ...parts),
+          parts.length ? joinSettingsPath(...parts) : 'clusters',
+        ]
+      : [joinSettingsPath(...parts)];
     for (const candidate of candidates) {
       const perSetting = getOwn(adminSettings.clusterDefined, candidate);
       if (Array.isArray(perSetting)) {
         return matchesClusterList(perSetting, clusterName);
       }
-    }
-  }
-
-  if (clusterPath !== path) {
-    const clusterRoot = getOwn(adminSettings.clusterDefined, 'clusters');
-    if (Array.isArray(clusterRoot)) {
-      return matchesClusterList(clusterRoot, clusterName);
     }
   }
 

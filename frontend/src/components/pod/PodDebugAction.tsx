@@ -30,6 +30,8 @@ import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 import { getCluster } from '../../lib/cluster';
 import Pod from '../../lib/k8s/pod';
+import { useTypedSelector } from '../../redux/hooks';
+import { arePodDebugSettingsReady } from '../../settings/podDebugSettings';
 import { useSetting } from '../../settings/useAdminSettings';
 import { Activity } from '../activity/Activity';
 import type { ActivityState } from '../activity/activitySlice';
@@ -64,13 +66,16 @@ export function PodDebugAction(props: PodDebugActionProps) {
   const activities = useSelector((state: { activity: ActivityState }) => state.activity.activities);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [selectedContainer, setSelectedContainer] = useState<string>('');
-  const cluster = getCluster();
+  const cluster = item?.cluster || getCluster();
+  const settingsReady = useTypedSelector(state =>
+    cluster ? arePodDebugSettingsReady(state.adminSettings, cluster) : false
+  );
   const isEnabledSetting = useSetting<boolean>(
     'clusters.*.podDebugTerminal.isEnabled',
     cluster ?? undefined
   );
 
-  if (item === null || cluster === null) {
+  if (item === null || !cluster || !settingsReady) {
     return null;
   }
 

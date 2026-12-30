@@ -26,7 +26,8 @@ import { getCluster } from '../../lib/cluster';
 import { KubeContainer, KubeContainerStatus } from '../../lib/k8s/cluster';
 import Pod from '../../lib/k8s/pod';
 import { Channel, useTerminalStream, XTerminalConnected } from '../../lib/k8s/useTerminalStream';
-import { useTypedSelector } from '../../redux/hooks';
+import { useAppStore, useTypedSelector } from '../../redux/hooks';
+import { arePodDebugSettingsReady } from '../../settings/podDebugSettings';
 
 /**
  * Props for PodDebugTerminal.
@@ -191,11 +192,16 @@ export function PodDebugTerminal(props: PodDebugTerminalProps) {
   const { item, targetContainer, onClose } = props;
   const { t } = useTranslation(['translation']);
   const { enqueueSnackbar } = useSnackbar();
+  const store = useAppStore();
   const [terminalContainerRef, setTerminalContainerRef] = useState<HTMLElement | null>(null);
   const exitSentRef = useRef(false);
   const pendingExitRef = useRef(false);
   const containerCreatedRef = useRef(false);
   const defaultPodDebugImage = useTypedSelector(state => state.config.defaultPodDebugImage);
+  const selectedCluster = item.cluster || getCluster();
+  const settingsReady = useTypedSelector(state =>
+    selectedCluster ? arePodDebugSettingsReady(state.adminSettings, selectedCluster) : true
+  );
   const defaultPodDebugImageRef = useRef(defaultPodDebugImage);
   const onCloseRef = useRef<() => void>(() => {});
   const isSuccessfulExitRef = useRef<(channel: number, text: string) => boolean>(() => false);
@@ -208,18 +214,26 @@ export function PodDebugTerminal(props: PodDebugTerminalProps) {
 
   const connectStream = useCallback(
     async (onDataCallback: (data: ArrayBuffer) => void, onConnect: () => void) => {
-      const cluster = getCluster();
+      const cluster = item.cluster || getCluster();
       if (!cluster) {
         enqueueSnackbar(t('translation|No cluster selected'), { variant: 'error' });
         return { stream: null };
       }
 
+      const { adminSettings } = store.getState();
+      if (!arePodDebugSettingsReady(adminSettings, cluster)) {
+        return { stream: null };
+      }
       const isEnabled =
-        resolveClusterSetting<boolean>('clusters.*.podDebugTerminal.isEnabled', cluster).value ??
-        true;
+        resolveClusterSetting<boolean>(
+          'clusters.*.podDebugTerminal.isEnabled',
+          cluster,
+          adminSettings
+        ).value ?? true;
       const debugImageSetting = resolveClusterSetting<string>(
         'clusters.*.podDebugTerminal.debugImage',
-        cluster
+        cluster,
+        adminSettings
       ).value;
       const debugImage =
         debugImageSetting || defaultPodDebugImageRef.current || DEFAULT_POD_DEBUG_IMAGE;
@@ -280,7 +294,7 @@ export function PodDebugTerminal(props: PodDebugTerminalProps) {
     },
     // xtermRef is a stable ref object from useTerminalStream — safe to omit
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [enqueueSnackbar, item, t, targetContainer]
+    [enqueueSnackbar, item, store, t, targetContainer]
   );
 
   const errorHandlers = useMemo(
@@ -296,6 +310,7 @@ export function PodDebugTerminal(props: PodDebugTerminalProps) {
 
   const { xtermRef, streamRef, send } = useTerminalStream({
     containerRef: terminalContainerRef,
+    enabled: settingsReady,
     connectStream,
     onClose: handleTerminalClose,
     errorHandlers,

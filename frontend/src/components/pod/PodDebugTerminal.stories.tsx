@@ -15,11 +15,15 @@
  */
 
 import Box from '@mui/material/Box';
+import { configureStore } from '@reduxjs/toolkit';
 import { Meta, StoryFn } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
 import { useEffect } from 'react';
 import { expect } from 'storybook/test';
 import Pod from '../../lib/k8s/pod';
+import reducers from '../../redux/reducers/reducers';
+import { setAdminSettings } from '../../settings/adminSettingsSlice';
+import { parseAdminSettings } from '../../settings/parseAdminSettings';
 import { API_BASE, TestContext } from '../../test';
 import { PodDebugTerminal } from './PodDebugTerminal';
 
@@ -137,6 +141,9 @@ export default {
   component: PodDebugTerminal,
   decorators: [
     Story => {
+      const store = configureStore({ reducer: reducers });
+      store.dispatch(setAdminSettings(parseAdminSettings({})));
+
       // Initialize cluster settings with debug enabled
       localStorage.setItem(
         'cluster_settings.default',
@@ -162,7 +169,7 @@ export default {
         }, []);
 
         return (
-          <TestContext>
+          <TestContext store={store}>
             <Story />
           </TestContext>
         );
