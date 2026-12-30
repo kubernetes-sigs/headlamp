@@ -297,4 +297,30 @@ describe('Table grouping with pagination and selection', () => {
     expect(headings).toHaveLength(2);
     headings.forEach(heading => expect(within(heading).queryByRole('checkbox')).toBeNull());
   });
+
+  it('shows No results found across visible columns when filtering a grouped table matches nothing', () => {
+    renderTable({
+      enableRowSelection: true,
+      initialState: { expanded: true, globalFilter: 'no-such-item', showGlobalFilter: true },
+      state: { grouping: ['team'], columnVisibility: {} },
+    });
+
+    const table = screen.getByRole('table');
+    const headerCount = table.querySelectorAll('thead th').length;
+    expect(headerCount).toBe(3);
+
+    const bodyRows = table.querySelectorAll('tbody tr');
+    expect(bodyRows).toHaveLength(1);
+    const cell = within(bodyRows[0] as HTMLElement).getByRole('cell');
+    expect(cell).toHaveTextContent('No results found');
+    expect(cell).toBeVisible();
+    expect(cell).toHaveAttribute('colspan', String(headerCount));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+
+    expect(table.querySelector('tbody')).not.toHaveTextContent('No results found');
+    expect(
+      screen.getAllByRole('row').filter(row => row.querySelector('[aria-expanded]'))
+    ).toHaveLength(2);
+  });
 });
