@@ -218,6 +218,13 @@ const defaultRoutes: { [routeName: string]: Route } = {
     sidebar: 'cluster',
     component: () => <Overview />,
   },
+  views: {
+    path: '/views',
+    exact: true,
+    name: 'Views',
+    sidebar: 'views',
+    component: React.lazy(() => import('../../components/cluster/ClusterChartViews')),
+  },
   chooser: {
     path: '/',
     exact: true,

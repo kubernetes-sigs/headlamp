@@ -78,13 +78,15 @@ export function hasAKSManagedNodes(nodes: Node[]): boolean {
  * (reason=Upgrade and reason=Surge) and merges the results.
  * Shared by StatusCharts and UpgradeVisualizationPanel.
  */
-export function useIsUpgradeDetected(): boolean {
+export function useIsUpgradeDetected(cluster?: string): boolean {
   const { items: upgradeReasonEvents } = Event.useList({
+    ...(cluster ? { cluster } : {}),
     limit: 500,
     fieldSelector: 'reason=Upgrade',
   });
 
   const { items: surgeReasonEvents } = Event.useList({
+    ...(cluster ? { cluster } : {}),
     limit: 500,
     fieldSelector: 'reason=Surge',
   });
