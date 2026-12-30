@@ -15,10 +15,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getCluster } from '../../../cluster';
 import { clusterRequest } from './clusterRequests';
 import { metrics } from './metricsApi';
 
+vi.mock('../../../../helpers/debugVerbose', () => ({ isDebugVerbose: vi.fn() }));
 vi.mock('../../../cluster', () => ({ getCluster: vi.fn() }));
 vi.mock('./clusterRequests', () => ({ clusterRequest: vi.fn() }));
 
@@ -100,5 +102,40 @@ describe('metrics', () => {
     const cancelDefault = await metrics(url, vi.fn());
     expect(clusterRequest).toHaveBeenLastCalledWith(url, { cluster: 'current-cluster' });
     cancelDefault();
+  });
+
+  it('keeps polling after a failure without an onError handler', async () => {
+    vi.mocked(clusterRequest).mockRejectedValue(new Error('metrics unavailable'));
+    const onMetrics = vi.fn();
+
+    const cancel = await metrics(url, onMetrics);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(clusterRequest).toHaveBeenCalledTimes(1);
+    expect(onMetrics).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(clusterRequest).toHaveBeenCalledTimes(2);
+    expect(onMetrics).not.toHaveBeenCalled();
+
+    cancel();
+  });
+
+  it('logs the error only when debug verbose is enabled', async () => {
+    const error = new Error('metrics unavailable');
+    vi.mocked(clusterRequest).mockRejectedValue(error);
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+
+    vi.mocked(isDebugVerbose).mockReturnValue(false);
+    const cancelQuiet = await metrics(url, vi.fn(), vi.fn());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(isDebugVerbose).toHaveBeenCalledWith('k8s/apiProxy@metrics');
+    expect(debug).not.toHaveBeenCalled();
+    cancelQuiet();
+
+    vi.mocked(isDebugVerbose).mockReturnValue(true);
+    const cancelVerbose = await metrics(url, vi.fn(), vi.fn());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(debug).toHaveBeenCalledExactlyOnceWith('k8s/apiProxy@metrics', { err: error, url });
+    cancelVerbose();
   });
 });
