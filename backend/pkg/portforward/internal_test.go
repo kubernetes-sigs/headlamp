@@ -1196,7 +1196,7 @@ func TestCheckIfPodIsRunning(t *testing.T) {
 
 func TestInitPortForwarder(t *testing.T) {
 	fwd, stopChan, readyChan, errOut, err := initPortForwarder(
-		&rest.Config{Host: "https://127.0.0.1:6443"}, "default", "web-0", "8080:80", "80",
+		&rest.Config{Host: "https://127.0.0.1:6443"}, "default", "web-0", "8080:80", "80", "",
 	)
 	require.NoError(t, err)
 	assert.NotNil(t, fwd)
@@ -1205,7 +1205,7 @@ func TestInitPortForwarder(t *testing.T) {
 	assert.NotNil(t, errOut)
 
 	fwd, stopChan, readyChan, errOut, err = initPortForwarder(
-		&rest.Config{Host: "://bad"}, "default", "web-0", "8080:80", "80",
+		&rest.Config{Host: "://bad"}, "default", "web-0", "8080:80", "80", "",
 	)
 	require.Error(t, err)
 	assert.Nil(t, fwd)

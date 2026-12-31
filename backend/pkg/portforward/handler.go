@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -70,6 +71,26 @@ var portForwardBodyReadTimeout = 5 * time.Second
 
 var inFlightPortForwards sync.Map
 
+const (
+	defaultListenAddress = "localhost"
+	allInterfacesAddress = "0.0.0.0"
+)
+
+// allInterfacesAllowed says whether a forward may listen on 0.0.0.0. The
+// Docker Desktop extension needs it, because its backend runs in a container
+// and connections come in through published ports, not the container's
+// loopback. It stays off in-cluster, where 0.0.0.0 would let other pods reach
+// the forward.
+var allInterfacesAllowed atomic.Bool
+
+// SetAllInterfacesAllowed sets whether a forward may listen on 0.0.0.0 and
+// returns a function that restores the previous value, for tests.
+func SetAllInterfacesAllowed(allowed bool) (restore func()) {
+	previous := allInterfacesAllowed.Swap(allowed)
+
+	return func() { allInterfacesAllowed.Store(previous) }
+}
+
 type portForwardRequest struct {
 	ID               string `json:"id"`
 	Namespace        string `json:"namespace"`
@@ -78,6 +99,7 @@ type portForwardRequest struct {
 	ServiceNamespace string `json:"serviceNamespace"`
 	TargetPort       string `json:"targetPort"`
 	Port             string `json:"port"`
+	Address          string `json:"address"`
 }
 
 func validatePortForwardID(id string) error {
@@ -192,7 +214,23 @@ func (p *portForwardRequest) Validate() error {
 		}
 	}
 
-	return nil
+	return validateListenAddress(p.Address)
+}
+
+// validateListenAddress accepts the local addresses the frontend sends.
+func validateListenAddress(address string) error {
+	switch address {
+	case "", defaultListenAddress, "127.0.0.1":
+		return nil
+	case allInterfacesAddress:
+		if !allInterfacesAllowed.Load() {
+			return fmt.Errorf("address %s is not allowed when running in-cluster", allInterfacesAddress)
+		}
+
+		return nil
+	default:
+		return fmt.Errorf("invalid address: must be localhost, 127.0.0.1 or %s", allInterfacesAddress)
+	}
 }
 
 type portForward struct {
@@ -207,6 +245,7 @@ type portForward struct {
 	cacheKey         string       `json:"-"`
 	Port             string       `json:"port"`
 	TargetPort       string       `json:"targetPort"`
+	Address          string       `json:"address"`
 	Status           string       `json:"status"`
 	Error            string       `json:"error"`
 	rConf            *rest.Config `json:"-"` // needed for reconnect on pod restart
@@ -489,9 +528,10 @@ func buildPortForwardURL(host, namespace, podName, targetPort string) (*url.URL,
 }
 
 // initPortForwarder sets up the SPDY dialer and creates a new port forwarder.
-// It requires a REST config, namespace, pod name, and the port mapping string (e.g., "8080:80").
+// It requires a REST config, namespace, pod name, the port mapping string (e.g., "8080:80")
+// and the local address to listen on.
 // It returns the port forwarder instance, stop/ready channels, an error buffer, or an error.
-func initPortForwarder(rConf *rest.Config, namespace, podName, portMapping, targetPort string) (
+func initPortForwarder(rConf *rest.Config, namespace, podName, portMapping, targetPort, address string) (
 	*portforward.PortForwarder, chan struct{}, chan struct{}, *bytes.Buffer, error,
 ) {
 	roundTripper, upgrader, err := spdy.RoundTripperFor(rConf)
@@ -514,7 +554,12 @@ func initPortForwarder(rConf *rest.Config, namespace, podName, portMapping, targ
 	stopChan, readyChan := make(chan struct{}), make(chan struct{}, 1)
 	out, errOut := new(bytes.Buffer), new(bytes.Buffer)
 
-	forwarder, err := portforward.New(dialer, []string{portMapping}, stopChan, readyChan, out, errOut)
+	if address == "" {
+		address = defaultListenAddress
+	}
+
+	forwarder, err := portforward.NewOnAddresses(
+		dialer, []string{address}, []string{portMapping}, stopChan, readyChan, out, errOut)
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("failed to create portforwarder: %w", err)
 	}
@@ -775,7 +820,7 @@ func tryReconnectOnce(
 	portMapping := pfDetails.Port + ":" + pfDetails.TargetPort
 
 	forwarder, stopChan, readyChan, errOut, err := initPortForwarder(
-		pfDetails.rConf, podNamespace, newPod, portMapping, pfDetails.TargetPort,
+		pfDetails.rConf, podNamespace, newPod, portMapping, pfDetails.TargetPort, pfDetails.Address,
 	)
 	if err != nil {
 		logger.Log(logger.LevelError, logParams, err, "re-initializing port forwarder")
@@ -985,7 +1030,7 @@ func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{
 	)
 
 	forwarder, stopChan, readyChan, errOut, errInit = initPortForwarder(
-		rConf, p.Namespace, p.Pod, portMapping, p.TargetPort,
+		rConf, p.Namespace, p.Pod, portMapping, p.TargetPort, p.Address,
 	)
 	if errInit != nil {
 		return fmt.Errorf("failed to initialize port forwarder: %w", errInit)
@@ -1002,6 +1047,7 @@ func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{
 		Service:          p.Service,
 		ServiceNamespace: p.ServiceNamespace,
 		TargetPort:       p.TargetPort,
+		Address:          p.Address,
 		Status:           RUNNING,
 		Port:             p.Port,
 		Error:            "",
