@@ -323,7 +323,9 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
       const allLogs: string[] = [];
       Object.entries(logsData).forEach(([podName, podLogs]) => {
         podLogs.forEach(log => {
-          allLogs.push(`[${podName}] ${log}`);
+          // A pod can exit without a newline before the next pod's entry.
+          const line = log.endsWith('\n') ? log : `${log}\n`;
+          allLogs.push(`[${podName}] ${line}`);
         });
       });
 
