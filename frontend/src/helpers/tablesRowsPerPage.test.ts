@@ -62,6 +62,12 @@ describe('getTablesRowsPerPage', () => {
     localStorage.clear();
   });
 
+  test('ignores a saved value that the table does not offer', () => {
+    localStorage.setItem('tables_rows_per_page', '50');
+    expect(getTablesRowsPerPage(10, [10, 20])).toBe(10);
+    expect(getTablesRowsPerPage(15, [15, 25, 50])).toBe(50);
+  });
+
   test('returns the default value when stored value is decimal', () => {
     localStorage.setItem('tables_rows_per_page', '10.5');
 
