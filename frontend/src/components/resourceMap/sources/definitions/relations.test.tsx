@@ -396,6 +396,28 @@ describe('useGetAllRelations', () => {
     ).toBe(false);
   });
 
+  it('does not fail on a role binding without subjects', () => {
+    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    const { result } = renderUseGetAllRelations();
+    const toServiceAccount = relationById(result.current, 'rolebinding-sa');
+    const reader = serviceAccount({ uid: 'reader', name: 'reader', namespace: 'namespace-a' });
+    const bindingWith = (subjects?: Record<string, any>[]) =>
+      roleBinding(
+        { uid: 'binding', name: 'readers', namespace: 'namespace-a' },
+        { kind: 'Role', name: 'view' },
+        subjects
+      );
+
+    // The API leaves subjects out when a binding has none.
+    expect(toServiceAccount.predicate(node(bindingWith()), node(reader))).toBe(false);
+    expect(
+      toServiceAccount.predicate(
+        node(bindingWith([{ kind: 'ServiceAccount', name: 'reader' }])),
+        node(reader)
+      )
+    ).toBe(true);
+  });
+
   it('reserves the cluster scoped RBAC relation IDs against plugin registrations', () => {
     vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
