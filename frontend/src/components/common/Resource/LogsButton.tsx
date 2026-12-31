@@ -565,9 +565,14 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
             const podIndex = event.target.value as number | 'all';
             setSelectedPodIndex(podIndex);
             if (podIndex !== 'all') {
-              const podContainers = podContainerNames(pods[podIndex]);
-              if (podContainers.length > 0 && !podContainers.includes(selectedContainer)) {
-                setSelectedContainer(podContainers[0]);
+              const pod = pods[podIndex];
+              const podContainers = podContainerNames(pod);
+              const nextContainer = podContainers.includes(selectedContainer)
+                ? selectedContainer
+                : podContainers[0] ?? selectedContainer;
+              setSelectedContainer(nextContainer);
+              if (!hasRestarted(pod, nextContainer)) {
+                setShowPrevious(false);
               }
             }
             clearLogs();
