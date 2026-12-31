@@ -267,4 +267,48 @@ describe('v1 api factories', () => {
     });
     expect(crClient.isNamespaced).toBe(false);
   });
+
+  it('skips endpoints that previously returned 404 in repeatStreamFunc', async () => {
+    const mockStream = vi.mocked(streamResultsForCluster);
+    mockStream.mockReset();
+
+    const firstCancel = vi.fn();
+    const secondCancel = vi.fn();
+    const thirdCancel = vi.fn();
+
+    mockStream
+      // 1st call -> endpoint 1 returns 404
+      .mockImplementationOnce(async (_url, { errCb: innerErrCb }) => {
+        queueMicrotask(() => {
+          if (innerErrCb) {
+            innerErrCb(Object.assign(new Error('404'), { status: 404 }), firstCancel);
+          }
+        });
+        return firstCancel;
+      })
+      // 1st call -> falls back to endpoint 2 (succeeds)
+      .mockResolvedValueOnce(secondCancel)
+      // 2nd call -> should skip endpoint 1 and go straight to endpoint 2
+      .mockResolvedValueOnce(thirdCancel);
+
+    const api = apiFactory(
+      ['old.example.com', 'v1', 'widgets'],
+      ['new.example.com', 'v1', 'widgets']
+    );
+
+    const cb = vi.fn();
+    const errCb = vi.fn();
+
+    await api.list(cb, errCb);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mockStream).toHaveBeenCalledTimes(2);
+    expect(firstCancel).toHaveBeenCalledTimes(1);
+
+    mockStream.mockClear();
+
+    await api.list(cb, errCb);
+    expect(mockStream).toHaveBeenCalledTimes(1);
+    expect(mockStream.mock.calls[0][0]).toContain('new.example.com');
+    expect(errCb).not.toHaveBeenCalled();
+  });
 });
