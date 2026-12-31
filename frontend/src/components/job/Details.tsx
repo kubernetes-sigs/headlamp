@@ -33,6 +33,7 @@ import {
 import JobSuspendButton from './JobSuspendButton';
 import { jobSuspendKey } from './jobSuspendState';
 import { makeJobStatusLabel } from './List';
+import PodFailurePolicySection from './PodFailurePolicySection';
 
 export default function JobDetails(props: { name?: string; namespace?: string; cluster?: string }) {
   const params = useParams<{ namespace: string; name: string }>();
@@ -197,6 +198,14 @@ export default function JobDetails(props: { name?: string; namespace?: string; c
                 id: 'headlamp.job-conditions',
                 section: <ConditionsSection resource={item?.jsonData} />,
               },
+              ...(item.spec?.podFailurePolicy?.rules?.length
+                ? [
+                    {
+                      id: 'headlamp.job-pod-failure-policy',
+                      section: <PodFailurePolicySection job={item} />,
+                    },
+                  ]
+                : []),
               {
                 id: 'headlamp.job-owned-pods',
                 section: <OwnedPodsSection resource={item} />,
