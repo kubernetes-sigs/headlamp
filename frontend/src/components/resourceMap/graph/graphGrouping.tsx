@@ -479,7 +479,7 @@ const getConnectedComponents = (nodes: GraphNode[], edges: GraphEdge[]): GraphNo
 
   // Only log to console if debug flag is set
   if (typeof window !== 'undefined' && (window as any).__HEADLAMP_DEBUG_PERFORMANCE__) {
-    console.log(
+    console.debug(
       `[ResourceMap Performance] getConnectedComponents: ${totalTime.toFixed(
         2
       )}ms (lookup: ${lookupTime.toFixed(2)}ms, component detection: ${componentTime.toFixed(
@@ -728,7 +728,7 @@ export function groupGraph(
 
   // Only log to console if debug flag is set
   if (typeof window !== 'undefined' && (window as any).__HEADLAMP_DEBUG_PERFORMANCE__) {
-    console.log(
+    console.debug(
       `[ResourceMap Performance] groupGraph: ${totalTime.toFixed(
         2
       )}ms (grouping: ${groupingTime.toFixed(2)}ms, sorting: ${sortTime.toFixed(2)}ms, groupBy: ${
