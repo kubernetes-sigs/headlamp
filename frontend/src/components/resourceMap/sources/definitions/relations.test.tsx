@@ -42,6 +42,7 @@ import TCPRoute from '../../../../lib/k8s/tcpRoute';
 import UDPRoute from '../../../../lib/k8s/udpRoute';
 import { useNamespaces } from '../../../../redux/filterSlice';
 import { TestContext } from '../../../../test';
+import { groupGraph } from '../../graph/graphGrouping';
 import { GraphNode, Relation } from '../../graph/graphModel';
 import { makeKubeSourceId } from './graphDefinitionUtils';
 import {
@@ -395,6 +396,50 @@ describe('useGetAllRelations', () => {
       )
     ).toBe(false);
   });
+
+  it.each([
+    ['rolebinding-clusterrole', roleBinding],
+    ['clusterrolebinding-clusterrole', clusterRoleBinding],
+  ] as const)(
+    'keeps %s bindings that share a ClusterRole in separate groups',
+    (id, makeBinding) => {
+      vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+      const { result } = renderUseGetAllRelations();
+      const relation = relationById(result.current, id);
+      const bindings = ['team-a', 'team-b'].map(team =>
+        makeBinding(
+          {
+            uid: team,
+            name: team,
+            namespace: makeBinding === roleBinding ? team : undefined,
+          },
+          { kind: 'ClusterRole', name: 'view' }
+        )
+      );
+      const view = clusterRole({ uid: 'view', name: 'view' });
+
+      const edges = bindings.map(binding => {
+        expect(relation.predicate(node(binding), node(view))).toBe(true);
+        return {
+          ...relation.edgeAttributes?.(node(binding), node(view)),
+          id: `${binding.metadata.uid}-view`,
+          source: binding.metadata.uid,
+          target: 'view',
+        };
+      });
+      const grouped = groupGraph([...bindings, view].map(node), edges, {
+        namespaces: [],
+        k8sNodes: [],
+      });
+
+      expect(grouped.nodes).toHaveLength(2);
+      grouped.nodes?.forEach((group, index) => {
+        const uids = group.nodes?.map(it => it.kubeObject?.metadata.uid);
+        expect(uids).toHaveLength(2);
+        expect(uids).toEqual(expect.arrayContaining([bindings[index].metadata.uid, 'view']));
+      });
+    }
+  );
 
   it('reserves the cluster scoped RBAC relation IDs against plugin registrations', () => {
     vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);

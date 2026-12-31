@@ -399,7 +399,10 @@ const roleBindingToClusterRole = makeRelation(
   RoleBinding,
   ClusterRole,
   (binding, clusterRole) =>
-    binding.roleRef.kind === 'ClusterRole' && clusterRole.metadata.name === binding.roleRef.name
+    binding.roleRef.kind === 'ClusterRole' && clusterRole.metadata.name === binding.roleRef.name,
+  // Unrelated teams are usually granted the same built-in roles, so splitting the ClusterRole
+  // out keeps it from merging all of their workloads into a single group.
+  () => ({ nonGroupingSide: 'target' })
 );
 
 const roleBindingToServiceAccount = makeRelation(
@@ -416,7 +419,8 @@ const clusterRoleBindingToClusterRole = makeRelation(
   'clusterrolebinding-clusterrole',
   ClusterRoleBinding,
   ClusterRole,
-  (binding, role) => role.metadata.name === binding.roleRef.name
+  (binding, role) => role.metadata.name === binding.roleRef.name,
+  () => ({ nonGroupingSide: 'target' })
 );
 
 const clusterRoleBindingToServiceAccount = makeRelation(
