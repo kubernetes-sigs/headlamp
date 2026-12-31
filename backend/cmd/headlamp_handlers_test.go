@@ -881,6 +881,29 @@ func TestHandleClusterRenameErrors(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, rr2.Code)
 }
 
+func TestHandleClusterRenameRejectsPathSeparatorInNewName(t *testing.T) {
+	c, path := newManagedDeletionTestConfig(t)
+	c.AllowKubeconfigChanges = true
+
+	ctx := context.Background()
+	spanReq := httptest.NewRequestWithContext(ctx, http.MethodPut, "/cluster/selected", nil)
+	_, span := telemetry.CreateSpan(ctx, spanReq, "test", "rename")
+	defer span.End()
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPut, "/cluster/selected", nil)
+	err := c.handleClusterRename(rr, req, "selected", RenameClusterRequest{
+		NewClusterName: "team/prod",
+		Source:         "kubeconfig",
+	}, ctx, span)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "path separators")
+	assert.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
+
+	// The stored kubeconfig must be unchanged.
+	assert.NotContains(t, string(readClusterDeletionConfig(t, path)), "team/prod")
+}
+
 func TestHandleNodeDrainAndStatusValidation(t *testing.T) {
 	cfg := newCmdTestConfig(t)
 
