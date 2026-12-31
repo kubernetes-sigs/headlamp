@@ -17,7 +17,6 @@
 import Box from '@mui/material/Box';
 import Chip from '@mui/material/Chip';
 import { styled } from '@mui/system';
-import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import ResourceQuota from '../../lib/k8s/resourceQuota';
@@ -39,6 +38,16 @@ const PaddedChip = styled(Chip)({
   paddingTop: '2px',
   paddingBottom: '2px',
 });
+
+function renderQuotaChips(entries: string[]) {
+  return (
+    <WrappingBox>
+      {entries.map(entry => (
+        <PaddedChip key={entry.split(':', 1)[0]} label={entry} variant="outlined" size="small" />
+      ))}
+    </WrappingBox>
+  );
+}
 
 export interface ResourceQuotaProps {
   resourceQuotas: ResourceQuota[] | null;
@@ -72,25 +81,13 @@ export function ResourceQuotaRenderer(props: ResourceQuotaProps) {
           id: 'requests',
           label: t('translation|Request'),
           getValue: item => item.requests.join(', '),
-          render: item => {
-            const requests: ReactNode[] = [];
-            item.requests.forEach((request: string) => {
-              requests.push(<PaddedChip label={request} variant="outlined" size="small" />);
-            });
-            return <WrappingBox>{requests}</WrappingBox>;
-          },
+          render: item => renderQuotaChips(item.requests),
         },
         {
           id: 'limits',
           label: t('translation|Limit'),
           getValue: item => item?.limits?.join(', '),
-          render: item => {
-            const limits: ReactNode[] = [];
-            item.limits.forEach((limit: string) => {
-              limits.push(<PaddedChip label={limit} variant="outlined" size="small" />);
-            });
-            return <WrappingBox>{limits}</WrappingBox>;
-          },
+          render: item => renderQuotaChips(item.limits),
         },
         'labels',
         'age',
