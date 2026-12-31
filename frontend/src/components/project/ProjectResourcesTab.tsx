@@ -135,7 +135,7 @@ export function ProjectResourcesTab({
       },
       {
         id: 'name',
-        accessorFn: item => (item?.metadata?.uid ?? '') + (item?.metadata?.name ?? ''),
+        accessorFn: item => item?.metadata?.name ?? '',
         header: t('Name'),
         Cell: ({ row }) => {
           const resource = row.original;
