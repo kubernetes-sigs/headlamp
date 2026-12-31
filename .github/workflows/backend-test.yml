@@ -128,13 +128,11 @@ jobs:
           cache-dependency-path: backend/go.sum
 
       - name: Install dependencies
-        run: |
-          cd backend
-          go mod download
-        shell: bash
+        working-directory: backend
+        shell: pwsh
+        run: go mod download
 
       - name: Run tests
-        run: |
-          cd backend
-          go test -v ./...
-        shell: bash
+        working-directory: backend
+        shell: pwsh
+        run: go test -v ./...
