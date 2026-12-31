@@ -48,6 +48,8 @@ export const BUILT_IN_RELATION_IDS = [
   'gateway-gatewayclass',
   'httproute-gateway',
   'httproute-service',
+  'grpcroute-gateway',
+  'grpcroute-service',
   'tcproute-gateway',
   'tcproute-service',
   'udproute-gateway',

@@ -23,6 +23,7 @@ import ConfigMap from '../../../../lib/k8s/configMap';
 import CRD from '../../../../lib/k8s/crd';
 import DeviceClass from '../../../../lib/k8s/deviceClass';
 import Gateway from '../../../../lib/k8s/gateway';
+import GRPCRoute from '../../../../lib/k8s/grpcRoute';
 import HTTPRoute from '../../../../lib/k8s/httpRoute';
 import { KubeObject, KubeObjectClass } from '../../../../lib/k8s/KubeObject';
 import NetworkPolicy from '../../../../lib/k8s/networkpolicy';
@@ -102,7 +103,7 @@ const service = (
   cluster = 'cluster-a'
 ) => new Service({ metadata, spec: { selector, ports: [] }, status: {} } as any, cluster);
 
-type L4RouteClass = typeof HTTPRoute | typeof TCPRoute | typeof UDPRoute;
+type L4RouteClass = typeof HTTPRoute | typeof GRPCRoute | typeof TCPRoute | typeof UDPRoute;
 
 const l4Route = (
   RouteClass: L4RouteClass,
@@ -413,6 +414,7 @@ describe('useGetAllRelations', () => {
 
   it.each([
     ['HTTPRoute', HTTPRoute, 'httproute-gateway'],
+    ['GRPCRoute', GRPCRoute, 'grpcroute-gateway'],
     ['TCPRoute', TCPRoute, 'tcproute-gateway'],
     ['UDPRoute', UDPRoute, 'udproute-gateway'],
   ] as const)(
@@ -482,6 +484,7 @@ describe('useGetAllRelations', () => {
 
   it.each([
     ['HTTPRoute', HTTPRoute, 'httproute-service'],
+    ['GRPCRoute', GRPCRoute, 'grpcroute-service'],
     ['TCPRoute', TCPRoute, 'tcproute-service'],
     ['UDPRoute', UDPRoute, 'udproute-service'],
   ] as const)(
@@ -552,10 +555,12 @@ describe('useGetAllRelations', () => {
     }
   );
 
-  it('registers the four stable L4 relation IDs', () => {
+  it('registers the stable gRPC and L4 relation IDs', () => {
     vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
     const { result } = renderUseGetAllRelations();
     const expectedIds = [
+      'grpcroute-gateway',
+      'grpcroute-service',
       'tcproute-gateway',
       'tcproute-service',
       'udproute-gateway',
