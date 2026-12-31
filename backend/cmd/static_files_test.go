@@ -224,6 +224,96 @@ func TestRunServerDrainsRequestsOnStdinClose(t *testing.T) {
 	}
 }
 
+//nolint:funlen // Keep the server, request, and cleanup sequence together.
+func TestRunServerWaitsForStaticFileAfterShutdownTimeout(t *testing.T) {
+	tempDir := useIsolatedTempDir(t)
+	cfg := newStaticFilesServerConfig(t, newStaticFilesSourceDir(t), freeTCPPort(t))
+	require.NoError(t, copyStaticFiles(cfg))
+
+	t.Cleanup(cfg.removeStaticFilesCopy)
+	copyDir := cfg.StaticDir
+	addr := net.JoinHostPort("127.0.0.1", strconv.FormatUint(uint64(cfg.Port), 10))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	stdin, parent := io.Pipe()
+	requestOpened := make(chan error, 1)
+	requestRelease := make(chan struct{})
+	release := sync.OnceFunc(func() { close(requestRelease) })
+	cleanupStarted := make(chan struct{})
+	stopped := make(chan struct{})
+
+	handler := cfg.guardStaticFilesCopy(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		file, err := os.OpenInRoot(copyDir, "index.html")
+		requestOpened <- err
+
+		if err != nil {
+			return
+		}
+
+		<-requestRelease
+		assert.NoError(t, file.Close())
+	}))
+
+	go func() {
+		defer close(stopped)
+		defer cfg.removeStaticFilesCopy()
+
+		runServer(cfg, cancel, handler, stdin)
+		close(cleanupStarted)
+	}()
+
+	defer func() {
+		release()
+
+		_ = parent.Close()
+
+		<-stopped
+	}()
+
+	waitForServerPort(t, addr)
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
+	require.NoError(t, err)
+
+	defer func() { _ = conn.Close() }()
+
+	_, err = io.WriteString(conn, "GET /index.html HTTP/1.1\r\nHost: "+addr+"\r\n\r\n")
+	require.NoError(t, err)
+
+	select {
+	case err := <-requestOpened:
+		require.NoError(t, err, "the guarded handler must hold the copied file open")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the guarded handler did not open the copied file")
+	}
+
+	require.NoError(t, parent.Close())
+	require.Eventually(t, func() bool { return ctx.Err() != nil }, time.Second, time.Millisecond)
+	require.Never(t, func() bool { return channelClosed(cleanupStarted) }, 100*time.Millisecond, time.Millisecond,
+		"cleanup must wait for the graceful drain before it starts")
+
+	// Read the socket directly so a client timeout or retry cannot hide the
+	// forced connection close while the handler is still blocked.
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(10*time.Second)))
+
+	var response [1]byte
+
+	_, err = conn.Read(response[:])
+	require.ErrorIs(t, err, io.EOF, "the drain timeout must close the active connection")
+
+	require.Eventually(t, func() bool { return channelClosed(cleanupStarted) }, time.Second, time.Millisecond)
+	require.Never(t, func() bool { return channelClosed(stopped) }, 100*time.Millisecond, time.Millisecond,
+		"cleanup must wait while the handler still holds the file open")
+	require.FileExists(t, filepath.Join(copyDir, "index.html"))
+
+	release()
+
+	require.Eventually(t, func() bool { return channelClosed(stopped) }, time.Second, time.Millisecond)
+	require.Empty(t, staticFilesCopies(t, tempDir))
+}
+
 func channelClosed(ch <-chan struct{}) bool {
 	select {
 	case <-ch:
