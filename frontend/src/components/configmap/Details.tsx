@@ -28,48 +28,69 @@ import { DataField, DetailsGrid } from '../common/Resource';
 import { SectionBox } from '../common/SectionBox';
 import { NameValueTable, NameValueTableRow } from '../common/SimpleTable';
 
+function reconcileConfigMapData(
+  draft: Record<string, string>,
+  prevSnapshot: Record<string, string>,
+  incoming: Record<string, string>
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  const keys = new Set([...Object.keys(draft), ...Object.keys(incoming)]);
+
+  for (const key of keys) {
+    const hasDraft = Object.prototype.hasOwnProperty.call(draft, key);
+    const hasPrev = Object.prototype.hasOwnProperty.call(prevSnapshot, key);
+    const hasIncoming = Object.prototype.hasOwnProperty.call(incoming, key);
+
+    if (hasDraft === hasPrev && (!hasDraft || draft[key] === prevSnapshot[key])) {
+      if (hasIncoming) {
+        next[key] = incoming[key];
+      }
+    } else if (hasDraft) {
+      next[key] = draft[key];
+    }
+  }
+
+  return next;
+}
+
 function ConfigMapDataSection({ item }: { item: ConfigMap }) {
   const { t } = useTranslation(['translation']);
   const dispatch: AppDispatch = useDispatch();
 
   const [data, setData] = React.useState(() => _.cloneDeep(item.data || {}));
   const [binaryData, setBinaryData] = React.useState(() => _.cloneDeep(item.binaryData || {}));
-  const [isDirty, setIsDirty] = React.useState(false);
   const lastDataRef = React.useRef(_.cloneDeep(item.data || {}));
   const lastBinaryDataRef = React.useRef(_.cloneDeep(item.binaryData || {}));
 
   const handleDataFieldChange = (key: string, newValue: string) => {
-    setData(prev => {
-      const next = { ...prev, [key]: newValue };
-      setIsDirty(
-        !_.isEqual(next, lastDataRef.current) || !_.isEqual(binaryData, lastBinaryDataRef.current)
-      );
-      return next;
-    });
+    setData(prev => ({ ...prev, [key]: newValue }));
   };
 
   const handleBinaryDataFieldChange = (key: string, newValue: string) => {
-    setBinaryData(prev => {
-      const next = { ...prev, [key]: newValue };
-      setIsDirty(
-        !_.isEqual(data, lastDataRef.current) || !_.isEqual(next, lastBinaryDataRef.current)
-      );
-      return next;
-    });
+    setBinaryData(prev => ({ ...prev, [key]: newValue }));
   };
 
   React.useEffect(() => {
     const newData = _.cloneDeep(item.data || {});
-    if (!isDirty && !_.isEqual(newData, lastDataRef.current)) {
-      setData(newData);
+    const prevData = lastDataRef.current;
+    if (!_.isEqual(newData, prevData)) {
       lastDataRef.current = newData;
+      setData(prev => {
+        const next = reconcileConfigMapData(prev, prevData, newData);
+        return _.isEqual(next, prev) ? prev : next;
+      });
     }
+
     const newBinaryData = _.cloneDeep(item.binaryData || {});
-    if (!isDirty && !_.isEqual(newBinaryData, lastBinaryDataRef.current)) {
-      setBinaryData(newBinaryData);
+    const prevBinaryData = lastBinaryDataRef.current;
+    if (!_.isEqual(newBinaryData, prevBinaryData)) {
       lastBinaryDataRef.current = newBinaryData;
+      setBinaryData(prev => {
+        const next = reconcileConfigMapData(prev, prevBinaryData, newBinaryData);
+        return _.isEqual(next, prev) ? prev : next;
+      });
     }
-  }, [item.data, item.binaryData, isDirty]);
+  }, [item.data, item.binaryData]);
 
   const handleSave = () => {
     const updatedConfigMap = { ...item.jsonData, data, binaryData };
@@ -89,9 +110,6 @@ function ConfigMapDataSection({ item }: { item: ConfigMap }) {
         }),
       })
     );
-    lastDataRef.current = _.cloneDeep(data);
-    lastBinaryDataRef.current = _.cloneDeep(binaryData);
-    setIsDirty(false);
   };
 
   const dataRows: NameValueTableRow[] = Object.entries(data).map(([key, value]) => ({
