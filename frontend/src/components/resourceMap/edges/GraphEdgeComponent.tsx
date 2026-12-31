@@ -19,12 +19,17 @@ import { alpha } from '@mui/system/colorManipulator';
 import { BaseEdge, EdgeLabelRenderer, EdgeProps } from '@xyflow/react';
 import { memo } from 'react';
 import { GraphEdge } from '../graph/graphModel';
+import { useFullGraphContext } from '../graphViewContext';
 
 /**
  * An edge between Kube Objects
  */
 export const GraphEdgeComponent = memo((props: EdgeProps & { data: GraphEdge['data'] }) => {
   const theme = useTheme();
+  const { lookup } = useFullGraphContext();
+  const sourceCluster = lookup?.getNode(props.source)?.kubeObject?.cluster;
+  const targetCluster = lookup?.getNode(props.target)?.kubeObject?.cluster;
+  const crossCluster = sourceCluster && targetCluster && sourceCluster !== targetCluster;
 
   const data = props.data;
 
@@ -63,6 +68,7 @@ export const GraphEdgeComponent = memo((props: EdgeProps & { data: GraphEdge['da
         path={svgPath}
         style={{
           stroke: alpha(theme.palette.action.active, 0.8),
+          strokeDasharray: crossCluster ? '6 4' : undefined,
         }}
       />
       {label && (
