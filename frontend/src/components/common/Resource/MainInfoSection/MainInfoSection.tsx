@@ -27,7 +27,7 @@ import { NameValueTableRow } from '../../../common/SimpleTable';
 import { DetailsGridContext } from '../../../DetailsViewSection/detailsViewSectionSlice';
 import Empty from '../../EmptyContent';
 import SectionBox from '../../SectionBox';
-import A8RInfo from '../A8RInfo';
+import A8RInfo, { getA8RMetadata } from '../A8RInfo';
 import { MetadataDisplay } from '../MetadataDisplay';
 import { MainInfoHeader } from './MainInfoSectionHeader';
 
@@ -83,7 +83,7 @@ export function MainInfoSection<T extends KubeObject>(props: MainInfoSectionProp
   }
 
   const annotations = resource?.metadata?.annotations ?? {};
-  const hasA8r = Object.keys(annotations).some(key => key.startsWith('a8r.io/'));
+  const hasA8r = getA8RMetadata(annotations).length > 0;
 
   return (
     <>

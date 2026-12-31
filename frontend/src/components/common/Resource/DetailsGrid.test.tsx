@@ -117,3 +117,44 @@ it('keeps loaded resource details visible beside a watch recovery error', async 
     client.clear();
   }
 });
+
+it.each([
+  ['shows', { 'a8r.io/owner': 'Team Alpha', 'a8r.io/slack': '#alpha' }, true],
+  ['hides', { 'a8r.io/slack': '#alpha' }, false],
+])('%s the a8r.io section depending on known annotations', async (_verb, annotations, visible) => {
+  vi.mocked(clusterFetch).mockResolvedValue({
+    json: async () => ({
+      apiVersion: 'v1',
+      kind: 'ConfigMap',
+      metadata: {
+        name: 'my-cm',
+        namespace: 'default',
+        resourceVersion: '1',
+        creationTimestamp: '2026-11-19T12:00:00Z',
+        annotations,
+      },
+      data: { setting: 'loaded' },
+    }),
+  } as Response);
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <ThemeProvider theme={createMuiTheme({ base: 'light', name: 'light' })}>
+        <TestContext>
+          <DetailsGrid
+            resourceType={ConfigMap}
+            name="my-cm"
+            namespace="default"
+            cluster="test"
+            noDefaultActions
+            headerSection={item => <span>{item?.data?.setting}</span>}
+          />
+        </TestContext>
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+
+  await screen.findByText('loaded');
+  expect(screen.queryByText('a8r.io Metadata') !== null).toBe(visible);
+});
