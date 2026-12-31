@@ -18,7 +18,7 @@ import '../../../i18n/config';
 import { ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -39,6 +39,7 @@ import {
 } from '../../../redux/configSlice';
 import reducers from '../../../redux/reducers/reducers';
 import store from '../../../redux/stores/store';
+import { initialAdminSettingsState } from '../../../settings/adminSettingsSlice';
 import { enqueueConfigOperation } from '../../../stateless/configOperationQueue';
 import { TestContext } from '../../../test';
 import SettingsCluster from './SettingsCluster';
@@ -162,16 +163,18 @@ function renderSettings(
     dark?: boolean;
     config?: Partial<ConfigState>;
     client?: QueryClient;
+    adminSettings?: Partial<typeof initialAdminSettingsState>;
   } = {}
 ) {
-  const { queryCluster = clusterName, dark = false } = options;
+  const { queryCluster = clusterName, dark = false, adminSettings } = options;
   localStorage.setItem(`cluster_settings.${clusterName}`, JSON.stringify(settings));
   const renderStore =
-    options.config === undefined
+    options.config === undefined && adminSettings === undefined
       ? store
       : configureStore({
           reducer: reducers,
           preloadedState: {
+            adminSettings: { ...initialAdminSettingsState, ...adminSettings },
             config: {
               ...configInitialState,
               clusters: mockState.clustersConf,
@@ -1041,5 +1044,224 @@ describe('SettingsCluster states and namespaces', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Remove Cluster' }));
     await waitFor(() => expect(mockDeleteCluster).toHaveBeenCalledWith(clusterName));
+  });
+
+  it('supports admin-managed allowedNamespaces setting with disabled mode', () => {
+    const adminSettings: Partial<typeof initialAdminSettingsState> = {
+      defaults: {
+        clusters: {
+          '*': {
+            allowedNamespaces: ['admin-ns-1', 'admin-ns-2'],
+          },
+        },
+      },
+      display: {
+        'clusters.*.allowedNamespaces': 'disabled',
+      },
+    };
+
+    renderSettings({}, { adminSettings });
+
+    const input = screen.getByRole('textbox', { name: 'Allowed namespaces' });
+    expect(input).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add namespace' })).toBeDisabled();
+
+    // Verify chips are rendered for admin namespaces and have no delete button
+    expect(screen.getByText('admin-ns-1')).toBeInTheDocument();
+    expect(screen.getByText('admin-ns-2')).toBeInTheDocument();
+    const chip1 = screen.getByText('admin-ns-1').closest('.MuiChip-root');
+    expect(chip1?.querySelector('svg')).toBeNull();
+  });
+
+  it('supports admin-managed allowedNamespaces setting with hidden mode', () => {
+    const hiddenAdminSettings: Partial<typeof initialAdminSettingsState> = {
+      defaults: {
+        clusters: {
+          '*': {
+            allowedNamespaces: ['admin-ns-1', 'admin-ns-2'],
+          },
+        },
+      },
+      display: {
+        'clusters.*.allowedNamespaces': 'hidden',
+      },
+    };
+    renderSettings({}, { adminSettings: hiddenAdminSettings });
+    expect(screen.queryByRole('textbox', { name: 'Allowed namespaces' })).not.toBeInTheDocument();
+  });
+
+  it('supports admin-managed allowedNamespacesSelector setting with disabled mode', () => {
+    const adminSettings: Partial<typeof initialAdminSettingsState> = {
+      defaults: {
+        clusters: {
+          '*': {
+            allowedNamespacesSelector: 'team=infra',
+          },
+        },
+      },
+      display: {
+        'clusters.*.allowedNamespacesSelector': 'disabled',
+      },
+    };
+
+    renderSettings({}, { adminSettings });
+
+    const input = screen.getByRole('textbox', { name: 'Allowed namespaces label selector' });
+    expect(input).toBeDisabled();
+    expect(input).toHaveValue('team=infra');
+    expect(screen.getByRole('button', { name: 'Apply label selector' })).toBeDisabled();
+  });
+
+  it('supports admin-managed allowedNamespacesSelector setting with hidden mode', () => {
+    const hiddenAdminSettings: Partial<typeof initialAdminSettingsState> = {
+      defaults: {
+        clusters: {
+          '*': {
+            allowedNamespacesSelector: 'team=infra',
+          },
+        },
+      },
+      display: {
+        'clusters.*.allowedNamespacesSelector': 'hidden',
+      },
+    };
+    renderSettings({}, { adminSettings: hiddenAdminSettings });
+    expect(
+      screen.queryByRole('textbox', { name: 'Allowed namespaces label selector' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('treats empty local allowedNamespacesSelector as unset and falls back to admin default', () => {
+    const adminSettings: Partial<typeof initialAdminSettingsState> = {
+      defaults: {
+        clusters: {
+          '*': {
+            allowedNamespacesSelector: 'team=admin-default',
+          },
+        },
+      },
+    };
+
+    renderSettings({ allowedNamespacesSelector: '' }, { adminSettings });
+
+    expect(screen.getByRole('textbox', { name: 'Allowed namespaces label selector' })).toHaveValue(
+      'team=admin-default'
+    );
+  });
+
+  it('seeds additions and deletions from effective distributed allowedNamespaces in normal mode', async () => {
+    const adminSettings: Partial<typeof initialAdminSettingsState> = {
+      defaults: {
+        clusters: {
+          '*': {
+            allowedNamespaces: ['admin-a', 'admin-b'],
+          },
+        },
+      },
+    };
+
+    renderSettings({}, { adminSettings });
+
+    const input = screen.getByRole('textbox', { name: 'Allowed namespaces' });
+    await userEvent.type(input, 'user-c');
+    await userEvent.click(screen.getByRole('button', { name: 'Add namespace' }));
+
+    await waitFor(() => {
+      const stored = JSON.parse(localStorage.getItem(`cluster_settings.${clusterName}`) || '{}');
+      expect(stored.allowedNamespaces).toEqual(['admin-a', 'admin-b', 'user-c']);
+    });
+
+    // Deleting a chip from a freshly inherited list persists the remaining namespaces.
+    localStorage.setItem(`cluster_settings.${clusterName}`, JSON.stringify({}));
+    renderSettings({}, { adminSettings });
+
+    const chipA = screen.getAllByText('admin-a')[1].closest('.MuiChip-root');
+    const deleteSvg = chipA?.querySelector('svg');
+    expect(deleteSvg).not.toBeNull();
+    await userEvent.click(deleteSvg!);
+
+    await waitFor(() => {
+      const stored = JSON.parse(localStorage.getItem(`cluster_settings.${clusterName}`) || '{}');
+      expect(stored.allowedNamespaces).toEqual(['admin-b']);
+    });
+  });
+
+  it('refreshes allowedNamespaces and selector on cross-tab storage changes', async () => {
+    const adminSettings: Partial<typeof initialAdminSettingsState> = {
+      defaults: {
+        clusters: {
+          '*': {
+            allowedNamespaces: ['admin-ns'],
+            allowedNamespacesSelector: 'env=admin',
+          },
+        },
+      },
+    };
+
+    renderSettings(
+      {
+        allowedNamespaces: ['local-ns'],
+        allowedNamespacesSelector: 'env=local',
+      },
+      { adminSettings }
+    );
+
+    expect(screen.getByText('local-ns')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Allowed namespaces label selector' })).toHaveValue(
+      'env=local'
+    );
+
+    act(() => {
+      localStorage.setItem(`cluster_settings.${clusterName}`, JSON.stringify({}));
+      window.dispatchEvent(new StorageEvent('storage', { key: `cluster_settings.${clusterName}` }));
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText('local-ns')).not.toBeInTheDocument();
+      expect(screen.getByText('admin-ns')).toBeInTheDocument();
+      expect(
+        screen.getByRole('textbox', { name: 'Allowed namespaces label selector' })
+      ).toHaveValue('env=admin');
+    });
+  });
+
+  it('shows enforced selector when admin display mode changes to disabled while a draft is present', async () => {
+    const adminSettings: Partial<typeof initialAdminSettingsState> = {
+      ...initialAdminSettingsState,
+      defaults: {
+        clusters: {
+          '*': {
+            allowedNamespacesSelector: 'env=admin',
+          },
+        },
+      },
+    };
+
+    const { store } = renderSettings({}, { adminSettings });
+    const selectorInput = screen.getByRole('textbox', {
+      name: 'Allowed namespaces label selector',
+    });
+    expect(selectorInput).toHaveValue('env=admin');
+    expect(selectorInput).toBeEnabled();
+
+    fireEvent.change(selectorInput, { target: { value: 'draft=unapplied' } });
+    expect(selectorInput).toHaveValue('draft=unapplied');
+
+    act(() => {
+      store.dispatch({
+        type: 'adminSettings/setAdminSettings',
+        payload: {
+          ...adminSettings,
+          display: {
+            'clusters.*.allowedNamespacesSelector': 'disabled',
+          },
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(selectorInput).toBeDisabled();
+      expect(selectorInput).toHaveValue('env=admin');
+    });
   });
 });

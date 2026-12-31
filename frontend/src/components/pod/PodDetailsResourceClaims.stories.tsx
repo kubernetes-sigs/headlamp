@@ -14,9 +14,13 @@
  * limitations under the License.
  */
 
+import { configureStore } from '@reduxjs/toolkit';
 import { Meta, StoryFn } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
 import { useEffect } from 'react';
+import reducers from '../../redux/reducers/reducers';
+import { setAdminSettings } from '../../settings/adminSettingsSlice';
+import { parseAdminSettings } from '../../settings/parseAdminSettings';
 import { API_BASE, TestContext } from '../../test';
 import PodDetails from './Details';
 import { podWithResourceClaims } from './storyHelper';
@@ -45,11 +49,15 @@ export default {
   ],
 } as Meta;
 
-export const WithResourceClaims: StoryFn = () => (
-  <TestContext routerMap={{ cluster, namespace, name }} urlPrefix="/c">
-    <PodDetails />
-  </TestContext>
-);
+export const WithResourceClaims: StoryFn = () => {
+  const store = configureStore({ reducer: reducers });
+  store.dispatch(setAdminSettings(parseAdminSettings({})));
+  return (
+    <TestContext store={store} routerMap={{ cluster, namespace, name }} urlPrefix="/c">
+      <PodDetails />
+    </TestContext>
+  );
+};
 WithResourceClaims.parameters = {
   msw: {
     handlers: {

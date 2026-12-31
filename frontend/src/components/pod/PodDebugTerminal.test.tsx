@@ -14,17 +14,26 @@
  * limitations under the License.
  */
 
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_POD_DEBUG_IMAGE, storeClusterSettings } from '../../helpers/clusterSettings';
 import Pod from '../../lib/k8s/pod';
 import { Channel } from '../../lib/k8s/useTerminalStream';
+import { setAppSettings } from '../../redux/configSlice';
+import store from '../../redux/stores/store';
+import {
+  initialAdminSettingsState,
+  markClusterSettingsReady,
+  setAdminSettings,
+  setClusterSettings,
+} from '../../settings/adminSettingsSlice';
 import { TestContext } from '../../test';
 import { PodDebugTerminal } from './PodDebugTerminal';
 
 const {
   mockEnqueueSnackbar,
   mockGetCluster,
-  mockLoadClusterSettings,
+  mockResolveClusterSetting,
   mockSend,
   mockCancel,
   mockWriteln,
@@ -33,10 +42,11 @@ const {
   terminalHookArgsRef,
   mockSocketRef,
   mockClusterRequest,
+  actualResolveClusterSettingRef,
 } = vi.hoisted(() => ({
   mockEnqueueSnackbar: vi.fn(),
   mockGetCluster: vi.fn(),
-  mockLoadClusterSettings: vi.fn(),
+  mockResolveClusterSetting: vi.fn(),
   mockSend: vi.fn(),
   mockCancel: vi.fn(),
   mockWriteln: vi.fn(),
@@ -45,6 +55,7 @@ const {
   terminalHookArgsRef: { current: null as any },
   mockSocketRef: { current: null as any },
   mockClusterRequest: vi.fn(),
+  actualResolveClusterSettingRef: { current: null as any },
 }));
 
 vi.mock('../../lib/k8s/api/v1/clusterRequests', async importOriginal => {
@@ -73,9 +84,10 @@ vi.mock('../../lib/cluster', async importOriginal => {
 
 vi.mock('../../helpers/clusterSettings', async importOriginal => {
   const actual = (await importOriginal()) as Record<string, any>;
+  actualResolveClusterSettingRef.current = actual.resolveClusterSetting;
   return {
     ...actual,
-    loadClusterSettings: (...args: any[]) => mockLoadClusterSettings(...args),
+    resolveClusterSetting: (...args: any[]) => mockResolveClusterSetting(...args),
   };
 });
 
@@ -129,20 +141,28 @@ function makePod(overrides: any = {}) {
 describe('PodDebugTerminal', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
+    store.dispatch(setAdminSettings({ ...initialAdminSettingsState, defaults: {} }));
+    store.dispatch(setAppSettings({ defaultPodDebugImage: '' }));
     terminalHookArgsRef.current = null;
     mockSocketRef.current = null;
     mockGetCluster.mockReturnValue('test-cluster');
-    mockLoadClusterSettings.mockReturnValue({});
+    mockResolveClusterSetting.mockImplementation((...args: any[]) =>
+      actualResolveClusterSettingRef.current(...args)
+    );
   });
 
   afterEach(() => {
+    localStorage.clear();
+    store.dispatch(setAdminSettings({ ...initialAdminSettingsState, defaults: {} }));
+    store.dispatch(setAppSettings({ defaultPodDebugImage: '' }));
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
   it('returns null stream when no cluster is selected or pod debug is disabled', async () => {
-    const pod = makePod();
+    const pod = makePod({ cluster: '' });
     render(
       <TestContext>
         <PodDebugTerminal item={pod} />
@@ -154,7 +174,7 @@ describe('PodDebugTerminal', () => {
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith('No cluster selected', { variant: 'error' });
     expect(res.stream).toBeNull();
 
-    mockLoadClusterSettings.mockReturnValueOnce({ podDebugTerminal: { isEnabled: false } });
+    mockResolveClusterSetting.mockReturnValueOnce({ value: false, hidden: false, disabled: false });
     res = await terminalHookArgsRef.current.connectStream(vi.fn());
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith('Pod debug is disabled in settings', {
       variant: 'error',
@@ -189,57 +209,87 @@ describe('PodDebugTerminal', () => {
     expect(res.stream).toBe(pod.attach.mock.results[0].value);
   });
 
-  it('creates an ephemeral container, polls until running, and attaches', async () => {
-    vi.useFakeTimers();
-    const pod = makePod({
-      jsonData: {
-        spec: {
-          // Existing non-running headlamp-debug triggers timestamped name generation
-          ephemeralContainers: [{ name: 'headlamp-debug' }],
-        },
-      },
-    });
-
-    vi.spyOn(Pod, 'apiGet').mockImplementation((cb: any) => {
-      return async () => {
-        cb({
-          status: {
-            ephemeralContainerStatuses: [
-              {
-                name: pod.addEphemeralContainer.mock.calls[0][0],
-                state: { running: {} },
-              },
-            ],
+  it.each([false, true])(
+    'creates and attaches after settings are ready (distributed=%s)',
+    async distributed => {
+      vi.useFakeTimers();
+      const image = distributed ? 'registry.example.com/debug:v1' : DEFAULT_POD_DEBUG_IMAGE;
+      if (distributed) {
+        store.dispatch(
+          setAdminSettings({
+            ...initialAdminSettingsState,
+            defaults: {},
+            clusterDefinedSettings: ['*'],
+            sources: { 'test-cluster': [{ name: 'headlamp-settings' }] },
+          })
+        );
+      }
+      const pod = makePod({
+        jsonData: {
+          spec: {
+            // Existing non-running headlamp-debug triggers timestamped name generation
+            ephemeralContainers: [{ name: 'headlamp-debug' }],
           },
+        },
+      });
+
+      vi.spyOn(Pod, 'apiGet').mockImplementation((cb: any) => {
+        return async () => {
+          cb({
+            status: {
+              ephemeralContainerStatuses: [
+                {
+                  name: pod.addEphemeralContainer.mock.calls[0][0],
+                  state: { running: {} },
+                },
+              ],
+            },
+          });
+          return () => {};
+        };
+      });
+
+      render(
+        <TestContext>
+          <PodDebugTerminal item={pod} targetContainer="app" />
+        </TestContext>
+      );
+
+      const onData = vi.fn();
+      const onConnect = vi.fn();
+      if (distributed) {
+        expect(terminalHookArgsRef.current.enabled).toBe(false);
+        expect(await terminalHookArgsRef.current.connectStream(onData, onConnect)).toEqual({
+          stream: null,
         });
-        return () => {};
-      };
-    });
+        expect(pod.addEphemeralContainer).not.toHaveBeenCalled();
+        expect(pod.attach).not.toHaveBeenCalled();
 
-    render(
-      <TestContext>
-        <PodDebugTerminal item={pod} targetContainer="app" />
-      </TestContext>
-    );
+        act(() => {
+          store.dispatch(
+            setClusterSettings({ 'test-cluster': { podDebugTerminal: { debugImage: image } } })
+          );
+          store.dispatch(markClusterSettingsReady(['test-cluster']));
+        });
+        expect(terminalHookArgsRef.current.enabled).toBe(true);
+      }
+      const connectPromise = terminalHookArgsRef.current.connectStream(onData, onConnect);
+      await vi.advanceTimersByTimeAsync(1000);
+      const res = await connectPromise;
 
-    const onData = vi.fn();
-    const onConnect = vi.fn();
-    const connectPromise = terminalHookArgsRef.current.connectStream(onData, onConnect);
-    await vi.advanceTimersByTimeAsync(1000);
-    const res = await connectPromise;
-
-    expect(pod.addEphemeralContainer).toHaveBeenCalledWith(
-      expect.stringMatching(/^headlamp-debug-/),
-      expect.any(String),
-      ['sh'],
-      'app'
-    );
-    const createdContainerName = pod.addEphemeralContainer.mock.calls[0][0];
-    expect(pod.attach).toHaveBeenCalledWith(createdContainerName, onData, {
-      connectCb: onConnect,
-    });
-    expect(res.stream).toBe(pod.attach.mock.results[0].value);
-  });
+      expect(pod.addEphemeralContainer).toHaveBeenCalledWith(
+        expect.stringMatching(/^headlamp-debug-/),
+        image,
+        ['sh'],
+        'app'
+      );
+      const createdContainerName = pod.addEphemeralContainer.mock.calls[0][0];
+      expect(pod.attach).toHaveBeenCalledWith(createdContainerName, onData, {
+        connectCb: onConnect,
+      });
+      expect(res.stream).toBe(pod.attach.mock.results[0].value);
+    }
+  );
 
   it.each([
     { name: 'starts running', finalState: { running: {} }, polls: 3 },
@@ -410,7 +460,7 @@ describe('PodDebugTerminal', () => {
   it('logs warning on unmount when debug container was created and exit was not sent', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     mockGetCluster.mockReturnValue('test-cluster');
-    mockLoadClusterSettings.mockReturnValue({});
+    mockResolveClusterSetting.mockReturnValue({ value: undefined, hidden: false, disabled: false });
     mockSocketRef.current = { readyState: WebSocket.CLOSED };
 
     const pod = makePod({
@@ -436,4 +486,111 @@ describe('PodDebugTerminal', () => {
     );
     warnSpy.mockRestore();
   });
+
+  it('prefers distributed debugImage over backend defaultPodDebugImage and built-in fallback', async () => {
+    vi.useFakeTimers();
+    store.dispatch(setAppSettings({ defaultPodDebugImage: 'backend/fallback-debug:1.0' }));
+    store.dispatch(
+      setAdminSettings({
+        ...initialAdminSettingsState,
+        defaults: {
+          clusters: {
+            '*': {
+              podDebugTerminal: {
+                debugImage: 'ghcr.io/example/distributed-debug:2.0',
+              },
+            },
+          },
+        },
+      })
+    );
+
+    const pod = makePod();
+    vi.spyOn(Pod, 'apiGet').mockImplementation((cb: any) => {
+      return async () => {
+        cb({
+          status: {
+            ephemeralContainerStatuses: [{ name: 'headlamp-debug', state: { running: {} } }],
+          },
+        });
+        return () => {};
+      };
+    });
+
+    render(
+      <TestContext>
+        <PodDebugTerminal item={pod} />
+      </TestContext>
+    );
+
+    const connectPromise = terminalHookArgsRef.current.connectStream(vi.fn());
+    await vi.advanceTimersByTimeAsync(1000);
+    await connectPromise;
+
+    expect(pod.addEphemeralContainer).toHaveBeenCalledWith(
+      'headlamp-debug',
+      'ghcr.io/example/distributed-debug:2.0',
+      ['sh'],
+      undefined
+    );
+  });
+
+  it.each(['disabled', 'hidden'] as const)(
+    'overrides conflicting local debugImage with admin-managed (%s) image via real resolver',
+    async mode => {
+      vi.useFakeTimers();
+      store.dispatch(setAppSettings({ defaultPodDebugImage: 'backend/fallback-debug:1.0' }));
+      store.dispatch(
+        setAdminSettings({
+          ...initialAdminSettingsState,
+          defaults: {
+            clusters: {
+              '*': {
+                podDebugTerminal: {
+                  debugImage: 'ghcr.io/example/enforced-debug:3.0',
+                },
+              },
+            },
+          },
+          display: {
+            'clusters.*.podDebugTerminal.debugImage': mode,
+          },
+        })
+      );
+      storeClusterSettings('test-cluster', {
+        podDebugTerminal: {
+          debugImage: 'local/conflicting-debug:9.9',
+        },
+      });
+
+      const pod = makePod();
+      vi.spyOn(Pod, 'apiGet').mockImplementation((cb: any) => {
+        return async () => {
+          cb({
+            status: {
+              ephemeralContainerStatuses: [{ name: 'headlamp-debug', state: { running: {} } }],
+            },
+          });
+          return () => {};
+        };
+      });
+
+      render(
+        <TestContext>
+          <PodDebugTerminal item={pod} />
+        </TestContext>
+      );
+
+      const connectPromise = terminalHookArgsRef.current.connectStream(vi.fn());
+      await vi.advanceTimersByTimeAsync(1000);
+      await connectPromise;
+
+      expect(pod.addEphemeralContainer).toHaveBeenCalledWith(
+        'headlamp-debug',
+        'ghcr.io/example/enforced-debug:3.0',
+        ['sh'],
+        undefined
+      );
+    }
+  );
 });

@@ -17,6 +17,13 @@
 import type { AdminSettingsState, DisplayMode, SettingSource } from './adminSettingsSlice';
 import { joinSettingsPath, splitSettingsPath } from './settingsPath';
 
+function getOwn<T>(obj: Record<string, T> | null | undefined, key: string): T | undefined {
+  if (!obj || typeof obj !== 'object') {
+    return undefined;
+  }
+  return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+}
+
 /**
  * Retrieves a value from a nested object using a dotted path.
  */
@@ -37,7 +44,7 @@ export function getNestedValue(obj: Record<string, any> | null | undefined, path
     ) {
       return undefined;
     }
-    current = current[part];
+    current = getOwn(current, part);
   }
 
   return current;
@@ -54,18 +61,26 @@ export function isSettingClusterDefined(
   path: string,
   clusterName: string
 ): boolean {
-  const parts = splitSettingsPath(path);
-  for (let i = parts.length; i >= 1; i--) {
-    const prefix = joinSettingsPath(...parts.slice(0, i));
-    if (Object.hasOwn(adminSettings.clusterDefined, prefix)) {
-      const perSetting = adminSettings.clusterDefined[prefix];
+  const clusterPath = stripClusterPrefix(path, clusterName);
+  const relative = splitSettingsPath(clusterPath);
+  const isClusterPath = clusterPath !== path;
+  for (let i = relative.length; i >= (isClusterPath ? 0 : 1); i--) {
+    const parts = relative.slice(0, i);
+    const candidates = isClusterPath
+      ? [
+          joinSettingsPath('clusters', clusterName, ...parts),
+          joinSettingsPath('clusters', '*', ...parts),
+          parts.length ? joinSettingsPath(...parts) : 'clusters',
+        ]
+      : [joinSettingsPath(...parts)];
+    for (const candidate of candidates) {
+      const perSetting = getOwn(adminSettings.clusterDefined, candidate);
       if (Array.isArray(perSetting)) {
         return matchesClusterList(perSetting, clusterName);
       }
     }
   }
 
-  // Fall back to global clusterDefinedSettings
   return isClusterInGlobalAllowList(adminSettings.clusterDefinedSettings, clusterName);
 }
 
@@ -98,7 +113,7 @@ function isClusterInGlobalAllowList(clusterDefinedSettings: any, clusterName: st
  * Strips "clusters.*." or "clusters.<clusterName>." prefix from a path.
  * ConfigMap data is already per-cluster, so it doesn't have this prefix.
  */
-function stripClusterPrefix(path: string, clusterName: string): string {
+export function stripClusterPrefix(path: string, clusterName: string): string {
   const wildcardPrefix = 'clusters.*.';
   if (path.startsWith(wildcardPrefix)) {
     return path.slice(wildcardPrefix.length);
@@ -119,19 +134,26 @@ function stripClusterPrefix(path: string, clusterName: string): string {
  */
 export function getDisplayMode(
   adminSettings: AdminSettingsState | null,
-  path: string
+  path: string,
+  clusterName?: string
 ): DisplayMode | undefined {
   if (!adminSettings) {
     return undefined;
   }
   const parts = splitSettingsPath(path);
+  if (clusterName && parts[0] === 'clusters' && parts[1] === clusterName) {
+    parts[1] = '*';
+  }
   let effective: DisplayMode | undefined;
   for (let i = 1; i <= parts.length; i++) {
-    const prefix = joinSettingsPath(...parts.slice(0, i));
-    if (!Object.hasOwn(adminSettings.display, prefix)) {
-      continue;
-    }
-    const mode = adminSettings.display[prefix];
+    const prefix = parts.slice(0, i);
+    const mode =
+      (clusterName && prefix[0] === 'clusters' && prefix[1] === '*'
+        ? getOwn(
+            adminSettings.display,
+            joinSettingsPath('clusters', clusterName, ...prefix.slice(2))
+          )
+        : undefined) ?? getOwn(adminSettings.display, joinSettingsPath(...prefix));
     if (mode === 'hidden') {
       return 'hidden';
     }
@@ -166,8 +188,19 @@ export function resolveSettingValue<T>(
     return { value: builtInDefault, source: 'built-in' };
   }
 
-  const displayMode = getDisplayMode(adminSettings, path);
-  const adminDefault = getNestedValue(adminSettings.defaults, path);
+  const displayMode = getDisplayMode(adminSettings, path, clusterName);
+  let adminDefault: any;
+  if (clusterName) {
+    const clusterPath = stripClusterPrefix(path, clusterName);
+    const clusterDefaults = adminSettings.defaults?.clusters;
+    adminDefault = getNestedValue(getOwn(clusterDefaults, clusterName), clusterPath);
+    if (adminDefault === undefined) {
+      adminDefault = getNestedValue(getOwn(clusterDefaults, '*'), clusterPath);
+    }
+  }
+  if (adminDefault === undefined) {
+    adminDefault = getNestedValue(adminSettings.defaults, path);
+  }
   const isHiddenOrDisabled = displayMode === 'hidden' || displayMode === 'disabled';
 
   // Try to get cluster value if a cluster is specified.
@@ -175,9 +208,7 @@ export function resolveSettingValue<T>(
   // in admin defaults, but ConfigMap data is already per-cluster, so we strip that prefix.
   let clusterValue: T | undefined;
   if (clusterName && isSettingClusterDefined(adminSettings, path, clusterName)) {
-    const clusterData = Object.hasOwn(adminSettings.clusterSettings, clusterName)
-      ? adminSettings.clusterSettings[clusterName]
-      : undefined;
+    const clusterData = getOwn(adminSettings.clusterSettings, clusterName);
     if (clusterData) {
       const clusterPath = stripClusterPrefix(path, clusterName);
       const val = getNestedValue(clusterData, clusterPath);

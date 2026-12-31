@@ -15,10 +15,14 @@
  */
 
 import { createTheme, ThemeProvider } from '@mui/material/styles';
+import { configureStore } from '@reduxjs/toolkit';
 import { Meta, StoryFn } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
 import { useEffect } from 'react';
 import { createMuiTheme } from '../../lib/themes';
+import reducers from '../../redux/reducers/reducers';
+import { setAdminSettings } from '../../settings/adminSettingsSlice';
+import { parseAdminSettings } from '../../settings/parseAdminSettings';
 import { API_BASE, TestContext } from '../../test';
 import PodDetails from './Details';
 import { podList } from './storyHelper';
@@ -123,9 +127,12 @@ interface MockerStory {
 
 const Template: StoryFn<MockerStory> = args => {
   const { podName } = args;
+  const store = configureStore({ reducer: reducers });
+  store.dispatch(setAdminSettings(parseAdminSettings({})));
 
   return (
     <TestContext
+      store={store}
       routerMap={{ cluster: CLUSTER_NAME, namespace: NAMESPACE, name: podName }}
       urlPrefix="/c"
     >
