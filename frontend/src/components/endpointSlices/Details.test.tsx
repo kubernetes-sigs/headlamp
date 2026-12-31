@@ -15,7 +15,7 @@
  */
 
 import { ThemeProvider } from '@mui/material/styles';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
 import App from '../../App';
 import { KubeEndpointSlicePort } from '../../lib/k8s/endpointSlices';
@@ -60,6 +60,18 @@ function renderWithPorts(ports: KubeEndpointSlicePort[]) {
   );
 }
 
+/** Returns the text of each body row as [name, port, protocol]. */
+function getRows() {
+  return screen
+    .getAllByRole('row')
+    .map(row =>
+      within(row)
+        .queryAllByRole('cell')
+        .map(cell => cell.textContent)
+    )
+    .filter(cells => cells.length > 0);
+}
+
 describe('EndpointSliceDetails ports', () => {
   it('shows the app protocol of each port when a port has one', () => {
     renderWithPorts([
@@ -79,5 +91,30 @@ describe('EndpointSliceDetails ports', () => {
 
     expect(screen.getByRole('columnheader', { name: 'Protocol' })).toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: 'App Protocol' })).not.toBeInTheDocument();
+  });
+
+  it('shows * in the Port column when a port has no number', () => {
+    renderWithPorts([
+      { name: 'all-ports', protocol: 'TCP' },
+      { name: 'http', port: 80, protocol: 'TCP' },
+    ]);
+
+    expect(getRows()).toEqual([
+      ['all-ports', '*', 'TCP'],
+      ['http', '80', 'TCP'],
+    ]);
+  });
+
+  it('sorts the Port column by number, with unnumbered ports last', () => {
+    renderWithPorts([
+      { name: 'a', port: 443, protocol: 'TCP' },
+      { name: 'b', protocol: 'TCP' },
+      { name: 'c', port: 80, protocol: 'TCP' },
+    ]);
+
+    const portHeader = screen.getByRole('columnheader', { name: /Port/ });
+    fireEvent.click(within(portHeader).getByRole('button', { name: 'Sort ascending' }));
+
+    expect(getRows().map(([, port]) => port)).toEqual(['80', '443', '*']);
   });
 });
