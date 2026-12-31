@@ -37,11 +37,13 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'cd ../frontend && npm exec storybook dev -- --ci --host 127.0.0.1 --port 6007',
+    // Serve a completed build so Vite cannot replace optimized dependencies during navigation.
+    command:
+      'cd ../frontend && npm run build-storybook && ' +
+      'npm exec vite -- preview --outDir ../docs/development/storybook --host 127.0.0.1 --port 6007 --strictPort',
     url: 'http://127.0.0.1:6007',
     reuseExistingServer: !process.env.CI,
-    // A cold Storybook dev start on a CI runner regularly exceeds Playwright's
-    // 60s default.
-    timeout: 180_000,
+    // Allow time for the production Storybook build on cold CI runners.
+    timeout: 300_000,
   },
 });
