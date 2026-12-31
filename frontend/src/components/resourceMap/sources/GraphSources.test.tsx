@@ -385,6 +385,44 @@ describe('GraphSourceManager', () => {
     expect(context.nodes).toEqual([]);
   });
 
+  it('selects a late source when its group was turned off and back on before it arrived', async () => {
+    const firstHook = vi.fn(() => ({ nodes: [{ id: 'first-node' }] }));
+    const lateHook = vi.fn(() => ({ nodes: [{ id: 'late-node' }] }));
+    const first = source('first', null, { hook: firstHook });
+    const late = source('late', null, { hook: lateHook });
+
+    const { rerender } = render(
+      <GraphSourceManager
+        sources={[{ id: 'group', label: 'Group', sources: [first] }]}
+        relations={[]}
+      >
+        <Probe />
+      </GraphSourceManager>
+    );
+
+    await waitFor(() => expect(context.isLoading).toBe(false));
+
+    const group = { id: 'group', label: 'Group', sources: [first] };
+    act(() => context.toggleSelection(group));
+    expect(context.selectedSources.size).toBe(0);
+    act(() => context.toggleSelection(group));
+    expect(context.selectedSources.has('first')).toBe(true);
+
+    rerender(
+      <GraphSourceManager
+        sources={[{ id: 'group', label: 'Group', sources: [first, late] }]}
+        relations={[]}
+      >
+        <Probe />
+      </GraphSourceManager>
+    );
+
+    await waitFor(() => expect(context.sourceData?.get('late')?.nodes).toBeTruthy());
+    expect(lateHook).toHaveBeenCalled();
+    expect(context.selectedSources.has('late')).toBe(true);
+    expect(context.nodes.map(node => node.id)).toEqual(['first-node', 'late-node']);
+  });
+
   it('leaves a source the user turned off out of the selection when it arrives later', async () => {
     const first = source('first', { nodes: [{ id: 'first-node' }] });
     const second = source('second', { nodes: [{ id: 'second-node' }] });

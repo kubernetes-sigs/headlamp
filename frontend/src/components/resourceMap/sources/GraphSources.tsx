@@ -227,11 +227,12 @@ export function GraphSourceManager({ sources, children, relations }: GraphSource
     return _selectedSources;
   });
 
-  // Sources the user has turned on or off themselves. A source that arrives after the
+  // Sources the user has turned off themselves. A source that arrives after the
   // manager has mounted, such as one gated on an availability probe, joins the default
-  // selection only while the user has not decided about it, and a source inside a group
-  // the user has already turned off stays off: turning a group off is a decision about
-  // everything in it, including what is discovered later.
+  // selection only while the user has not turned its group off, and a source inside a
+  // group the user has turned off stays off: turning a group off is a decision about
+  // everything in it, including what is discovered later. Turning the group back on
+  // records the opposite decision, so a source discovered afterwards is selected again.
   const touchedSources = useRef(new Set<string>());
 
   useEffect(() => {
@@ -264,10 +265,22 @@ export function GraphSourceManager({ sources, children, relations }: GraphSource
 
   const toggleSelection = useCallback(
     (source: GraphSource) => {
-      const markTouched = (source: GraphSource) => {
-        touchedSources.current.add(source.id);
-        if ('sources' in source) {
-          source.sources.forEach(markTouched);
+      const isCurrentlySelected = (target: GraphSource): boolean =>
+        'sources' in target
+          ? target.sources.every(child => isCurrentlySelected(child))
+          : selectedSources.has(target.id);
+      // Record the decision this toggle makes, not just that the user touched the source:
+      // turning a group off covers what is discovered later, and turning it back on must
+      // lift that, or a late source would stay out for good.
+      const turnedOff = 'sources' in source ? source.sources.every(isCurrentlySelected) : isCurrentlySelected(source);
+      const markTouched = (target: GraphSource) => {
+        if (turnedOff) {
+          touchedSources.current.add(target.id);
+        } else {
+          touchedSources.current.delete(target.id);
+        }
+        if ('sources' in target) {
+          target.sources.forEach(markTouched);
         }
       };
       markTouched(source);
@@ -311,7 +324,7 @@ export function GraphSourceManager({ sources, children, relations }: GraphSource
         return new Set(selection);
       });
     },
-    [setSelectedSources]
+    [selectedSources, setSelectedSources]
   );
 
   const onData = useCallback(
