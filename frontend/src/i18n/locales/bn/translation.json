@@ -1229,7 +1229,7 @@
   "Timestamps": "Timestamps",
   "Timezone": "Timezone",
   "Timezone to display for dates": "তারিখের জন্য প্রদর্শিত টাইমজোন",
-  "To": "থেকে",
+  "To": "প্রতি",
   "To confirm, type {{ name }} in the field below.": "",
   "To confirm, type {{ names }} in the field below.": "",
   "To create a new project pick which clusters you want to include and then select existing or create a new namespace": "নতুন প্রকল্প তৈরি করতে আপনি কোন Cluster অন্তর্ভুক্ত করতে চান তা বেছে নিন এবং তারপর বিদ্যমান নির্বাচন করুন বা নতুন নেমস্পেস তৈরি করুন",
