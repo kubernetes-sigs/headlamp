@@ -1058,7 +1058,7 @@ describe('LogsButton', () => {
     vi.useRealTimers();
   });
 
-  it('orders entries of all pods within the same second', async () => {
+  it('orders entries of all pods within the same second on separate lines', async () => {
     vi.useFakeTimers();
     mockClusterFetch.mockResolvedValue({
       json: async () => ({
@@ -1086,7 +1086,8 @@ describe('LogsButton', () => {
 
     act(() => {
       callbacks['pod-1']({
-        logs: ['2023-01-01T00:00:01.100000000Z first\n', '2023-01-01T00:00:01.300000000Z third\n'],
+        // The first pod's stream ends without a trailing newline.
+        logs: ['2023-01-01T00:00:01.100000000Z first\n', '2023-01-01T00:00:01.300000000Z third'],
       });
       callbacks['pod-2']({
         logs: [
@@ -1101,11 +1102,12 @@ describe('LogsButton', () => {
     });
 
     const written: string = mockXTermWrite.mock.calls[0][0];
-    expect(written.match(/first|second|third|fourth/g)).toEqual([
-      'first',
-      'second',
-      'third',
-      'fourth',
+    expect(written.split('\r\n')).toEqual([
+      '[pod-1] 2023-01-01T00:00:01.100000000Z first',
+      '[pod-2] 2023-01-01T00:00:01.200000000Z second',
+      '[pod-1] 2023-01-01T00:00:01.300000000Z third',
+      '[pod-2] 2023-01-01T00:00:01.300000001Z fourth',
+      '',
     ]);
 
     vi.useRealTimers();
