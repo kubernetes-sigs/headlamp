@@ -23,7 +23,7 @@ vi.mock('./AuthVisible', () => ({
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
-function scaleButton(replicas: number) {
+function scaleButton(replicas: number, afterConfirm?: () => void) {
   const deployment = new Deployment({
     kind: 'Deployment',
     apiVersion: 'apps/v1',
@@ -33,7 +33,7 @@ function scaleButton(replicas: number) {
   });
   return (
     <TestContext>
-      <ScaleButton item={deployment} />
+      <ScaleButton item={deployment} afterConfirm={afterConfirm} />
     </TestContext>
   );
 }
@@ -43,6 +43,21 @@ const increment = () => fireEvent.click(screen.getByRole('button', { name: 'Incr
 const desiredReplicas = () => screen.getByRole('spinbutton');
 
 describe('ScaleButton', () => {
+  it('calls afterConfirm when the new count is applied, not when it is cancelled', async () => {
+    const afterConfirm = vi.fn();
+    render(scaleButton(1, afterConfirm));
+
+    openDialog();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitForElementToBeRemoved(() => screen.queryByRole('dialog'));
+    expect(afterConfirm).not.toHaveBeenCalled();
+
+    openDialog();
+    increment();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(afterConfirm).toHaveBeenCalledTimes(1);
+  });
+
   it('starts from the current replica count when it changed before the dialog opened', () => {
     const { rerender } = render(scaleButton(1));
     rerender(scaleButton(3));
