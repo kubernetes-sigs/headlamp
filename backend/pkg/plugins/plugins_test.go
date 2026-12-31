@@ -22,7 +22,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -350,9 +349,10 @@ func TestGeneratePluginPathsKeepsUnexpectedAccessErrorsAtInfo(t *testing.T) {
 			sawMainError = true
 
 			assert.Equal(t, uint(logger.LevelInfo), entry.level, entry.msg)
-		case strings.Contains(entry.msg, "Not including plugin path, package.json not found."):
+		case entry.fields["packageJSONPath"] != "":
 			sawManifestError = true
 
+			assert.Contains(t, entry.msg, "Not including plugin path, package.json not found.")
 			assert.Equal(t, uint(logger.LevelInfo), entry.level, entry.msg)
 		}
 	}
