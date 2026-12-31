@@ -20,6 +20,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -482,4 +483,33 @@ func TestContextBindAuthProviderAndApplyAPIProxy(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, rc, out)
 	})
+}
+
+// A CA reference through a symlink and .. names the file the OS resolves, not
+// the lexically cleaned path.
+func TestCertificateAuthorityFileUnavailableFollowsSymlinkBeforeDotDot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows resolves .. before following symlinks")
+	}
+
+	ca, err := os.ReadFile(filepath.Join("test_data", "oidc_ca.pem"))
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	nested := filepath.Join(dir, "real", "nested")
+	require.NoError(t, os.MkdirAll(nested, 0o700))
+
+	caFile := filepath.Join(dir, "real", "ca.crt")
+	require.NoError(t, os.WriteFile(caFile, ca, 0o600)) //nolint:gosec // Test-owned temp file.
+
+	if err := os.Symlink(nested, filepath.Join(dir, "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	sep := string(filepath.Separator)
+	ctx := &Context{Cluster: &clientcmdapi.Cluster{
+		CertificateAuthority: dir + sep + "link" + sep + ".." + sep + "ca.crt",
+	}}
+
+	assert.False(t, certificateAuthorityFileUnavailable(ctx))
 }
