@@ -272,7 +272,10 @@ export function GraphSourceManager({ sources, children, relations }: GraphSource
       // Record the decision this toggle makes, not just that the user touched the source:
       // turning a group off covers what is discovered later, and turning it back on must
       // lift that, or a late source would stay out for good.
-      const turnedOff = 'sources' in source ? source.sources.every(isCurrentlySelected) : isCurrentlySelected(source);
+      const turnedOff =
+        'sources' in source
+          ? source.sources.every(isCurrentlySelected)
+          : isCurrentlySelected(source);
       const markTouched = (target: GraphSource) => {
         if (turnedOff) {
           touchedSources.current.add(target.id);
