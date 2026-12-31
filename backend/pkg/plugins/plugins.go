@@ -534,9 +534,10 @@ func canSendRefresh(c cache.Cache[interface{}]) bool {
 }
 
 // HandlePluginEvents handles the plugin events by updating the plugin list
-// and plugin refresh key in the cache.
+// and plugin refresh key in the cache. It calls the optional onChange functions
+// after each update.
 func HandlePluginEvents(staticPluginDir, userPluginDir, pluginDir string,
-	notify <-chan string, cache cache.Cache[interface{}],
+	notify <-chan string, cache cache.Cache[interface{}], onChange ...func(),
 ) {
 	for event := range notify {
 		// Skip CHMOD events to avoid looping on electron when user-plugins folder is watched
@@ -562,6 +563,10 @@ func HandlePluginEvents(staticPluginDir, userPluginDir, pluginDir string,
 		err = cache.Set(context.Background(), PluginListKey, pluginList)
 		if err != nil {
 			logger.Log(logger.LevelError, nil, err, "setting plugin list key")
+		}
+
+		for _, changed := range onChange {
+			changed()
 		}
 	}
 }
