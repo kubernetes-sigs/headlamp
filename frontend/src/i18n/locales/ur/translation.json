@@ -314,6 +314,7 @@
   "Deploy a new application from YAML": "YAML سے نئی ایپلیکیشن ڈپلائے کریں",
   "Deployment pods": "ڈیپلائمنٹ پوڈز",
   "Description": "تفصیل",
+  "Deselect All": "",
   "Desired number of pod replicas": "",
   "Desired number of replicas:": "ریپلیکا کی مطلوبہ تعداد:",
   "Desired//context:pods": "مطلوبہ",

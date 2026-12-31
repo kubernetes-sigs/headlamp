@@ -314,6 +314,7 @@
   "Deploy a new application from YAML": "",
   "Deployment pods": "Distributionspoddar",
   "Description": "Beskrivning",
+  "Deselect All": "",
   "Desired number of pod replicas": "",
   "Desired number of replicas:": "Önskat antal repliker:",
   "Desired//context:pods": "Önskad",

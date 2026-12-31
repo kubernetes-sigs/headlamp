@@ -314,6 +314,7 @@
   "Deploy a new application from YAML": "نشر تطبيق جديد من YAML",
   "Deployment pods": "Pods النشر",
   "Description": "الوصف",
+  "Deselect All": "",
   "Desired number of pod replicas": "",
   "Desired number of replicas:": "العدد المطلوب للنسخ:",
   "Desired//context:pods": "المطلوب",

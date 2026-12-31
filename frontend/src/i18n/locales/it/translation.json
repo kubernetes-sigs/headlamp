@@ -314,6 +314,7 @@
   "Deploy a new application from YAML": "",
   "Deployment pods": "Pod di distribuzione",
   "Description": "Descrizione",
+  "Deselect All": "",
   "Desired number of pod replicas": "",
   "Desired number of replicas:": "Numero desiderato di repliche:",
   "Desired//context:pods": "Desiderato//context:pods",

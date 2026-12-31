@@ -314,6 +314,7 @@
   "Deploy a new application from YAML": "YAML থেকে নতুন অ্যাপ্লিকেশন ডিপ্লয় করুন",
   "Deployment pods": "Deployment pod",
   "Description": "বর্ণনা",
+  "Deselect All": "",
   "Desired number of pod replicas": "Pod প্রতিলিপির কাঙ্ক্ষিত সংখ্যা",
   "Desired number of replicas:": "Replica গুলির পছন্দসই সংখ্যা:",
   "Desired//context:pods": "কাঙ্খিত pod",
