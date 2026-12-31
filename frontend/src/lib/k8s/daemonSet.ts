@@ -39,6 +39,14 @@ export interface KubeDaemonSet extends KubeObjectInterface {
     [otherProps: string]: any;
   };
   status: {
+    currentNumberScheduled?: number;
+    desiredNumberScheduled?: number;
+    numberMisscheduled?: number;
+    numberReady?: number;
+    updatedNumberScheduled?: number;
+    numberAvailable?: number;
+    numberUnavailable?: number;
+    observedGeneration?: number;
     [otherProps: string]: any;
   };
 }

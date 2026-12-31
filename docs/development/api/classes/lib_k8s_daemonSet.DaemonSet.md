@@ -85,11 +85,22 @@ ___
 
 ### status
 
-• `get` **status**(): `any`
+• `get` **status**(): `Object`
 
 #### Returns
 
-`any`
+`Object`
+
+| Name | Type |
+| :------ | :------ |
+| `currentNumberScheduled?` | `number` |
+| `desiredNumberScheduled?` | `number` |
+| `numberAvailable?` | `number` |
+| `numberMisscheduled?` | `number` |
+| `numberReady?` | `number` |
+| `numberUnavailable?` | `number` |
+| `observedGeneration?` | `number` |
+| `updatedNumberScheduled?` | `number` |
 
 #### Defined in
 

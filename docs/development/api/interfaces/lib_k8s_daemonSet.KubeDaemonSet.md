@@ -98,6 +98,19 @@ ___
 
 ▪ [otherProps: `string`]: `any`
 
+#### Type declaration
+
+| Name | Type |
+| :------ | :------ |
+| `currentNumberScheduled?` | `number` |
+| `desiredNumberScheduled?` | `number` |
+| `numberAvailable?` | `number` |
+| `numberMisscheduled?` | `number` |
+| `numberReady?` | `number` |
+| `numberUnavailable?` | `number` |
+| `observedGeneration?` | `number` |
+| `updatedNumberScheduled?` | `number` |
+
 #### Defined in
 
 [lib/k8s/daemonSet.ts:26](https://github.com/kubernetes-sigs/headlamp/blob/072d2509b/frontend/src/lib/k8s/daemonSet.ts#L26)
