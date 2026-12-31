@@ -1338,5 +1338,10 @@
   "Press<1>{{shortcut}}</1>to search": "",
   "development": "",
   "user-installed": "",
-  "shipped": ""
+  "shipped": "",
+  "container \"{{container}}\", exit codes {{operator}} [{{values}}]": "",
+  "exit codes {{operator}} [{{values}}]": "",
+  "pod conditions: {{conditions}}": "",
+  "Pod Failure Policy": "",
+  "Action": ""
 }
