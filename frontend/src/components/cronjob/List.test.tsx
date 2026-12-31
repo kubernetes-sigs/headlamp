@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import cronstrue from 'cronstrue/i18n';
 import { describe, expect, it, vi } from 'vitest';
 import { supportedLanguages } from '../../i18n/config';
 import { TestContext } from '../../test';
-import CronJobList, { getCronstrueLocale } from './List';
+import CronJobList, { getCronstrueLocale, getSchedule } from './List';
 
 const mockListView = vi.hoisted(() => vi.fn());
 
@@ -52,6 +52,15 @@ describe('getCronstrueLocale', () => {
     }
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+});
+
+describe('getSchedule', () => {
+  it('keeps the cron fields in left-to-right order in right-to-left languages', () => {
+    const cronJob = { spec: { schedule: '0 2 * * *' } } as any;
+    render(<div dir="rtl">{getSchedule(cronJob, 'ar')}</div>);
+
+    expect(screen.getByText('0 2 * * *')).toHaveAttribute('dir', 'ltr');
   });
 });
 

@@ -52,7 +52,8 @@ export function getSchedule(cronJob: CronJob, locale: string) {
       );
     }
   }
-  return <HoverInfoLabel label={schedule} hoverInfo={described} />;
+  // Cron fields are read left to right, so keep their order in right-to-left languages.
+  return <HoverInfoLabel label={<span dir="ltr">{schedule}</span>} hoverInfo={described} />;
 }
 
 export function getLastScheduleTime(cronJob: CronJob) {
