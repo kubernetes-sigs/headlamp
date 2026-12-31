@@ -296,6 +296,143 @@ func TestCompileProxyURLPatternsRejectsPatternsWithoutHost(t *testing.T) {
 	}
 }
 
+// TestCompileProxyURLPatternsRejectsMalformedEntries checks that a mistake in any
+// part of an entry is reported with that entry, and that the valid entries are not
+// used without it.
+func TestCompileProxyURLPatternsRejectsMalformedEntries(t *testing.T) {
+	for _, test := range []struct{ name, pattern, want string }{
+		{"scheme", "http[]://example.com/*", ""},
+		{"user", "https://user[]@example.com/*", ""},
+		{"host", "https://example[].com/*", ""},
+		{"port", "https://example.com:[]/*", ""},
+		{"path", "https://example.com/[]", ""},
+		{"query", "https://example.com/api?tenant=[]", ""},
+		{"escaped non-ASCII character", `https://example.com/\é`, "escaped non-ASCII glob literals are unsupported"},
+		{"no host after the scheme", "https:", "pattern has no host"},
+		{"no host after the user", "https://user@/*", "pattern has no host"},
+		{"no host before the path", "https:///api", "no valid component interpretation"},
+		{"unclosed IPv6 address", `http://\[::1/*`, "no valid component interpretation"},
+		{
+			"ambiguous user after a question mark", `https://example.com?token=x\@other.example/*`,
+			"ambiguous '?' after proxy URL host",
+		},
+		{
+			"ambiguous question mark in a host alternative", "https://{api,db?*}.example.com/*",
+			"ambiguous '?' after proxy URL host",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			matchers, err := compileProxyURLPatterns([]string{"https://valid.example.com/*", test.pattern})
+
+			require.ErrorContains(t, err, fmt.Sprintf("compiling proxy URL pattern %q", test.pattern))
+			require.ErrorContains(t, err, test.want)
+			assert.Nil(t, matchers)
+		})
+	}
+}
+
+// proxyURLAlternatives returns a brace group with count numbered alternatives.
+func proxyURLAlternatives(format string, count int) string {
+	alternatives := make([]string, count)
+	for index := range alternatives {
+		alternatives[index] = fmt.Sprintf(format, index)
+	}
+
+	return "{" + strings.Join(alternatives, ",") + "}"
+}
+
+// TestCompileProxyURLPatternsAlternativeLimits checks that an entry with too many
+// alternatives is rejected, and that an entry at the limit works in full.
+func TestCompileProxyURLPatternsAlternativeLimits(t *testing.T) {
+	for _, test := range []struct{ name, pattern, want string }{
+		{
+			"hosts", "https://" + proxyURLAlternatives("h%d", maxProxyURLHostAlternatives+1) + ".example.com/*",
+			"host expands beyond 256 alternatives",
+		},
+		{
+			"URLs", proxyURLAlternatives("https://h%d.example.com", maxProxyURLCrossComponentAlternatives+1) + "/*",
+			"expand beyond 256 patterns",
+		},
+		{
+			"queries with fragments", "https://example.com/api{?a=1,?b=2,x}" + strings.Repeat("{#a,#b}", 7),
+			"expand beyond 256 patterns",
+		},
+		{
+			"path combinations", "https://example.com/{a" + strings.Repeat("{0,1}", 16) + ",b" +
+				strings.Repeat("{0,1}", 16) + "}", "path expands beyond 65536 alternatives",
+		},
+		{
+			"nested path alternatives", "https://example.com/{a" +
+				proxyURLAlternatives("%04d", maxProxyURLPathCorrelationSteps/2+1) + ",b}/*", "correlation steps",
+		},
+	} {
+		t.Run("too many "+test.name, func(t *testing.T) {
+			_, err := compileProxyURLPatterns([]string{test.pattern})
+			require.ErrorContains(t, err, test.want)
+		})
+	}
+
+	for _, test := range []struct{ name, pattern, allowed, denied string }{
+		{
+			"hosts", "https://" + proxyURLAlternatives("h%d", maxProxyURLHostAlternatives) + ".example.com/*",
+			"https://h255.example.com/api", "https://h256.example.com/api",
+		},
+		{
+			"paths", "https://example.com/" + proxyURLAlternatives("p%04d", maxProxyURLPathCorrelationSteps/2) + "/*",
+			"https://example.com/p2047/api?view=all", "https://example.com/p2048/api?view=all",
+		},
+	} {
+		t.Run("most "+test.name, func(t *testing.T) {
+			matchers, err := compileProxyURLPatterns([]string{test.pattern})
+			require.NoError(t, err)
+
+			allowed, err := proxyURLMatchersAllow(matchers, test.allowed)
+			require.NoError(t, err)
+			assert.True(t, allowed, test.allowed)
+
+			allowed, err = proxyURLMatchersAllow(matchers, test.denied)
+			require.NoError(t, err)
+			assert.False(t, allowed, test.denied)
+		})
+	}
+}
+
+// TestProxyURLAllowedKeepsLiteralAuthority checks that escaped and encoded characters in
+// the user and host of an entry stand for themselves, so that they do not allow the
+// credentials or requests of another user or host.
+func TestProxyURLAllowedKeepsLiteralAuthority(t *testing.T) {
+	for _, test := range []struct {
+		name, pattern   string
+		allowed, denied []string
+	}{
+		{
+			name: "escaped star in the user", pattern: `https://team\*@example.com/*`,
+			denied: []string{"https://team-a@example.com/api", "https://team@example.com/api"},
+		},
+		{
+			name: "encoded delimiter in the user", pattern: "https://team%40corp@example.com/*",
+			allowed: []string{"https://team%40corp@example.com/api"},
+			denied:  []string{"https://team@example.com/api", "https://team@corp.example.com/api"},
+		},
+		{
+			name: "escaped star at the end of the host", pattern: `https://internal\*/*`,
+			allowed: []string{"https://internal*/api"},
+			denied:  []string{"https://internal*:8443/api", "https://internal.example.com/api"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			matchers, err := compileProxyURLPatterns([]string{test.pattern})
+			require.NoError(t, err)
+
+			for _, target := range slices.Concat(test.allowed, test.denied) {
+				allowed, err := proxyURLMatchersAllow(matchers, target)
+				require.NoError(t, err, target)
+				assert.Equal(t, slices.Contains(test.allowed, target), allowed, target)
+			}
+		})
+	}
+}
+
 func TestCompileProxyURLPatternsAcceptsNetworkPathReference(t *testing.T) {
 	_, err := compileProxyURLPatterns([]string{"//example.com/path"})
 	require.NoError(t, err)
@@ -3870,6 +4007,63 @@ func TestExternalProxyRedirectWithinAllowlistSucceeds(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, rr.Code)
 	assert.Equal(t, "OK", rr.Body.String())
+}
+
+// TestExternalProxyUpstreamFailures checks that a request that fails before any of
+// the response was forwarded is reported to the client as an error.
+func TestExternalProxyUpstreamFailures(t *testing.T) {
+	var requests atomic.Int32
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+
+		if r.URL.Path == "/loop" {
+			http.Redirect(w, r, "/loop", http.StatusFound)
+
+			return
+		}
+
+		// Announce a body, but close the connection before sending any of it.
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusOK)
+		assert.NoError(t, http.NewResponseController(w).Flush())
+		panic(http.ErrAbortHandler)
+	}))
+	t.Cleanup(upstream.Close)
+
+	for _, test := range []struct {
+		name, path, extraPattern, wantBody string
+		wantStatus, wantRequests           int
+	}{
+		{
+			name: "redirect loop", path: "/loop", wantBody: "stopped after 10 redirects",
+			wantStatus: http.StatusBadGateway, wantRequests: maxProxyRedirects,
+		},
+		{
+			name: "connection lost before the body", path: "/lost", wantBody: "unexpected EOF",
+			wantStatus: http.StatusBadGateway, wantRequests: 1,
+		},
+		{
+			name: "invalid allowlist entry", path: "/loop", extraPattern: "https://example.com/[]",
+			wantBody: "failed to compile proxy URL patterns", wantStatus: http.StatusInternalServerError,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			requests.Store(0)
+
+			patterns := []string{upstream.URL + "/*"}
+			if test.extraPattern != "" {
+				patterns = append(patterns, test.extraPattern)
+			}
+
+			server := newExternalProxyE2EServer(t, patterns)
+			status, body := externalProxyE2ERequest(t, server.URL, upstream.URL+test.path)
+
+			assert.Equal(t, test.wantStatus, status)
+			assert.Contains(t, body, test.wantBody)
+			assert.EqualValues(t, test.wantRequests, requests.Load())
+		})
+	}
 }
 
 func TestExternalProxyStreamsLargeBody(t *testing.T) {

@@ -64,6 +64,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -1774,4 +1775,219 @@ func TestOIDCCallback_VerifiesAccessTokenWithValidatorOverrides(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, rr.Code, "body=%q", rr.Body.String())
 	assert.Equal(t, accessToken, authCookieValue(t, rr, cluster),
 		"the validated access token should remain the cluster credential")
+}
+
+// respondWithTokens makes the mock provider's token endpoint return tokens.
+func (o *oidcTestServer) respondWithTokens(t *testing.T, tokens map[string]string) {
+	t.Helper()
+
+	o.setTokenHandler(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(t, json.NewEncoder(w).Encode(tokens))
+	})
+}
+
+// oidcFailingKeyCache rejects expiring writes to keys that start with prefix.
+type oidcFailingKeyCache struct {
+	cache.Cache[interface{}]
+	prefix string
+	err    error
+}
+
+func (c *oidcFailingKeyCache) SetWithTTL(
+	ctx context.Context, key string, value interface{}, ttl time.Duration,
+) error {
+	if strings.HasPrefix(key, c.prefix) {
+		return c.err
+	}
+
+	return c.Cache.SetWithTTL(ctx, key, value, ttl)
+}
+
+// TestOIDCCallback_SessionStateFailure checks that a login fails as a whole when
+// the state needed later to refresh the token or to log out cannot be stored.
+func TestOIDCCallback_SessionStateFailure(t *testing.T) {
+	for _, tc := range []struct{ name, prefix, wantBody string }{
+		{"refresh token owner", "oidc-token-owner-", "Failed to bind refresh token: "},
+		{"ID token", "oidc-id-token-", "Failed to cache ID token: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newOIDCTestServer(t, nil)
+			c := &oidcFailingKeyCache{
+				Cache: cache.New[interface{}](), prefix: tc.prefix, err: errors.New("test cache write failure"),
+			}
+
+			t.Cleanup(func() { require.NoError(t, c.Close()) })
+			handler, cluster := newOIDCTestHandler(t, srv, withCache(c))
+			srv.respondWithTokens(t, map[string]string{
+				"access_token": "opaque-access", "token_type": "Bearer",
+				"refresh_token": "refresh-abc", "id_token": srv.signToken(t, nil),
+			})
+
+			state := extractState(t, driveOIDCStart(t, handler, cluster))
+			rr := driveOIDCCallback(t, handler, state)
+
+			assert.Equal(t, http.StatusInternalServerError, rr.Code)
+			assert.Contains(t, rr.Body.String(), tc.wantBody)
+			assert.Contains(t, rr.Body.String(), c.err.Error())
+			assert.Empty(t, rr.Header().Get("Location"))
+			assert.Empty(t, rr.Result().Cookies(), "a failed login must not start a session")
+		})
+	}
+}
+
+// TestOIDCCallback_OversizedTokens checks tokens that do not fit in cookies: the
+// credential for the cluster is required, but the ID token kept for provider
+// logout is optional.
+func TestOIDCCallback_OversizedTokens(t *testing.T) {
+	srv := newOIDCTestServer(t, nil)
+	oversized := srv.signToken(t, map[string]any{"groups": strings.Repeat("g", 130000)})
+
+	login := func(t *testing.T, opts ...oidcTestOption) (*httptest.ResponseRecorder, string) {
+		t.Helper()
+
+		handler, cluster := newOIDCTestHandler(t, srv, opts...)
+		srv.respondWithTokens(t, map[string]string{
+			"access_token": "opaque-access", "token_type": "Bearer", "id_token": oversized,
+		})
+
+		return driveOIDCCallback(t, handler, extractState(t, driveOIDCStart(t, handler, cluster))), cluster
+	}
+
+	t.Run("credential", func(t *testing.T) {
+		rr, _ := login(t)
+
+		assert.Equal(t, http.StatusRequestEntityTooLarge, rr.Code)
+		assert.Contains(t, rr.Body.String(), "Authentication token exceeds cookie storage limit")
+		assert.Empty(t, rr.Header().Get("Location"))
+
+		for _, cookie := range rr.Result().Cookies() {
+			assert.Empty(t, cookie.Value, "cookie %q must not hold part of a rejected token", cookie.Name)
+		}
+	})
+
+	t.Run("ID token for provider logout", func(t *testing.T) {
+		rr, cluster := login(t, withAccessToken())
+
+		require.Equal(t, http.StatusSeeOther, rr.Code, "body=%q", rr.Body.String())
+		assert.Equal(t, "opaque-access", authCookieValue(t, rr, cluster))
+
+		for _, cookie := range rr.Result().Cookies() {
+			if strings.HasPrefix(cookie.Name, "headlamp-id-token-") {
+				assert.Empty(t, cookie.Value, "a partial ID token must not be stored")
+			}
+		}
+	})
+}
+
+// TestOIDCCallback_TokenBroadcast checks which clusters one login signs in to.
+func TestOIDCCallback_TokenBroadcast(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		broadcast bool
+		want      []string
+	}{
+		{"disabled", false, []string{"oidc-char-test"}},
+		{"enabled", true, []string{"oidc-char-test", "same-provider"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newOIDCTestServer(t, nil)
+			handler, cluster := newOIDCTestHandler(t, srv, func(c *HeadlampConfig) {
+				c.OidcUseTokenBroadcast = tc.broadcast
+
+				for name, clientID := range map[string]string{
+					"same-provider": "test-client-id", "other-client": "other-client-id",
+				} {
+					require.NoError(t, c.KubeConfigStore.AddContext(&kubeconfig.Context{
+						Name: name,
+						OidcConf: &kubeconfig.OidcConfig{
+							ClientID: clientID, IdpIssuerURL: srv.URL(),
+						},
+						Source: kubeconfig.KubeConfig,
+					}))
+				}
+			})
+			token := srv.signToken(t, nil)
+			srv.respondWithTokens(t, map[string]string{
+				"access_token": "opaque-access", "token_type": "Bearer", "id_token": token,
+			})
+
+			rr := driveOIDCCallback(t, handler, extractState(t, driveOIDCStart(t, handler, cluster)))
+			require.Equal(t, http.StatusSeeOther, rr.Code, "body=%q", rr.Body.String())
+
+			signedIn := []string{}
+
+			for _, name := range []string{"oidc-char-test", "same-provider", "other-client"} {
+				for _, cookie := range rr.Result().Cookies() {
+					if cookie.Name == "headlamp-auth-"+name+".0" && cookie.Value == token {
+						signedIn = append(signedIn, name)
+					}
+				}
+			}
+
+			assert.Equal(t, tc.want, signedIn)
+		})
+	}
+}
+
+// TestOIDCStart_CallbackURL checks the redirect_uri sent to the provider, which
+// has to match the one registered there.
+func TestOIDCStart_CallbackURL(t *testing.T) {
+	for _, tc := range []struct {
+		name, configured, want string
+		tls                    *tls.ConnectionState
+	}{
+		{
+			name: "configured URL wins over the request", configured: "https://public.example.com/oidc-callback",
+			want: "https://public.example.com/oidc-callback",
+		},
+		{name: "plain HTTP request", want: "http://headlamp.example.com/oidc-callback"},
+		{
+			name: "TLS request", tls: &tls.ConnectionState{},
+			want: "https://headlamp.example.com/oidc-callback",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler, cluster := newOIDCTestHandler(t, newOIDCTestServer(t, nil),
+				func(c *HeadlampConfig) { c.OidcCallbackURL = tc.configured })
+
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/oidc?cluster="+cluster, nil)
+			req.Host, req.TLS = "headlamp.example.com", tc.tls
+
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, req)
+			require.Equal(t, http.StatusFound, rr.Code, rr.Body.String())
+
+			location, err := url.Parse(rr.Header().Get("Location"))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, location.Query().Get("redirect_uri"))
+		})
+	}
+}
+
+// TestOIDCStart_RejectsUnsafeAuthorizationEndpoint checks that the browser is only
+// sent to plain HTTP(S) provider URLs.
+func TestOIDCStart_RejectsUnsafeAuthorizationEndpoint(t *testing.T) {
+	// Each of these is only unsafe in one way.
+	for _, endpoint := range []string{
+		"javascript://idp.example.com/%0Aalert(1)", "https://user@idp.example.com/auth", "https:///auth",
+	} {
+		t.Run(endpoint, func(t *testing.T) {
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{
+					"issuer": "http://" + r.Host, "authorization_endpoint": endpoint, "token_endpoint": "http://" + r.Host,
+				}))
+			}))
+			t.Cleanup(provider.Close)
+
+			handler, cluster := newOIDCTestHandler(t, &oidcTestServer{server: provider})
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/oidc?cluster="+cluster, nil))
+
+			assert.Equal(t, http.StatusBadGateway, rr.Code)
+			assert.Contains(t, rr.Body.String(), "Invalid OIDC authorization URL")
+			assert.Empty(t, rr.Header().Get("Location"))
+		})
+	}
 }

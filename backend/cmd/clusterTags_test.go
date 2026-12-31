@@ -443,6 +443,11 @@ func TestUpdateClusterTagsRejectsUnsupportedTargets(t *testing.T) {
 		{"mismatched identity", kubeconfig.KubeConfig, false, false, `{"tags":{},"clusterID":"other"}`, http.StatusNotFound},
 		{"invalid tag", kubeconfig.DynamicCluster, false, false, `{"tags":{"bad key":"prod"}}`, http.StatusBadRequest},
 		{"missing tags", kubeconfig.DynamicCluster, false, false, `{}`, http.StatusBadRequest},
+		{"unreadable identity", kubeconfig.DynamicCluster, false, false, `{"tags":{},"clusterID":1}`, http.StatusBadRequest},
+		{
+			"oversized request", kubeconfig.DynamicCluster, false, false,
+			`{"tags":{}` + strings.Repeat(" ", 64*1024) + `}`, http.StatusBadRequest,
+		},
 	}
 
 	for _, tt := range tests {
@@ -466,6 +471,133 @@ func TestUpdateClusterTagsRejectsUnsupportedTargets(t *testing.T) {
 			require.Equal(t, tt.status, response.Code, response.Body.String())
 		})
 	}
+}
+
+// replacingTagStore replaces a context just before a tag update is published to it.
+type replacingTagStore struct {
+	kubeconfig.ContextStore
+	replacement *kubeconfig.Context
+}
+
+func (s *replacingTagStore) UpdateContextIfCurrent(expected, updated *kubeconfig.Context) error {
+	if s.replacement != nil {
+		if err := s.AddContext(s.replacement); err != nil {
+			return err
+		}
+	}
+
+	return s.ContextStore.UpdateContextIfCurrent(expected, updated)
+}
+
+// TestUpdateClusterTagsLeavesChangedKubeconfigAlone checks that tags are only saved to
+// the context that was loaded, and that the file stays as it is when they are not saved.
+//
+//nolint:funlen // The table shares one kubeconfig and the checks on it.
+func TestUpdateClusterTagsLeavesChangedKubeconfigAlone(t *testing.T) {
+	replacement := &kubeconfig.Context{
+		Name: "team--prod", Source: kubeconfig.KubeConfig, KubeContext: &api.Context{},
+		Cluster: &api.Cluster{Server: "https://replacement.example.com"},
+	}
+
+	for _, tt := range []struct {
+		name        string
+		edit        func(config *api.Config)
+		replacement *kubeconfig.Context
+		status      int
+		want        string
+	}{
+		{
+			name:   "context removed from the file",
+			edit:   func(config *api.Config) { delete(config.Contexts, "team/prod") },
+			status: http.StatusConflict, want: "cluster context changed during tag save",
+		},
+		{
+			name:   "two contexts with the same cluster name",
+			edit:   func(config *api.Config) { config.Contexts["team--prod"] = &api.Context{Cluster: "other"} },
+			status: http.StatusInternalServerError, want: "ambiguous kubeconfig context identity",
+		},
+		{
+			name: "settings in an unknown format",
+			edit: func(config *api.Config) {
+				config.Contexts["team/prod"].Extensions = map[string]runtime.Object{
+					"headlamp_info": &runtime.Unknown{Raw: []byte(`"text"`)},
+				}
+			},
+			status: http.StatusInternalServerError, want: "cannot unmarshal string",
+		},
+		{
+			name: "cluster replaced after the file was written", replacement: replacement,
+			status: http.StatusConflict, want: "cluster context changed during tag save",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config")
+			config := collisionConfig(t, path, map[string]string{"team/prod": "", "other": ""})
+			store := kubeconfig.NewContextStore()
+			require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(store, path, kubeconfig.KubeConfig, nil))
+			stored, err := store.GetContext("team--prod")
+			require.NoError(t, err)
+
+			if tt.edit != nil {
+				tt.edit(config)
+				require.NoError(t, clientcmd.WriteToFile(*config, path))
+			}
+
+			before := readClusterDeletionConfig(t, path)
+			c := &HeadlampConfig{HeadlampConfig: &headlampconfig.HeadlampConfig{
+				HeadlampCFG: &headlampconfig.HeadlampCFG{
+					KubeConfigDir:   t.TempDir(),
+					KubeConfigStore: &replacingTagStore{ContextStore: store, replacement: tt.replacement},
+				},
+			}}
+
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPut,
+				"/cluster/team--prod/tags", strings.NewReader(`{"tags":{"env":"prod"}}`))
+			req = mux.SetURLVars(req, map[string]string{"name": "team--prod"})
+			response := httptest.NewRecorder()
+			c.updateClusterTags(response, req)
+
+			require.Equal(t, tt.status, response.Code, response.Body.String())
+			require.Contains(t, response.Body.String(), tt.want)
+			require.Equal(t, before, readClusterDeletionConfig(t, path))
+
+			current, err := store.GetContext("team--prod")
+			require.NoError(t, err)
+
+			if tt.replacement != nil {
+				stored = tt.replacement
+			}
+
+			require.Same(t, stored, current)
+		})
+	}
+}
+
+// TestUpdateClusterTagsOfClusterWithoutFile checks that tagging a cluster that was added
+// by name and server does not change the imported clusters.
+func TestUpdateClusterTagsOfClusterWithoutFile(t *testing.T) {
+	c, path := newManagedDeletionTestConfig(t)
+	before := readClusterDeletionConfig(t, path)
+
+	req, err := makeJSONReq(http.MethodPost, "/cluster", map[string]string{
+		"name": "manual", "server": "https://manual.example.com",
+	})
+	require.NoError(t, err)
+	req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "test-backend-token")
+
+	response := httptest.NewRecorder()
+	c.addCluster(response, req)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPut,
+		"/cluster/manual/tags", strings.NewReader(`{"tags":{"env":"prod"}}`))
+	req = mux.SetURLVars(req, map[string]string{"name": "manual"})
+	response = httptest.NewRecorder()
+	c.updateClusterTags(response, req)
+
+	require.NotEqual(t, http.StatusOK, response.Code)
+	require.Contains(t, response.Body.String(), "cluster has no stable kubeconfig identity")
+	require.Equal(t, before, readClusterDeletionConfig(t, path))
 }
 
 func TestUpdateClusterTagsEndpoint(t *testing.T) {

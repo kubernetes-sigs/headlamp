@@ -458,6 +458,86 @@ func TestHelmRepositoryVerificationOutageReturnsServiceUnavailable(t *testing.T)
 	assert.NotContains(t, rec.Body.String(), "valid-but-api-down")
 }
 
+// TestHelmRoutesFailClosed checks that a request whose caller or repositories cannot be
+// established is rejected without details about the cluster or the server's files.
+//
+//nolint:funlen // The table builds one server setup for each way a request can fail.
+func TestHelmRoutesFailClosed(t *testing.T) {
+	const token = "alice-valid-token"
+
+	// largeCAConfig trusts the cluster through a file that is too large to identify it by.
+	largeCAConfig := func(t *testing.T) *HeadlampConfig {
+		t.Helper()
+
+		server, certificateAuthority := newTLSMockSelfSubjectReviewServer(t, map[string]string{"Bearer " + token: "alice"})
+		caFile := filepath.Join(t.TempDir(), "ca.crt")
+		padding := bytes.Repeat([]byte("\n"), int(maxHelmScopeCAFileSize))
+		require.NoError(t, os.WriteFile(caFile, append(certificateAuthority, padding...), 0o600))
+
+		hc := newInClusterHelmTestConfig(t, server.URL)
+		main, err := hc.KubeConfigStore.GetContext("main")
+		require.NoError(t, err)
+
+		main.Cluster = &api.Cluster{Server: server.URL, CertificateAuthority: caFile}
+
+		return hc
+	}
+
+	for _, tt := range []struct {
+		name, method, path string
+		config             func(t *testing.T) *HeadlampConfig
+		status             int
+		want               string
+	}{
+		{
+			name: "caller may not review itself", method: http.MethodGet, path: "/helm/releases/list",
+			config: func(t *testing.T) *HeadlampConfig {
+				server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure",` +
+						`"reason":"Forbidden","message":"alice may not create reviews","code":403}`))
+				}))
+				t.Cleanup(server.Close)
+
+				return newInClusterHelmTestConfig(t, server.URL)
+			},
+			status: http.StatusForbidden, want: "user is not authorized to perform this operation\n",
+		},
+		{
+			name: "repositories cannot be stored", method: http.MethodGet, path: "/helm/repositories",
+			config: func(t *testing.T) *HeadlampConfig {
+				server := newMockSelfSubjectReviewServer(t, map[string]string{"Bearer " + token: "alice"})
+				hc := newInClusterHelmTestConfig(t, server.URL)
+				file := filepath.Join(t.TempDir(), "file")
+				require.NoError(t, os.WriteFile(file, nil, 0o600))
+
+				hc.helmHandler.RepositoryConfig = filepath.Join(file, "repositories.yaml")
+				hc.helmHandler.RepositoryCache = filepath.Join(file, "cache")
+
+				return hc
+			},
+			status: http.StatusInternalServerError, want: "failed to provision Helm repositories\n",
+		},
+		{
+			name: "repositories of an unidentified cluster", method: http.MethodGet, path: "/helm/repositories",
+			config: largeCAConfig, status: http.StatusInternalServerError, want: "failed to scope Helm repositories\n",
+		},
+		{
+			name: "release in an unidentified cluster", method: http.MethodPost, path: "/helm/release/install",
+			config: largeCAConfig, status: http.StatusInternalServerError, want: "failed to scope Helm repositories\n",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := newRemainingTestHandler(t, tt.config(t))
+			rec := doHelmAuthReq(t, handler, tt.method, "/clusters/main"+tt.path, token, `{}`)
+
+			assert.Equal(t, tt.status, rec.Code)
+			assert.Equal(t, tt.want, rec.Body.String())
+		})
+	}
+}
+
 func TestHelmTokenFileVerificationErrorDoesNotLeakCredential(t *testing.T) {
 	const token = testServiceAccountToken
 
