@@ -290,8 +290,9 @@ export default function HTTPRouteDetails(props: {
       extraInfo={httpRoute =>
         httpRoute && [
           {
-            name: 'Hostnames',
+            name: t('Hostnames'),
             value: <LabelListItem labels={httpRoute.hostnames.map(tls => `${tls}`)} />,
+            hide: httpRoute.hostnames.length === 0,
           },
         ]
       }
