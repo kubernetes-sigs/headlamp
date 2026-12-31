@@ -17,7 +17,6 @@
     "Settings/SettingsCluster/Multiple Allowed Namespaces": ["heading-order"],
     "Sidebar/SidebarItem/Section Header": ["color-contrast"],
     "Sidebar/SidebarItem/Collapsed Section Header": ["list"],
-    "AdvancedSearch/ResourceSearch/Default": ["aria-progressbar-name"],
     "cluster/KubeConfigLoader/File Upload": ["label"],
     "cluster/KubeConfigLoader/Invalid YAML Error": ["label"],
     "Resource/DownloadButton/Menu Style": ["aria-required-parent"],
@@ -26,27 +25,21 @@
     "CronJobs/CreateCronJobForm/Empty": ["label"],
     "GlobalSearch/GlobalSearchContent/With Empty Input": [
       "aria-input-field-name",
-      "aria-progressbar-name",
       "aria-tooltip-name"
     ],
     "GlobalSearch/GlobalSearchContent/Loading Resources": [
-      "aria-progressbar-name",
       "aria-tooltip-name",
       "scrollable-region-focusable"
     ],
     "GlobalSearch/GlobalSearchContent/Found Some Results": [
-      "aria-progressbar-name",
       "aria-tooltip-name",
       "scrollable-region-focusable"
     ],
-    "home/ClusterTable/Connecting": ["aria-progressbar-name"],
     "GlobalSearch/GlobalSearchContent/Bare Namespace Query": [
-      "aria-progressbar-name",
       "aria-tooltip-name",
       "scrollable-region-focusable"
     ],
     "GlobalSearch/GlobalSearchContent/Combined Namespace Query": [
-      "aria-progressbar-name",
       "aria-tooltip-name",
       "scrollable-region-focusable"
     ],
