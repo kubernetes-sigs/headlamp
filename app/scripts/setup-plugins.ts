@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { globSync } from 'glob';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import https from 'node:https';
@@ -340,10 +339,13 @@ export async function extractArchive(
   const pluginFolder = path.join(pluginRoot, name);
   fs.mkdirSync(pluginFolder, { recursive: true });
 
-  const mainLocations = globSync(path.join(temporaryFolder, '*', 'main.js').replace(/\\/g, '/'));
-  const mainLocation = mainLocations[0];
+  const mainLocation = fs
+    .readdirSync(temporaryFolder)
+    .filter(folder => !folder.startsWith('.'))
+    .map(folder => path.join(temporaryFolder, folder, 'main.js'))
+    .find(location => fs.existsSync(location));
   let packageFolder: string;
-  if (mainLocation && fs.existsSync(mainLocation)) {
+  if (mainLocation) {
     packageFolder = path.dirname(mainLocation);
     copyExtractedRegularFile(mainLocation, path.join(pluginFolder, 'main.js'), temporaryFolder);
     copyExtractedRegularFile(

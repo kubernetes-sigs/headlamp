@@ -95,7 +95,7 @@
     "i18next-browser-languagedetector": "^8.0.0",
     "i18next-cli": "1.99.2",
     "js-base64": "^3.7.2",
-    "js-yaml": "^4.3.2",
+    "js-yaml": "^4.3.3",
     "jsdom": "^24.0.0",
     "jsonpath-plus": "^10.3.0",
     "lodash": "^4.17.23",
