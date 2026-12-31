@@ -100,9 +100,14 @@ function normalizeSeverity(token: string): LogSeverity {
  *
  * @param logs - The log entries.
  * @param selectedSeverities - The severity levels to keep.
+ * @param getMessage - Extract the text to inspect without changing the returned entries.
  * @returns The matching entries, preserving any existing trailing newline.
  */
-export function filterLogsBySeverity(logs: string[], selectedSeverities: LogSeverity[]): string[] {
+export function filterLogsBySeverity(
+  logs: string[],
+  selectedSeverities: LogSeverity[],
+  getMessage?: (entry: string) => string
+): string[] {
   // If all severities are selected, skip filtering for performance
   if (selectedSeverities.length === ALL_SEVERITIES.length) {
     return logs;
@@ -111,7 +116,7 @@ export function filterLogsBySeverity(logs: string[], selectedSeverities: LogSeve
   const severitySet = new Set(selectedSeverities);
 
   return logs.filter(entry => {
-    const severity = detectSeverity(entry);
+    const severity = detectSeverity(getMessage ? getMessage(entry) : entry);
     // Always show entries with no detectable severity
     if (severity === null) {
       return true;

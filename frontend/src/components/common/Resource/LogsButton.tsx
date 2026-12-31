@@ -99,6 +99,11 @@ function podContainerNames(pod: Pod | undefined): string[] {
   return pod?.spec?.containers?.map(container => container.name) ?? [];
 }
 
+/** Skip the "[podName] " added by processAllLogs so names like debug-api don't set the severity. */
+function withoutPodPrefix(entry: string): string {
+  return entry.replace(/^\[[^\]]+\] /, '');
+}
+
 /** Returns whether the pod's container has been restarted, so it has previous logs. */
 function hasRestarted(pod: Pod | undefined, containerName: string): boolean {
   return !!pod?.status?.containerStatuses?.some(
@@ -172,7 +177,11 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
 
     if (xtermRef.current && shown.length > 0) {
       xtermRef.current.clear();
-      const filtered = filterLogsBySeverity(shown, selectedSeverities);
+      const filtered = filterLogsBySeverity(
+        shown,
+        selectedSeverities,
+        selectedPodIndex === 'all' ? withoutPodPrefix : undefined
+      );
       xtermRef.current.write(filtered.join('').replaceAll('\n', '\r\n'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -335,7 +344,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
       });
 
       // Apply severity filter before rendering
-      const filteredLogs = filterLogsBySeverity(allLogs, selectedSeverities);
+      const filteredLogs = filterLogsBySeverity(allLogs, selectedSeverities, withoutPodPrefix);
 
       if (xtermRef.current) {
         xtermRef.current.clear();

@@ -1222,6 +1222,46 @@ describe('LogsButton', () => {
     );
   });
 
+  it('ignores the pod name when filtering and repainting All Pods logs', async () => {
+    localStorage.setItem('headlamp.logs.severityFilter', '["error"]');
+    const podNames = ['debug-api-1', 'api-2'];
+    mockClusterFetch.mockResolvedValue({
+      json: async () => ({
+        items: podNames.map(name => ({ ...mockPodData, metadata: { name, uid: name } })),
+      }),
+    });
+    const getLogs = vi.fn<Pod['getLogs']>(() => () => {});
+    Pod.prototype.getLogs = getLogs;
+
+    render(
+      <TestContext>
+        <WorkloadLogs item={new Deployment(deploymentData as any)} />
+      </TestContext>
+    );
+    await waitFor(() => expect(getLogs).toHaveBeenCalledTimes(2));
+    const error = '2026-12-01T14:30:00Z ERROR payment failed';
+    const debug = '2026-12-01T14:30:01Z DEBUG retrying';
+    act(() => {
+      for (const [, onLogs] of getLogs.mock.calls) {
+        if (typeof onLogs !== 'function') throw new Error('Expected the log callback');
+        onLogs({ logs: [error + '\n', debug + '\n'], hasJsonLogs: false });
+      }
+    });
+
+    await waitFor(() => expect(mockXTermWrite).toHaveBeenCalled());
+    expect(mockXTermWrite).toHaveBeenLastCalledWith(
+      `[debug-api-1] ${error}\r\n[api-2] ${error}\r\n`
+    );
+
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Severity' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'DEBUG' }));
+    fireEvent.click(screen.getByRole('option', { name: 'ERROR' }));
+    expect(mockXTermWrite).toHaveBeenLastCalledWith(
+      `[debug-api-1] ${debug}\r\n[api-2] ${debug}\r\n`
+    );
+    expect(getLogs).toHaveBeenCalledTimes(2);
+  });
+
   it('filters logs by severity and updates xterm without restarting stream', async () => {
     mockClusterFetch.mockResolvedValue({
       json: async () => ({ items: [mockPodData] }),
