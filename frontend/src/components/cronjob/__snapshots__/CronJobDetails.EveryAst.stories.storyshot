@@ -214,7 +214,11 @@
                       class="MuiTypography-root MuiTypography-body1 css-1t59wre-MuiTypography-root"
                       data-mui-internal-clone-element="true"
                     >
-                      *
+                      <span
+                        dir="ltr"
+                      >
+                        *
+                      </span>
                     </p>
                   </dd>
                   <dt

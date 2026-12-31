@@ -972,7 +972,11 @@
                     class="MuiTypography-root MuiTypography-body1 css-1t59wre-MuiTypography-root"
                     data-mui-internal-clone-element="true"
                   >
-                    * * * * *
+                    <span
+                      dir="ltr"
+                    >
+                      * * * * *
+                    </span>
                   </p>
                 </td>
                 <td
@@ -1104,7 +1108,11 @@
                     class="MuiTypography-root MuiTypography-body1 css-1t59wre-MuiTypography-root"
                     data-mui-internal-clone-element="true"
                   >
-                    *
+                    <span
+                      dir="ltr"
+                    >
+                      *
+                    </span>
                   </p>
                 </td>
                 <td
@@ -1236,7 +1244,11 @@
                     class="MuiTypography-root MuiTypography-body1 css-1t59wre-MuiTypography-root"
                     data-mui-internal-clone-element="true"
                   >
-                    0 * * * *
+                    <span
+                      dir="ltr"
+                    >
+                      0 * * * *
+                    </span>
                   </p>
                 </td>
                 <td
@@ -1368,7 +1380,11 @@
                     class="MuiTypography-root MuiTypography-body1 css-1t59wre-MuiTypography-root"
                     data-mui-internal-clone-element="true"
                   >
-                    0 9 * * 1-5
+                    <span
+                      dir="ltr"
+                    >
+                      0 9 * * 1-5
+                    </span>
                   </p>
                 </td>
                 <td
@@ -1500,7 +1516,11 @@
                     class="MuiTypography-root MuiTypography-body1 css-1t59wre-MuiTypography-root"
                     data-mui-internal-clone-element="true"
                   >
-                    0 0 L * *
+                    <span
+                      dir="ltr"
+                    >
+                      0 0 L * *
+                    </span>
                   </p>
                 </td>
                 <td
