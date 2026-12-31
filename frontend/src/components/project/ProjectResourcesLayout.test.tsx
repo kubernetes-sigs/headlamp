@@ -14,10 +14,14 @@
  * limitations under the License.
  */
 
+import { ThemeProvider } from '@mui/material/styles';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { vi } from 'vitest';
 import { KubeObject } from '../../lib/k8s/KubeObject';
 import { ResourceCategory } from '../../lib/k8s/ResourceCategory';
+import Service from '../../lib/k8s/service';
+import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import { ProjectResourcesTab } from './ProjectResourcesTab';
 import { ResourceCategoriesList } from './ResourceCategoriesList';
@@ -37,6 +41,39 @@ describe('ProjectResourcesTab', () => {
     );
 
     expect(screen.getByTestId('project-resource-grid')).toBeVisible();
+  });
+
+  it('sorts the Name column by the displayed resource name regardless of UID', () => {
+    function service(name: string, uid: string) {
+      const data = Service.getBaseObject();
+      data.metadata = { ...data.metadata, name, uid, namespace: 'default' };
+      return new Service(data, 'test');
+    }
+
+    render(
+      <TestContext>
+        <QueryClientProvider client={new QueryClient()}>
+          <ThemeProvider theme={createMuiTheme({ base: 'light', name: 'light' })}>
+            <ProjectResourcesTab
+              projectResources={[service('zulu', 'aaa'), service('alpha', 'fff')]}
+              selectedCategoryName="Network"
+              setSelectedCategoryName={() => {}}
+            />
+          </ThemeProvider>
+        </QueryClientProvider>
+      </TestContext>
+    );
+
+    const header = screen.getByRole('columnheader', { name: /^Name\b/ });
+    const names = () => screen.getAllByRole('link').map(link => link.textContent);
+
+    fireEvent.click(screen.getByText('Name'));
+    expect(header).toHaveAttribute('aria-sort', 'ascending');
+    expect(names()).toEqual(['alpha', 'zulu']);
+
+    fireEvent.click(screen.getByText('Name'));
+    expect(header).toHaveAttribute('aria-sort', 'descending');
+    expect(names()).toEqual(['zulu', 'alpha']);
   });
 });
 
