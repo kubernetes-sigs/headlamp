@@ -30,6 +30,21 @@ describe('generateGlobalVarDeclarations', () => {
     );
   });
 
+  it('should use string type when short and long string values are mixed', () => {
+    const objects = [
+      { status: 'Running' },
+      { status: 'ThisIsAVeryLongStringThatExceedsTheLimit' },
+    ];
+    expect(generateGlobalVarDeclarations(objects)).toBe('declare var status: string;');
+  });
+
+  it('should use a literal union for a small complete set of short string values', () => {
+    const objects = [{ status: 'Running' }, { status: 'Pending' }];
+    expect(generateGlobalVarDeclarations(objects)).toBe(
+      'declare var status: "Pending" | "Running";'
+    );
+  });
+
   it('should return an empty string for an empty array', () => {
     expect(generateGlobalVarDeclarations([])).toBe('');
   });
