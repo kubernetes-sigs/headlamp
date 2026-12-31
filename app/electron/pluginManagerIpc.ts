@@ -141,6 +141,18 @@ function safeSend(event: IpcMainEvent, payload: Record<string, unknown>) {
 /**
  * Manages Electron IPC handlers and progress state for the desktop plugin manager.
  */
+/**
+ * Resolves the shipped `.plugins` directory: packaged builds load it from
+ * Electron's `resourcesPath`, while unpackaged dev runs read from the build dir.
+ */
+export function resolveShippedPluginsDir(
+  isDev: boolean,
+  buildDir: string = __dirname,
+  resourcesPath: string = process.resourcesPath
+): string {
+  return path.join(isDev ? buildDir : resourcesPath, '.plugins');
+}
+
 export class PluginManagerEventListeners {
   private readonly cache = new Map<string, CacheEntry>();
   private readonly ipc: IpcMain;
