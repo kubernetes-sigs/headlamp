@@ -22,9 +22,14 @@ type YamlParseErrorWithMark = Error & {
 };
 
 const yamlDigits = '[0-9_]*[0-9][0-9_]*';
-const yaml12OctalPattern = new RegExp(`^[-+]?0o${yamlDigits}$`);
+const yamlFloatDigits = '[0-9](?:_?[0-9])*';
+const yamlOctalDigits = '[0-7_]*[0-7][0-7_]*';
+const yaml12OctalPattern = new RegExp(`^[-+]?0o${yamlOctalDigits}$`);
+// go-yaml only resolves values starting with a digit, sign, or dot as floats.
+// Dot-leading values go straight to strconv.ParseFloat, so underscores there
+// must follow Go's digit-separator rules; elsewhere they are stripped first.
 const yamlFloatPattern = new RegExp(
-  `^[-+]?(?:(?:${yamlDigits}\\.(?:[0-9_]*)?|\\.${yamlDigits})(?:[eE][-+]?${yamlDigits})?|${yamlDigits}[eE][-+]?${yamlDigits})$`
+  `^(?:[-+](?:(?:${yamlDigits}\\.(?:[0-9_]*)?|\\.${yamlDigits})(?:[eE][-+]?${yamlDigits})?|${yamlDigits}[eE][-+]?${yamlDigits})|[0-9][0-9_]*(?:(?:\\.[0-9_]*)(?:[eE][-+]?${yamlDigits})?|[eE][-+]?${yamlDigits})|\\.${yamlFloatDigits}(?:[eE][-+]?${yamlFloatDigits})?)$`
 );
 
 // go-yaml accepts YAML 1.2's 0o octal notation in addition to legacy YAML 1.1 octals.

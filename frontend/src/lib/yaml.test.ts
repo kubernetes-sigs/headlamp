@@ -63,6 +63,7 @@ path: .
 code: e10
 fraction: 1.5
 exponent: 1e3
+leadingDot: .5
 positiveInfinity: .inf
 notANumber: .nan
 `);
@@ -72,8 +73,47 @@ notANumber: .nan
       code: 'e10',
       fraction: 1.5,
       exponent: 1000,
+      leadingDot: 0.5,
       positiveInfinity: Infinity,
       notANumber: NaN,
+    });
+  });
+
+  it('keeps invalid octal literals as strings', () => {
+    const [parsed] = parseKubernetesYamlDocuments(`
+invalidDigit: 0o678
+invalidOnlyDigit: 0o8
+signedInvalidDigit: +0o678
+negativeInvalidDigit: -0o8
+`);
+
+    expect(parsed).toEqual({
+      invalidDigit: '0o678',
+      invalidOnlyDigit: '0o8',
+      signedInvalidDigit: '+0o678',
+      negativeInvalidDigit: '-0o8',
+    });
+  });
+
+  it('keeps leading-underscore numeric-looking values as strings', () => {
+    const [parsed] = parseKubernetesYamlDocuments(`
+leadingUnderscoreFloat: _1.5
+leadingUnderscoreExponent: _1e3
+leadingUnderscoreTrailingDot: _1.
+dotUnderscore: ._5
+trailingUnderscore: .5_
+signedUnderscoreFloat: +_1.5
+underscoreBetweenDigits: .5_5
+`);
+
+    expect(parsed).toEqual({
+      leadingUnderscoreFloat: '_1.5',
+      leadingUnderscoreExponent: '_1e3',
+      leadingUnderscoreTrailingDot: '_1.',
+      dotUnderscore: '._5',
+      trailingUnderscore: '.5_',
+      signedUnderscoreFloat: 1.5,
+      underscoreBetweenDigits: 0.55,
     });
   });
 
