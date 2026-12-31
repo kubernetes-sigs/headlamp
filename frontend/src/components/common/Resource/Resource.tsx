@@ -1898,6 +1898,26 @@ export function OwnedPodsSection(props: OwnedPodsSectionProps) {
     ...podMetricsQueryData,
     refetchInterval: METRIC_REFETCH_INTERVAL_MS,
   });
+  const ownedPods = React.useMemo(() => {
+    // These controllers own Pods directly. Deployments own ReplicaSets, Jobs
+    // can use manual selectors, and JobSets and LeaderWorkerSets use name labels.
+    if (
+      !pods ||
+      !resource.metadata.uid ||
+      !['DaemonSet', 'ReplicaSet', 'StatefulSet'].includes(resource.kind)
+    ) {
+      return pods;
+    }
+
+    return pods.filter(pod =>
+      pod.metadata.ownerReferences?.some(
+        owner =>
+          owner.controller === true &&
+          owner.kind === resource.kind &&
+          owner.uid === resource.metadata.uid
+      )
+    );
+  }, [pods, resource.kind, resource.metadata.uid]);
   const resourceRef = React.useRef(resource);
   const resourceIdentity = [
     resource.cluster,
@@ -1912,8 +1932,8 @@ export function OwnedPodsSection(props: OwnedPodsSectionProps) {
   }, [resource]);
 
   React.useEffect(() => {
-    onPodsUpdate?.(resourceRef.current, pods, errors ?? null);
-  }, [onPodsUpdate, resourceIdentity, pods, errors]);
+    onPodsUpdate?.(resourceRef.current, ownedPods, errors ?? null);
+  }, [onPodsUpdate, resourceIdentity, ownedPods, errors]);
 
   const onlyOneNamespace = !!resource.metadata.namespace || resource.kind === 'Namespace';
   const hideNamespaceFilter = onlyOneNamespace || noSearch;
@@ -1921,7 +1941,7 @@ export function OwnedPodsSection(props: OwnedPodsSectionProps) {
   return (
     <PodListRenderer
       hideColumns={hideColumns || onlyOneNamespace ? ['namespace'] : undefined}
-      pods={pods}
+      pods={ownedPods}
       errors={errors}
       watchErrors={watchErrors}
       hasCompleteSnapshot={hasCompleteSnapshot}
