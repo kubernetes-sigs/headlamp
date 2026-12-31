@@ -21,6 +21,7 @@ import CronJob from '../../../lib/k8s/cronJob';
 import Job from '../../../lib/k8s/job';
 import JobSet from '../../../lib/k8s/jobSet';
 import LeaderWorkerSet from '../../../lib/k8s/leaderWorkerSet';
+import Node from '../../../lib/k8s/node';
 import Pod from '../../../lib/k8s/pod';
 import type PodGroup from '../../../lib/k8s/podGroup';
 import type { WorkloadHealthCategory } from '../../../lib/k8s/Workload';
@@ -66,6 +67,16 @@ function getPodStatus(pod: Pod): KubeObjectStatus {
     return 'warning';
   }
   return 'success';
+}
+
+/**
+ * Returns a generic status for the given Node
+ * A node that is not ready is an error, as in the node list. The Ready condition is
+ * Unknown when the kubelet stopped reporting, so anything other than True is not ready
+ */
+function getNodeStatus(node: Node): KubeObjectStatus {
+  const readyCondition = node.status?.conditions?.find(condition => condition.type === 'Ready');
+  return readyCondition?.status === 'True' ? 'success' : 'error';
 }
 
 /**
@@ -124,6 +135,8 @@ function isCertificateSigningRequest(w: KubeObject): w is CertificateSigningRequ
  */
 export function getStatus(w: KubeObject): KubeObjectStatus {
   if (Pod.isClassOf(w)) return getPodStatus(w);
+
+  if (Node.isClassOf(w)) return getNodeStatus(w);
 
   if (isPodGroup(w)) return getPodGroupStatus(w);
 

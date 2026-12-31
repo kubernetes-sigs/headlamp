@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import Node from '../../../lib/k8s/node';
 import Pod from '../../../lib/k8s/pod';
 import { getGraphNodeStatus, getStatus } from './KubeObjectStatus';
 
@@ -24,6 +25,16 @@ function makePod(status?: Record<string, unknown>) {
     metadata: { name: 'test-pod', namespace: 'default', uid: '1' },
     spec: { containers: [] },
     ...(status && { status }),
+  } as any);
+}
+
+function makeNode(conditions?: { type: string; status: string }[]) {
+  return new Node({
+    apiVersion: 'v1',
+    kind: 'Node',
+    metadata: { name: 'test-node', uid: '2' },
+    spec: {},
+    status: { conditions },
   } as any);
 }
 
@@ -41,5 +52,22 @@ describe('KubeObjectStatus', () => {
 
   it('treats a succeeded pod without conditions as healthy', () => {
     expect(getStatus(makePod({ phase: 'Succeeded' }))).toBe('success');
+  });
+
+  it.each([
+    ['True', 'success'],
+    ['False', 'error'],
+    ['Unknown', 'error'],
+  ])('reports a node with Ready=%s as %s', (status, expected) => {
+    const node = makeNode([
+      { type: 'MemoryPressure', status: 'False' },
+      { type: 'Ready', status },
+    ]);
+
+    expect(getStatus(node)).toBe(expected);
+  });
+
+  it('treats a node without conditions as not ready', () => {
+    expect(getStatus(makeNode())).toBe('error');
   });
 });
