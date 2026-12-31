@@ -456,6 +456,12 @@ describe('LogsButton', () => {
       ...mockPodData,
       metadata: { name: 'worker', namespace: 'default', uid: 'worker' },
       spec: { containers: [{ name: 'worker', image: 'busybox' }] },
+      status: { phase: 'Running', containerStatuses: [{ name: 'worker', restartCount: 0 }] },
+    };
+    const restartedWorkerPod = {
+      ...workerPod,
+      metadata: { name: 'restarted-worker', namespace: 'default', uid: 'restarted-worker' },
+      status: { phase: 'Running', containerStatuses: [{ name: 'worker', restartCount: 1 }] },
     };
     let streams: Array<[string, string]>;
     let previousStreams: Array<[string, string]>;
@@ -506,11 +512,6 @@ describe('LogsButton', () => {
     });
 
     it('offers the previous logs of a container that a pod other than the first restarted', async () => {
-      const restartedWorkerPod = {
-        ...workerPod,
-        metadata: { name: 'restarted-worker', namespace: 'default', uid: 'restarted-worker' },
-        status: { phase: 'Running', containerStatuses: [{ name: 'worker', restartCount: 1 }] },
-      };
       await openLogs([leaderPod, workerPod, restartedWorkerPod]);
 
       fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Container' }));
@@ -520,7 +521,34 @@ describe('LogsButton', () => {
       fireEvent.click(previousSwitch);
 
       await waitFor(() => expect(previousStreams).toContainEqual(['restarted-worker', 'worker']));
+
+      previousStreams.length = 0;
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Select Pod' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'restarted-worker' }));
+
+      expect(previousSwitch).toBeChecked();
+      expect(previousStreams).toEqual([['restarted-worker', 'worker']]);
     });
+
+    it.each(['worker', 'leader'])(
+      'clears Show previous when switching to the %s pod without restarts',
+      async podName => {
+        await openLogs([restartedWorkerPod, workerPod, leaderPod]);
+        const previousSwitch = screen.getByRole('checkbox', { name: 'Show previous' });
+        fireEvent.click(previousSwitch);
+        expect(previousStreams).toContainEqual(['restarted-worker', 'worker']);
+        streams.length = 0;
+        previousStreams.length = 0;
+
+        fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Select Pod' }));
+        fireEvent.click(await screen.findByRole('option', { name: podName }));
+
+        expect(previousSwitch).toBeDisabled();
+        expect(previousSwitch).not.toBeChecked();
+        expect(previousStreams).toEqual([]);
+        expect(streams).toEqual([[podName, podName]]);
+      }
+    );
 
     it("switches to the selected pod's container when it lacks the selected one", async () => {
       await openLogs();
