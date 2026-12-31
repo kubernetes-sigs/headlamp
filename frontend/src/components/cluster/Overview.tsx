@@ -70,7 +70,7 @@ function useOverviewChartData(): OverviewChartData {
   return data;
 }
 
-function CpuOverviewChart() {
+function CpuOverviewChartContent() {
   const { nodes, nodeMetrics, noMetrics, metricsError } = useOverviewChartData();
 
   return (
@@ -83,7 +83,7 @@ function CpuOverviewChart() {
   );
 }
 
-function MemoryOverviewChart() {
+function MemoryOverviewChartContent() {
   const { nodes, nodeMetrics, noMetrics, metricsError } = useOverviewChartData();
 
   return (
@@ -96,16 +96,35 @@ function MemoryOverviewChart() {
   );
 }
 
-function PodsOverviewChart() {
+function PodsOverviewChartContent() {
   const { pods } = useOverviewChartData();
 
   return <PodsStatusCircleChart items={pods} />;
 }
 
-function NodesOverviewChart() {
+function NodesOverviewChartContent() {
   const { nodes, pods, podsLoaded } = useOverviewChartData();
 
   return <NodesStatusCircleChart items={nodes} pods={pods} podsLoaded={podsLoaded} />;
+}
+
+// Keep the public chart components hook-free and stable: processors can call
+// chart.component() while building the chart list, before the data provider is
+// rendered. The elements they return read context once React renders them under it.
+function CpuOverviewChart() {
+  return <CpuOverviewChartContent />;
+}
+
+function MemoryOverviewChart() {
+  return <MemoryOverviewChartContent />;
+}
+
+function PodsOverviewChart() {
+  return <PodsOverviewChartContent />;
+}
+
+function NodesOverviewChart() {
+  return <NodesOverviewChartContent />;
 }
 
 // Keep component identities stable so plugin processors and React can reuse them.
@@ -141,14 +160,12 @@ export default function Overview() {
     [nodes, nodeMetrics, noMetrics, metricsError, pods, podsQuery.isSuccess]
   );
 
-  // Process the default charts through any registered processors.
-  const charts = React.useMemo(
-    () =>
-      chartProcessors.reduce(
-        (currentCharts, p) => p.processor(currentCharts),
-        [...DEFAULT_OVERVIEW_CHARTS]
-      ),
-    [chartProcessors]
+  // Re-evaluate processors on every render so they observe live inputs. Each
+  // render gets fresh descriptors so in-place edits cannot leak into the shared
+  // defaults; the hook-free default component references stay stable.
+  const charts = chartProcessors.reduce(
+    (currentCharts, p) => p.processor(currentCharts),
+    DEFAULT_OVERVIEW_CHARTS.map(chart => ({ ...chart }))
   );
 
   return (
