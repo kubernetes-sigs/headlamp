@@ -16,22 +16,32 @@
 
 import { createTheme, ThemeProvider } from '@mui/material/styles';
 import { configureStore } from '@reduxjs/toolkit';
-import { render } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { createMemoryHistory } from 'history';
+import { useEffect, useState } from 'react';
 import { Provider } from 'react-redux';
 import { Router } from 'react-router-dom';
 import filterReducer, { initialState as FILTER_INITIAL_STATE } from '../../redux/filterSlice';
-import { GraphSource } from './graph/graphModel';
+import { GraphNode, GraphSource } from './graph/graphModel';
 import { GraphView } from './GraphView';
 
-const mocks = vi.hoisted(() => ({ shownSourceIds: [] as string[] }));
+const mocks = vi.hoisted(() => ({
+  shownSourceIds: [] as string[],
+  applyGraphLayout: vi.fn().mockResolvedValue({ nodes: [], edges: [] }),
+  emptyList: [[], null],
+}));
 
-vi.mock('../../lib/k8s/namespace', () => ({ default: { useList: () => [[], null] } }));
-vi.mock('../../lib/k8s/node', () => ({ default: { useList: () => [[], null] } }));
+vi.mock('../../lib/k8s/namespace', () => ({ default: { useList: () => mocks.emptyList } }));
+vi.mock('../../lib/k8s/node', () => ({ default: { useList: () => mocks.emptyList } }));
 vi.mock('../../settings/useAdminSettings', () => ({
   selectEffectiveSettings: () => ({ expandLargeGraph: false }),
 }));
-vi.mock('./GraphRenderer', () => ({ GraphRenderer: () => <div data-testid="renderer" /> }));
+vi.mock('./graph/graphLayout', () => ({ applyGraphLayout: mocks.applyGraphLayout }));
+vi.mock('./GraphRenderer', () => ({
+  GraphRenderer: ({ nodes, isLoading }: { nodes: GraphNode[]; isLoading: boolean }) => (
+    <div data-testid="renderer">{isLoading ? 'loading' : nodes.map(it => it.id).join()}</div>
+  ),
+}));
 vi.mock('../common/NamespacesAutocomplete', () => ({ NamespacesAutocomplete: () => null }));
 vi.mock('./sources/GraphSourcesView', () => ({
   GraphSourcesView: ({ sources }: { sources: GraphSource[] }) => {
@@ -46,7 +56,10 @@ vi.mock('react-i18next', () => ({
 const callerSource: GraphSource = { id: 'caller', label: 'Caller', useData: () => null };
 const pluginSource: GraphSource = { id: 'plugin', label: 'Plugin', useData: () => null };
 
-function renderGraphView(includePluginSources: boolean | undefined) {
+function renderGraphView(
+  includePluginSources: boolean | undefined,
+  defaultSources = [callerSource]
+) {
   const store = configureStore({
     reducer: {
       filter: filterReducer,
@@ -61,7 +74,7 @@ function renderGraphView(includePluginSources: boolean | undefined) {
       <ThemeProvider theme={createTheme()}>
         <Router history={history}>
           <GraphView
-            defaultSources={[callerSource]}
+            defaultSources={defaultSources}
             defaultRelations={[]}
             includePluginSources={includePluginSources}
           />
@@ -88,5 +101,103 @@ describe('GraphView sources', () => {
     await findByTestId('renderer');
 
     expect(mocks.shownSourceIds).toEqual(['caller']);
+  });
+});
+
+describe('GraphView loader', () => {
+  let setSlowData: (data: { nodes: GraphNode[] } | null) => void;
+  let finishLayout: () => void;
+
+  const fastData = { nodes: [{ id: 'fast' }] };
+  const sources: GraphSource[] = [
+    { id: 'fast', label: 'Fast', useData: () => fastData },
+    {
+      id: 'slow',
+      label: 'Slow',
+      useData: function useSlowData() {
+        const [data, setData] = useState<{ nodes: GraphNode[] } | null>(null);
+        useEffect(() => {
+          setSlowData = setData;
+        }, []);
+        return data;
+      },
+    },
+  ];
+
+  /** Gives the slow source a node, or makes it load again. */
+  const setSlowNode = (id: string | null) => {
+    act(() => setSlowData(id === null ? null : { nodes: [{ id }] }));
+    // Source updates are throttled
+    act(() => void vi.advanceTimersByTime(1000));
+  };
+  const layOut = () => act(async () => finishLayout());
+  const shown = () => screen.getByTestId('renderer').textContent;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    finishLayout = () => {};
+    mocks.applyGraphLayout.mockImplementation(
+      ({ nodes = [] }: GraphNode) =>
+        new Promise(resolve => {
+          finishLayout = () =>
+            resolve({ nodes: nodes.map(it => ({ ...it, position: { x: 0, y: 0 } })), edges: [] });
+        })
+    );
+    renderGraphView(false, sources);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('stays until the complete graph is laid out', async () => {
+    // Enough time to lay out the part that has loaded
+    act(() => void vi.advanceTimersByTime(1000));
+    await layOut();
+    expect(shown()).toBe('loading');
+
+    setSlowNode('slow');
+    expect(shown()).toBe('loading');
+
+    await layOut();
+    expect(shown()).toBe('fast,slow');
+  });
+
+  it('stays during a reload until the new graph is laid out', async () => {
+    setSlowNode('old');
+    await layOut();
+    expect(shown()).toBe('fast,old');
+
+    setSlowNode(null);
+    setSlowNode('new');
+    expect(shown()).toBe('loading');
+
+    await layOut();
+    expect(shown()).toBe('fast,new');
+  });
+
+  it('does not hide the graph while a live update is laid out', async () => {
+    setSlowNode('pod');
+    await layOut();
+
+    setSlowNode('updated');
+    expect(shown()).toBe('fast,pod');
+
+    await layOut();
+    expect(shown()).toBe('fast,updated');
+  });
+
+  it.each([
+    { outcome: 'is empty', layout: () => Promise.resolve({ nodes: [], edges: [] }) },
+    { outcome: 'fails', layout: () => Promise.reject(new Error('No layout')) },
+  ])('goes away when the layout $outcome', async ({ layout }) => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.applyGraphLayout.mockImplementation(layout);
+
+    setSlowNode('slow');
+    await act(async () => {});
+
+    expect(shown()).toBe('');
+    consoleError.mockRestore();
   });
 });
