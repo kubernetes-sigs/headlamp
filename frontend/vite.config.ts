@@ -16,6 +16,7 @@
 
 import react from '@vitejs/plugin-react';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import { viteStaticCopy } from 'vite-plugin-static-copy';
@@ -124,6 +125,12 @@ export default defineConfig({
     },
     cors: true,
   },
+  optimizeDeps: {
+    esbuildOptions: {
+      // Inject process into dependencies without assigning it to globalThis.
+      inject: [fileURLToPath(new URL('./scripts/browserProcessShim.js', import.meta.url))],
+    },
+  },
   plugins: [
     svgr({
       svgrOptions: {
@@ -139,6 +146,9 @@ export default defineConfig({
     react(),
     nodePolyfills({
       include: ['process', 'buffer', 'stream'],
+      // Go's WASM runtime needs to initialize its own browser-global process.
+      // Keep Rollup's module-local injection for production builds.
+      globals: { process: 'build' },
     }),
     // Make sure we copy the minified monaco-editor source into the static folder
     // since it's loaded dynamically and not bundled via ESM. We do it this way
