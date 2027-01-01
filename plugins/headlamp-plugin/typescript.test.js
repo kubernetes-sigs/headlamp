@@ -22,6 +22,8 @@ const path = require('node:path');
 const { test } = require('node:test');
 const ts = require('typescript');
 const {
+  assertSupportedLegacyTypeScript,
+  getLegacyTypeScriptError,
   getNativeTypeScriptCommand,
   getUpgradeOverrides,
   usesNativeTypeScript,
@@ -51,7 +53,45 @@ function installNative(directory, metadata = {}) {
 
 const nativeDependency = { '@typescript/native': 'npm:typescript@^7.0.2' };
 
+function installLegacyTypeScript(directory, version) {
+  const installed = path.join(directory, 'node_modules', 'typescript');
+  fs.mkdirSync(installed, { recursive: true });
+  fs.writeFileSync(
+    path.join(installed, 'package.json'),
+    JSON.stringify({ name: 'typescript', version })
+  );
+  return path.join(installed, 'package.json');
+}
+
 const templateOverrides = { typescript: '5.6.2', vitest: '^5.0.4' };
+
+test('accepts supported legacy TypeScript versions for plugin tooling', t => {
+  for (const version of ['4.8.4', '5.6.2', '6.0.2']) {
+    const directory = fixture(t);
+    installLegacyTypeScript(directory, version);
+    assert.equal(getLegacyTypeScriptError(directory), undefined);
+    assert.doesNotThrow(() => assertSupportedLegacyTypeScript(directory));
+  }
+});
+
+test('ignores projects without a resolved TypeScript package', t => {
+  const directory = fixture(t);
+  assert.equal(getLegacyTypeScriptError(directory), undefined);
+});
+
+test('explains unsupported TypeScript overrides before plugin tooling runs', t => {
+  for (const version of ['4.8.3', '6.1.0', '7.0.2']) {
+    const directory = fixture(t);
+    const packagePath = installLegacyTypeScript(directory, version);
+    const error = getLegacyTypeScriptError(directory);
+    assert.match(error, new RegExp(`Unsupported TypeScript ${version.replace(/\./g, '\\.')}`));
+    assert.ok(error.includes(packagePath));
+    assert.match(error, />=4\.8\.4 <6\.1\.0/);
+    assert.match(error, /@typescript\/native/);
+    assert.match(error, /getting-started#typescript-versions/);
+    assert.throws(() => assertSupportedLegacyTypeScript(directory), /Unsupported TypeScript/);
+  }
+});
 
 test('shared plugin config provides ES2022 and iterable DOM APIs', t => {
   const directory = fixture(t);
