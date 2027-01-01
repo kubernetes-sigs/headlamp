@@ -17,6 +17,7 @@
 import { InlineIcon } from '@iconify/react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import MuiLink from '@mui/material/Link';
 import _ from 'lodash';
 import React, { ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -25,6 +26,7 @@ import { useHistory, useLocation } from 'react-router-dom';
 import { getAppUrl } from '../../helpers/getAppUrl';
 import { formatClusterPathParam, getCluster, getClusterPrefixedPath } from '../../lib/cluster';
 import { useClustersConf } from '../../lib/k8s';
+import type { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { invalidateClusterUserInfo, resetAccessibleNamespaces } from '../../lib/queryClient';
 import { createRouteURL, generateClusterPath } from '../../lib/router/createRouteURL';
 import { getRoute } from '../../lib/router/getRoute';
@@ -57,6 +59,14 @@ interface ReactRouterLocationStateIface {
 
 export interface AuthChooserProps {
   children?: React.ReactNode;
+}
+
+/**
+ * Whether the error is a 502. The message alone is not enough: a response with a body
+ * adds it to the status text, as in "Bad Gateway - Bad Gateway".
+ */
+function isBadGateway(error: Error | null) {
+  return (error as ApiError | null)?.status === 502 || error?.message === 'Bad Gateway';
 }
 
 function AuthChooser({ children }: AuthChooserProps) {
@@ -421,7 +431,7 @@ export function PureAuthChooser({
             <Box alignItems="center" textAlign="center">
               <Box m={2}>
                 <Empty>
-                  {error && error.message === 'Bad Gateway'
+                  {isBadGateway(error)
                     ? t(
                         'Failed to connect. Please make sure the Kubernetes cluster is running and accessible. Error: {{ errorMessage }}',
                         { errorMessage: error!.message }
@@ -430,6 +440,30 @@ export function PureAuthChooser({
                         errorMessage: error!.message,
                       })}
                 </Empty>
+                {isBadGateway(error) ? (
+                  <Box mb={2}>
+                    <Box component="ul" display="inline-block" textAlign="left" mt={0}>
+                      <li>
+                        {t('Check that the cluster is started and reachable:')}{' '}
+                        <code>kubectl cluster-info</code>
+                      </li>
+                      <li>
+                        {t('Check that the right context and server address are used:')}{' '}
+                        <code>kubectl config view --minify</code>
+                      </li>
+                      <li>{t('Check your network, VPN or proxy settings.')}</li>
+                    </Box>
+                    <Box>
+                      <MuiLink
+                        href="https://headlamp.dev/docs/latest/faq/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {t('View the troubleshooting guide')}
+                      </MuiLink>
+                    </Box>
+                  </Box>
+                ) : null}
                 <Link routeName="settingsClusterHomeContext" search={{ c: clusterName }}>
                   {t('translation|Cluster settings')}
                 </Link>
