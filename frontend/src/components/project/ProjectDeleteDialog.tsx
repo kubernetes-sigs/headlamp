@@ -24,6 +24,7 @@ import {
   FormControlLabel,
   Typography,
 } from '@mui/material';
+import { cloneDeep } from 'lodash';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
@@ -93,7 +94,8 @@ export function ProjectDeleteDialog({
           } else {
             await Promise.all(
               projectNamespaces.map(async namespace => {
-                const updatedData = { ...namespace.jsonData };
+                // Deep copy, so a failed update doesn't change the loaded namespace.
+                const updatedData = cloneDeep(namespace.jsonData);
 
                 if (updatedData.metadata?.labels) {
                   delete updatedData.metadata.labels[PROJECT_ID_LABEL];

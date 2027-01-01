@@ -208,6 +208,34 @@ describe('ProjectDeleteDialog', () => {
     expect(mockOnClose).toHaveBeenCalled();
   });
 
+  test('keeps the project label on the loaded namespace when the update fails', async () => {
+    let capturedActionFn: (() => Promise<void>) | null = null;
+    mockClusterAction.mockImplementation((actionFn: () => Promise<void>) => {
+      capturedActionFn = actionFn;
+      return { type: 'clusterAction/mock' };
+    });
+
+    const [namespace] = makeMockNamespaces();
+    namespace.update.mockRejectedValue(new Error('Conflict'));
+    render(
+      <TestContext>
+        <ProjectDeleteDialog
+          open
+          project={{ ...mockProject, namespaces: ['ns1'] }}
+          onClose={mockOnClose}
+          namespaces={[namespace]}
+          canDeleteNamespaces
+        />
+      </TestContext>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Project' }));
+    await expect(getCapturedAction(capturedActionFn)()).rejects.toThrow('Conflict');
+
+    expect(namespace.update).toHaveBeenCalledWith({ metadata: { name: 'ns1' } });
+    expect(namespace.jsonData.metadata.labels).toEqual({ [PROJECT_ID_LABEL]: 'test-project' });
+  });
+
   test('does not remove labels from cross-cluster namespace siblings', async () => {
     let capturedActionFn: (() => Promise<void>) | null = null;
     mockClusterAction.mockImplementation((actionFn: () => Promise<void>) => {
