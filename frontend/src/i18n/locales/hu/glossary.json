@@ -309,6 +309,7 @@
   "System UUID": "Rendszer-UUID",
   "TCP Routes": "",
   "TCPRoutes": "",
+  "TLS Routes": "",
   "TLS Validation": "TLS-érvényesítés",
   "TTL After Finished": "",
   "Target": "Cél",

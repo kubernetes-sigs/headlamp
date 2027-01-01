@@ -309,6 +309,7 @@
   "System UUID": "المعرّف الفريد للنظام",
   "TCP Routes": "مسارات TCP",
   "TCPRoutes": "مسارات TCP",
+  "TLS Routes": "",
   "TLS Validation": "التحقق من TLS",
   "TTL After Finished": "مدة البقاء بعد الانتهاء",
   "Target": "الهدف",

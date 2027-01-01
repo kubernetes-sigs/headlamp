@@ -309,6 +309,7 @@
   "System UUID": "Системный UUID",
   "TCP Routes": "",
   "TCPRoutes": "",
+  "TLS Routes": "",
   "TLS Validation": "TLS-проверка",
   "TTL After Finished": "",
   "Target": "Цель",

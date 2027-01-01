@@ -309,6 +309,7 @@
   "System UUID": "System UUID",
   "TCP Routes": "TCP Routes",
   "TCPRoutes": "TCPRoutes",
+  "TLS Routes": "TLS Routes",
   "TLS Validation": "TLS Validation",
   "TTL After Finished": "TTL After Finished",
   "Target": "Target",

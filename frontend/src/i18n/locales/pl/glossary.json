@@ -309,6 +309,7 @@
   "System UUID": "Identyfikator UUID systemu",
   "TCP Routes": "",
   "TCPRoutes": "",
+  "TLS Routes": "",
   "TLS Validation": "Sprawdzanie poprawności protokołu TLS",
   "TTL After Finished": "",
   "Target": "Cel",

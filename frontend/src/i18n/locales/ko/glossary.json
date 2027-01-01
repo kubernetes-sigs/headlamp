@@ -309,6 +309,7 @@
   "System UUID": "시스템 UUID",
   "TCP Routes": "TCP 라우트",
   "TCPRoutes": "TCP 라우트",
+  "TLS Routes": "",
   "TLS Validation": "TLS 검증",
   "TTL After Finished": "완료 후 TTL",
   "Target": "대상",

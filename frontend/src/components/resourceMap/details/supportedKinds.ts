@@ -68,6 +68,7 @@ export const supportedKinds = [
   'HTTPRoute',
   'GRPCRoute',
   'TCPRoute',
+  'TLSRoute',
   'UDPRoute',
   'ReferenceGrant',
   'BackendTLSPolicy',
