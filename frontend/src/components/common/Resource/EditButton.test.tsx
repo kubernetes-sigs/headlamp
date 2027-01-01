@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,6 +32,7 @@ const mockActivityLaunch = vi.fn();
 const mockActivityUpdate = vi.fn();
 
 let authProps: any = {};
+let useRealAuthVisible = false;
 let mockWatchedItem: any = null;
 
 vi.mock('notistack', async importOriginal => {
@@ -68,12 +70,18 @@ vi.mock('../../activity/Activity', () => ({
   },
 }));
 
-vi.mock('./AuthVisible', () => ({
-  default: (props: any) => {
-    authProps = props;
-    return <div data-testid="auth-visible">{props.children}</div>;
-  },
-}));
+vi.mock('./AuthVisible', async importOriginal => {
+  const { default: RealAuthVisible } = await importOriginal<typeof import('./AuthVisible')>();
+  return {
+    default: (props: any) => {
+      if (useRealAuthVisible) {
+        return <RealAuthVisible {...props} />;
+      }
+      authProps = props;
+      return <div data-testid="auth-visible">{props.children}</div>;
+    },
+  };
+});
 
 vi.mock('./ViewButton', () => ({
   default: ({ item }: any) => <button data-testid="view-button">View {item.metadata.name}</button>,
@@ -307,7 +315,12 @@ describe('EditButton', () => {
 
     expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
 
-    // Simulate unauthorized
+    // Simulate unauthorized: patch is checked first, then update
+    expect(authProps.authVerb).toBe('patch');
+    act(() => {
+      authProps.onAuthResult({ allowed: false });
+    });
+    expect(authProps.authVerb).toBe('update');
     act(() => {
       authProps.onAuthResult({ allowed: false });
     });
@@ -328,6 +341,9 @@ describe('EditButton', () => {
     act(() => {
       authProps.onError(new Error('auth failed'));
     });
+    act(() => {
+      authProps.onError(new Error('auth failed'));
+    });
     expect(consoleSpy).toHaveBeenCalled();
     expect(screen.getAllByTestId('view-button')).toHaveLength(1);
   });
@@ -339,6 +355,7 @@ describe('EditButton', () => {
         <EditButton item={item} />
       </TestContext>
     );
+    act(() => authProps.onError(new Error('auth failed')));
     act(() => authProps.onError(new Error('auth failed')));
     expect(view.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
     expect(view.getByTestId('view-button')).toBeInTheDocument();
@@ -614,5 +631,106 @@ describe('EditButton', () => {
     render(<TestContext>{content}</TestContext>);
     expect(screen.getByTestId('editor-dialog')).toBeInTheDocument();
     expect(screen.getByTestId('editor-rv')).toHaveTextContent('11');
+  });
+});
+
+describe('EditButton permissions', () => {
+  let queryClient: QueryClient;
+
+  function makeItemWithVerbs(allowedVerbs: string[], name = 'my-cm') {
+    const item = makeItem('10');
+    item.metadata.name = name;
+    item.getName = () => item.metadata.name;
+    item.getNamespace = () => item.metadata.namespace;
+    item._class = () => ({ apiName: 'configmaps', apiVersion: 'v1' });
+    item.getAuthorization = vi.fn(async (verb: string) => ({
+      status: { allowed: allowedVerbs.includes(verb) },
+    }));
+    item.update = vi.fn().mockResolvedValue({});
+    return item;
+  }
+
+  function checkedVerbs(item: any) {
+    return item.getAuthorization.mock.calls.map(([verb]: [string]) => verb);
+  }
+
+  function editButton(item: any) {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <TestContext>
+          <EditButton item={item} />
+        </TestContext>
+      </QueryClientProvider>
+    );
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockWatchedItem = null;
+    useRealAuthVisible = true;
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.spyOn(store, 'dispatch').mockImplementation((action: any) => action);
+  });
+
+  afterEach(() => {
+    useRealAuthVisible = false;
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    { allowed: ['patch'], checked: ['patch'], savesWith: 'patchUpdate', unused: 'update' },
+    {
+      allowed: ['patch', 'update'],
+      checked: ['patch'],
+      savesWith: 'patchUpdate',
+      unused: 'update',
+    },
+    {
+      allowed: ['update'],
+      checked: ['patch', 'update'],
+      savesWith: 'update',
+      unused: 'patchUpdate',
+    },
+  ])(
+    'shows Edit and saves with $savesWith when allowed to $allowed',
+    async ({ allowed, checked, savesWith, unused }) => {
+      const item = makeItemWithVerbs(allowed);
+      mockFetchLatestKubeObject.mockResolvedValue(item);
+      render(editButton(item));
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+      expect(screen.queryByTestId('view-button')).not.toBeInTheDocument();
+      expect(checkedVerbs(item)).toEqual(checked);
+
+      await waitFor(() => expect(mockActivityLaunch).toHaveBeenCalledOnce());
+      render(<TestContext>{mockActivityLaunch.mock.calls[0][0].content}</TestContext>);
+      fireEvent.click(screen.getByTestId('editor-save'));
+      await (store.dispatch as any).mock.calls[0][0].fn();
+
+      expect(item[savesWith]).toHaveBeenCalledOnce();
+      expect(item[savesWith].mock.lastCall.at(-1)).toMatchObject({ saved: true });
+      expect(item[unused]).not.toHaveBeenCalled();
+    }
+  );
+
+  it('shows View when neither patch nor update is allowed', async () => {
+    const item = makeItemWithVerbs([]);
+    render(editButton(item));
+
+    expect(await screen.findByTestId('view-button')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(checkedVerbs(item)).toEqual(['patch', 'update']);
+  });
+
+  it('checks patch again when the item changes', async () => {
+    const updateOnly = makeItemWithVerbs(['update'], 'update-only');
+    const patchOnly = makeItemWithVerbs(['patch'], 'patch-only');
+    const { rerender } = render(editButton(updateOnly));
+    await screen.findByRole('button', { name: 'Edit' });
+
+    rerender(editButton(patchOnly));
+    await waitFor(() => expect(checkedVerbs(patchOnly)).toContain('patch'));
+    expect(await screen.findByRole('button', { name: 'Edit' })).toBeInTheDocument();
+    expect(screen.queryByTestId('view-button')).not.toBeInTheDocument();
   });
 });

@@ -72,6 +72,8 @@ interface EditorActivityContentProps {
   identityGeneration: string;
   options: CallbackActionOptions;
   afterConfirm?: () => void;
+  /** Save with a patch request if true, or with a full update otherwise. */
+  canPatch: boolean;
 }
 
 /**
@@ -87,6 +89,7 @@ function EditorActivityContent({
   identityGeneration,
   options,
   afterConfirm,
+  canPatch,
 }: EditorActivityContentProps) {
   const dispatch: AppDispatch = useDispatch();
   const location = useLocation();
@@ -176,7 +179,11 @@ function EditorActivityContent({
 
     const original = originalItemRef.current;
     try {
-      await item.patchUpdate(original, newItem);
+      if (canPatch) {
+        await item.patchUpdate(original, newItem);
+      } else {
+        await item.update(newItem);
+      }
       // Use a normalized clone of the modified object (what the editor shows)
       // as the new baseline, not the server response which includes
       // server-managed fields the editor may not display.
@@ -189,7 +196,13 @@ function EditorActivityContent({
     }
   }
 
-  const applyFunc = React.useCallback(updateFunc, [item, activityId, identityGeneration, t]);
+  const applyFunc = React.useCallback(updateFunc, [
+    item,
+    activityId,
+    identityGeneration,
+    t,
+    canPatch,
+  ]);
 
   // Called when the user discards their edits via "Undo Changes" while a conflict
   // warning is showing — rebase the patch baseline to match, so a subsequent edit +
@@ -264,7 +277,8 @@ function EditorActivityContent({
 
 export default function EditButton(props: EditButtonProps) {
   const { item, options = {}, buttonStyle, afterConfirm } = props;
-  const [isReadOnly, setIsReadOnly] = React.useState(false);
+  const [isPatchDenied, setIsPatchDenied] = React.useState(false);
+  const [isUpdateDenied, setIsUpdateDenied] = React.useState(false);
   const { t } = useTranslation(['translation', 'resource']);
   const { enqueueSnackbar } = useSnackbar();
   const dispatchHeadlampEditEvent = useEventCallback(HeadlampEventType.EDIT_RESOURCE);
@@ -280,109 +294,134 @@ export default function EditButton(props: EditButtonProps) {
     return null;
   }
 
+  function onAuthError(err: Error) {
+    console.error(`Error while getting authorization for edit button in ${item}:`, err);
+  }
+
+  const renderEditButton = (canPatch: boolean) => (
+    <ActionButton
+      description={t('translation|Edit')}
+      buttonStyle={buttonStyle}
+      onClick={async () => {
+        const requestIdentityGeneration = identityGeneration;
+        if (requestIdentityGeneration !== getClusterIdentityGeneration(item.cluster)) {
+          return;
+        }
+
+        const requestId = ++editRequestRef.current;
+        if (afterConfirm) {
+          afterConfirm();
+        }
+        let editorItem = item;
+        try {
+          editorItem = await fetchLatestKubeObject(item);
+        } catch (err) {
+          if (
+            requestId !== editRequestRef.current ||
+            requestIdentityGeneration !== getClusterIdentityGeneration(item.cluster)
+          ) {
+            return;
+          }
+
+          const status = (err as any)?.status;
+          const message = makeErrorMessage(err, t);
+          console.error(
+            'Error while fetching latest resource for YAML edit:',
+            {
+              kind: item.kind,
+              name: item.metadata.name,
+              namespace: item.metadata.namespace,
+              cluster: item.cluster,
+            },
+            err
+          );
+          const isPartialSecret = item.kind === 'Secret' && 'dataCount' in item.jsonData;
+          // A placeholder for a namespace the user cannot get has none of its real
+          // labels, so saving an edit based on it would overwrite them.
+          if (
+            !isPartialSecret &&
+            !isUnverifiedNamespace(item) &&
+            (status === 401 || status === 403)
+          ) {
+            enqueueSnackbar(message, { variant: 'warning' });
+            editorItem = item;
+          } else {
+            enqueueSnackbar(message, { variant: 'error' });
+            return;
+          }
+        }
+
+        if (
+          requestId !== editRequestRef.current ||
+          requestIdentityGeneration !== getClusterIdentityGeneration(item.cluster)
+        ) {
+          return;
+        }
+
+        Activity.close(activityId);
+        Activity.launch({
+          id: activityId,
+          title: t('translation|Edit') + ': ' + editorItem.metadata.name,
+          icon: <Icon icon="mdi:pencil" />,
+          cluster: editorItem.cluster,
+          content: (
+            <EditorActivityContent
+              item={editorItem}
+              activityId={activityId}
+              identityGeneration={requestIdentityGeneration}
+              options={options}
+              afterConfirm={afterConfirm}
+              canPatch={canPatch}
+            />
+          ),
+          location: 'full',
+        });
+
+        dispatchHeadlampEditEvent({
+          resource: editorItem,
+          status: EventStatus.OPENED,
+        });
+      }}
+      icon="mdi:pencil"
+    />
+  );
+
   return (
     <>
       <AuthVisible
         item={item}
-        authVerb="update"
+        authVerb="patch"
         onError={(err: Error) => {
-          console.error(`Error while getting authorization for edit button in ${item}:`, err);
-          setIsReadOnly(true);
+          onAuthError(err);
+          setIsPatchDenied(true);
         }}
         onAuthResult={({ allowed }) => {
-          setIsReadOnly(!allowed);
+          setIsPatchDenied(!allowed);
         }}
       >
-        {!isReadOnly && (
-          <ActionButton
-            description={t('translation|Edit')}
-            buttonStyle={buttonStyle}
-            onClick={async () => {
-              const requestIdentityGeneration = identityGeneration;
-              if (requestIdentityGeneration !== getClusterIdentityGeneration(item.cluster)) {
-                return;
-              }
-
-              const requestId = ++editRequestRef.current;
-              if (afterConfirm) {
-                afterConfirm();
-              }
-              let editorItem = item;
-              try {
-                editorItem = await fetchLatestKubeObject(item);
-              } catch (err) {
-                if (
-                  requestId !== editRequestRef.current ||
-                  requestIdentityGeneration !== getClusterIdentityGeneration(item.cluster)
-                ) {
-                  return;
-                }
-
-                const status = (err as any)?.status;
-                const message = makeErrorMessage(err, t);
-                console.error(
-                  'Error while fetching latest resource for YAML edit:',
-                  {
-                    kind: item.kind,
-                    name: item.metadata.name,
-                    namespace: item.metadata.namespace,
-                    cluster: item.cluster,
-                  },
-                  err
-                );
-                const isPartialSecret = item.kind === 'Secret' && 'dataCount' in item.jsonData;
-                // A placeholder for a namespace the user cannot get has none of its real
-                // labels, so saving an edit based on it would overwrite them.
-                if (
-                  !isPartialSecret &&
-                  !isUnverifiedNamespace(item) &&
-                  (status === 401 || status === 403)
-                ) {
-                  enqueueSnackbar(message, { variant: 'warning' });
-                  editorItem = item;
-                } else {
-                  enqueueSnackbar(message, { variant: 'error' });
-                  return;
-                }
-              }
-
-              if (
-                requestId !== editRequestRef.current ||
-                requestIdentityGeneration !== getClusterIdentityGeneration(item.cluster)
-              ) {
-                return;
-              }
-
-              Activity.close(activityId);
-              Activity.launch({
-                id: activityId,
-                title: t('translation|Edit') + ': ' + editorItem.metadata.name,
-                icon: <Icon icon="mdi:pencil" />,
-                cluster: editorItem.cluster,
-                content: (
-                  <EditorActivityContent
-                    item={editorItem}
-                    activityId={activityId}
-                    identityGeneration={requestIdentityGeneration}
-                    options={options}
-                    afterConfirm={afterConfirm}
-                  />
-                ),
-                location: 'full',
-              });
-
-              dispatchHeadlampEditEvent({
-                resource: editorItem,
-                status: EventStatus.OPENED,
-              });
-            }}
-            icon="mdi:pencil"
-          />
-        )}
+        {!isPatchDenied && renderEditButton(true)}
       </AuthVisible>
-      {isReadOnly && identityGeneration === getClusterIdentityGeneration(item.cluster) && (
-        <ViewButton item={item} />
+      {/* Only check update when patch is not allowed, to avoid an extra request. */}
+      {isPatchDenied && (
+        <AuthVisible
+          item={item}
+          authVerb="update"
+          onError={(err: Error) => {
+            onAuthError(err);
+            setIsUpdateDenied(true);
+          }}
+          onAuthResult={({ allowed }) => {
+            setIsUpdateDenied(!allowed);
+          }}
+        >
+          {!isUpdateDenied && renderEditButton(false)}
+        </AuthVisible>
       )}
+      {isPatchDenied &&
+        isUpdateDenied &&
+        identityGeneration === getClusterIdentityGeneration(item.cluster) && (
+          <ViewButton item={item} />
+        )}
     </>
   );
 }
