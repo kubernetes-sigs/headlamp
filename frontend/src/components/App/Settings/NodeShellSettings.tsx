@@ -71,7 +71,7 @@ export default function NodeShellSettings(props: SettingsProps) {
   const [namespaceInput, setNamespaceInput] = React.useState(namespace);
   React.useEffect(() => {
     setNamespaceInput(namespace);
-  }, [namespace, adminNamespace.disabled]);
+  }, [cluster, namespace, adminNamespace.disabled]);
 
   const displayedNamespace = adminNamespace.disabled ? namespace : namespaceInput;
   const isValidNamespace = isValidNamespaceFormat(displayedNamespace);
