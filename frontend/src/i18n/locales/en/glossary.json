@@ -42,6 +42,9 @@
   "Cluster IPs": "Cluster IPs",
   "Cluster Trust Bundles": "Cluster Trust Bundles",
   "Cluster selector": "Cluster selector",
+  "Cluster-wide": "Cluster-wide",
+  "ClusterRole": "ClusterRole",
+  "ClusterRoleBinding": "ClusterRoleBinding",
   "Command": "Command",
   "Completed Indexes": "Completed Indexes",
   "Completion Mode": "Completion Mode",
@@ -238,6 +241,7 @@
   "Protocol": "Protocol",
   "Provisioner": "Provisioner",
   "QoS Class": "QoS Class",
+  "RBAC Visualizer": "RBAC Visualizer",
   "Readiness Gates": "Readiness Gates",
   "Ready": "Ready",
   "Reclaim Policy": "Reclaim Policy",
@@ -264,6 +268,7 @@
   "Revision History Limit": "Revision History Limit",
   "Role": "Role",
   "Role Bindings": "Role Bindings",
+  "RoleBinding": "RoleBinding",
   "Roles": "Roles",
   "RollingUpdate. Max unavailable: {{ maxUnavailable }}, max surge: {{ maxSurge }}": "RollingUpdate. Max unavailable: {{ maxUnavailable }}, max surge: {{ maxSurge }}",
   "Rules": "Rules",
@@ -359,5 +364,8 @@
   "toggle field visibility": "toggle field visibility",
   "{{ loaded }} loaded": "{{ loaded }} loaded",
   "{{ loaded }} of ~{{ total }}": "{{ loaded }} of ~{{ total }}",
-  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} ago)"
+  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} ago)",
+  "{{count}} rules_one": "{{count}} rules",
+  "{{count}} rules_other": "{{count}} rules",
+  "{{count}} rules_zero": ""
 }

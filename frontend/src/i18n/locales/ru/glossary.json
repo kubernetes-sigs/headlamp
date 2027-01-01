@@ -42,6 +42,9 @@
   "Cluster IPs": "",
   "Cluster Trust Bundles": "",
   "Cluster selector": "Селектор кластера",
+  "Cluster-wide": "",
+  "ClusterRole": "",
+  "ClusterRoleBinding": "",
   "Command": "Команда",
   "Completed Indexes": "",
   "Completion Mode": "",
@@ -238,6 +241,7 @@
   "Protocol": "Протокол",
   "Provisioner": "Поставщик",
   "QoS Class": "Класс качества обслуживания",
+  "RBAC Visualizer": "",
   "Readiness Gates": "Ворота готовности",
   "Ready": "Готовый",
   "Reclaim Policy": "Политика возврата",
@@ -264,6 +268,7 @@
   "Revision History Limit": "",
   "Role": "Роль",
   "Role Bindings": "RoleBinding",
+  "RoleBinding": "",
   "Roles": "Роли",
   "RollingUpdate. Max unavailable: {{ maxUnavailable }}, max surge: {{ maxSurge }}": "RollingUpdate. Макс. недоступно: {{ maxUnavailable }}, макс. превышение: {{ maxSurge }}",
   "Rules": "Правила",
@@ -359,5 +364,10 @@
   "toggle field visibility": "переключить видимость поля",
   "{{ loaded }} loaded": "",
   "{{ loaded }} of ~{{ total }}": "",
-  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} назад)"
+  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} ({{ abbrevTime }} назад)",
+  "{{count}} rules_few": "",
+  "{{count}} rules_many": "",
+  "{{count}} rules_one": "",
+  "{{count}} rules_other": "",
+  "{{count}} rules_zero": ""
 }

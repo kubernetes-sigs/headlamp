@@ -42,6 +42,9 @@
   "Cluster IPs": "",
   "Cluster Trust Bundles": "",
   "Cluster selector": "",
+  "Cluster-wide": "",
+  "ClusterRole": "",
+  "ClusterRoleBinding": "",
   "Command": "Befehl",
   "Completed Indexes": "",
   "Completion Mode": "",
@@ -238,6 +241,7 @@
   "Protocol": "Protokoll",
   "Provisioner": "Provisionierer",
   "QoS Class": "QoS-Klasse",
+  "RBAC Visualizer": "",
   "Readiness Gates": "Bereitschaftstore",
   "Ready": "",
   "Reclaim Policy": "Reclaim Policy",
@@ -264,6 +268,7 @@
   "Revision History Limit": "",
   "Role": "Rolle",
   "Role Bindings": "Rollenbindungen",
+  "RoleBinding": "",
   "Roles": "Rollen",
   "RollingUpdate. Max unavailable: {{ maxUnavailable }}, max surge: {{ maxSurge }}": "RollingUpdate. Max Unavailable: {{ maxUnavailable }}, maxSurge: {{ maxSurge }}",
   "Rules": "Regeln",
@@ -359,5 +364,8 @@
   "toggle field visibility": "Feld ein/ausschalten",
   "{{ loaded }} loaded": "",
   "{{ loaded }} of ~{{ total }}": "",
-  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} (vor {{ abbrevTime }})"
+  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} (vor {{ abbrevTime }})",
+  "{{count}} rules_one": "",
+  "{{count}} rules_other": "",
+  "{{count}} rules_zero": ""
 }

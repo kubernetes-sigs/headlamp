@@ -42,6 +42,9 @@
   "Cluster IPs": "",
   "Cluster Trust Bundles": "",
   "Cluster selector": "Fürtválasztó",
+  "Cluster-wide": "",
+  "ClusterRole": "",
+  "ClusterRoleBinding": "",
   "Command": "Parancs",
   "Completed Indexes": "",
   "Completion Mode": "",
@@ -238,6 +241,7 @@
   "Protocol": "Protokoll",
   "Provisioner": "Kiépítő",
   "QoS Class": "QoS-osztály",
+  "RBAC Visualizer": "",
   "Readiness Gates": "Készenléti kapuk",
   "Ready": "Kész",
   "Reclaim Policy": "Visszaigénylési házirend",
@@ -264,6 +268,7 @@
   "Revision History Limit": "",
   "Role": "Szerepkör",
   "Role Bindings": "Szerepkör-kötések",
+  "RoleBinding": "",
   "Roles": "Szerepkörök",
   "RollingUpdate. Max unavailable: {{ maxUnavailable }}, max surge: {{ maxSurge }}": "RollingUpdate. Maximális nem elérhető: {{ maxUnavailable }}, maximális túlfeszültség: {{ maxSurge }}",
   "Rules": "Szabályok",
@@ -359,5 +364,8 @@
   "toggle field visibility": "mező láthatóságának be- vagy kikapcsolása",
   "{{ loaded }} loaded": "",
   "{{ loaded }} of ~{{ total }}": "",
-  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} (ennyi ideje: {{ abbrevTime }})"
+  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} (ennyi ideje: {{ abbrevTime }})",
+  "{{count}} rules_one": "",
+  "{{count}} rules_other": "",
+  "{{count}} rules_zero": ""
 }

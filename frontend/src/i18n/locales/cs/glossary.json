@@ -42,6 +42,9 @@
   "Cluster IPs": "",
   "Cluster Trust Bundles": "",
   "Cluster selector": "Selekce clusteru",
+  "Cluster-wide": "",
+  "ClusterRole": "",
+  "ClusterRoleBinding": "",
   "Command": "Příkaz",
   "Completed Indexes": "",
   "Completion Mode": "",
@@ -238,6 +241,7 @@
   "Protocol": "Protokol",
   "Provisioner": "Zřizovatel",
   "QoS Class": "Třída QoS",
+  "RBAC Visualizer": "",
   "Readiness Gates": "Brány připravenosti",
   "Ready": "Připraveno",
   "Reclaim Policy": "Zásada opětovného získání",
@@ -264,6 +268,7 @@
   "Revision History Limit": "",
   "Role": "Role",
   "Role Bindings": "Vazby rolí",
+  "RoleBinding": "",
   "Roles": "Role",
   "RollingUpdate. Max unavailable: {{ maxUnavailable }}, max surge: {{ maxSurge }}": "RollingUpdate. Maximální počet nedostupných: {{ maxUnavailable }}, maximální navýšení: {{ maxSurge }}",
   "Rules": "Pravidla",
@@ -359,5 +364,10 @@
   "toggle field visibility": "přepnout viditelnost pole",
   "{{ loaded }} loaded": "",
   "{{ loaded }} of ~{{ total }}": "",
-  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} (před {{ abbrevTime }})"
+  "{{ restarts }} ({{ abbrevTime }} ago)": "{{ restarts }} (před {{ abbrevTime }})",
+  "{{count}} rules_few": "",
+  "{{count}} rules_many": "",
+  "{{count}} rules_one": "",
+  "{{count}} rules_other": "",
+  "{{count}} rules_zero": ""
 }
