@@ -401,6 +401,7 @@
   "Error parsing the code. Please verify it's valid YAML or JSON!": "Hiba történt a kód elemzése során. Ellenőrizze, hogy érvényes YAML vagy JSON-e!",
   "Error parsing the code: {{error}}": "Hiba történt a kód elemzése során: {{error}}",
   "Error processing files: {{error}}": "Hiba történt a fájlok feldolgozása során: {{error}}",
+  "Error setting up clusters": "",
   "Error setting up clusters, please load a valid kubeconfig file": "Hiba történt a fürtök beállítása során. Töltsön be egy érvényes kubeconfig fájlt",
   "Error starting port forward": "",
   "Error: All of the files are empty.": "Hiba: Az összes fájl üres.",

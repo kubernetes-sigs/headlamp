@@ -401,6 +401,7 @@
   "Error parsing the code. Please verify it's valid YAML or JSON!": "코드 구문 분석 오류. 유효한 YAML 또는 JSON인지 확인하세요!",
   "Error parsing the code: {{error}}": "코드 구문 분석 오류: {{error}}",
   "Error processing files: {{error}}": "",
+  "Error setting up clusters": "",
   "Error setting up clusters, please load a valid kubeconfig file": "클러스터 설정 중 오류 발생, 유효한 kubeconfig 파일을 불러오세요",
   "Error starting port forward": "",
   "Error: All of the files are empty.": "오류: 모든 파일이 비어 있습니다.",

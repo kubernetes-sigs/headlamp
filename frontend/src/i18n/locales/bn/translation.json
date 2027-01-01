@@ -401,6 +401,7 @@
   "Error parsing the code. Please verify it's valid YAML or JSON!": "Code parsing এর error: অনুগ্রহ করে এটি বৈধ YAML বা JSON কিনা তা যাচাই করুন!",
   "Error parsing the code: {{error}}": "Code parsing এর error: {{error}}",
   "Error processing files: {{error}}": "ফাইল প্রক্রিয়া করতে Error: {{error}}",
+  "Error setting up clusters": "",
   "Error setting up clusters, please load a valid kubeconfig file": "Cluster স্থাপনের Error, দয়া করে একটি বৈধ KubeConfig File লোড করুন",
   "Error starting port forward": "পোর্ট ফরোয়ার্ড শুরু করতে Error",
   "Error: All of the files are empty.": "Error: সমস্ত ফাইল খালি।",

@@ -401,6 +401,7 @@
   "Error parsing the code. Please verify it's valid YAML or JSON!": "Kod ayrıştırılırken hata oluştu. Geçerli bir YAML veya JSON olduğundan emin olun!",
   "Error parsing the code: {{error}}": "Kod ayrıştırılırken hata oluştu: {{error}}",
   "Error processing files: {{error}}": "Dosyalar işlenirken hata oluştu: {{error}}",
+  "Error setting up clusters": "",
   "Error setting up clusters, please load a valid kubeconfig file": "Kümeler ayarlanırken hata oluştu, lütfen geçerli bir kubeconfig dosyası yükleyin",
   "Error starting port forward": "",
   "Error: All of the files are empty.": "Hata: Tüm dosyalar boş.",

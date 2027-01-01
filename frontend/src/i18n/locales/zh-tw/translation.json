@@ -401,6 +401,7 @@
   "Error parsing the code. Please verify it's valid YAML or JSON!": "解析程式碼時出錯。請確認它是有效的 YAML 或 JSON！",
   "Error parsing the code: {{error}}": "解析程式碼時出錯：{{error}}",
   "Error processing files: {{error}}": "處理檔案時出錯：{{error}}",
+  "Error setting up clusters": "",
   "Error setting up clusters, please load a valid kubeconfig file": "設定叢集時出錯，請讀取有效的 kubeconfig 檔案",
   "Error starting port forward": "",
   "Error: All of the files are empty.": "錯誤：所有檔案均為空。",

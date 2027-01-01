@@ -401,6 +401,7 @@
   "Error parsing the code. Please verify it's valid YAML or JSON!": "Při parsování kódu došlo k chybě. Ověřte prosím, že se jedná o platný kód YAML nebo JSON!",
   "Error parsing the code: {{error}}": "Chyba při parsování kódu: {{error}}",
   "Error processing files: {{error}}": "Chyba při zpracování souborů: {{error}}",
+  "Error setting up clusters": "",
   "Error setting up clusters, please load a valid kubeconfig file": "Při nastavování clusterů došlo k chybě. Načtěte prosím platný soubor kubeconfig.",
   "Error starting port forward": "",
   "Error: All of the files are empty.": "Chyba: Všechny soubory jsou prázdné.",
