@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import Event, { KubeEvent } from '../../lib/k8s/event';
+import Event from '../../lib/k8s/event';
 import { KubeObject } from '../../lib/k8s/KubeObject';
 import { localeDate, timeAgo } from '../../lib/util';
 import { HeadlampEventType, useEventCallback } from '../../redux/headlampEventSlice';
@@ -47,44 +47,58 @@ function getObjectEventsKey(object: KubeObject | null) {
     .join('/');
 }
 
+const NO_EVENTS: Event[] = [];
+
+/**
+ * Lists the events of an object and keeps them up to date while mounted.
+ *
+ * @param object - The object whose events to list, or null to list none.
+ * @returns The object's events, or an empty list while loading or on errors.
+ */
 export function useObjectEvents(object: KubeObject | null) {
-  const [events, setEvents] = useState<Event[]>([]);
   const objectKey = getObjectEventsKey(object);
-
-  useEffect(() => {
-    let canceled = false;
-
-    async function fetchEvents() {
-      const currentObject = object;
-      setEvents(previousEvents => (previousEvents.length === 0 ? previousEvents : []));
-
-      if (!currentObject) {
-        return;
-      }
-
-      try {
-        const events = await Event.objectEvents(currentObject);
-        if (!canceled) {
-          setEvents(events.map((e: KubeEvent) => new Event(e, currentObject.cluster)));
-        }
-      } catch (e) {
-        console.error('Failed to fetch events for object:', currentObject, e);
-        if (!canceled) {
-          setEvents([]);
-        }
-      }
+  const { requests, fieldSelector } = useMemo(() => {
+    if (!object) {
+      return { requests: [], fieldSelector: undefined };
     }
 
-    fetchEvents();
-
-    return () => {
-      canceled = true;
+    const query = Event.objectEventsQuery(object);
+    return {
+      requests: [
+        {
+          cluster: object.cluster,
+          namespaces: query.namespace ? [query.namespace] : undefined,
+        },
+      ],
+      fieldSelector: query.fieldSelector,
     };
     // Use stable Kubernetes identity fields because callers can recreate wrappers each render.
+    // Without an object, list nothing rather than falling back to the selected clusters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [objectKey]);
 
-  return events;
+  const { items, error, loadMore, dataUpdatedAt } = Event.useList({
+    requests,
+    fieldSelector,
+    limit: Event.maxLimit,
+  });
+
+  // A list with more pages is not watched, so load the remaining pages to keep the events live.
+  // loadMore keeps its identity across pages, so each loaded page (even an empty one) triggers
+  // the next through dataUpdatedAt. Stop on an error instead of retrying it on every render.
+  useEffect(() => {
+    if (loadMore && !error) {
+      void loadMore();
+    }
+  }, [loadMore, error, dataUpdatedAt]);
+
+  useEffect(() => {
+    if (error) {
+      console.error('Failed to fetch events for object:', objectKey, error);
+    }
+  }, [error, objectKey]);
+
+  return items ?? NO_EVENTS;
 }
 
 export default function ObjectEventList(props: ObjectEventListProps) {
