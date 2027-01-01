@@ -129,13 +129,13 @@ kubectl apply -f clusterRoleBinding.yaml
 ```yaml
 config:
   oidc:
-  clientID: "<YOUR-CLIENT-ID>"
-  clientSecret: "<YOUR-CLIENT-SECRET>"
-  issuerURL: "https://cognito-idp.<YOUR_REGION_HERE>.amazonaws.com/<USER_POOL_ID>"
-  scopes: "profile,email,openid"
+    clientID: "<YOUR-CLIENT-ID>"
+    clientSecret: "<YOUR-CLIENT-SECRET>"
+    issuerURL: "https://cognito-idp.<YOUR_REGION_HERE>.amazonaws.com/<USER_POOL_ID>"
+    scopes: "profile,email,openid"
 ```
 
-Replace `<YOUR-CLIENT-ID>`,`<YOUR-CLIENT-SECRET>`,`<YOUR_REGION_HERE`, `<USER_POOL_ID>` with your specific Cognito user pool app configuration details.
+Replace `<YOUR-CLIENT-ID>`,`<YOUR-CLIENT-SECRET>`,`<YOUR_REGION_HERE>`, `<USER_POOL_ID>` with your specific Cognito user pool app configuration details.
 
 ---
 > **ℹ️ Additional Notes for Other OIDC Providers and Ingress Setups**
