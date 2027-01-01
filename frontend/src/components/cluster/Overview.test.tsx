@@ -14,24 +14,45 @@
  * limitations under the License.
  */
 
-import { render } from '@testing-library/react';
-import type React from 'react';
+import { render, screen } from '@testing-library/react';
+import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { OverviewChartsProcessor } from '../../redux/overviewChartsSlice';
 import Overview from './Overview';
 
-const { chartMocks, eventUseList, nodeUseList, nodeUseMetrics, podUseList } = vi.hoisted(() => ({
-  chartMocks: {
-    CpuCircularChart: () => <div>cpu</div>,
-    MemoryCircularChart: () => <div>memory</div>,
-    NodesStatusCircleChart: () => <div>nodes</div>,
-    PodsStatusCircleChart: () => <div>pods</div>,
-  },
-  eventUseList: vi.fn(() => ({ items: [], errors: null })),
-  nodeUseList: vi.fn(() => [[]]),
-  nodeUseMetrics: vi.fn(() => [[], null]),
-  podUseList: vi.fn(() => [[]]),
-}));
+const {
+  chartMocks,
+  chartMounts,
+  eventUseList,
+  nodeUseList,
+  nodeUseMetrics,
+  podUseList,
+  overviewState,
+} = vi.hoisted(() => {
+  const chartMounts = { cpu: 0 };
+
+  return {
+    chartMocks: {
+      CpuCircularChart: () => {
+        React.useEffect(() => {
+          chartMounts.cpu += 1;
+        }, []);
+
+        return <div>cpu</div>;
+      },
+      MemoryCircularChart: () => <div>memory</div>,
+      NodesStatusCircleChart: () => <div>nodes</div>,
+      PodsStatusCircleChart: () => <div>pods</div>,
+    },
+    chartMounts,
+    eventUseList: vi.fn(() => ({ items: [], errors: null })),
+    nodeUseList: vi.fn(() => [[]]),
+    nodeUseMetrics: vi.fn(() => [[], null]),
+    podUseList: vi.fn(() => [[]]),
+    overviewState: { processors: [] as OverviewChartsProcessor[] },
+  };
+});
 
 vi.mock('react-i18next', async importOriginal => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
@@ -70,7 +91,7 @@ vi.mock('../../redux/filterSlice', async importOriginal => ({
 }));
 
 vi.mock('../../redux/hooks', () => ({
-  useTypedSelector: (selector: any) => selector({ overviewCharts: { processors: [] } }),
+  useTypedSelector: (selector: any) => selector({ overviewCharts: overviewState }),
 }));
 
 vi.mock('../common/Resource/ResourceListView', () => ({
@@ -100,6 +121,10 @@ vi.mock('./Charts', () => chartMocks);
 vi.mock('./Charts/index', () => chartMocks);
 
 describe('Overview', () => {
+  beforeEach(() => {
+    overviewState.processors = [];
+  });
+
   it('polls overview resources instead of opening watch streams', () => {
     const OVERVIEW_REFETCH_INTERVAL_MS = 60_000;
 
@@ -116,5 +141,120 @@ describe('Overview', () => {
       namespace: [],
       refetchInterval: OVERVIEW_REFETCH_INTERVAL_MS,
     });
+  });
+
+  it('keeps default chart components mounted across Overview rerenders', () => {
+    chartMounts.cpu = 0;
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <Overview />
+      </MemoryRouter>
+    );
+
+    expect(chartMounts.cpu).toBe(1);
+
+    rerender(
+      <MemoryRouter>
+        <Overview />
+      </MemoryRouter>
+    );
+
+    expect(chartMounts.cpu).toBe(1);
+  });
+
+  it('lets processors wrap a default chart element before the provider is rendered', () => {
+    overviewState.processors = [
+      {
+        id: 'wrap-cpu',
+        processor: charts =>
+          charts.map(chart => {
+            if (chart.id !== 'cpu') {
+              return chart;
+            }
+
+            // Capture the element while processing charts, before Overview renders
+            // the data provider.
+            const defaultChart = chart.component();
+
+            return {
+              ...chart,
+              component: () => <div data-testid="wrapped-cpu">{defaultChart}</div>,
+            };
+          }),
+      },
+    ];
+
+    render(
+      <MemoryRouter>
+        <Overview />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTestId('wrapped-cpu').textContent).toBe('cpu');
+  });
+
+  it('reevaluates chart processors when their live inputs change', () => {
+    let showExtraChart = true;
+    overviewState.processors = [
+      {
+        id: 'live-setting',
+        processor: charts =>
+          showExtraChart
+            ? [...charts, { id: 'live-chart', component: () => <div>live-chart</div> }]
+            : charts,
+      },
+    ];
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <Overview />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText('live-chart')).toBeTruthy();
+
+    showExtraChart = false;
+
+    rerender(
+      <MemoryRouter>
+        <Overview />
+      </MemoryRouter>
+    );
+
+    expect(screen.queryByText('live-chart')).toBeNull();
+  });
+
+  it('does not let in-place processor mutations leak into later Overview mounts', () => {
+    const receivedIds: string[][] = [];
+    overviewState.processors = [
+      {
+        id: 'mutate-defaults',
+        processor: charts => {
+          receivedIds.push(charts.map(chart => chart.id));
+          const cpuChart = charts.find(chart => chart.id === 'cpu');
+          if (cpuChart) {
+            cpuChart.id = 'mutated-cpu';
+          }
+          return charts;
+        },
+      },
+    ];
+
+    render(
+      <MemoryRouter>
+        <Overview />
+      </MemoryRouter>
+    );
+
+    expect(receivedIds[0]).toContain('cpu');
+
+    render(
+      <MemoryRouter>
+        <Overview />
+      </MemoryRouter>
+    );
+
+    expect(receivedIds[1]).toContain('cpu');
   });
 });
