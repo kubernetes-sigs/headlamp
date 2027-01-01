@@ -19,8 +19,7 @@ import Paper from '@mui/material/Paper';
 import { useTheme } from '@mui/material/styles';
 import { styled } from '@mui/material/styles';
 import Typography from '@mui/material/Typography';
-import React, { ReactNode } from 'react';
-import { useRef } from 'react';
+import React, { ReactNode, useLayoutEffect, useRef } from 'react';
 import ReactDOM from 'react-dom';
 import {
   Bar,
@@ -371,22 +370,33 @@ interface PaperTooltipProps {
 }
 
 function PaperTooltip({ rechartsProps, tooltipFunc, data, containerRef }: PaperTooltipProps) {
-  if (!rechartsProps || !rechartsProps.active || !rechartsProps.coordinate) return null;
+  const tooltipRef = useRef<HTMLDivElement>(null);
+  const isActive = Boolean(rechartsProps?.active && rechartsProps?.coordinate);
+  const x = rechartsProps?.coordinate?.x;
+  const y = rechartsProps?.coordinate?.y;
 
-  // eslint-disable-next-line react-hooks/refs
-  const rect = containerRef.current?.getBoundingClientRect();
+  useLayoutEffect(() => {
+    const tooltipEl = tooltipRef.current;
+    if (!isActive || !tooltipEl || x === undefined || y === undefined) {
+      return;
+    }
 
-  const { x, y } = rechartsProps.coordinate;
-  const left = (rect?.left || 0) + x;
-  const top = (rect?.top ?? 0) + y - 5;
+    const rect = containerRef.current?.getBoundingClientRect();
+    const left = (rect?.left || 0) + x;
+    const top = (rect?.top ?? 0) + y - 5;
+
+    tooltipEl.style.left = `${left}px`;
+    tooltipEl.style.top = `${top}px`;
+  }, [isActive, x, y, containerRef]);
+
+  if (!isActive) return null;
 
   return ReactDOM.createPortal(
     <Paper
+      ref={tooltipRef}
       className="custom-tooltip"
       style={{
         position: 'fixed',
-        left,
-        top,
         zIndex: 1500,
         pointerEvents: 'none',
         minWidth: 120,
