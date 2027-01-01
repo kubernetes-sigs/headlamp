@@ -855,6 +855,9 @@ export function registerPluginSettings(
  * Add a processor for the overview charts section. Allowing the addition or modification of charts.
  *
  * @param processor - The processor to add. Returns the new charts to be displayed.
+ * It runs once when the overview opens, not on every render, so it should only
+ * depend on the charts it receives. A chart that needs live data should read it
+ * in its component.
  *
  * @example
  *

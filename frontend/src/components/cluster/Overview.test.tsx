@@ -14,19 +14,31 @@
  * limitations under the License.
  */
 
-import { render } from '@testing-library/react';
-import type React from 'react';
+import { render, screen } from '@testing-library/react';
+import React, { useEffect } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import Overview from './Overview';
 
-const { chartMocks, eventUseList, nodeUseList, nodeUseMetrics, podUseList } = vi.hoisted(() => ({
+const {
+  chartMocks,
+  eventUseList,
+  mounts,
+  nodeUseList,
+  nodeUseMetrics,
+  overviewState,
+  podUseList,
+  unmounts,
+} = vi.hoisted(() => ({
   chartMocks: {
     CpuCircularChart: () => <div>cpu</div>,
     MemoryCircularChart: () => <div>memory</div>,
     NodesStatusCircleChart: () => <div>nodes</div>,
     PodsStatusCircleChart: () => <div>pods</div>,
   },
+  mounts: { nodes: 0 },
+  overviewState: { processors: [] as any[] },
+  unmounts: { nodes: 0 },
   eventUseList: vi.fn(() => ({ items: [], errors: null })),
   nodeUseList: vi.fn(() => [[]]),
   nodeUseMetrics: vi.fn(() => [[], null]),
@@ -70,7 +82,7 @@ vi.mock('../../redux/filterSlice', async importOriginal => ({
 }));
 
 vi.mock('../../redux/hooks', () => ({
-  useTypedSelector: (selector: any) => selector({ overviewCharts: { processors: [] } }),
+  useTypedSelector: (selector: any) => selector({ overviewCharts: overviewState }),
 }));
 
 vi.mock('../common/Resource/ResourceListView', () => ({
@@ -116,5 +128,101 @@ describe('Overview', () => {
       namespace: [],
       refetchInterval: OVERVIEW_REFETCH_INTERVAL_MS,
     });
+  });
+
+  it('does not remount charts when the overview re-renders', () => {
+    const originalNodesChart = chartMocks.NodesStatusCircleChart;
+    chartMocks.NodesStatusCircleChart = function CountingNodesChart() {
+      useEffect(() => {
+        mounts.nodes += 1;
+        return () => {
+          unmounts.nodes += 1;
+        };
+      }, []);
+      return <div>nodes</div>;
+    };
+    mounts.nodes = 0;
+    unmounts.nodes = 0;
+
+    try {
+      const { rerender } = render(
+        <MemoryRouter>
+          <Overview />
+        </MemoryRouter>
+      );
+
+      expect(mounts.nodes).toBe(1);
+
+      rerender(
+        <MemoryRouter>
+          <Overview />
+        </MemoryRouter>
+      );
+
+      expect(mounts.nodes).toBe(1);
+      expect(unmounts.nodes).toBe(0);
+    } finally {
+      chartMocks.NodesStatusCircleChart = originalNodesChart;
+    }
+  });
+
+  it('lets a processor call a default chart component directly', () => {
+    overviewState.processors = [
+      {
+        id: 'eager',
+        processor: (charts: any[]) => {
+          const cpu = charts[0].component();
+          return [{ id: 'wrapped-cpu', component: () => <div data-testid="card">{cpu}</div> }];
+        },
+      },
+    ];
+
+    try {
+      render(
+        <MemoryRouter>
+          <Overview />
+        </MemoryRouter>
+      );
+
+      expect(screen.getByTestId('card')).toHaveTextContent('cpu');
+    } finally {
+      overviewState.processors = [];
+    }
+  });
+
+  it('does not keep in-place processor changes across overview mounts', () => {
+    overviewState.processors = [
+      {
+        id: 'mutating',
+        processor: (charts: any[]) => {
+          charts.push({ id: 'extra', component: () => <div>extra</div> });
+          const Wrapped = charts[0].component;
+          charts[0].component = function WrappedChart() {
+            return (
+              <div data-testid="wrapper">
+                <Wrapped />
+              </div>
+            );
+          };
+          return charts;
+        },
+      },
+    ];
+
+    try {
+      for (let mount = 0; mount < 2; mount++) {
+        const { unmount } = render(
+          <MemoryRouter>
+            <Overview />
+          </MemoryRouter>
+        );
+
+        expect(screen.getAllByText('extra')).toHaveLength(1);
+        expect(screen.getAllByTestId('wrapper')).toHaveLength(1);
+        unmount();
+      }
+    } finally {
+      overviewState.processors = [];
+    }
   });
 });

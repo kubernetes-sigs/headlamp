@@ -47,6 +47,81 @@ import { ClusterGroupErrorMessage } from './ClusterGroupErrorMessage';
 
 const OVERVIEW_REFETCH_INTERVAL_MS = 60_000;
 
+/**
+ * Data for the default overview charts, provided by Overview.
+ *
+ * The default chart components below are module-level functions so their
+ * identity is stable across renders. Defining them inline in Overview made
+ * React unmount and remount every chart on each re-render, tearing down any
+ * requests and watches inside them.
+ */
+interface OverviewChartData {
+  nodes: React.ComponentProps<typeof NodesStatusCircleChart>['items'];
+  pods: React.ComponentProps<typeof NodesStatusCircleChart>['pods'];
+  podsLoaded: boolean;
+  nodeMetrics: React.ComponentProps<typeof CpuCircularChart>['itemsMetrics'];
+  metricsError: React.ComponentProps<typeof CpuCircularChart>['metricsError'];
+  noMetrics: boolean;
+}
+
+const overviewChartDataContext = React.createContext<OverviewChartData | null>(null);
+
+function CpuOverviewChart() {
+  const data = React.useContext(overviewChartDataContext);
+  if (!data) {
+    return null;
+  }
+  return (
+    <CpuCircularChart
+      items={data.nodes}
+      itemsMetrics={data.nodeMetrics}
+      noMetrics={data.noMetrics}
+      metricsError={data.metricsError}
+    />
+  );
+}
+
+function MemoryOverviewChart() {
+  const data = React.useContext(overviewChartDataContext);
+  if (!data) {
+    return null;
+  }
+  return (
+    <MemoryCircularChart
+      items={data.nodes}
+      itemsMetrics={data.nodeMetrics}
+      noMetrics={data.noMetrics}
+      metricsError={data.metricsError}
+    />
+  );
+}
+
+function PodsOverviewChart() {
+  const data = React.useContext(overviewChartDataContext);
+  if (!data) {
+    return null;
+  }
+  return <PodsStatusCircleChart items={data.pods ?? null} />;
+}
+
+function NodesOverviewChart() {
+  const data = React.useContext(overviewChartDataContext);
+  if (!data) {
+    return null;
+  }
+  return (
+    <NodesStatusCircleChart items={data.nodes} pods={data.pods} podsLoaded={data.podsLoaded} />
+  );
+}
+
+// Each component returns an element, so a processor can still call it directly.
+const defaultOverviewCharts: OverviewChart[] = [
+  { id: 'cpu', component: () => <CpuOverviewChart /> },
+  { id: 'memory', component: () => <MemoryOverviewChart /> },
+  { id: 'pods', component: () => <PodsOverviewChart /> },
+  { id: 'nodes', component: () => <NodesOverviewChart /> },
+];
+
 export default function Overview() {
   const { t } = useTranslation(['translation']);
   // The overview only needs periodic snapshots for aggregate charts. Avoid long-lived
@@ -60,44 +135,17 @@ export default function Overview() {
   const noPermissions = metricsError?.status === 403;
   const noMetrics = metricsError !== null && !noPermissions;
 
-  // Process the default charts through any registered processors
-  const defaultCharts: OverviewChart[] = [
-    {
-      id: 'cpu',
-      component: () => (
-        <CpuCircularChart
-          items={nodes}
-          itemsMetrics={nodeMetrics}
-          noMetrics={noMetrics}
-          metricsError={metricsError}
-        />
+  // Process the default charts through any registered processors. Memoized so
+  // a re-render neither re-runs the processors nor recreates the chart list,
+  // which would remount the charts and their subscriptions. Processors get
+  // copies, so changes they make in place do not outlive this Overview.
+  const charts = React.useMemo(
+    () =>
+      chartProcessors.reduce(
+        (currentCharts, p) => p.processor(currentCharts),
+        defaultOverviewCharts.map(chart => ({ ...chart }))
       ),
-    },
-    {
-      id: 'memory',
-      component: () => (
-        <MemoryCircularChart
-          items={nodes}
-          itemsMetrics={nodeMetrics}
-          noMetrics={noMetrics}
-          metricsError={metricsError}
-        />
-      ),
-    },
-    {
-      id: 'pods',
-      component: () => <PodsStatusCircleChart items={pods} />,
-    },
-    {
-      id: 'nodes',
-      component: () => (
-        <NodesStatusCircleChart items={nodes} pods={pods} podsLoaded={podsQuery.isSuccess} />
-      ),
-    },
-  ];
-  const charts = chartProcessors.reduce(
-    (currentCharts, p) => p.processor(currentCharts),
-    defaultCharts
+    [chartProcessors]
   );
 
   return (
@@ -106,13 +154,24 @@ export default function Overview() {
         {noPermissions ? (
           <ClusterGroupErrorMessage errors={[metricsError]} />
         ) : (
-          <Grid container justifyContent="flex-start" alignItems="stretch" spacing={4}>
-            {charts.map(chart => (
-              <Grid key={chart.id} item xs sx={{ maxWidth: '300px' }}>
-                <chart.component />
-              </Grid>
-            ))}
-          </Grid>
+          <overviewChartDataContext.Provider
+            value={{
+              nodes,
+              pods,
+              podsLoaded: podsQuery.isSuccess,
+              nodeMetrics,
+              metricsError,
+              noMetrics,
+            }}
+          >
+            <Grid container justifyContent="flex-start" alignItems="stretch" spacing={4}>
+              {charts.map(chart => (
+                <Grid key={chart.id} item xs sx={{ maxWidth: '300px' }}>
+                  <chart.component />
+                </Grid>
+              ))}
+            </Grid>
+          </overviewChartDataContext.Provider>
         )}
       </SectionBox>
       <EventsSection />
