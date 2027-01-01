@@ -29,6 +29,7 @@ import SectionHeader, { HeaderStyle } from '../../SectionHeader';
 import CopyButton from '../CopyButton';
 import DeleteButton from '../DeleteButton';
 import EditButton from '../EditButton';
+import { PluginResourceActions, useResourceActions } from '../PluginResourceActions';
 import { RestartButton } from '../RestartButton';
 import ScaleButton from '../ScaleButton';
 
@@ -53,6 +54,7 @@ export function MainInfoHeader<T extends KubeObject>(props: MainInfoHeaderProps<
   const headerActionsProcessors = useTypedSelector(
     state => state.actionButtons.headerActionsProcessors
   );
+  const resourceActions = useResourceActions(resource);
   function setupAction(headerAction: HeaderAction) {
     let Action = has(headerAction, 'action') ? (headerAction as any).action : headerAction;
 
@@ -132,6 +134,16 @@ export function MainInfoHeader<T extends KubeObject>(props: MainInfoHeaderProps<
       return React.Children.toArray(pluginAddedActions);
     })()
   );
+
+  if (resource && resourceActions.length > 0) {
+    allActions.push(
+      <PluginResourceActions
+        key="plugin-resource-actions"
+        resource={resource}
+        actions={resourceActions}
+      />
+    );
+  }
 
   return (
     <SectionHeader

@@ -161,6 +161,39 @@ Show a component in the top right of a detail view with
 - Example plugin: [How To set a Details View Header Action](https://github.com/kubernetes-sigs/headlamp/tree/main/plugins/examples/details-view)
 - API reference: [registerDetailsViewHeaderAction](../../api/plugin/registry/functions/registerdetailsviewheaderaction)
 
+### Resource Actions
+
+Use `registerResourceActionProvider` to add an operation to a resource's detail
+header and list row menu. The provider receives the current Kubernetes resource
+and returns actions for that resource. Return an empty array for resources the
+plugin does not handle.
+
+```tsx
+import { registerResourceActionProvider } from '@kinvolk/headlamp-plugin/lib';
+
+registerResourceActionProvider(resource =>
+  resource.kind === 'Deployment'
+    ? [
+        {
+          id: 'example-reconcile',
+          label: 'Reconcile',
+          icon: 'mdi:refresh',
+          visible: deployment => !!deployment.metadata?.name,
+          action: async deployment => {
+            // Perform the operation with the plugin's Kubernetes API helper.
+          },
+        },
+      ]
+    : []
+);
+```
+
+Actions appear in the detail header's **Actions** menu and the list row menu.
+Set `type: 'primary'` to show a labeled button in the detail header; primary
+actions also appear in row menus. `visible` accepts a boolean or a function
+that receives the resource. Headlamp disables a button while its operation is
+pending and shows an error notification if it fails.
+
 ### Details View Section
 
 Change sections in a Kubernetes resource's details view with

@@ -914,6 +914,7 @@
   "registerProjectGrouping": [Function],
   "registerProjectHeaderAction": [Function],
   "registerProjectOverviewSection": [Function],
+  "registerResourceActionProvider": [Function],
   "registerResourceRelationProvider": [Function],
   "registerResourceTableColumnsProcessor": [Function],
   "registerRoute": [Function],

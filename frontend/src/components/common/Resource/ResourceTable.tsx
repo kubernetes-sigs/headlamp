@@ -64,6 +64,11 @@ import DownloadButton from './DownloadButton';
 import EditButton from './EditButton';
 import { getResourceRowId } from './getResourceRowId';
 import { hasCompleteListSnapshot } from './hasListSnapshot';
+import {
+  getResourceActions,
+  PluginResourceAction,
+  useResourceActionProviders,
+} from './PluginResourceActions';
 import ResourceTableMultiActions from './ResourceTableMultiActions';
 import { RestartButton } from './RestartButton';
 import ScaleButton from './ScaleButton';
@@ -402,10 +407,14 @@ function ResourceTableContent<RowItem extends KubeObject>(props: ResourceTablePr
   const storeRowsPerPageOptions = useSettings('tableRowsPerPageOptions');
   const clusters = useSelectedClusters();
   const tableProcessors = useTypedSelector(state => state.resourceTable.tableColumnsProcessors);
+  const resourceActionProviders = useResourceActionProviders();
   const defaultFilterFunc = useFilterFunc(undefined, noNamespaceFilter);
   const [columnVisibility, setColumnVisibility] = useState(() =>
     initColumnVisibilityState(columns, id)
   );
+  // Row menus unmount when dismissed or paginated away, so in-flight plugin actions are tracked
+  // here, keyed by cluster, resource identity and action id.
+  const [pendingPluginActions, setPendingPluginActions] = useState<ReadonlySet<string>>(new Set());
 
   // Generate a stable table ID for sorting state persistence
   // This ensures each table has unique sorting state even without explicit id
@@ -739,14 +748,45 @@ function ResourceTableContent<RowItem extends KubeObject>(props: ResourceTablePr
       return undefined;
     }
     return ({ closeMenu, row }: { closeMenu: () => void; row: MRT_Row<RowItem> }) => {
-      return actionsProcessed.map(action => {
-        if (action.action === undefined || action.action === null) {
-          return <MenuItem key={action.id || 'empty'} />;
+      const pluginActions = getResourceActions(row.original, resourceActionProviders).map(
+        action => {
+          const pendingKey = JSON.stringify([
+            row.original.cluster ?? '',
+            getResourceRowId(row.original, row.index),
+            action.id,
+          ]);
+          return (
+            <PluginResourceAction
+              key={action.id}
+              resource={row.original}
+              definition={action}
+              buttonStyle="menu"
+              closeMenu={closeMenu}
+              pendingState={{
+                pending: pendingPluginActions.has(pendingKey),
+                setPending: pending =>
+                  setPendingPluginActions(previous => {
+                    const next = new Set(previous);
+                    if (pending) next.add(pendingKey);
+                    else next.delete(pendingKey);
+                    return next;
+                  }),
+              }}
+            />
+          );
         }
-        return action.action({ item: row.original, closeMenu });
-      });
+      );
+      return [
+        ...pluginActions,
+        ...actionsProcessed.map(action => {
+          if (action.action === undefined || action.action === null) {
+            return <MenuItem key={action.id || 'empty'} />;
+          }
+          return action.action({ item: row.original, closeMenu });
+        }),
+      ];
     };
-  }, [actionsProcessed]);
+  }, [actionsProcessed, resourceActionProviders, pendingPluginActions]);
 
   const wrappedEnableRowSelection = useMemo(() => {
     if (import.meta.env.REACT_APP_HEADLAMP_ENABLE_ROW_SELECTION === 'false') {

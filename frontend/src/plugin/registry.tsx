@@ -49,6 +49,7 @@ import { KubeObject } from '../lib/k8s/KubeObject';
 import type { Route } from '../lib/router/Route';
 import {
   addDetailsViewHeaderActionsProcessor,
+  addResourceActionProvider,
   AppBarAction,
   AppBarActionProcessorType,
   AppBarActionsProcessor,
@@ -57,10 +58,12 @@ import {
   DefaultHeaderAction,
   HeaderActionsProcessor,
   HeaderActionType,
+  ResourceActionProvider,
   setAppBarAction,
   setAppBarActionsProcessor,
   setDetailsViewHeaderAction,
 } from '../redux/actionButtonsSlice';
+export type { ResourceAction, ResourceActionProvider } from '../redux/actionButtonsSlice';
 import {
   CallbackAction,
   CallbackActionOptions,
@@ -507,6 +510,14 @@ export function registerRoute(routeSpec: Route) {
  */
 export function registerDetailsViewHeaderAction(headerAction: DetailsViewHeaderActionType) {
   store.dispatch(setDetailsViewHeaderAction(headerAction));
+}
+
+/**
+ * Registers actions for Kubernetes resources in detail headers and list row menus.
+ * The provider receives the current resource each time its actions are rendered.
+ */
+export function registerResourceActionProvider(provider: ResourceActionProvider) {
+  store.dispatch(addResourceActionProvider(provider));
 }
 
 /**
