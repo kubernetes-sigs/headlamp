@@ -333,6 +333,36 @@ set `settingsName` to the package name. This keeps organization defaults under
 the identifier used by the plugin at runtime; synced schemas require it for
 known aliases.
 
+### Existing admin settings ConfigMap or Secret
+
+To manage deployment-wide admin settings outside Helm (for example with Flux,
+Argo CD, or an external secret controller), reference an existing `ConfigMap` or
+`Secret` in the release namespace via `config.settingsSource`:
+
+```yaml
+config:
+  settingsSource:
+    existingConfigMap: my-headlamp-settings
+    # Or reference a Secret instead (mutually exclusive):
+    # existingSecret: my-headlamp-settings
+    key: settings.json # Optional; defaults to settings.json
+```
+
+When `config.settingsSource` is configured:
+
+- The chart skips creating its own admin settings ConfigMap and omits the
+  `checksum/settings` pod annotation so external contents stay out of Helm
+  values and rendered manifests.
+- The selected key is mounted read-only at `/etc/headlamp/settings.json` using
+  `subPath` and passed via `-settings=/etc/headlamp/settings.json`.
+- Set at most one of `existingConfigMap` or `existingSecret`.
+- It cannot be combined with inline `config.settings`, `pluginsManager` plugin
+  settings defaults, or an explicit `-settings` flag in `config.extraArgs`.
+- Because `subPath` mounts do not update automatically when a ConfigMap or
+  Secret changes, and because the chart cannot checksum external resources,
+  roll the Deployment (for example `kubectl rollout restart deployment/<name>`)
+  after updating the external resource for changes to take effect.
+
 ### Core Parameters
 
 | Key              | Type   | Default                   | Description                                        |
@@ -360,6 +390,9 @@ known aliases.
 | config.nodeShellImage | string | `""`               | Default image to use when creating node shell pods                         |
 | config.nodeShellNamespace | string | `""`            | Default namespace to use when creating node shell pods                      |
 | config.settings | object | `null` | Experimental / Preview: organization-wide Headlamp and plugin settings; validate before production use |
+| config.settingsSource.existingConfigMap | string | `""` | Experimental / Preview: name of an existing ConfigMap in the release namespace containing the admin settings document (mutually exclusive with `existingSecret`, inline `config.settings`, `pluginsManager` plugin settings defaults, and `-settings` in `config.extraArgs`) |
+| config.settingsSource.existingSecret | string | `""` | Experimental / Preview: name of an existing Secret in the release namespace containing the admin settings document (mutually exclusive with `existingConfigMap`, inline `config.settings`, `pluginsManager` plugin settings defaults, and `-settings` in `config.extraArgs`) |
+| config.settingsSource.key | string | `"settings.json"` | Key within the external ConfigMap or Secret containing the admin settings JSON document |
 | config.dynamicClusterAllowedNetworks | string | `""` | Comma-separated CIDRs or IPs that shared dynamic cluster upstreams may resolve to in addition to public addresses. Requires `-enable-dynamic-clusters`; cloud metadata endpoints stay blocked |
 | config.dynamicClusterAllowedPorts | string | `""` | Comma-separated ports or ranges (e.g. `8443,30000-32767`) that shared dynamic cluster upstreams may use in addition to 443 and 6443 |
 | config.clusterInventory.enabled | bool | `false` | Enable experimental/alpha Cluster Inventory discovery |

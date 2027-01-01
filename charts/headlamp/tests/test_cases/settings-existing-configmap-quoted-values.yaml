@@ -1,0 +1,4 @@
+config:
+  settingsSource:
+    existingConfigMap: "123"
+    key: "null"
