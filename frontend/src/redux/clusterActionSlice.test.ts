@@ -602,6 +602,112 @@ describe('clusterActionSlice', () => {
         logged.mockRestore();
       }
     });
+
+    it('reports onError instead of onCancelled when cancelled after the grace period while the callback is still running', async () => {
+      vi.useFakeTimers();
+      let rejectCallback!: (err: Error) => void;
+      const callback = vi.fn(
+        () =>
+          new Promise<void>((_, reject) => {
+            rejectCallback = reject;
+          })
+      );
+      const onError = vi.fn();
+      const onCancelled = vi.fn();
+      const store = getStore();
+
+      const dispatchedAction = store.dispatch(
+        executeClusterAction({
+          callback,
+          errorMessage: 'Delete failed',
+          cancelledMessage: 'Cancelled',
+          onError,
+          onCancelled,
+        })
+      );
+
+      const actionKey = Object.keys(store.getState().clusterAction)[0];
+      await vi.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD);
+      expect(callback).toHaveBeenCalledTimes(1);
+
+      store.dispatch(cancelClusterAction(actionKey));
+      rejectCallback(new Error('HTTP 500'));
+      await dispatchedAction;
+
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onCancelled).not.toHaveBeenCalled();
+    });
+
+    it('reports onSuccess instead of onCancelled when cancelled after the grace period while the callback is still running', async () => {
+      vi.useFakeTimers();
+      let resolveCallback!: () => void;
+      const callback = vi.fn(
+        () =>
+          new Promise<void>(resolve => {
+            resolveCallback = resolve;
+          })
+      );
+      const onSuccess = vi.fn();
+      const onCancelled = vi.fn();
+      const store = getStore();
+
+      const dispatchedAction = store.dispatch(
+        executeClusterAction({
+          callback,
+          successMessage: 'Deleted',
+          cancelledMessage: 'Cancelled',
+          onSuccess,
+          onCancelled,
+        })
+      );
+
+      const actionKey = Object.keys(store.getState().clusterAction)[0];
+      await vi.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD);
+      expect(callback).toHaveBeenCalledTimes(1);
+
+      store.dispatch(cancelClusterAction(actionKey));
+      resolveCallback();
+      await dispatchedAction;
+
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+      expect(onCancelled).not.toHaveBeenCalled();
+      expect(store.getState().clusterAction[actionKey]).toMatchObject({
+        state: 'complete',
+        message: 'Deleted',
+        snackbarProps: { variant: 'success' },
+      });
+    });
+
+    it('removes the Cancel button once the grace period ends and the callback starts', async () => {
+      vi.useFakeTimers();
+      let resolveCallback!: () => void;
+      const callback = vi.fn(
+        () =>
+          new Promise<void>(resolve => {
+            resolveCallback = resolve;
+          })
+      );
+      const store = getStore();
+
+      const dispatchedAction = store.dispatch(
+        executeClusterAction({
+          callback,
+          startMessage: 'Deleting item...',
+          startOptions: { persist: true },
+        })
+      );
+
+      const actionKey = Object.keys(store.getState().clusterAction)[0];
+      expect(store.getState().clusterAction[actionKey].buttons).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD);
+      expect(callback).toHaveBeenCalledTimes(1);
+      expect(store.getState().clusterAction[actionKey].buttons).toBeUndefined();
+      expect(store.getState().clusterAction[actionKey].snackbarProps).toEqual({ persist: true });
+
+      resolveCallback();
+      await dispatchedAction;
+    });
   });
 
   describe('updateClusterAction', () => {
