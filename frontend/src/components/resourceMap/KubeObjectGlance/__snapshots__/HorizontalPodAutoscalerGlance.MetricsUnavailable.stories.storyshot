@@ -27,7 +27,9 @@
         10
       </span>
       <span
-        class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+        aria-label="the HPA was unable to compute the replica count: no metrics returned"
+        class="MuiTypography-root MuiTypography-body1 css-1dablfr-MuiTypography-root"
+        data-mui-internal-clone-element="true"
       >
         ScalingActive
       </span>

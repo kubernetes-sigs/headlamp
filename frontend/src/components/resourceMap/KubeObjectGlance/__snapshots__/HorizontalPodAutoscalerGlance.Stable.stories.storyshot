@@ -27,17 +27,23 @@
         10
       </span>
       <span
-        class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+        aria-label="recommended size matches current size"
+        class="MuiTypography-root MuiTypography-body1 css-1aajmzw-MuiTypography-root"
+        data-mui-internal-clone-element="true"
       >
         AbleToScale
       </span>
       <span
-        class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+        aria-label="the HPA was able to compute a size"
+        class="MuiTypography-root MuiTypography-body1 css-1aajmzw-MuiTypography-root"
+        data-mui-internal-clone-element="true"
       >
         ScalingActive
       </span>
       <span
-        class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+        aria-label="the desired count is in range"
+        class="MuiTypography-root MuiTypography-body1 css-1aajmzw-MuiTypography-root"
+        data-mui-internal-clone-element="true"
       >
         ScalingLimited
       </span>
