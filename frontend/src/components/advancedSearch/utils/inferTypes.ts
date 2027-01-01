@@ -65,14 +65,13 @@ function aggregateTypeInfo(value: any, node: TypeInfoNode, parentObjectCount: nu
     node.hasStringType = true;
     // Add to primitive types initially (might be replaced by literals later)
     node.primitiveTypes.add('string');
-    // Add the literal value if within reasonable limits for tracking
-    // Avoid storing excessive amounts of unique strings if the threshold is eventually exceeded
-    if (node.stringLiterals.size < MAX_STRING_LITERALS) {
-      if (value.length < MAX_STRING_LITERAL_LENGTH) {
-        node.stringLiterals.add(value);
-      }
-    } else {
-      node.stringLiterals.clear();
+    // Stop collecting at the limit, but keep the set full: generateTypeString() falls back to
+    // 'string' based on its size, so clearing it would start a new, partial list of literals.
+    if (
+      node.stringLiterals.size < MAX_STRING_LITERALS &&
+      value.length < MAX_STRING_LITERAL_LENGTH
+    ) {
+      node.stringLiterals.add(value);
     }
   } else if (type === 'number') {
     node.primitiveTypes.add('number');
