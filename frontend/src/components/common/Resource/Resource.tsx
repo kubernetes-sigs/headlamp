@@ -748,7 +748,15 @@ export interface EnvironmentVariablesProps {
 
 interface EnvVarReference {
   name: string;
-  type: 'secret' | 'configMap' | 'secretRef' | 'configMapRef' | 'field' | 'resourceField' | 'value';
+  type:
+    | 'secret'
+    | 'configMap'
+    | 'secretRef'
+    | 'configMapRef'
+    | 'field'
+    | 'resourceField'
+    | 'file'
+    | 'value';
   resourceName?: string;
   key?: string;
   optional?: boolean;
@@ -757,6 +765,8 @@ interface EnvVarReference {
   resource?: string;
   containerName?: string;
   divisor?: string;
+  volumeName?: string;
+  path?: string;
   value?: string;
 }
 
@@ -818,6 +828,14 @@ export function extractEnvVarReferences(container: KubeContainer): EnvVarReferen
           resource: vf.resourceFieldRef.resource,
           containerName: vf.resourceFieldRef.containerName,
           divisor: vf.resourceFieldRef.divisor,
+        });
+      } else if (vf.fileKeyRef) {
+        refs.push({
+          name: item.name,
+          type: 'file',
+          volumeName: vf.fileKeyRef.volumeName,
+          path: vf.fileKeyRef.path,
+          key: vf.fileKeyRef.key,
         });
       }
     }
@@ -1133,6 +1151,18 @@ export function buildEnvironmentVariables(
           from: `resourceFieldRef: ${containerName}.${resourceType} / ${divisor}`,
           isSecret: false,
           isError,
+          isOutOfSync: false,
+        });
+        break;
+      }
+
+      case 'file': {
+        // The file only exists inside the pod, so only where the value comes from is known.
+        variables.set(ref.name, {
+          value: '',
+          from: `fileKeyRef: ${ref.volumeName}/${ref.path} (${ref.key})`,
+          isSecret: false,
+          isError: false,
           isOutOfSync: false,
         });
         break;
