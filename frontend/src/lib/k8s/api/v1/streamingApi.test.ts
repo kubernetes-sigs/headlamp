@@ -32,6 +32,7 @@ import {
 import { HEADLAMP_SERVER_CONTEXT_WS_PROTOCOL } from '../../discoveryOrigin';
 import { ensureClusterConnectionCapability } from '../v2/connectionCapability';
 import { clusterRequest } from './clusterRequests';
+import { getEndpointOrder, recordEndpointNotFound } from './endpointCache';
 import {
   connectStreamWithParams,
   stream,
@@ -339,6 +340,28 @@ describe('cancelling a stream from its first callback', () => {
 
     expect(cb).toHaveBeenCalledTimes(1);
     expect(WebSocketMock).not.toHaveBeenCalled();
+  });
+
+  it('clears cached endpoints for the cluster when CRDs are listed', async () => {
+    stubWebSocket();
+    const respond = deferClusterRequest();
+    recordEndpointNotFound('test-cluster', 'example.io/v1/widgets', 0);
+    recordEndpointNotFound('other-cluster', 'example.io/v1/widgets', 0);
+
+    await streamResultsForCluster('/apis/apiextensions.k8s.io/v1/customresourcedefinitions', {
+      cb: vi.fn(),
+      errCb: vi.fn(),
+      cluster: 'test-cluster',
+    });
+    respond({
+      kind: 'CustomResourceDefinitionList',
+      items: [],
+      metadata: { resourceVersion: '1' },
+    });
+    await settle();
+
+    expect(getEndpointOrder('test-cluster', 'example.io/v1/widgets', 2)).toEqual([0, 1]);
+    expect(getEndpointOrder('other-cluster', 'example.io/v1/widgets', 2)).toEqual([1]);
   });
 
   it('does not open a watch when the item callback cancels the stream', async () => {

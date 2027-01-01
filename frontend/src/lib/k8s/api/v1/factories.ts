@@ -14,9 +14,6 @@
  * limitations under the License.
  */
 
-// @todo: repeatStreamFunc could be improved for performance by remembering when a URL
-//       is 404 and not trying it again... and again.
-
 import type { OpPatch } from 'json-patch';
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getCluster } from '../../../cluster';
@@ -32,6 +29,15 @@ import {
   remove,
 } from './clusterRequests';
 import type { DeleteParameters } from './deleteParameters';
+import {
+  clearEndpointCache,
+  endpointCacheKey,
+  getEndpointOrder,
+  getPreferredEndpoint,
+  isCrdResource,
+  recordEndpointNotFound,
+  recordEndpointSuccess,
+} from './endpointCache';
 import { asQuery, getApiRoot } from './formatUrl';
 import type { QueryParameters } from './queryParameters';
 import { apiScaleFactory, type ScaleApi } from './scaleApi';
@@ -229,24 +235,78 @@ async function repeatStreamFunc<
     return func(...fullArgs);
   }
 
-  let endpointIndex = 0;
+  const cacheCluster: string = (args[args.length - 1] as string | undefined) || getCluster() || '';
+  const cacheKey = endpointCacheKey(apiEndpoints.map(e => e.apiInfo[0]));
+  const preferredAtStart = getPreferredEndpoint(cacheCluster, cacheKey);
+  const order = getEndpointOrder(cacheCluster, cacheKey, apiEndpoints.length);
+
+  // Position of the results callback in args, so we can notice the first successful data.
+  const cbIndex = (funcName === 'get' ? 1 : 0) + (apiEndpoints[0].isNamespaced ? 1 : 0);
+
+  let orderPosition = 0;
+  let retriedSkipped = false;
+  let currentEndpoint = -1;
+  const runNext = (cancelFn: StreamErrCb) => {
+    currentEndpoint = order[orderPosition++];
+    const endpointToRun = currentEndpoint;
+    const callArgs = [...args];
+    // Pin every attempt to the cluster the cache was keyed on, even if the current cluster
+    // changes while an earlier attempt is still pending.
+    if (callArgs.length > 0) {
+      callArgs[callArgs.length - 1] = cacheCluster || undefined;
+    }
+    const resultsCb = callArgs[cbIndex];
+    if (typeof resultsCb === 'function') {
+      callArgs[cbIndex] = (...cbArgs: any[]) => {
+        if (!isCancelled) {
+          recordEndpointSuccess(cacheCluster, cacheKey, endpointToRun);
+        }
+        return resultsCb(...cbArgs);
+      };
+    }
+    return runStreamFunc(endpointToRun, funcName, cancelFn, ...callArgs);
+  };
+
   const cancel: StreamErrCb = async (err, cancelStream) => {
     if (isCancelled) {
       return;
     }
-    if (err.status === 404 && endpointIndex < apiEndpoints.length) {
+
+    // A 404 can also mean a missing namespace or object, so only trust the server's
+    // "no such resource" message as proof that the API endpoint itself is missing.
+    const endpointMissing =
+      err.status === 404 &&
+      !!err.message?.includes('the server could not find the requested resource');
+    if (endpointMissing) {
+      recordEndpointNotFound(cacheCluster, cacheKey, currentEndpoint);
+      // Every cached candidate is gone, so retry the endpoints skipped earlier once, in case
+      // the server started serving one of them since.
+      if (orderPosition >= order.length && !retriedSkipped) {
+        retriedSkipped = true;
+        for (let i = 0; i < apiEndpoints.length; i++) {
+          if (!order.includes(i)) order.push(i);
+        }
+      }
+    }
+
+    // When the endpoint that worked before now says the object is not found, the object is
+    // simply missing, so there is no point in probing the other endpoints.
+    const objectMissingOnKnownEndpoint =
+      funcName === 'get' && !endpointMissing && currentEndpoint === preferredAtStart;
+
+    if (err.status === 404 && !objectMissingOnKnownEndpoint && orderPosition < order.length) {
       // Cancel current stream
       if (cancelStream) {
         cancelStream();
       }
 
-      streamCancel = await runStreamFunc(endpointIndex++, funcName, cancel, ...args);
+      streamCancel = await runNext(cancel);
     } else if (!!errCb) {
       errCb(err, streamCancel);
     }
   };
 
-  streamCancel = await runStreamFunc(endpointIndex++, funcName, cancel, ...args);
+  streamCancel = await runNext(cancel);
 
   return () => {
     isCancelled = true;
@@ -382,6 +442,19 @@ export function singleApiFactory<T extends KubeObjectInterface>(
 
   const apiRoot = getApiRoot(group, version);
   const url = `${apiRoot}/${resource}`;
+
+  // Changing a CRD can add or remove API versions, so forget what we learned about endpoints.
+  // The cluster is resolved when the request starts, so a cluster switch while it is pending
+  // does not clear the wrong cache.
+  const invalidateOnCrdChange = <R>(request: Promise<R>, cluster?: string): Promise<R> => {
+    if (!isCrdResource(resource)) return request;
+    const effectiveCluster = cluster || getCluster() || '';
+    return request.then(result => {
+      clearEndpointCache(effectiveCluster);
+      return result;
+    });
+  };
+
   return {
     list: (cb, errCb, queryParams, cluster) => {
       if (isDebugVerbose('k8s/apiProxy@singleApiFactory list')) {
@@ -392,19 +465,32 @@ export function singleApiFactory<T extends KubeObjectInterface>(
     },
     get: (name, cb, errCb, queryParams, cluster) =>
       streamResult(url, name, cb, errCb, queryParams, cluster),
-    post: (body, queryParams, cluster) => post(url + asQuery(queryParams), body, true, { cluster }),
+    post: (body, queryParams, cluster) =>
+      invalidateOnCrdChange(post(url + asQuery(queryParams), body, true, { cluster }), cluster),
     put: (body, queryParams, cluster) =>
-      put<T>(`${url}/${body.metadata.name}` + asQuery(queryParams), body, true, { cluster }),
+      invalidateOnCrdChange(
+        put<T>(`${url}/${body.metadata.name}` + asQuery(queryParams), body, true, { cluster }),
+        cluster
+      ),
     patch: (body, name, queryParams, cluster) =>
-      patch(`${url}/${name}` + asQuery({ ...queryParams, ...{ pretty: 'true' } }), body, true, {
-        cluster,
-      }),
+      invalidateOnCrdChange(
+        patch(`${url}/${name}` + asQuery({ ...queryParams, ...{ pretty: 'true' } }), body, true, {
+          cluster,
+        }),
+        cluster
+      ),
     jsonPatch: (body, name, queryParams, cluster) =>
-      jsonPatch(`${url}/${name}` + asQuery({ ...queryParams, ...{ pretty: 'true' } }), body, true, {
-        cluster,
-      }),
+      invalidateOnCrdChange(
+        jsonPatch(
+          `${url}/${name}` + asQuery({ ...queryParams, ...{ pretty: 'true' } }),
+          body,
+          true,
+          { cluster }
+        ),
+        cluster
+      ),
     delete: (name, deleteParams, cluster) =>
-      remove(`${url}/${name}` + asQuery(deleteParams), { cluster }),
+      invalidateOnCrdChange(remove(`${url}/${name}` + asQuery(deleteParams), { cluster }), cluster),
     isNamespaced: false,
     apiInfo: [{ group, version, resource }],
   };
