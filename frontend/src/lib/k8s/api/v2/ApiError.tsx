@@ -27,6 +27,15 @@ export function getClusterProxyErrorCode(response: Response, cluster?: string): 
   return undefined;
 }
 
+/** Read the reserved exec-auth marker, which the cluster proxy strips from upstream responses. */
+export function isClusterExecAuthError(response: Response): boolean {
+  return (
+    response.status === 401 &&
+    !response.redirected &&
+    response.headers?.get?.('X-Headlamp-Exec-Auth-Error') === 'true'
+  );
+}
+
 /**
  * Error with additional information about the request that casued it
  * Used for backend response error handling
@@ -40,14 +49,17 @@ export class ApiError extends Error {
   public namespace?: string;
   /** Cluster name */
   public cluster?: string;
+  /** Whether the backend reported an exec credential plugin authentication failure */
+  public isExecAuthError?: boolean;
 
   constructor(
     public message: string,
-    props?: { status?: number; namespace?: string; cluster?: string }
+    props?: { status?: number; namespace?: string; cluster?: string; isExecAuthError?: boolean }
   ) {
     super(message);
     this.status = props?.status;
     this.namespace = props?.namespace;
     this.cluster = props?.cluster;
+    this.isExecAuthError = props?.isExecAuthError;
   }
 }

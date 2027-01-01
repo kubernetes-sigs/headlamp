@@ -56,12 +56,26 @@ import { JSON_HEADERS } from './constants';
  * Only 404 falls back to the legacy SSRR check, which can still succeed anonymously.
  * Known non-OIDC clusters retain SSRR. Probes never clear credentials.
  */
-export async function testAuth(cluster = '', namespace = 'default', timeout = 5 * 1000) {
+export async function testAuth(
+  cluster = '',
+  namespace = 'default',
+  timeout = 5 * 1000,
+  options?: { retryExec?: boolean }
+) {
   const clusterName = cluster || getCluster() || '';
   const clusterConfig = clusterName ? getClusterConfig(clusterName) : undefined;
   if (!clusterConfig) {
     throw new ApiError('Cluster configuration unavailable', { status: 503 });
   }
+
+  const requestOptions = {
+    timeout,
+    cluster: clusterName,
+    skipExecAuthInvalidation: true,
+    ...(options?.retryExec
+      ? { headers: { ...JSON_HEADERS, 'X-Headlamp-Retry-Exec': 'true' } }
+      : {}),
+  };
 
   if (clusterConfig.auth_type === 'oidc') {
     let review;
@@ -70,7 +84,7 @@ export async function testAuth(cluster = '', namespace = 'default', timeout = 5 
         '/apis/authentication.k8s.io/v1/selfsubjectreviews',
         { apiVersion: 'authentication.k8s.io/v1', kind: 'SelfSubjectReview' },
         false,
-        { timeout, cluster: clusterName }
+        requestOptions
       );
     } catch (error) {
       if ((error as ApiError).status !== 404) {
@@ -97,10 +111,7 @@ export async function testAuth(cluster = '', namespace = 'default', timeout = 5 
     '/apis/authorization.k8s.io/v1/selfsubjectrulesreviews',
     { spec: { namespace } },
     false,
-    {
-      timeout,
-      cluster: clusterName,
-    }
+    requestOptions
   );
 }
 
@@ -184,12 +195,22 @@ export async function getClusterUserInfo(cluster = ''): Promise<ClusterUserInfo>
  * Checks cluster health
  * Will throw an error if the cluster is not healthy.
  */
-export async function testClusterHealth(cluster?: string) {
+export async function testClusterHealth(cluster?: string, options?: { retryExec?: boolean }) {
   const clusterNames = cluster ? [cluster] : getSelectedClusters();
 
   const healthChecks = clusterNames.map(clusterName => {
-    return clusterRequest('/healthz', { isJSON: false, cluster: clusterName }).catch(error => {
-      throw new Error(`Cluster ${clusterName} is not healthy: ${error.message}`);
+    return clusterRequest('/healthz', {
+      isJSON: false,
+      cluster: clusterName,
+      ...(options?.retryExec ? { headers: { 'X-Headlamp-Retry-Exec': 'true' } } : {}),
+    }).catch(error => {
+      const healthError = new Error(
+        `Cluster ${clusterName} is not healthy: ${error.message}`
+      ) as ApiError;
+      if (error?.isExecAuthError) {
+        healthError.isExecAuthError = true;
+      }
+      throw healthError;
     });
   });
 

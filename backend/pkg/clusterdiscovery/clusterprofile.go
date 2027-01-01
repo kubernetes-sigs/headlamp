@@ -59,7 +59,12 @@ type clusterProfileSource struct {
 func NewClusterProfileSource() Source {
 	return &clusterProfileSource{
 		clientForConfig: func(config *rest.Config) (ciaclient.Interface, error) {
-			return ciaclient.NewForConfig(config)
+			httpClient, err := kubeconfig.HTTPClientFor(config)
+			if err != nil {
+				return nil, err
+			}
+
+			return ciaclient.NewForConfigAndClient(config, httpClient)
 		},
 	}
 }

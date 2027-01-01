@@ -84,11 +84,23 @@ func (s *clusterAPISecretConnection) DeepCopyObject() runtime.Object {
 // NewClusterAPISource discovers v1beta2 workload clusters without importing their credentials.
 func NewClusterAPISource() Source {
 	return &clusterAPISource{
-		metadataForConfig: metadata.NewForConfig,
+		metadataForConfig: func(config *rest.Config) (metadata.Interface, error) {
+			httpClient, err := kubeconfig.HTTPClientFor(config)
+			if err != nil {
+				return nil, err
+			}
+
+			return metadata.NewForConfigAndClient(config, httpClient)
+		},
 		defaultMetadataLimiter: flowcontrol.NewTokenBucketRateLimiter(
 			ownerVerificationWorkers*rest.DefaultQPS, ownerVerificationWorkers*rest.DefaultBurst),
 		clientForConfig: func(config *rest.Config) (dynamic.Interface, error) {
-			return dynamic.NewForConfig(config)
+			httpClient, err := kubeconfig.HTTPClientFor(config)
+			if err != nil {
+				return nil, err
+			}
+
+			return dynamic.NewForConfigAndClient(config, httpClient)
 		},
 	}
 }

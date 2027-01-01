@@ -24,6 +24,11 @@ import { MemoryRouter, Route, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAppUrl } from '../../helpers/getAppUrl';
 import { useClustersConf } from '../../lib/k8s';
+import {
+  getClusterIdentityGeneration,
+  IDENTITY_RESET_EVENT,
+  registerIdentityQueryClient,
+} from '../../lib/queryClient';
 import { createMuiTheme } from '../../lib/themes';
 import { setConfig, setStatelessConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
@@ -89,6 +94,7 @@ describe('AuthChooser component', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(testAuth).mockReset();
     vi.stubGlobal('indexedDB', new IDBFactory());
     vi.mocked(useClustersConf).mockImplementation(() => {
       const clusters = store.getState().config.clusters;
@@ -772,5 +778,322 @@ describe('AuthChooser component', () => {
         expect(window.location.href).toBe('');
       }
     );
+  });
+
+  it('keeps hasExecAuth clusters on AuthChooser and sends retryExec on Try Again', async () => {
+    store.dispatch(
+      setConfig({
+        clusters: {
+          'test-cluster': {
+            name: 'test-cluster',
+            auth_type: '',
+            meta_data: { hasExecAuth: true },
+          } as any,
+        },
+        oidcAutoLogin: false,
+      })
+    );
+
+    const execErr: any = new Error('exec credential authentication failed');
+    execErr.status = 401;
+    execErr.isExecAuthError = true;
+    vi.mocked(testAuth).mockRejectedValueOnce(execErr);
+
+    render(
+      <Provider store={store}>
+        <ThemeProvider theme={theme}>
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter initialEntries={['/auth']}>
+              <Route path="/auth">
+                <AuthChooser />
+              </Route>
+              <Route path="/token">
+                <div>Token Page</div>
+              </Route>
+            </MemoryRouter>
+          </QueryClientProvider>
+        </ThemeProvider>
+      </Provider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'translation|Try Again' })).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Token Page')).not.toBeInTheDocument();
+
+    vi.mocked(testAuth).mockClear();
+    vi.mocked(testAuth).mockResolvedValueOnce(undefined as any);
+    fireEvent.click(screen.getByRole('button', { name: 'translation|Try Again' }));
+
+    await waitFor(() => {
+      expect(vi.mocked(testAuth)).toHaveBeenCalledWith('test-cluster', undefined, undefined, {
+        retryExec: true,
+      });
+    });
+  });
+
+  it('redirects non-exec clusters to token on 401 and keeps Try Again non-exec on 504', async () => {
+    store.dispatch(
+      setConfig({
+        clusters: {
+          'test-cluster': {
+            name: 'test-cluster',
+            auth_type: '',
+            meta_data: {},
+          } as any,
+          'sibling-cluster': {
+            name: 'sibling-cluster',
+            auth_type: '',
+          } as any,
+        },
+        oidcAutoLogin: false,
+      })
+    );
+
+    const err401: any = new Error('Unauthorized');
+    err401.status = 401;
+    vi.mocked(testAuth).mockRejectedValueOnce(err401);
+
+    const first = render(
+      <Provider store={store}>
+        <ThemeProvider theme={theme}>
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter initialEntries={['/c/test-cluster/login']}>
+              <CurrentPath />
+              <Route path="/c/test-cluster/login">
+                <AuthChooser />
+              </Route>
+              <Route path="/c/test-cluster/token">
+                <div>Token Page</div>
+              </Route>
+            </MemoryRouter>
+          </QueryClientProvider>
+        </ThemeProvider>
+      </Provider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Token Page')).toBeInTheDocument();
+    });
+    first.unmount();
+
+    registerIdentityQueryClient(queryClient);
+    queryClient.setQueryData(['clusterMe', 'sibling-cluster'], { username: 'alice' });
+    const credentialsChanged = vi.fn();
+    window.addEventListener('headlamp-credentials-changed', credentialsChanged);
+
+    try {
+      store.dispatch(
+        setConfig({
+          clusters: {
+            'test-cluster': {
+              name: 'test-cluster',
+              auth_type: '',
+              meta_data: {},
+            } as any,
+            'sibling-cluster': {
+              name: 'sibling-cluster',
+              auth_type: '',
+            } as any,
+          },
+          oidcAutoLogin: false,
+        })
+      );
+
+      const err504: any = new Error('Gateway Timeout');
+      err504.status = 504;
+      vi.mocked(testAuth).mockReset();
+      vi.mocked(testAuth).mockRejectedValue(err504);
+
+      render(
+        <Provider store={store}>
+          <ThemeProvider theme={theme}>
+            <QueryClientProvider client={queryClient}>
+              <MemoryRouter initialEntries={['/auth']}>
+                <Route path="/auth">
+                  <AuthChooser />
+                </Route>
+              </MemoryRouter>
+            </QueryClientProvider>
+          </ThemeProvider>
+        </Provider>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'translation|Try Again' })).toBeInTheDocument();
+      });
+
+      vi.mocked(testAuth).mockReset();
+      vi.mocked(testAuth).mockResolvedValueOnce(undefined as any);
+      fireEvent.click(screen.getByRole('button', { name: 'translation|Try Again' }));
+
+      await waitFor(() => {
+        expect(vi.mocked(testAuth)).toHaveBeenCalledWith('test-cluster');
+      });
+      expect(credentialsChanged).not.toHaveBeenCalled();
+      expect(queryClient.getQueryData(['clusterMe', 'sibling-cluster'])).toEqual({
+        username: 'alice',
+      });
+    } finally {
+      window.removeEventListener('headlamp-credentials-changed', credentialsChanged);
+    }
+  });
+
+  it('resets identity, resources, permissions, namespaces, and reconnects transports on Try Again recovery', async () => {
+    store.dispatch(
+      setConfig({
+        clusters: {
+          'test-cluster': {
+            name: 'test-cluster',
+            auth_type: '',
+            meta_data: { hasExecAuth: true },
+          } as any,
+          'sibling-cluster': {
+            name: 'sibling-cluster',
+            auth_type: '',
+            meta_data: { hasExecAuth: true },
+          } as any,
+        },
+        oidcAutoLogin: false,
+      })
+    );
+
+    registerIdentityQueryClient(queryClient);
+    const seedAccountA = (cluster: string) => {
+      queryClient.setQueryData(['clusterMe', cluster], { username: 'alice' });
+      queryClient.setQueryData(['accessibleNamespaces', cluster], ['team-a']);
+      queryClient.setQueryData(['kubeObject', 'v1', 'pods', 'default', cluster], ['pod-a']);
+      queryClient.setQueryData(
+        ['authVisible', 'get', 'pods', 'v1', '', 'default', 'pod-a', '', cluster],
+        { allowed: true }
+      );
+      queryClient.setQueryData(['auth', cluster, 'kubeconfig', '', 'https://k8s.example.com'], {});
+    };
+    seedAccountA('test-cluster');
+    seedAccountA('sibling-cluster');
+
+    const prevGen = getClusterIdentityGeneration('test-cluster');
+    const prevSiblingGen = getClusterIdentityGeneration('sibling-cluster');
+    const credentialsChanged = vi.fn();
+    const identityReset = vi.fn();
+    window.addEventListener('headlamp-credentials-changed', credentialsChanged);
+    window.addEventListener(IDENTITY_RESET_EVENT, identityReset);
+
+    try {
+      const execErr: any = new Error('exec credential authentication failed');
+      execErr.status = 401;
+      execErr.isExecAuthError = true;
+      vi.mocked(testAuth).mockRejectedValueOnce(execErr);
+
+      render(
+        <Provider store={store}>
+          <ThemeProvider theme={theme}>
+            <QueryClientProvider client={queryClient}>
+              <MemoryRouter initialEntries={['/auth']}>
+                <Route path="/auth">
+                  <AuthChooser />
+                </Route>
+              </MemoryRouter>
+            </QueryClientProvider>
+          </ThemeProvider>
+        </Provider>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'translation|Try Again' })).toBeInTheDocument();
+      });
+
+      // A failed retry must not wipe cached state or reconnect transports.
+      vi.mocked(testAuth).mockRejectedValueOnce(execErr);
+      fireEvent.click(screen.getByRole('button', { name: 'translation|Try Again' }));
+      await waitFor(() => {
+        expect(vi.mocked(testAuth)).toHaveBeenCalledTimes(2);
+      });
+      expect(credentialsChanged).not.toHaveBeenCalled();
+      expect(queryClient.getQueryData(['clusterMe', 'test-cluster'])).toEqual({
+        username: 'alice',
+      });
+
+      // A successful manual exec login (potentially selecting a different account)
+      // must clear cached state across sibling clusters and reconnect transports.
+      vi.mocked(testAuth).mockResolvedValueOnce(undefined as any);
+      fireEvent.click(screen.getByRole('button', { name: 'translation|Try Again' }));
+
+      await waitFor(() => {
+        expect(credentialsChanged).toHaveBeenCalledTimes(1);
+      });
+      expect((credentialsChanged.mock.calls[0][0] as CustomEvent).detail?.cluster).toBeUndefined();
+      expect(identityReset).toHaveBeenCalledTimes(1);
+      expect(getClusterIdentityGeneration('test-cluster')).not.toBe(prevGen);
+      expect(getClusterIdentityGeneration('sibling-cluster')).not.toBe(prevSiblingGen);
+      for (const cluster of ['test-cluster', 'sibling-cluster']) {
+        expect(queryClient.getQueryData(['clusterMe', cluster])).toBeUndefined();
+        expect(queryClient.getQueryData(['accessibleNamespaces', cluster])).toBeUndefined();
+        expect(
+          queryClient.getQueryData(['kubeObject', 'v1', 'pods', 'default', cluster])
+        ).toBeUndefined();
+        expect(
+          queryClient.getQueryData([
+            'authVisible',
+            'get',
+            'pods',
+            'v1',
+            '',
+            'default',
+            'pod-a',
+            '',
+            cluster,
+          ])
+        ).toBeUndefined();
+      }
+    } finally {
+      window.removeEventListener('headlamp-credentials-changed', credentialsChanged);
+      window.removeEventListener(IDENTITY_RESET_EVENT, identityReset);
+    }
+  });
+
+  it('sets oidc-login-attempted before setting window.location.href on oidcAutoLogin', async () => {
+    let attemptedWhenNavigated: string | null = null;
+    let hrefValue = '';
+    Object.defineProperty(window, 'location', {
+      value: {
+        ...originalLocation,
+        get href() {
+          return hrefValue;
+        },
+        set href(nextHref: string) {
+          attemptedWhenNavigated = sessionStorage.getItem('oidc-login-attempted.test-cluster');
+          hrefValue = nextHref;
+        },
+        search: '',
+        pathname: '',
+        origin: 'http://localhost:3000',
+      },
+      writable: true,
+      configurable: true,
+    });
+
+    const err401: any = new Error('Unauthorized');
+    err401.status = 401;
+    vi.mocked(testAuth).mockRejectedValueOnce(err401);
+
+    render(
+      <Provider store={store}>
+        <ThemeProvider theme={theme}>
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter initialEntries={['/auth']}>
+              <Route path="/auth">
+                <AuthChooser />
+              </Route>
+            </MemoryRouter>
+          </QueryClientProvider>
+        </ThemeProvider>
+      </Provider>
+    );
+
+    await waitFor(() => {
+      expect(hrefValue).toContain('oidc?dt=');
+    });
+    expect(attemptedWhenNavigated).toBe('true');
   });
 });

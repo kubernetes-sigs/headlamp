@@ -36,6 +36,8 @@ import (
 	"github.com/gorilla/schema"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/exec"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 
 	"github.com/rs/zerolog"
@@ -277,7 +279,7 @@ func (h *Handler) ListRelease(clientConfig clientcmd.ClientConfig, w http.Respon
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: "list_releases"},
 			err, "creating action config")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeReleaseError(w, http.StatusInternalServerError, err)
 
 		return
 	}
@@ -292,7 +294,7 @@ func (h *Handler) ListRelease(clientConfig clientcmd.ClientConfig, w http.Respon
 			status = http.StatusForbidden
 		}
 
-		http.Error(w, err.Error(), status)
+		writeReleaseError(w, status, err)
 
 		return
 	}
@@ -349,6 +351,8 @@ func releaseExists(actionConfig *action.Configuration, name string) error {
 // releaseExists, so only a missing release is answered with a 404.
 func releaseLookupError(err error) (int, string) {
 	switch {
+	case exec.IsAuthError(err):
+		return http.StatusUnauthorized, "checking release: exec auth failed"
 	case errors.Is(err, driver.ErrReleaseNotFound):
 		return http.StatusNotFound, "release not found"
 	case apierrors.IsForbidden(err):
@@ -356,6 +360,17 @@ func releaseLookupError(err error) (int, string) {
 	default:
 		return http.StatusInternalServerError, "checking release"
 	}
+}
+
+func writeReleaseError(w http.ResponseWriter, defaultStatus int, err error) {
+	if exec.IsAuthError(err) {
+		w.Header().Set(kubeconfig.ExecAuthErrorHeader, "true")
+		http.Error(w, err.Error(), http.StatusUnauthorized)
+
+		return
+	}
+
+	http.Error(w, err.Error(), defaultStatus)
 }
 
 func (h *Handler) GetRelease(clientConfig clientcmd.ClientConfig, w http.ResponseWriter, r *http.Request) {
@@ -373,7 +388,7 @@ func (h *Handler) GetRelease(clientConfig clientcmd.ClientConfig, w http.Respons
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: opGetRelease},
 			err, "creating action config")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeReleaseError(w, http.StatusInternalServerError, err)
 
 		return
 	}
@@ -384,7 +399,7 @@ func (h *Handler) GetRelease(clientConfig clientcmd.ClientConfig, w http.Respons
 		status, message := releaseLookupError(err)
 		logger.Log(logger.LevelError, map[string]string{logFieldReleaseName: req.Name, logFieldRequest: opGetRelease},
 			err, message)
-		http.Error(w, err.Error(), status)
+		writeReleaseError(w, status, err)
 
 		return
 	}
@@ -395,7 +410,7 @@ func (h *Handler) GetRelease(clientConfig clientcmd.ClientConfig, w http.Respons
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: opGetRelease, logFieldReleaseName: req.Name},
 			err, "getting release")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeReleaseError(w, http.StatusInternalServerError, err)
 
 		return
 	}
@@ -453,7 +468,7 @@ func (h *Handler) GetReleaseHistory(clientConfig clientcmd.ClientConfig, w http.
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: opGetReleaseHistory},
 			err, "creating action config")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeReleaseError(w, http.StatusInternalServerError, err)
 
 		return
 	}
@@ -464,7 +479,7 @@ func (h *Handler) GetReleaseHistory(clientConfig clientcmd.ClientConfig, w http.
 		status, message := releaseLookupError(err)
 		logger.Log(logger.LevelError, map[string]string{logFieldReleaseName: req.Name, logFieldRequest: opGetReleaseHistory},
 			err, message)
-		http.Error(w, err.Error(), status)
+		writeReleaseError(w, status, err)
 
 		return
 	}
@@ -475,7 +490,7 @@ func (h *Handler) GetReleaseHistory(clientConfig clientcmd.ClientConfig, w http.
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: opGetReleaseHistory, logFieldReleaseName: req.Name},
 			err, "getting release history")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeReleaseError(w, http.StatusInternalServerError, err)
 
 		return
 	}
@@ -535,7 +550,7 @@ func (h *Handler) UninstallRelease(clientConfig clientcmd.ClientConfig, w http.R
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: opUninstallRelease},
 			err, "creating action config")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeReleaseError(w, http.StatusInternalServerError, err)
 
 		return
 	}
@@ -546,7 +561,7 @@ func (h *Handler) UninstallRelease(clientConfig clientcmd.ClientConfig, w http.R
 		status, message := releaseLookupError(err)
 		logger.Log(logger.LevelError, map[string]string{logFieldReleaseName: req.Name, logFieldRequest: opUninstallRelease},
 			err, message)
-		http.Error(w, err.Error(), status)
+		writeReleaseError(w, status, err)
 
 		return
 	}
@@ -643,7 +658,7 @@ func (h *Handler) RollbackRelease(clientConfig clientcmd.ClientConfig, w http.Re
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: "rollback_release"},
 			err, "creating action config")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeReleaseError(w, http.StatusInternalServerError, err)
 
 		return
 	}
@@ -654,7 +669,7 @@ func (h *Handler) RollbackRelease(clientConfig clientcmd.ClientConfig, w http.Re
 		status, message := releaseLookupError(err)
 		logger.Log(logger.LevelError, map[string]string{logFieldReleaseName: req.Name},
 			err, message)
-		http.Error(w, err.Error(), status)
+		writeReleaseError(w, status, err)
 
 		return
 	}
@@ -737,7 +752,7 @@ func (req *InstallRequest) Validate() error {
 
 func handleError(w http.ResponseWriter, releaseName string, err error, message string, status int) {
 	logger.Log(logger.LevelError, map[string]string{logFieldReleaseName: releaseName}, err, message)
-	http.Error(w, err.Error(), status)
+	writeReleaseError(w, status, err)
 }
 
 func (h *Handler) returnResponse(w http.ResponseWriter, reqName string, statusCode int, message string) {
@@ -786,7 +801,7 @@ func (h *Handler) InstallRelease(clientConfig clientcmd.ClientConfig, w http.Res
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: "install_release"},
 			err, "creating action config")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeReleaseError(w, http.StatusInternalServerError, err)
 
 		return
 	}
@@ -1408,7 +1423,7 @@ func (h *Handler) UpgradeRelease(clientConfig clientcmd.ClientConfig, w http.Res
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{logFieldRequest: "upgrade_release"},
 			err, "creating action config")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeReleaseError(w, http.StatusInternalServerError, err)
 
 		return
 	}

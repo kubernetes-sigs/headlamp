@@ -26,6 +26,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/exec"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/helm"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/k8cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
@@ -328,6 +329,10 @@ func (c *HeadlampConfig) resolveHelmContextAndUser(
 
 	if err != nil {
 		status := helmUserVerificationStatus(err)
+		if exec.IsAuthError(err) {
+			w.Header().Set(kubeconfig.ExecAuthErrorHeader, "true")
+		}
+
 		c.handleError(w, ctx, span, safeHelmVerificationError(err, status), "failed to verify Helm request", status)
 
 		return nil, "", false
@@ -374,6 +379,7 @@ func helmUserVerificationStatus(err error) int {
 	case errors.Is(err, auth.ErrNoBearerToken),
 		errors.Is(err, auth.ErrInvalidAuthorization),
 		errors.Is(err, auth.ErrUnauthorizedUser),
+		exec.IsAuthError(err),
 		apierrors.IsUnauthorized(err):
 		return http.StatusUnauthorized
 	case apierrors.IsForbidden(err):
