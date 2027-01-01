@@ -56,6 +56,12 @@ export interface RequestParams extends RequestInit {
   cluster?: string | null;
   /** Whether to automatically log out the user if there is an authentication error. */
   autoLogoutOnAuthError?: boolean;
+  /**
+   * Whether to establish a dynamic owner session and retry once when a shared deployment
+   * asks for one. Stateless cluster requests always do; set this for other requests the
+   * backend rejects before acting on them.
+   */
+  retryWithOwnerSession?: boolean;
 }
 
 export interface ClusterRequest {
@@ -203,6 +209,7 @@ export async function clusterRequest(
     cluster: paramsCluster,
     autoLogoutOnAuthError = true,
     isJSON = true,
+    retryWithOwnerSession = false,
     ...otherParams
   } = params;
 
@@ -282,7 +289,7 @@ export async function clusterRequest(
     // Shared deployments reject a stateless request before contacting its
     // destination when no owner session exists, so one retry is safe.
     if (
-      statelessRequest &&
+      (statelessRequest || retryWithOwnerSession) &&
       requiresDynamicOwnerSession(response) &&
       (await establishDynamicOwnerSession())
     ) {

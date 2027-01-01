@@ -36,6 +36,7 @@ import {
   retainPreparedClusterConnection,
 } from '../../../preparedClusterConnection';
 import { resetAccessibleNamespaces } from '../../../queryClient';
+import { previewCluster } from './clusterApi';
 import { clusterRequest } from './clusterRequests';
 
 vi.mock('../../../../helpers/addBackstageAuthHeaders', () => ({
@@ -159,6 +160,53 @@ describe('clusterRequest transports', () => {
     expect(urls[1]).toMatch(/\/config$/);
     expect(urls[2]).toMatch(/\/clusters\/main\/dynamic-owner-session$/);
     expect(urls[3]).toContain('/clusters/stateless-cluster/api/v1/pods');
+  });
+
+  it('retries a cluster preview once after establishing a dynamic owner session', async () => {
+    (fetch as Mock)
+      .mockResolvedValueOnce(
+        new Response('authentication required', {
+          status: 401,
+          headers: { 'X-Headlamp-Dynamic-Owner': 'required' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ clusters: [{ name: 'main', meta_data: {} }] }), {
+          status: 200,
+        })
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ applicable: true, allowed: true }), { status: 200 })
+      );
+
+    await expect(previewCluster('encoded-kubeconfig')).resolves.toEqual({
+      applicable: true,
+      allowed: true,
+    });
+
+    const calls = (fetch as Mock).mock.calls;
+    const urls = calls.map(([url]) => String(url));
+    expect(urls).toHaveLength(4);
+    expect(urls[0]).toMatch(/\/cluster\/preview$/);
+    expect(urls[1]).toMatch(/\/config$/);
+    expect(urls[2]).toMatch(/\/clusters\/main\/dynamic-owner-session$/);
+    expect(urls[3]).toMatch(/\/cluster\/preview$/);
+    expect(calls[3][1].body).toBe(calls[0][1].body);
+  });
+
+  it('does not retry a cluster preview when no owner session can be established', async () => {
+    (fetch as Mock)
+      .mockResolvedValueOnce(
+        new Response('authentication required', {
+          status: 401,
+          headers: { 'X-Headlamp-Dynamic-Owner': 'required' },
+        })
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ clusters: [] }), { status: 200 }));
+
+    await expect(previewCluster('encoded-kubeconfig')).rejects.toMatchObject({ status: 401 });
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it.each(['mutation', 'retained'] as const)(
