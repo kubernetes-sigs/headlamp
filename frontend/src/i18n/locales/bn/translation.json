@@ -1366,6 +1366,8 @@
   "{{ eventCount }} times since {{ age }}": "{{ age }} থেকে {{ eventCount }} বার",
   "{{ eventDate }} ({{ count }} times since {{ firstEventDate }})_one": "{{ eventDate }} ({{ count }} সময় থেকে {{ firstEventDate }})_one",
   "{{ eventDate }} ({{ count }} times since {{ firstEventDate }})_other": "{{ eventDate }} ({{ count }} সময় থেকে {{ firstEventDate }})_other",
+  "{{ itemName }} uses the OnDelete update strategy, so its pods are not replaced. Each pod restarts only when you delete it.": "",
+  "{{ itemNames }} use the OnDelete update strategy, so their pods are not replaced. Each pod restarts only when you delete it.": "",
   "{{ kind }} condition {{ type }} is {{ status }}": "{{ kind }} অবস্থা {{ type }} হলো {{ status }}",
   "{{ kind }} has unavailable replicas": "{{ kind }}-এ অনুপলব্ধ প্রতিলিপি আছে",
   "{{ numCordoned }} Cordoned": "",
