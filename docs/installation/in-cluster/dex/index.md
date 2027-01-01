@@ -48,6 +48,9 @@ Both paths use the same Dex client ID, OAuth2-Proxy callback path, Headlamp
 upstream, and pinned chart versions. Their transport and Kubernetes identity
 intentionally differ.
 
+To use Dex as Headlamp's own OIDC provider without OAuth2-Proxy, see
+[Connect Headlamp directly to Dex](#connect-headlamp-directly-to-dex).
+
 ## Prerequisites
 
 - [Minikube](https://minikube.sigs.k8s.io/) 1.31 or newer
@@ -372,3 +375,18 @@ audit or authorization.
   server trusts the same issuer and client ID, and can validate Dex's TLS chain.
 - **Login succeeds but resources are forbidden:** Check the token's email and
   group claims, then compare them with the relevant RBAC subjects.
+
+## Connect Headlamp directly to Dex
+
+To use Headlamp's built-in "Sign in" button without OAuth2-Proxy, register
+Headlamp as a Dex client. The Kubernetes API server must trust the Dex issuer
+and accept the client ID as an audience in its
+[OIDC configuration](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#configuring-the-api-server).
+
+1. Add Headlamp's callback URL (for example, `https://headlamp.example.com/oidc-callback`) to the Dex static client's `redirectURIs`. Keep any existing entries. OAuth2-Proxy uses a separate path, `/oauth2/callback`.
+2. Set `-oidc-client-id` to the static client's `id`. If the API server already uses a Dex client ID, use that same ID for Headlamp.
+3. If the client requires a secret, set `-oidc-client-secret` to its value. For the `secretEnv` example above, use the value of `OIDC_CLIENT_SECRET`.
+4. Set `-oidc-idp-issuer-url` to the Dex issuer URL used by the API server (`--oidc-issuer-url`).
+5. If your RBAC bindings use Dex groups, request the `groups` scope with `-oidc-scopes=profile,email,groups`.
+
+See the [OIDC reference](../oidc.md) for environment variables and credential file options.

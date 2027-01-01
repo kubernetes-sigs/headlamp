@@ -3,20 +3,28 @@ title: Accessing using OpenID Connect
 sidebar_label: OIDC
 ---
 
-Headlamp supports OIDC for cluster users to effortlessly log in using a "Sign in" button.
+With OpenID Connect (OIDC), users can sign in to Headlamp with their existing identity provider. For setup instructions specific to your provider, see [Provider tutorials](#provider-tutorials).
 
-![screenshot the login dialog for a cluster](./oidc_button.png)
+![Headlamp login dialog with the Sign in button](./oidc_button.png)
 
-To use OIDC, Headlamp needs to know how to configure it, so you have to provide the following OIDC-related arguments to Headlamp from your OIDC provider:
+## Client settings
 
-- the client ID: `-oidc-client-id` (or env var `HEADLAMP_CONFIG_OIDC_CLIENT_ID`), or from a file via `-oidc-client-id-file` (or env var `HEADLAMP_CONFIG_OIDC_CLIENT_ID_FILE`)
-- the client secret: `-oidc-client-secret` (or env var `HEADLAMP_CONFIG_OIDC_CLIENT_SECRET`), or from a file via `-oidc-client-secret-file` (or env var `HEADLAMP_CONFIG_OIDC_CLIENT_SECRET_FILE`)
-- the issuer URL: `-oidc-idp-issuer-url` or env var `HEADLAMP_CONFIG_OIDC_IDP_ISSUER_URL`
-- (optionally) the callback URL: `-oidc-callback-url` or env var `HEADLAMP_CONFIG_OIDC_CALLBACK_URL`
-- (optionally) the OpenId scopes: `-oidc-scopes` or env var `HEADLAMP_CONFIG_OIDC_SCOPES`
+Register Headlamp as a client with your provider and add its [callback URL](#callback-url) to the allowed redirect URIs. Configure Headlamp with the client ID and issuer URL. Supply a client secret if your provider requires one for this client.
 
-and you have to tell the OIDC provider about the callback URL, which in Headlamp it is your URL + the `/oidc-callback` path, e.g.:
-`https://YOUR_URL/oidc-callback`.
+| Setting                      | Flag                   | Environment variable                  |
+| ---------------------------- | ---------------------- | ------------------------------------- |
+| Client ID                    | `-oidc-client-id`      | `HEADLAMP_CONFIG_OIDC_CLIENT_ID`      |
+| Issuer URL                   | `-oidc-idp-issuer-url` | `HEADLAMP_CONFIG_OIDC_IDP_ISSUER_URL` |
+| Client secret                | `-oidc-client-secret`  | `HEADLAMP_CONFIG_OIDC_CLIENT_SECRET`  |
+| Callback URL override        | `-oidc-callback-url`   | `HEADLAMP_CONFIG_OIDC_CALLBACK_URL`   |
+| Additional [scopes](#scopes) | `-oidc-scopes`         | `HEADLAMP_CONFIG_OIDC_SCOPES`         |
+
+## Credential files
+
+To read credentials from mounted files, specify the paths with these options.
+
+- Client ID file: `-oidc-client-id-file` or `HEADLAMP_CONFIG_OIDC_CLIENT_ID_FILE`
+- Client secret file: `-oidc-client-secret-file` or `HEADLAMP_CONFIG_OIDC_CLIENT_SECRET_FILE`
 
 Credential file values are trimmed of leading and trailing whitespace. An empty
 or whitespace-only client ID file is rejected at startup. Explicit
@@ -41,7 +49,7 @@ Credential files are read only at startup. Restart Headlamp or roll its pods
 after rotating credentials. Kubernetes Secret and CSI volume updates alone do
 not reload the client ID or secret used for sign-in and token refresh.
 
-### Callback URL
+## Callback URL
 
 You must tell your OIDC provider the callback URL that Headlamp will use after login. This is your Headlamp URL plus `/oidc-callback`, for example:
 
@@ -58,7 +66,7 @@ https://YOUR_URL/oidc-callback
 >   proxy_set_header X-Forwarded-Proto $scheme;
 > ```
 
-### Provider logout
+## Provider logout
 
 Provider logout targets Headlamp's server-owned OIDC contexts, including the
 single-provider in-cluster configuration. Stateless kubeconfig contexts retain
@@ -104,60 +112,28 @@ To clear the local Headlamp session without ending the provider session, set
 `-oidc-skip-logout=true` or the `HEADLAMP_CONFIG_OIDC_SKIP_LOGOUT` environment variable to
 `true`.
 
-### Troubleshooting: Real time updates not working, Large JWT Tokens with Ingress NGINX
+## Scopes
 
-If you notice real time updates not working, this could be the cause.
+Headlamp always requests `openid`. By default, it also requests the `profile` and `email` [scopes](https://openid.net/specs/openid-connect-basic-1_0.html#Scopes).
 
-If your OIDC provider issues large JWT tokens (e.g., >8KB), you may encounter issues with WebSocket connections or authentication headers being truncated when using Headlamp behind an Ingress NGINX controller.
+`-oidc-scopes` replaces the list of additional scopes. For example, to request group membership and keep the defaults, use `-oidc-scopes=profile,email,groups`. Headlamp versions before 0.3.0 included `groups` by default.
 
-To resolve this, increase the header buffer size using the following annotation in your [NGINX Ingress](https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/annotations/) resource:
+## Auto-login
 
-```yaml
-nginx.ingress.kubernetes.io/server-snippet: |-
-  large_client_header_buffers 4 64k;
-```
+To skip the "Sign in" screen, set `-oidc-auto-login=true` or `HEADLAMP_CONFIG_OIDC_AUTO_LOGIN=true`. Headlamp redirects unauthenticated users to the identity provider only when the selected cluster uses OIDC.
 
-> **ℹ️ Note:** Regular HTTP requests may still work even with large tokens, but WebSocket connections are more sensitive to header size limits and may fail unless this buffer is increased.
+## Token validation overrides
 
-### Scopes
+If the token used for Kubernetes has a different audience or issuer from the registered client ID or provider URL, configure the values Headlamp should verify.
 
-Besides the mandatory _openid_ scope, Headlamp also requests the optional
-_profile_ and _email_
-[scopes](https://openid.net/specs/openid-connect-basic-1_0.html#Scopes).
-Scopes can be overridden by using the `-oidc-scopes` option. Remember to
-include the default ones if you need them when using that option.
-For example, if you need to keep the default scopes and add GitHub's `repo`,
-then add them all to the option:
+- Audience (`aud`): `-oidc-validator-client-id` or `HEADLAMP_CONFIG_OIDC_VALIDATOR_CLIENT_ID`
+- Issuer (`iss`): `-oidc-validator-idp-issuer-url` or `HEADLAMP_CONFIG_OIDC_VALIDATOR_IDP_ISSUER_URL`
 
-`-oidc-scopes=profile,email,repo`
+## Use access tokens instead of ID tokens
 
-**Note:** Before Headlamp 0.3.0, a scope _groups_ was also included, as it's
-used by Dex and other services, but since it's not part of the default spec,
-it was removed in the mentioned version.
+Headlamp forwards the `id_token` to Kubernetes by default. If your cluster expects the `access_token`, set `-oidc-use-access-token=true` or `HEADLAMP_CONFIG_OIDC_USE_ACCESS_TOKEN=true`.
 
-
-### Auto-login
-
-By default, Headlamp shows a "Sign in" button for OIDC clusters. To bypass this screen and redirect users to your Identity Provider (IDP) you can use the auto-login flag.
-
-- `-oidc-auto-login=true` OR env var `HEADLAMP_CONFIG_OIDC_AUTO_LOGIN`
-
-> **ℹ️ Note:** This will only cause a redirect if the user is not currently authenticated and the selected cluster is configured in OIDC.
-
-### Token Validation Overrides
-
-In the event your OIDC Provider issues `access_tokens` from a different Issuer URL or clientID audience than its `id_tokens` (i.e. Azure Entra ID) you may have need of the following parameters to configure what is used in validation of tokens.
-
-- `-oidc-validator-client-id=<clientID audience to validate in token>` or env var `HEADLAMP_CONFIG_OIDC_VALIDATOR_CLIENT_ID` which is the clientID headlamp should be verifying in the `aud` field of the token provided back from the OIDC provider.
-- `-oidc-validator-idp-issuer-url=<issuerURL to use in validation>` or env var `HEADLAMP_CONFIG_OIDC_VALIDATOR_IDP_ISSUER_URL` which is the IssuerURL headlamp should be verifying in the `iss` field of the token provided back from the OIDC Provider
-
-### Use Access Tokens instead of ID Tokens
-
-By default, headlamp leverages the `id_token` provided back from the OIDC Provider after authentication returned to the `/oidc-callback` endpoint. For some Identity Providers like Azure Entra ID, the `access_token` is what is used for authorization to Kubernetes clusters. To instruct headlamp to use the `access_token` instead of the `id_token`, the following flag can be used.
-
-- `-oidc-use-access-token=true` or env var `HEADLAMP_CONFIG_OIDC_USE_ACCESS_TOKEN`
-
-### Multi-cluster: broadcast the OIDC token across sibling clusters
+## Multi-cluster: broadcast the OIDC token across sibling clusters
 
 When a single Headlamp instance serves several Kubernetes clusters that all trust the **same** OIDC application (same issuer URL and client ID), an operator can opt in to broadcasting the auth cookie to every matching sibling cluster after a successful login. This eliminates per-cluster re-authentication for the common deployment shape where one OIDC app (Okta, Keycloak, Dex, Entra ID, etc.) is registered with every `kube-apiserver` in the fleet.
 
@@ -175,54 +151,24 @@ When a single Headlamp instance serves several Kubernetes clusters that all trus
 - Each target cluster receives one or more `Set-Cookie` headers per login, so enabling this with very large multi-cluster kubeconfigs may approach browser and proxy cookie count / size limits.
 - Pre-existing chunk-cookie limitation: stale chunk cookies on cluster paths are not actively cleared during login because cookies live under `/clusters/<cluster>` while OIDC login completes on `/oidc-callback`. In the rare case a re-issued token uses fewer chunks than the previous one, the affected cluster(s) may need a one-time re-login.
 
-### Example: OIDC with Keycloak in Minikube
-
-If you are interested in a comprehensive example of using OIDC and Headlamp,
-you can check the
-[tutorial on setting up OIDC with Keycloack in Minikube](./keycloak/).
-
-### Example: OIDC with Entra ID in AKS
-
-If you are interested in a comprehensive tutorial of using OIDC and Headlamp in AKS,
-you can check the
-[tutorial on setting up OIDC with Entra ID in AKS](./azure-entra-id/).
-
-For quick reference if you are already familiar with setting up Entra ID,
-
-- Add the callback URL (e.g. `https://YOUR_URL/oidc-callback`) to your Azure App Registration's `redirectURIs`
-- Set `-oidc-client-id` to your Azure App Registration's clientID
-- Set `-oidc-client-secret` to your Azure App Registration's clientSecret
-- Set `-oidc-idp-issuer-url` to `https://login.microsoftonline.com/<Your Azure Directory (tenant) ID>/v2.0`
-- Set `-oidc-scopes` to `6dae42f8-4368-4678-94ff-3960e28e3630/user.read,openid,email,profile`
-- Set `--oidc-validator-idp-issuer-url` to `https://sts.windows.net/<Your Directory (tenant) ID>/`
-- Set `-oidc-validator-client-id` to `6dae42f8-4368-4678-94ff-3960e28e3630`
-- Set `-oidc-use-access-token=true`
-- Set `-oidc-auto-login=true` (optional to skip the "Sign in" screen)
-
-### Example: OIDC with Dex
-
-If you are using Dex and want to configure Headlamp to use it for OIDC,
-then you have to:
-
-- Add the callback URL (e.g. `https://YOUR_URL/oidc-callback`) to Dex's `staticClient.redirectURIs`
-- Set `-oidc-client-id` as Dex's `staticClient.id`
-- Set `-oidc-client-secret` as Dex's `staticClient.secret`
-- Set `-oidc-idp-issuer-url` as Dex's URL (same as in `--oidc-issuer-url` in the Kubernetes APIServer)
-- Set `-oidc-scopes` if needed, e.g. `-oidc-scopes=profile,email,groups`
-
-**Note** If you already have another static client configured for Kubernetes for the [apiserver's OIDC](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#configuring-the-api-server) (OpenID Connect) configuration, use a **single static client ID** i.e `-oidc-client-id` for both Dex and Headlamp. Additionally, the **redirectURIs** need to be specified for each client.
-
-### Troubleshooting: OIDC sign-in succeeds but the cluster rejects your token
-
-If you can sign in via OIDC but are returned to the "Sign in" screen with a message that the cluster rejected your token (and cannot load cluster resources), the cluster's **API server** is most likely not configured to trust the same OIDC provider as Headlamp. Headlamp only forwards the token to the API server, and the API server is what accepts or rejects it, so it must be OIDC-aware with a matching issuer, client ID, and audience.
-
-Make sure the API server is configured for the same OIDC provider (via its `--oidc-issuer-url` / `--oidc-client-id` flags or the equivalent [structured authentication configuration](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#configuring-the-api-server)), so that `--oidc-issuer-url` matches Headlamp's `-oidc-idp-issuer-url` and `--oidc-client-id` matches Headlamp's `-oidc-client-id`.
-
-Managed control planes (e.g. AKS, EKS, GKE) may not accept arbitrary OIDC flags on the API server. If that is the case, use the provider's managed identity/OIDC integration instead. When the API server rejects the token, Headlamp logs a warning containing `API server rejected the forwarded bearer token (401)`.
-
-### Routing cluster traffic through an API proxy
+## Routing cluster traffic through an API proxy
 
 If your platform requires all Kubernetes API traffic to pass through an
 OIDC-aware API proxy instead of reaching the kube-apiserver directly, see
 [OIDC API Proxy](./oidc-api-proxy.md) for the `-oidc-api-proxy` flags and the
 matching kubeconfig `auth-provider` keys.
+
+## Provider tutorials
+
+- <span id="example-oidc-with-keycloak-in-minikube"></span>[Keycloak in Minikube](./keycloak/index.md)
+- <span id="example-oidc-with-entra-id-in-aks"></span>[Microsoft Entra ID in AKS](./azure-entra-id/index.md)
+- <span id="example-oidc-with-dex"></span>[Dex with Headlamp's built-in OIDC client](./dex/index.md#connect-headlamp-directly-to-dex) or [Dex with OAuth2-Proxy](./dex/index.md)
+- [Amazon Cognito in EKS](./eks/index.md)
+- [OpenUnison](./openunison/index.md)
+
+## Troubleshooting
+
+<span id="troubleshooting-real-time-updates-not-working-large-jwt-tokens-with-ingress-nginx"></span>
+<span id="troubleshooting-oidc-sign-in-succeeds-but-the-cluster-rejects-your-token"></span>
+
+See [OIDC troubleshooting](./oidc-troubleshooting.md) if the cluster rejects your token after sign-in or real-time updates stop working behind Ingress NGINX.
