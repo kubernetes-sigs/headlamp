@@ -541,6 +541,22 @@ describe('renameCluster', () => {
     expect(getUserIdFromLocalStorage).not.toHaveBeenCalled();
   });
 
+  it.each(['prod?replica=2', 'alpha#2', '100%', 'team/cluster + dev'])(
+    'encodes the route name %s when renaming a cluster',
+    async name => {
+      vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
+
+      await renameCluster(name, 'my-workload', 'kubeconfig');
+
+      expect(request).toHaveBeenCalledWith(
+        `/cluster/${encodeURIComponent(name)}`,
+        expect.objectContaining({ method: 'PUT' }),
+        false,
+        false
+      );
+    }
+  );
+
   it('keeps file-backed renames independent of the browser identity', async () => {
     vi.mocked(findKubeconfigByClusterName).mockResolvedValue(null);
 

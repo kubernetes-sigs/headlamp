@@ -53,16 +53,18 @@ func GetCookiePath(baseURL, cluster string) string {
 
 // escapeCookiePathSegment percent-encodes the bytes that browsers encode in a
 // URL path (the WHATWG path percent-encode set: controls, space, '"', '#', '<',
-// '>', '?', '`', '{', '}' and non-ASCII). Browsers match a cookie's Path against
-// the encoded request path, so a cluster named "my cluster" is requested as
-// /clusters/my%20cluster and never matches Path=/clusters/my cluster.
-// Other characters are left as is, because browsers send them unencoded.
+// '>', '?', '`', '{', '}' and non-ASCII) plus literal '%' so requests for names
+// containing '%' can escape it as %25 and still match cookie Path. Browsers
+// match a cookie's Path against the encoded request path, so a cluster named
+// "my cluster" is requested as /clusters/my%20cluster and never matches
+// Path=/clusters/my cluster. Other characters are left as is, because browsers
+// send them unencoded.
 func escapeCookiePathSegment(s string) string {
 	var b strings.Builder
 
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if c <= ' ' || c >= 0x7f || strings.IndexByte("\"#<>?`{}", c) >= 0 {
+		if c <= ' ' || c >= 0x7f || strings.IndexByte("\"#<>?`{}%", c) >= 0 {
 			fmt.Fprintf(&b, "%%%02X", c)
 			continue
 		}
