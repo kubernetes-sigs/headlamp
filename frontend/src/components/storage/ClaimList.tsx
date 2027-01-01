@@ -22,6 +22,10 @@ import ResourceListView from '../common/Resource/ResourceListView';
 import { makePVCStatusLabel } from './ClaimDetails';
 import { sortByCapacity } from './sortByCapacity';
 
+function getAccessModes(claim: PersistentVolumeClaim) {
+  return claim.spec?.volumeName ? claim.status?.accessModes ?? [] : [];
+}
+
 export default function VolumeClaimList() {
   const { t } = useTranslation(['glossary', 'translation']);
 
@@ -65,8 +69,8 @@ export default function VolumeClaimList() {
           id: 'accessModes',
           label: t('Access Modes'),
           filterVariant: 'multi-select',
-          getValue: volumeClaim => volumeClaim.spec?.accessModes?.join(', '),
-          render: volumeClaim => <LabelListItem labels={volumeClaim.spec?.accessModes || []} />,
+          getValue: volumeClaim => getAccessModes(volumeClaim).join(', '),
+          render: volumeClaim => <LabelListItem labels={getAccessModes(volumeClaim)} />,
         },
         {
           id: 'volumeMode',
