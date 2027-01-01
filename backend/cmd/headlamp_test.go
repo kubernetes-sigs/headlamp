@@ -4849,6 +4849,51 @@ func TestProcessWebSocketProtocolHeader(t *testing.T) {
 			expectedProtocolHeader: "test1, test2",
 		},
 		{
+			name: "Unpadded URL token with hyphen",
+			initialHeader: http.Header{
+				"Sec-Websocket-Protocol": []string{"base64url.bearer.authorization.k8s.io.dG9rZW5-YQ, v4.channel.k8s.io"},
+			},
+			expectedAuthHeader:     "Bearer token~a",
+			expectedProtocolHeader: "v4.channel.k8s.io",
+		},
+		{
+			name: "Unpadded URL token with underscore",
+			initialHeader: http.Header{
+				"Sec-Websocket-Protocol": []string{"base64url.bearer.authorization.k8s.io.dG9rZW4_YQ, v4.channel.k8s.io"},
+			},
+			expectedAuthHeader:     "Bearer token?a",
+			expectedProtocolHeader: "v4.channel.k8s.io",
+		},
+		{
+			name: "Invalid token is removed without setting Authorization",
+			initialHeader: http.Header{
+				"Sec-Websocket-Protocol": []string{"base64url.bearer.authorization.k8s.io.invalid%base64, v4.channel.k8s.io"},
+			},
+			expectedProtocolHeader: "v4.channel.k8s.io",
+		},
+		{
+			name: "Invalid token does not prevent decoding a later valid token",
+			initialHeader: http.Header{
+				"Sec-Websocket-Protocol": []string{
+					"base64url.bearer.authorization.k8s.io.invalid%base64, " +
+						"base64url.bearer.authorization.k8s.io.dG9rZW5-YQ, v4.channel.k8s.io",
+				},
+			},
+			expectedAuthHeader:     "Bearer token~a",
+			expectedProtocolHeader: "v4.channel.k8s.io",
+		},
+		{
+			name: "Malformed decoded token does not prevent subsequent valid token",
+			initialHeader: http.Header{
+				"Sec-Websocket-Protocol": []string{
+					"base64url.bearer.authorization.k8s.io." + base64.RawURLEncoding.EncodeToString([]byte(" ")) +
+						", base64url.bearer.authorization.k8s.io.dGVzdC10b2tlbg, v4.channel.k8s.io",
+				},
+			},
+			expectedAuthHeader:     "Bearer test-token",
+			expectedProtocolHeader: "v4.channel.k8s.io",
+		},
+		{
 			name: "Header with token protocol but Authorization already exists",
 			initialHeader: http.Header{
 				"Sec-Websocket-Protocol": []string{"base64url.bearer.authorization.k8s.io.dGVzdC10b2tlbg=="},
@@ -4872,6 +4917,7 @@ func TestProcessWebSocketProtocolHeader(t *testing.T) {
 	}
 }
 
+//nolint:funlen // Table covers URL alphabets, padding, malformed input, and header precedence.
 func TestProcessTokenProtocol(t *testing.T) {
 	const tokenPrefix = "base64url.bearer.authorization.k8s.io." // #nosec G101
 
@@ -4894,6 +4940,26 @@ func TestProcessTokenProtocol(t *testing.T) {
 			expectedAuthHeader: "Bearer existing-token", // Should not overwrite
 		},
 		{
+			name:               "Unpadded URL token with hyphen",
+			protocol:           tokenPrefix + "dG9rZW5-YQ",
+			expectedAuthHeader: "Bearer token~a",
+		},
+		{
+			name:               "Unpadded URL token with underscore",
+			protocol:           tokenPrefix + "dG9rZW4_YQ",
+			expectedAuthHeader: "Bearer token?a",
+		},
+		{
+			name:               "Padded URL token with hyphen",
+			protocol:           tokenPrefix + "dG9rZW5-YQ==",
+			expectedAuthHeader: "Bearer token~a",
+		},
+		{
+			name:               "Padded URL token with underscore",
+			protocol:           tokenPrefix + "dG9rZW4_YQ==",
+			expectedAuthHeader: "Bearer token?a",
+		},
+		{
 			name:               "Empty token in protocol",
 			protocol:           tokenPrefix,
 			initialAuthHeader:  "",
@@ -4901,9 +4967,45 @@ func TestProcessTokenProtocol(t *testing.T) {
 		},
 		{
 			name:               "Invalid base64 token",
-			protocol:           tokenPrefix + "invalid-base64",
+			protocol:           tokenPrefix + "invalid%base64",
 			initialAuthHeader:  "",
-			expectedAuthHeader: "Bearer invalid-base64", // Uses raw string if decode fails
+			expectedAuthHeader: "",
+		},
+		{
+			name:     "Invalid trailing data after decodable token",
+			protocol: tokenPrefix + "dGVzdC10b2tlbg==!",
+		},
+		{
+			name:     "Standard base64 alphabet with plus",
+			protocol: tokenPrefix + "dG9rZW5+YQ",
+		},
+		{
+			name:     "Standard base64 alphabet with slash",
+			protocol: tokenPrefix + "dG9rZW4/YQ",
+		},
+		{
+			name:     "Unpadded token containing a control byte",
+			protocol: tokenPrefix + base64.RawURLEncoding.EncodeToString([]byte("bad\x00token!")),
+		},
+		{
+			name:     "Padded token containing a newline",
+			protocol: tokenPrefix + base64.URLEncoding.EncodeToString([]byte("bad\ntoken!")),
+		},
+		{
+			name:     "Whitespace-only decoded token",
+			protocol: tokenPrefix + base64.RawURLEncoding.EncodeToString([]byte(" ")),
+		},
+		{
+			name:     "Decoded token with whitespace",
+			protocol: tokenPrefix + base64.URLEncoding.EncodeToString([]byte("test token")),
+		},
+		{
+			name:     "Decoded token with invalid UTF-8",
+			protocol: tokenPrefix + base64.RawURLEncoding.EncodeToString([]byte{0xff}),
+		},
+		{
+			name:     "Invalid base64 length",
+			protocol: tokenPrefix + "A",
 		},
 	}
 
@@ -6190,6 +6292,45 @@ func TestClusterRequestHandlerAuthorizationPrecedence(t *testing.T) {
 			websocketProtocol: "base64url.bearer.authorization.k8s.io." + websocketToken,
 			cookieToken:       "cookie-token",
 			expectedAuth:      "Bearer websocket-token",
+		},
+		{
+			name:              "unpadded URL token with hyphen takes precedence over cookie",
+			websocketProtocol: "base64url.bearer.authorization.k8s.io.dG9rZW5-YQ",
+			cookieToken:       "cookie-token",
+			expectedAuth:      "Bearer token~a",
+		},
+		{
+			name:              "unpadded URL token with underscore takes precedence over cookie",
+			websocketProtocol: "base64url.bearer.authorization.k8s.io.dG9rZW4_YQ",
+			cookieToken:       "cookie-token",
+			expectedAuth:      "Bearer token?a",
+		},
+		{
+			name:              "invalid WebSocket token falls back to cookie",
+			websocketProtocol: "base64url.bearer.authorization.k8s.io.invalid%base64",
+			cookieToken:       "cookie-token",
+			expectedAuth:      "Bearer cookie-token",
+		},
+		{
+			name: "decoded WebSocket token with invalid header bytes falls back to cookie",
+			websocketProtocol: "base64url.bearer.authorization.k8s.io." +
+				base64.RawURLEncoding.EncodeToString([]byte("bad\x00token!")),
+			cookieToken:  "cookie-token",
+			expectedAuth: "Bearer cookie-token",
+		},
+		{
+			name: "decoded WebSocket token with whitespace falls back to cookie",
+			websocketProtocol: "base64url.bearer.authorization.k8s.io." +
+				base64.RawURLEncoding.EncodeToString([]byte("test token")),
+			cookieToken:  "cookie-token",
+			expectedAuth: "Bearer cookie-token",
+		},
+		{
+			name: "decoded WebSocket token with invalid UTF-8 falls back to cookie",
+			websocketProtocol: "base64url.bearer.authorization.k8s.io." +
+				base64.RawURLEncoding.EncodeToString([]byte{0xff}),
+			cookieToken:  "cookie-token",
+			expectedAuth: "Bearer cookie-token",
 		},
 		{
 			name:          "existing Authorization header takes precedence over cookie",
