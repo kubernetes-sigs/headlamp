@@ -294,17 +294,25 @@ export default function IngressDetails(props: {
                   {
                     label: t('translation|Path'),
                     getter: (data: IngressRule) =>
-                      data.http?.paths.map(({ path, pathType }, index) => (
+                      data.http?.paths.map(({ path, pathType }, index) =>
                         // A rule may list the same path more than once (e.g. once per
                         // pathType), so the path alone is not a unique key.
-                        <LinkStringFormat
-                          key={`${index}-${path}`}
-                          url={data.host || '*'}
-                          item={item}
-                          urlPath={path}
-                          pathType={pathType}
-                        />
-                      )),
+                        // path is optional for pathType ImplementationSpecific. Without one
+                        // there is nothing to link, so show only the pathType.
+                        path ? (
+                          <LinkStringFormat
+                            key={`${index}-${path}`}
+                            url={data.host || '*'}
+                            item={item}
+                            urlPath={path}
+                            pathType={pathType}
+                          />
+                        ) : (
+                          <Box key={index} style={{ display: 'flex', marginBottom: '5px' }}>
+                            {pathType && `(${pathType})`}
+                          </Box>
+                        )
+                      ),
                   },
                   {
                     label: t('Backends'),

@@ -250,4 +250,53 @@ describe('IngressDetails', () => {
     expect(screen.getByText('(Prefix)')).toBeInTheDocument();
     expect(screen.getByText('(Exact)')).toBeInTheDocument();
   });
+
+  it('shows only the pathType for a path entry without a path', () => {
+    // path is optional for pathType ImplementationSpecific, and the API then leaves
+    // it out. The Path column must not show the host URL (or "*") in its place.
+    const backend = { service: { name: 'service1', port: { number: 80 } } };
+    const noPathIngress: any = {
+      cluster: 'cluster-1',
+      jsonData: { spec: {} },
+      spec: {},
+      getRules: () => [
+        {
+          host: 'shop.example.com',
+          http: {
+            paths: [
+              { pathType: 'ImplementationSpecific', backend },
+              { path: '/api', pathType: 'Prefix', backend },
+            ],
+          },
+        },
+        { http: { paths: [{ pathType: 'ImplementationSpecific', backend }] } },
+      ],
+    };
+
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-ingress' }}>
+        <IngressDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const [rules] = props.extraSections(noPathIngress);
+
+    render(
+      <TestContext>
+        <ThemeProvider theme={createMuiTheme({ base: 'light', name: 'light' })}>
+          {rules.section}
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    // The host column keeps its link and "*", the Path column doesn't repeat them.
+    expect(screen.getAllByRole('link', { name: 'http://shop.example.com/' })).toHaveLength(1);
+    expect(screen.getAllByText('*')).toHaveLength(1);
+    expect(screen.getAllByText('(ImplementationSpecific)')).toHaveLength(2);
+    expect(screen.getByRole('link', { name: '/api' })).toHaveAttribute(
+      'href',
+      'http://shop.example.com/api'
+    );
+  });
 });
