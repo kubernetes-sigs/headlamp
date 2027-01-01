@@ -1080,45 +1080,56 @@ export function buildEnvironmentVariables(
         }
 
         try {
-          const allContainers: any[] = [
+          const podContainers = [
             ...(pod.spec?.containers || []),
             ...(pod.spec?.initContainers || []),
             ...(pod.spec?.ephemeralContainers || []),
           ];
 
-          const templateSpec = (pod.spec as any)?.template?.spec;
-          if (templateSpec) {
-            allContainers.push(
-              ...(templateSpec.containers || []),
-              ...(templateSpec.initContainers || []),
-              ...(templateSpec.ephemeralContainers || [])
-            );
-          }
+          const spec = (pod as KubeObjectInterface).spec;
+          const templateSpec = spec?.template?.spec;
+          const jobTemplateSpec = spec?.jobTemplate?.spec?.template?.spec;
+          const templateContainers: KubeContainer[] = [
+            ...(templateSpec?.containers || []),
+            ...(templateSpec?.initContainers || []),
+            ...(templateSpec?.ephemeralContainers || []),
+            ...(jobTemplateSpec?.containers || []),
+            ...(jobTemplateSpec?.initContainers || []),
+            ...(jobTemplateSpec?.ephemeralContainers || []),
+          ];
 
-          const jobTemplateSpec = (pod.spec as any)?.jobTemplate?.spec?.template?.spec;
-          if (jobTemplateSpec) {
-            allContainers.push(
-              ...(jobTemplateSpec.containers || []),
-              ...(jobTemplateSpec.initContainers || []),
-              ...(jobTemplateSpec.ephemeralContainers || [])
-            );
-          }
-
-          const targetContainer = allContainers.find(c => c.name === containerName);
+          const podContainer = podContainers.find(c => c.name === containerName);
+          const targetContainer =
+            podContainer ?? templateContainers.find(c => c.name === containerName);
           if (!targetContainer) {
             throw new Error(`Container ${containerName} not found`);
           }
 
-          const [category, type] = resourceType.split('.');
+          const selector =
+            /^(requests|limits)\.(cpu|memory|ephemeral-storage|hugepages-[1-9]\d*(?:[KMGTPE]i)?)$/.exec(
+              resourceType
+            );
+          if (!selector) {
+            throw new Error(`Resource ${resourceType} not found for container ${containerName}`);
+          }
+
+          const [, category, type] = selector;
+          const resources = targetContainer.resources as
+            | { requests?: Record<string, string>; limits?: Record<string, string> }
+            | undefined;
+          const limit = resources?.limits?.[type];
+          // Pod admission defaults a missing request from its limit, if one is set.
           const resourceValue =
-            targetContainer.resources?.[category as 'requests' | 'limits']?.[
-              type as 'cpu' | 'memory'
-            ];
+            category === 'requests'
+              ? resources?.requests?.[type] ?? (podContainer ? undefined : limit) ?? '0'
+              : limit;
           if (!resourceValue) {
             throw new Error(`Resource ${resourceType} not found for container ${containerName}`);
           }
 
-          value = `${ceil(divideK8sResources(resourceValue, divisor, type as 'cpu' | 'memory'))}`;
+          value = `${ceil(
+            divideK8sResources(resourceValue, divisor, type === 'cpu' ? 'cpu' : 'memory')
+          )}`;
         } catch (err) {
           isError = true;
           if (err instanceof Error) {
