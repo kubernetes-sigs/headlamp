@@ -1443,8 +1443,8 @@ export function LivenessProbes(props: { liveness: KubeContainer['livenessProbe']
     <Box display="flex" flexDirection="column">
       <LivenessProbeItem>
         {liveness?.httpGet &&
-          `http-get, path: ${liveness.httpGet.path}, port: ${liveness.httpGet.port},
-    scheme: ${liveness.httpGet.scheme}`}
+          `http-get, path: ${liveness.httpGet.path || '/'}, port: ${liveness.httpGet.port},
+    scheme: ${liveness.httpGet.scheme || 'HTTP'}`}
       </LivenessProbeItem>
 
       <LivenessProbeItem>
@@ -1452,23 +1452,23 @@ export function LivenessProbes(props: { liveness: KubeContainer['livenessProbe']
       </LivenessProbeItem>
 
       <LivenessProbeItem>
-        {liveness?.successThreshold && `success = ${liveness?.successThreshold}`}
+        {liveness?.successThreshold !== undefined && `success = ${liveness.successThreshold}`}
       </LivenessProbeItem>
 
       <LivenessProbeItem>
-        {liveness?.failureThreshold && `failure = ${liveness?.failureThreshold}`}
+        {liveness?.failureThreshold !== undefined && `failure = ${liveness.failureThreshold}`}
       </LivenessProbeItem>
 
       <LivenessProbeItem>
-        {liveness?.initialDelaySeconds && `delay = ${liveness?.initialDelaySeconds}s`}
+        {liveness?.initialDelaySeconds !== undefined && `delay = ${liveness.initialDelaySeconds}s`}
       </LivenessProbeItem>
 
       <LivenessProbeItem>
-        {liveness?.timeoutSeconds && `timeout = ${liveness?.timeoutSeconds}s`}
+        {liveness?.timeoutSeconds !== undefined && `timeout = ${liveness.timeoutSeconds}s`}
       </LivenessProbeItem>
 
       <LivenessProbeItem>
-        {liveness?.periodSeconds && `period = ${liveness?.periodSeconds}s`}
+        {liveness?.periodSeconds !== undefined && `period = ${liveness.periodSeconds}s`}
       </LivenessProbeItem>
     </Box>
   );

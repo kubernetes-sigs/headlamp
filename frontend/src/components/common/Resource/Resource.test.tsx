@@ -44,6 +44,7 @@ import {
   DataField,
   DetailsGrid,
   extractEnvVarReferences,
+  LivenessProbes,
   SecretField,
   SectionGrid,
   VolumeMounts,
@@ -1176,4 +1177,68 @@ it('renders volume mount permissions and arranges all section grid items', () =>
   expect(screen.getByText('/data')).toBeInTheDocument();
   expect(screen.getByText('ReadWrite')).toBeInTheDocument();
   expect(screen.getByText('Extra section')).toBeInTheDocument();
+});
+
+describe('LivenessProbes', () => {
+  it('defaults omitted httpGet path and scheme and renders numeric zero fields', () => {
+    render(
+      <TestContext>
+        <ThemedContext>
+          <LivenessProbes
+            liveness={{
+              httpGet: { port: 8080 },
+              initialDelaySeconds: 0,
+              periodSeconds: 10,
+            }}
+          />
+        </ThemedContext>
+      </TestContext>
+    );
+
+    expect(screen.getByText('http-get, path: /, port: 8080, scheme: HTTP')).toBeInTheDocument();
+    expect(screen.getByText('delay = 0s')).toBeInTheDocument();
+    expect(screen.getByText('period = 10s')).toBeInTheDocument();
+  });
+
+  it('defaults empty httpGet path and scheme strings', () => {
+    render(
+      <TestContext>
+        <ThemedContext>
+          <LivenessProbes
+            liveness={{
+              httpGet: { path: '', port: 8080, scheme: '' },
+            }}
+          />
+        </ThemedContext>
+      </TestContext>
+    );
+
+    expect(screen.getByText('http-get, path: /, port: 8080, scheme: HTTP')).toBeInTheDocument();
+  });
+
+  it('renders explicit httpGet fields and exec command without undefined', () => {
+    render(
+      <TestContext>
+        <ThemedContext>
+          <LivenessProbes
+            liveness={{
+              httpGet: { path: '/healthz', port: 9090, scheme: 'HTTPS' },
+              exec: { command: ['cat', '/tmp/healthy'] },
+              successThreshold: 1,
+              failureThreshold: 3,
+              timeoutSeconds: 2,
+            }}
+          />
+        </ThemedContext>
+      </TestContext>
+    );
+
+    expect(
+      screen.getByText('http-get, path: /healthz, port: 9090, scheme: HTTPS')
+    ).toBeInTheDocument();
+    expect(screen.getByText('exec[cat /tmp/healthy]')).toBeInTheDocument();
+    expect(screen.getByText('success = 1')).toBeInTheDocument();
+    expect(screen.getByText('failure = 3')).toBeInTheDocument();
+    expect(screen.getByText('timeout = 2s')).toBeInTheDocument();
+  });
 });
