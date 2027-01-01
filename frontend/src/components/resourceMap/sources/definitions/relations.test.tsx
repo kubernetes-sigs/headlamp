@@ -25,6 +25,7 @@ import DeviceClass from '../../../../lib/k8s/deviceClass';
 import Gateway from '../../../../lib/k8s/gateway';
 import HTTPRoute from '../../../../lib/k8s/httpRoute';
 import { KubeObject, KubeObjectClass } from '../../../../lib/k8s/KubeObject';
+import MutatingWebhookConfiguration from '../../../../lib/k8s/mutatingWebhookConfiguration';
 import NetworkPolicy from '../../../../lib/k8s/networkpolicy';
 import PersistentVolumeClaim from '../../../../lib/k8s/persistentVolumeClaim';
 import Pod from '../../../../lib/k8s/pod';
@@ -40,6 +41,7 @@ import ServiceAccount from '../../../../lib/k8s/serviceAccount';
 import StatefulSet from '../../../../lib/k8s/statefulSet';
 import TCPRoute from '../../../../lib/k8s/tcpRoute';
 import UDPRoute from '../../../../lib/k8s/udpRoute';
+import ValidatingWebhookConfiguration from '../../../../lib/k8s/validatingWebhookConfiguration';
 import { useNamespaces } from '../../../../redux/filterSlice';
 import { TestContext } from '../../../../test';
 import { GraphNode, Relation } from '../../graph/graphModel';
@@ -304,6 +306,45 @@ describe('useGetAllRelations', () => {
     expect(relation.predicate(node(appIn), node(webPod))).toBe(true);
     expect(relation.predicate(node(appIn), node(dbPod))).toBe(false);
     expect(relation.predicate(node(policy({})), node(bare))).toBe(true);
+  });
+
+  it.each([
+    ['vwc-service', ValidatingWebhookConfiguration],
+    ['mwc-service', MutatingWebhookConfiguration],
+  ] as const)('links %s only to the Service in the namespace the webhook names', (id, Cls) => {
+    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    const { result } = renderUseGetAllRelations();
+    const relation = relationById(result.current, id);
+    const config = new Cls(
+      {
+        metadata: { uid: 'cfg', name: 'cfg' },
+        webhooks: [
+          {
+            name: 'w.example.com',
+            clientConfig: { service: { name: 'webhook-service', namespace: 'namespace-a' } },
+          },
+        ],
+      } as any,
+      'cluster-a'
+    );
+    const serviceA = service({ uid: 's-a', name: 'webhook-service', namespace: 'namespace-a' }, {});
+
+    expect(relation.predicate(node(config), node(serviceA))).toBe(true);
+    // Webhook configurations are cluster scoped, so the shared namespace check in
+    // makeRelation doesn't apply. A Service of the same name elsewhere is a different one.
+    expect(
+      relation.predicate(
+        node(config),
+        node(service({ uid: 's-b', name: 'webhook-service', namespace: 'namespace-b' }, {}))
+      )
+    ).toBe(false);
+    // The API omits an empty webhooks list.
+    expect(
+      relation.predicate(
+        node(new Cls({ metadata: { uid: 'empty', name: 'empty' } } as any, 'cluster-a')),
+        node(serviceA)
+      )
+    ).toBe(false);
   });
 
   it('links cluster role bindings to their cluster role and service account subjects', () => {
