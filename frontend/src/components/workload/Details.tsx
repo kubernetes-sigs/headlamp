@@ -38,6 +38,7 @@ import {
   RollbackButton,
 } from '../common/Resource';
 import { WorkloadDiagnosticsSection } from '../diagnostics/Diagnostics';
+import ReplicatedJobsSection from '../jobset/ReplicatedJobsSection';
 import { KIND_EXTRA_INFO } from './extraInfo';
 
 interface WorkloadDetailsProps<T extends WorkloadClass> {
@@ -330,7 +331,17 @@ export default function WorkloadDetails<T extends WorkloadClass>(props: Workload
           // spec.leaderWorkerTemplate, so the section would render as an untitled
           // empty placeholder. The leader and worker containers are already visible
           // in the owned stateful sets listed above.
-          ...(workloadKind.kind === 'LeaderWorkerSet'
+          // A job set has neither either: its pod templates live in
+          // spec.replicatedJobs, which get their own section.
+          ...(workloadKind.kind === 'JobSet'
+            ? [
+                {
+                  id: 'headlamp.workload-replicated-jobs',
+                  section: <ReplicatedJobsSection resource={item} />,
+                },
+              ]
+            : []),
+          ...(workloadKind.kind === 'LeaderWorkerSet' || workloadKind.kind === 'JobSet'
             ? []
             : [
                 {
