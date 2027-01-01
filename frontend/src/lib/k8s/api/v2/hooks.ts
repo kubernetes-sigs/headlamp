@@ -208,18 +208,20 @@ export function useKubeObject<K extends KubeObject>({
   const [seededInitialData, setSeededInitialData] = useState<K | null>(null);
   // All observers must join the same ordered watch, even when only one runs the fetch.
   const watchQueryKey = useMemo(() => ['object-watch', ...queryKey], [queryKey]);
+  const initialWatchState: ObjectWatchState = {
+    resourceVersion: null,
+    generation: 0,
+    revision: 0,
+    expired: false,
+    missing: false,
+  };
   const { data: watchState } = useQuery<ObjectWatchState>({
     queryKey: watchQueryKey,
+    queryFn: () => client.getQueryData<ObjectWatchState>(watchQueryKey) ?? initialWatchState,
     enabled: false,
     // A later mount opens a fresh watch for the cached object.
     gcTime: 0,
-    initialData: {
-      resourceVersion: null,
-      generation: 0,
-      revision: 0,
-      expired: false,
-      missing: false,
-    },
+    initialData: initialWatchState,
   });
   const setWatchSnapshot = useCallback(
     (resourceVersion: string | undefined, missing = false, renew = false) => {
