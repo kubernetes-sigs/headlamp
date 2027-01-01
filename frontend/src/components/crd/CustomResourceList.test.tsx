@@ -154,3 +154,41 @@ it('still renders a fetch error when no CRD data is available', () => {
   expect(screen.queryByTestId('custom-resource-list')).not.toBeInTheDocument();
   expect(screen.getByText(/CRD forbidden/)).toBeVisible();
 });
+
+it('loads the CRD from a later selected cluster when the first one does not have it', () => {
+  const get = vi
+    .spyOn(CustomResourceDefinition, 'useGet')
+    .mockImplementation(((name: string, namespace?: string, opts?: { cluster?: string }) =>
+      opts?.cluster === 'cluster-b'
+        ? response(new CustomResourceDefinition(mockCRD, 'cluster-b'), null)
+        : response(null, new ApiError('not found', { status: 404 }))) as any);
+  render(
+    <TestContext
+      urlPrefix="/c/cluster-a+cluster-b"
+      routerMap={{ crd: 'mydefinition.phonyresources.io' }}
+    >
+      <CustomResourceList />
+    </TestContext>
+  );
+  expect(screen.getByTestId('custom-resource-list')).toHaveTextContent('MyCustomResource');
+  expect(screen.queryByText(/Error getting custom resource definition/)).not.toBeInTheDocument();
+  expect(get).toHaveBeenCalledWith('mydefinition.phonyresources.io', undefined, {
+    cluster: 'cluster-b',
+  });
+});
+
+it('still renders the not-found error when no selected cluster has the CRD', () => {
+  vi.spyOn(CustomResourceDefinition, 'useGet').mockReturnValue(
+    response(null, new ApiError('not found', { status: 404 }))
+  );
+  render(
+    <TestContext
+      urlPrefix="/c/cluster-a+cluster-b"
+      routerMap={{ crd: 'mydefinition.phonyresources.io' }}
+    >
+      <CustomResourceList />
+    </TestContext>
+  );
+  expect(screen.queryByTestId('custom-resource-list')).not.toBeInTheDocument();
+  expect(screen.getByText(/Error getting custom resource definition/)).toBeVisible();
+});
