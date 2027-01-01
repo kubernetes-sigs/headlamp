@@ -80,6 +80,9 @@ const (
 	PluginTypeShipped     = "shipped"
 )
 
+// watchWalkHook is an optional test hook invoked at the start of each subfolder walk.
+var watchWalkHook func()
+
 // Watch watches the given path for changes and sends the events to the notify channel.
 // It runs until the provided context is cancelled.
 func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ...chan<- struct{}) {
@@ -90,13 +93,25 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 		return
 	}
 
-	defer func() { _ = watcher.Close() }()
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+	scanDone := make(chan struct{})
+
+	defer func() {
+		cancelWatch()
+
+		drainDone := drainWatcherChannels(watcher.Events, watcher.Errors, scanDone)
+		<-scanDone
+		<-drainDone
+
+		_ = watcher.Close()
+	}()
 
 	// rescan asks the scanning goroutine to look for new folders right away.
 	// One slot is enough: a request made during a scan stays queued for the next one.
 	rescan := make(chan struct{}, 1)
 
 	go func() {
+		defer close(scanDone)
 		defer func() {
 			if r := recover(); r != nil {
 				logger.Log(logger.LevelError, nil,
@@ -110,16 +125,58 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 			r = ready[0]
 		}
 
-		periodicallyWatchSubfolders(ctx, watcher, notify, watchPath, subFolderWatchInterval, rescan, r)
+		periodicallyWatchSubfolders(watchCtx, watcher, notify, watchPath, subFolderWatchInterval, rescan, r)
 	}()
 
+	runWatchLoop(watchCtx, watcher, notify, rescan)
+}
+
+func drainWatcherChannels(
+	events <-chan fsnotify.Event,
+	errs <-chan error,
+	stop <-chan struct{},
+) <-chan struct{} {
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		for {
+			select {
+			case <-stop:
+				return
+			case _, ok := <-events:
+				if !ok {
+					return
+				}
+			case _, ok := <-errs:
+				if !ok {
+					return
+				}
+			}
+		}
+	}()
+
+	return done
+}
+
+func runWatchLoop(
+	ctx context.Context,
+	watcher *fsnotify.Watcher,
+	notify chan<- string,
+	rescan chan<- struct{},
+) {
 	for {
 		select {
 		case <-ctx.Done():
 			logger.Log(logger.LevelInfo, nil, nil, "watcher: shutting down plugin watcher")
 
 			return
-		case event := <-watcher.Events:
+		case event, ok := <-watcher.Events:
+			if !ok {
+				return
+			}
+
 			if isNewFolder(event) {
 				// Never block here: this loop must keep draining watcher.Events.
 				select {
@@ -134,7 +191,11 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 				logger.Log(logger.LevelInfo, nil, nil, "watcher: shutting down plugin watcher during event notify")
 				return
 			}
-		case err := <-watcher.Errors:
+		case err, ok := <-watcher.Errors:
+			if !ok {
+				return
+			}
+
 			logger.Log(logger.LevelError, nil, err, "Plugin watcher Error")
 		}
 	}
@@ -164,47 +225,8 @@ func periodicallyWatchSubfolders(
 	rescan <-chan struct{},
 	ready chan<- struct{},
 ) {
-	walk := func() {
-		// Walk the path and add any new directories to the watcher.
-		_ = filepath.WalkDir(dirPath, func(entryPath string, d fs.DirEntry, err error) error {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			default:
-			}
-
-			if d != nil && d.IsDir() && !slices.Contains(watcher.WatchList(), entryPath) {
-				err := watcher.Add(entryPath)
-				if err != nil {
-					logger.Log(logger.LevelError, map[string]string{logFieldPath: entryPath},
-						err, "adding path to watcher")
-
-					return err
-				}
-				// when a folder is added, send events for all the files in the folder
-				entries, err := os.ReadDir(entryPath)
-				if err != nil {
-					logger.Log(logger.LevelError, map[string]string{logFieldPath: entryPath},
-						err, "reading dir")
-
-					return err
-				}
-
-				for _, entry := range entries {
-					select {
-					case notify <- filepath.Join(entryPath, entry.Name()) + ":" + fsnotify.Create.String():
-					case <-ctx.Done():
-						return ctx.Err()
-					}
-				}
-			}
-
-			return nil
-		})
-	}
-
 	// Initial walk
-	walk()
+	watchSubfoldersOnce(ctx, watcher, notify, dirPath)
 
 	notifyReady(ready)
 
@@ -212,7 +234,7 @@ func periodicallyWatchSubfolders(
 	defer ticker.Stop()
 
 	for waitForNextScan(ctx, ticker.C, rescan) {
-		walk()
+		watchSubfoldersOnce(ctx, watcher, notify, dirPath)
 	}
 }
 
@@ -227,6 +249,54 @@ func waitForNextScan(ctx context.Context, tick <-chan time.Time, rescan <-chan s
 	case <-rescan:
 		return true
 	}
+}
+
+func watchSubfoldersOnce(
+	ctx context.Context,
+	watcher *fsnotify.Watcher,
+	notify chan<- string,
+	dirPath string,
+) {
+	if watchWalkHook != nil {
+		watchWalkHook()
+	}
+
+	// Walk the path and add any new directories to the watcher.
+	_ = filepath.WalkDir(dirPath, func(entryPath string, d fs.DirEntry, err error) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
+		if d != nil && d.IsDir() && !slices.Contains(watcher.WatchList(), entryPath) {
+			err := watcher.Add(entryPath)
+			if err != nil {
+				logger.Log(logger.LevelError, map[string]string{logFieldPath: entryPath},
+					err, "adding path to watcher")
+
+				return err
+			}
+			// when a folder is added, send events for all the files in the folder
+			entries, err := os.ReadDir(entryPath)
+			if err != nil {
+				logger.Log(logger.LevelError, map[string]string{logFieldPath: entryPath},
+					err, "reading dir")
+
+				return err
+			}
+
+			for _, entry := range entries {
+				select {
+				case notify <- filepath.Join(entryPath, entry.Name()) + ":" + fsnotify.Create.String():
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+		}
+
+		return nil
+	})
 }
 
 func notifyReady(ready chan<- struct{}) {
