@@ -69,6 +69,7 @@ import {
 } from './developmentPlugins';
 import { fetchPluginResource } from './fetchPluginResource';
 import { captureGitHubOAuthBridge, getPluginGitHubOAuthArgValues } from './githubOAuth';
+import { createPluginRouteLoader, withPluginRouteLoader } from './lazyRoutes';
 import { Headlamp, Plugin } from './lib';
 import { changePluginLanguage, initializePluginI18n } from './pluginI18n';
 import { getPluginTranslation, useTranslation } from './pluginI18n';
@@ -876,8 +877,33 @@ export async function fetchAndExecutePlugins(
     failedPackages.add(packageName);
     executionErrors.push(recordPluginInitializationFailure(error, packageName));
   };
+  const routeLoaders = new Map<string, ReturnType<typeof createPluginRouteLoader>>();
   const infoForRunningPlugins = sourcesToExecute
     .map((source, index) => {
+      const { name, version, headlamp } = packageInfosToExecute[index];
+      if (headlamp?.lazyRoutes && typeof headlamp.lazyRoutes === 'object') {
+        routeLoaders.set(
+          name,
+          createPluginRouteLoader(
+            `${getAppUrl()}${pluginPathsToExecute[index]}`,
+            new Set(Object.keys(headlamp.lazyRoutes)),
+            headers,
+            source =>
+              internalRunPlugin(
+                source,
+                name,
+                version ?? '',
+                error => {
+                  throw error;
+                },
+                PrivateFunction,
+                [],
+                []
+              )
+          )
+        );
+      }
+
       const info = getInfoForRunningPlugins({
         source,
         pluginPath: pluginPathsToExecute[index],
@@ -1007,7 +1033,9 @@ export async function fetchAndExecutePlugins(
   ]);
   infoForRunningPlugins.forEach(info => {
     withPluginInitializationOwner(info[1], () =>
-      info[7](info[0], info[1], info[2], info[3], info[4], info[5], info[6])
+      withPluginRouteLoader(routeLoaders.get(info[1]), () => {
+        info[7](info[0], info[1], info[2], info[3], info[4], info[5], info[6]);
+      })
     );
   });
 
