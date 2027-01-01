@@ -206,6 +206,7 @@ class DaemonSet extends KubeObject<KubeDaemonSet> {
       }
 
       const patchOperations = [
+        { op: 'test' as const, path: '/metadata/uid', value: this.metadata.uid },
         {
           op: 'replace' as const,
           path: '/spec/template',

@@ -239,6 +239,7 @@ describe('DaemonSet class', () => {
       expect(mockedJsonPatch).toHaveBeenCalledWith(
         expect.stringContaining('/apis/apps/v1/namespaces/default/daemonsets/test-daemonset'),
         [
+          { op: 'test', path: '/metadata/uid', value: ds.metadata.uid },
           {
             op: 'replace',
             path: '/spec/template',
@@ -273,7 +274,7 @@ describe('DaemonSet class', () => {
       expect(result.success).toBe(true);
       expect(result.message).toBe('Rolled back to revision 1');
       expect(result.previousRevision).toBe(1);
-      expect(mockedJsonPatch.mock.calls[0][1][0]).toMatchObject({
+      expect(mockedJsonPatch.mock.calls[0][1][1]).toMatchObject({
         value: { spec: { containers: [{ image: 'myapp:v1' }] } },
       });
     });
@@ -362,7 +363,7 @@ describe('DaemonSet class', () => {
         true,
         { cluster: ds.cluster }
       );
-      expect(mockedJsonPatch.mock.calls[0][1][0]).toMatchObject({
+      expect(mockedJsonPatch.mock.calls[0][1][1]).toMatchObject({
         value: { spec: { containers: [{ image: 'myapp:v2' }] } },
       });
     });
@@ -427,7 +428,7 @@ describe('DaemonSet class', () => {
       expect(result.success).toBe(true);
       expect(result.message).toBe('Rolled back to revision 2');
       expect(result.previousRevision).toBe(2);
-      expect(mockedJsonPatch.mock.calls[0][1][0]).toMatchObject({
+      expect(mockedJsonPatch.mock.calls[0][1][1]).toMatchObject({
         value: { spec: { containers: [{ image: 'myapp:v2' }] } },
       });
     });
@@ -459,7 +460,7 @@ describe('DaemonSet class', () => {
       await ds.rollback();
 
       const patchOps = mockedJsonPatch.mock.calls[0][1];
-      expect(patchOps[0]).toMatchObject({
+      expect(patchOps[1]).toMatchObject({
         value: {
           metadata: {
             labels: {
@@ -468,7 +469,7 @@ describe('DaemonSet class', () => {
           },
         },
       });
-      expect(patchOps[0]).not.toMatchObject({
+      expect(patchOps[1]).not.toMatchObject({
         value: {
           metadata: {
             labels: {
@@ -522,7 +523,7 @@ describe('DaemonSet class', () => {
       expect(result.success).toBe(true);
       expect(result.message).toBe('Rolled back to revision 1');
       expect(result.previousRevision).toBe(1);
-      expect(mockedJsonPatch.mock.calls[0][1][0]).toMatchObject({
+      expect(mockedJsonPatch.mock.calls[0][1][1]).toMatchObject({
         value: { spec: { containers: [{ image: 'myapp:v1' }] } },
       });
     });
@@ -637,6 +638,7 @@ describe('DaemonSet class', () => {
       expect(jsonPatch).toHaveBeenLastCalledWith(
         '/apis/apps/v1/namespaces/default/daemonsets/test-daemonset?dryRun=All',
         [
+          { op: 'test', path: '/metadata/uid', value: ds.metadata.uid },
           {
             op: 'replace',
             path: '/spec/template',

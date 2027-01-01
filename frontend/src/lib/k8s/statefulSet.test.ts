@@ -218,6 +218,7 @@ describe('StatefulSet class', () => {
       expect(mockedJsonPatch).toHaveBeenCalledWith(
         expect.stringContaining('/apis/apps/v1/namespaces/default/statefulsets/test-statefulset'),
         [
+          { op: 'test', path: '/metadata/uid', value: sts.metadata.uid },
           {
             op: 'replace',
             path: '/spec/template',
@@ -252,7 +253,7 @@ describe('StatefulSet class', () => {
       expect(result.success).toBe(true);
       expect(result.message).toBe('Rolled back to revision 1');
       expect(result.previousRevision).toBe(1);
-      expect(mockedJsonPatch.mock.calls[0][1][0]).toMatchObject({
+      expect(mockedJsonPatch.mock.calls[0][1][1]).toMatchObject({
         value: { spec: { containers: [{ image: 'postgres:15' }] } },
       });
     });
@@ -341,7 +342,7 @@ describe('StatefulSet class', () => {
         true,
         { cluster: sts.cluster }
       );
-      expect(mockedJsonPatch.mock.calls[0][1][0]).toMatchObject({
+      expect(mockedJsonPatch.mock.calls[0][1][1]).toMatchObject({
         value: { spec: { containers: [{ image: 'postgres:16' }] } },
       });
     });
@@ -406,7 +407,7 @@ describe('StatefulSet class', () => {
       expect(result.success).toBe(true);
       expect(result.message).toBe('Rolled back to revision 2');
       expect(result.previousRevision).toBe(2);
-      expect(mockedJsonPatch.mock.calls[0][1][0]).toMatchObject({
+      expect(mockedJsonPatch.mock.calls[0][1][1]).toMatchObject({
         value: { spec: { containers: [{ image: 'postgres:16' }] } },
       });
     });
@@ -438,7 +439,7 @@ describe('StatefulSet class', () => {
       await sts.rollback();
 
       const patchOps = mockedJsonPatch.mock.calls[0][1];
-      expect(patchOps[0]).toMatchObject({
+      expect(patchOps[1]).toMatchObject({
         value: {
           metadata: {
             labels: {
@@ -447,7 +448,7 @@ describe('StatefulSet class', () => {
           },
         },
       });
-      expect(patchOps[0]).not.toMatchObject({
+      expect(patchOps[1]).not.toMatchObject({
         value: {
           metadata: {
             labels: {
@@ -501,7 +502,7 @@ describe('StatefulSet class', () => {
       expect(result.success).toBe(true);
       expect(result.message).toBe('Rolled back to revision 1');
       expect(result.previousRevision).toBe(1);
-      expect(mockedJsonPatch.mock.calls[0][1][0]).toMatchObject({
+      expect(mockedJsonPatch.mock.calls[0][1][1]).toMatchObject({
         value: { spec: { containers: [{ image: 'postgres:15' }] } },
       });
     });
@@ -616,6 +617,7 @@ describe('StatefulSet class', () => {
       expect(jsonPatch).toHaveBeenLastCalledWith(
         '/apis/apps/v1/namespaces/default/statefulsets/test-statefulset?dryRun=All',
         [
+          { op: 'test', path: '/metadata/uid', value: sts.metadata.uid },
           {
             op: 'replace',
             path: '/spec/template',
