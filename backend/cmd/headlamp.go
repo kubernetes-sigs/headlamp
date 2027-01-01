@@ -2229,7 +2229,7 @@ func (c *HeadlampConfig) portForwardRequestHandler(w http.ResponseWriter, r *htt
 			return
 		}
 
-		portforward.RequestHandlerForStoredContext(resolved.context, c.Cache,
+		portforward.RequestHandlerForStoredContextInStore(c.KubeConfigStore, resolved.context, c.Cache,
 			c.shouldUseUnsafeServiceAccountToken(), !c.UseInCluster, resolved.key, w, authenticated)
 	}))
 }

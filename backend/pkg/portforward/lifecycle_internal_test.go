@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -612,4 +613,590 @@ func TestStartPortForwardForOwnerErrors(t *testing.T) {
 		startPortForwardForOwner(kCtx, cache.New[interface{}](), false, "c1", "c1", recUnauth, reqUnauth)
 		assert.Equal(t, http.StatusUnauthorized, recUnauth.Code)
 	})
+}
+
+func startTestTCPListener(t *testing.T, stopChan <-chan struct{}) (string, <-chan struct{}) {
+	t.Helper()
+
+	var lc net.ListenConfig
+
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	listenerClosed := make(chan struct{})
+
+	go func() {
+		defer close(listenerClosed)
+
+		<-stopChan
+
+		_ = ln.Close()
+	}()
+
+	go func() {
+		for {
+			conn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+
+			_ = conn.Close()
+		}
+	}()
+
+	t.Cleanup(func() { _ = ln.Close() })
+
+	return ln.Addr().String(), listenerClosed
+}
+
+func requirePortForwardPreserved(
+	t *testing.T,
+	sessions cache.Cache[interface{}],
+	owner, id, addr string,
+	stopChan <-chan struct{},
+) {
+	t.Helper()
+
+	entry, err := getPortForwardByID(sessions, owner, id)
+	require.NoError(t, err)
+	assert.Equal(t, id, entry.ID)
+
+	select {
+	case <-stopChan:
+		t.Fatalf("%s stop channel should remain open", id)
+	default:
+	}
+
+	var dialer net.Dialer
+
+	conn, err := dialer.DialContext(t.Context(), "tcp", addr)
+	require.NoError(t, err)
+
+	_ = conn.Close()
+}
+
+func TestSyncStoredContextsLifecycle(t *testing.T) {
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	removedStop := make(chan struct{})
+	keptStop := make(chan struct{})
+	statelessStop := make(chan struct{})
+
+	t.Cleanup(func() {
+		safeCloseChan(removedStop)
+		safeCloseChan(keptStop)
+		safeCloseChan(statelessStop)
+	})
+
+	removedAddr, removedListenerClosed := startTestTCPListener(t, removedStop)
+	keptAddr, _ := startTestTCPListener(t, keptStop)
+	statelessAddr, _ := startTestTCPListener(t, statelessStop)
+
+	for _, pf := range []portForward{
+		{
+			ID: "pf-removed", Cluster: "removed-cluster", cacheKey: "owner-removed",
+			contextKey: "removed-cluster", storedContext: true, closeChan: removedStop, Status: RUNNING,
+		},
+		{
+			ID: "pf-kept", Cluster: "kept-cluster", cacheKey: "owner-kept",
+			contextKey: "kept-cluster", storedContext: true, closeChan: keptStop, Status: RUNNING,
+		},
+		{
+			ID: "pf-stateless", Cluster: "stateless-cluster", cacheKey: "owner-stateless",
+			contextKey: "stateless-key", storedContext: false, closeChan: statelessStop, Status: RUNNING,
+		},
+	} {
+		portforwardstore(sessions, pf)
+	}
+
+	SyncStoredContexts(sessions, []string{"kept-cluster"})
+
+	// Repeated cleanup must be safe and not panic or double-close.
+	require.NotPanics(t, func() {
+		SyncStoredContexts(sessions, []string{"kept-cluster"})
+	})
+
+	awaitSignal(t, removedStop, "expected removed stored context stop channel to close")
+	awaitSignal(t, removedListenerClosed, "expected removed stored context listener to close")
+
+	_, err := getPortForwardByID(sessions, "owner-removed", "pf-removed")
+	require.ErrorIs(t, err, cache.ErrNotFound)
+
+	var dialer net.Dialer
+
+	_, err = dialer.DialContext(t.Context(), "tcp", removedAddr)
+	require.Error(t, err, "removed context listener must stop accepting connections")
+
+	requirePortForwardPreserved(t, sessions, "owner-kept", "pf-kept", keptAddr, keptStop)
+	requirePortForwardPreserved(t, sessions, "owner-stateless", "pf-stateless", statelessAddr, statelessStop)
+}
+
+func testConcurrentRemovalBeforeReady(t *testing.T) {
+	t.Helper()
+
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	stopChan := make(chan struct{})
+	pfDetails := &portForward{
+		mu:            &sync.Mutex{},
+		ID:            "pf-race-before",
+		Cluster:       "ephemeral",
+		cacheKey:      "owner-ephemeral",
+		contextKey:    "ephemeral",
+		storedContext: true,
+		isStoredContextActive: func(string) bool {
+			return false
+		},
+		closeChan: stopChan,
+		Status:    RUNNING,
+	}
+
+	readyChan := make(chan struct{}, 1)
+	readyChan <- struct{}{}
+
+	err := handlePortForwardReadiness(
+		sessions, pfDetails, readyChan, &bytes.Buffer{},
+		map[string]string{"id": pfDetails.ID}, make(chan error, 1),
+	)
+	require.Error(t, err)
+
+	select {
+	case <-stopChan:
+	default:
+		t.Fatal("expected stopChan to close when context was already removed")
+	}
+
+	_, getErr := getPortForwardByID(sessions, "owner-ephemeral", "pf-race-before")
+	require.ErrorIs(t, getErr, cache.ErrNotFound)
+}
+
+func awaitSignal(t *testing.T, ch <-chan struct{}, msg string) {
+	t.Helper()
+
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatal(msg)
+	}
+}
+
+func testConcurrentRemovalWithSync(t *testing.T) {
+	t.Helper()
+
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	var contextActive atomic.Bool
+	contextActive.Store(true)
+
+	enteredCheck, releaseCheck, stopChan := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	pfDetails := &portForward{
+		mu: &sync.Mutex{}, ID: "pf-race-concurrent", Cluster: "ephemeral",
+		cacheKey: "owner-ephemeral", contextKey: "ephemeral", storedContext: true,
+		closeChan: stopChan, Status: RUNNING,
+		isStoredContextActive: func(string) bool {
+			close(enteredCheck)
+			<-releaseCheck
+
+			return contextActive.Load()
+		},
+	}
+
+	readyChan := make(chan struct{}, 1)
+	readyChan <- struct{}{}
+
+	readinessDone := make(chan error, 1)
+
+	go func() {
+		readinessDone <- handlePortForwardReadiness(
+			sessions, pfDetails, readyChan, &bytes.Buffer{},
+			map[string]string{"id": pfDetails.ID}, make(chan error, 1),
+		)
+	}()
+
+	awaitSignal(t, enteredCheck, "handlePortForwardSuccessIfActive did not enter active-context check")
+	contextActive.Store(false)
+
+	syncDone := make(chan struct{})
+
+	go func() {
+		SyncStoredContexts(sessions, nil)
+		close(syncDone)
+	}()
+
+	close(releaseCheck)
+
+	select {
+	case err := <-readinessDone:
+		require.Error(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("readiness did not complete")
+	}
+
+	awaitSignal(t, syncDone, "SyncStoredContexts did not complete")
+	awaitSignal(t, stopChan, "expected stopChan to be closed")
+
+	_, getErr := getPortForwardByID(sessions, "owner-ephemeral", "pf-race-concurrent")
+	require.ErrorIs(t, getErr, cache.ErrNotFound)
+}
+
+func TestConcurrentPortForwardCreationAndContextRemoval(t *testing.T) {
+	t.Run("removed_before_readiness_completes", testConcurrentRemovalBeforeReady)
+	t.Run("removed_concurrently_with_readiness_sync", testConcurrentRemovalWithSync)
+}
+
+func TestRemovedContextSkipsErrorAndReconnectCacheWrites(t *testing.T) {
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	stopChan := make(chan struct{})
+	sessionStopChan := make(chan struct{})
+	pfDetails := &portForward{
+		mu:                    &sync.Mutex{},
+		ID:                    "pf-error-after-remove",
+		Cluster:               "ephemeral",
+		cacheKey:              "owner-ephemeral",
+		contextKey:            "ephemeral",
+		storedContext:         true,
+		isStoredContextActive: func(string) bool { return false },
+		closeChan:             stopChan,
+		sessionStopChan:       sessionStopChan,
+		Status:                RUNNING,
+	}
+
+	forwardErrChan := make(chan error, 1)
+	forwardErrChan <- errors.New("dial failed")
+
+	err := handlePortForwardReadiness(
+		sessions, pfDetails, make(chan struct{}), &bytes.Buffer{},
+		map[string]string{"id": pfDetails.ID}, forwardErrChan,
+	)
+	require.Error(t, err)
+	awaitSignal(t, stopChan, "expected stopChan to be closed")
+	awaitSignal(t, sessionStopChan, "expected sessionStopChan to be closed")
+	assert.False(t, storeReconnecting(sessions, pfDetails))
+
+	_, getErr := getPortForwardByID(sessions, "owner-ephemeral", "pf-error-after-remove")
+	require.ErrorIs(t, getErr, cache.ErrNotFound)
+}
+
+func TestSyncStoredContextsRechecksLiveMembership(t *testing.T) {
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	stopChan := make(chan struct{})
+	sessionStopChan := make(chan struct{})
+	pfDetails := &portForward{
+		mu:                    &sync.Mutex{},
+		ID:                    "pf-live-recheck",
+		Cluster:               "newly-added",
+		cacheKey:              "owner-newly-added",
+		contextKey:            "newly-added",
+		storedContext:         true,
+		isStoredContextActive: func(key string) bool { return key == "newly-added" },
+		closeChan:             stopChan,
+		sessionStopChan:       sessionStopChan,
+		Status:                RUNNING,
+	}
+	portforwardstore(sessions, *pfDetails)
+
+	// Pass a stale snapshot that omits "newly-added".
+	SyncStoredContexts(sessions, []string{"other-cluster"})
+
+	select {
+	case <-stopChan:
+		t.Fatal("expected valid forward to remain running")
+	case <-sessionStopChan:
+		t.Fatal("expected sessionStopChan to remain open")
+	default:
+	}
+
+	got, getErr := getPortForwardByID(sessions, "owner-newly-added", "pf-live-recheck")
+	require.NoError(t, getErr)
+	assert.Equal(t, RUNNING, got.Status)
+}
+
+func TestSyncStoredContextsCancelsReconnectBackoff(t *testing.T) {
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	var active atomic.Bool
+	active.Store(true)
+
+	oldCloseChan := make(chan struct{})
+	sessionStopChan := make(chan struct{})
+	pfDetails := &portForward{
+		mu:                    &sync.Mutex{},
+		ID:                    "pf-reconnecting",
+		Cluster:               "ephemeral",
+		cacheKey:              "owner-ephemeral",
+		contextKey:            "ephemeral",
+		Service:               "web-svc",
+		ServiceNamespace:      "default",
+		storedContext:         true,
+		isStoredContextActive: func(string) bool { return active.Load() },
+		closeChan:             oldCloseChan,
+		sessionStopChan:       sessionStopChan,
+		Status:                RUNNING,
+	}
+
+	// Simulate handlePodCheck caching RECONNECTING with oldCloseChan, closing it, and allocating a fresh closeChan.
+	require.True(t, storePortForwardIfActive(sessions, pfDetails, RECONNECTING, ""))
+	safeCloseChan(oldCloseChan)
+	pfDetails.mu.Lock()
+	pfDetails.closeChan = make(chan struct{})
+	pfDetails.mu.Unlock()
+
+	reconnectDone := make(chan bool, 1)
+
+	go func() {
+		reconnectDone <- attemptReconnect(nil, sessions, pfDetails)
+	}()
+
+	active.Store(false)
+	SyncStoredContexts(sessions, nil)
+
+	select {
+	case ok := <-reconnectDone:
+		assert.False(t, ok)
+	case <-time.After(2 * time.Second):
+		t.Fatal("attemptReconnect did not cancel promptly on context removal")
+	}
+
+	_, getErr := getPortForwardByID(sessions, "owner-ephemeral", "pf-reconnecting")
+	require.ErrorIs(t, getErr, cache.ErrNotFound)
+}
+
+func TestCloseChanDuringReadinessDoesNotRecreateCacheAfterContextRemoval(t *testing.T) {
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	var active atomic.Bool
+	active.Store(true)
+
+	stopChan := make(chan struct{})
+	sessionStopChan := make(chan struct{})
+	pfDetails := &portForward{
+		mu:                    &sync.Mutex{},
+		ID:                    "pf-pending-closechan",
+		Cluster:               "ephemeral",
+		cacheKey:              "owner-ephemeral",
+		contextKey:            "ephemeral",
+		storedContext:         true,
+		isStoredContextActive: func(string) bool { return active.Load() },
+		closeChan:             stopChan,
+		sessionStopChan:       sessionStopChan,
+		Status:                RUNNING,
+	}
+	portforwardstore(sessions, *pfDetails)
+
+	readinessDone := make(chan error, 1)
+
+	go func() {
+		readinessDone <- handlePortForwardReadiness(
+			sessions, pfDetails, make(chan struct{}), &bytes.Buffer{},
+			map[string]string{"id": pfDetails.ID}, make(chan error, 1),
+		)
+	}()
+
+	active.Store(false)
+	SyncStoredContexts(sessions, nil)
+
+	select {
+	case err := <-readinessDone:
+		require.ErrorContains(t, err, "portforward stopped before becoming ready")
+	case <-time.After(2 * time.Second):
+		t.Fatal("handlePortForwardReadiness did not exit after closeChan closed")
+	}
+
+	_, getErr := getPortForwardByID(sessions, "owner-ephemeral", "pf-pending-closechan")
+	require.ErrorIs(t, getErr, cache.ErrNotFound)
+}
+
+func TestCanceledSessionDoesNotRestoreRunningAfterContextReadded(t *testing.T) {
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	var active atomic.Bool
+	active.Store(true)
+
+	stopChan := make(chan struct{})
+	sessionStopChan := make(chan struct{})
+	pfDetails := &portForward{
+		mu:                    &sync.Mutex{},
+		ID:                    "pf-readded-race",
+		Cluster:               "ephemeral",
+		cacheKey:              "owner-ephemeral",
+		contextKey:            "ephemeral",
+		Service:               "web-svc",
+		ServiceNamespace:      "default",
+		storedContext:         true,
+		isStoredContextActive: func(string) bool { return active.Load() },
+		closeChan:             stopChan,
+		sessionStopChan:       sessionStopChan,
+		Status:                RUNNING,
+	}
+
+	require.True(t, storePortForwardIfActive(sessions, pfDetails, RECONNECTING, ""))
+
+	// Context is removed and then immediately re-added under the same name.
+	active.Store(false)
+	SyncStoredContexts(sessions, nil)
+	active.Store(true)
+
+	// Reconnect attempt cannot swap in a new forwarder once sessionStopChan is closed.
+	swappedStopChan := make(chan struct{})
+	assert.False(t, swapReconnectTarget(pfDetails, swappedStopChan, "new-pod", "default"))
+	awaitSignal(t, swappedStopChan, "expected swappedStopChan to close for canceled session")
+
+	// Even if readiness runs with a fresh closeChan, the canceled session cannot restore RUNNING.
+	readinessStopChan := make(chan struct{})
+
+	pfDetails.mu.Lock()
+	pfDetails.closeChan = readinessStopChan
+	pfDetails.mu.Unlock()
+
+	readyChan := make(chan struct{}, 1)
+	readyChan <- struct{}{}
+
+	err := handlePortForwardReadiness(
+		sessions, pfDetails, readyChan, &bytes.Buffer{},
+		map[string]string{"id": pfDetails.ID}, make(chan error, 1),
+	)
+	require.Error(t, err)
+	awaitSignal(t, readinessStopChan, "expected readinessStopChan to close for canceled session")
+
+	_, getErr := getPortForwardByID(sessions, "owner-ephemeral", "pf-readded-race")
+	require.ErrorIs(t, getErr, cache.ErrNotFound)
+}
+
+func testStopCleanupFirst(t *testing.T) {
+	t.Helper()
+
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	var active atomic.Bool
+	active.Store(true)
+
+	pf := portForward{
+		mu:                    &sync.Mutex{},
+		ID:                    "pf-stop-after-cleanup",
+		Cluster:               "ephemeral",
+		cacheKey:              "owner-ephemeral",
+		contextKey:            "ephemeral",
+		storedContext:         true,
+		isStoredContextActive: func(string) bool { return active.Load() },
+		closeChan:             make(chan struct{}),
+		sessionStopChan:       make(chan struct{}),
+		Status:                RUNNING,
+	}
+	portforwardstore(sessions, pf)
+
+	active.Store(false)
+	SyncStoredContexts(sessions, nil)
+
+	err := stopOrDeletePortForward(sessions, "owner-ephemeral", "pf-stop-after-cleanup", true)
+	require.Error(t, err)
+
+	_, getErr := getPortForwardByID(sessions, "owner-ephemeral", "pf-stop-after-cleanup")
+	require.ErrorIs(t, getErr, cache.ErrNotFound)
+}
+
+func testStopFirstAfterRemoval(t *testing.T) {
+	t.Helper()
+
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	var active atomic.Bool
+	active.Store(true)
+
+	stopChan := make(chan struct{})
+	sessionStopChan := make(chan struct{})
+	pf := portForward{
+		mu:                    &sync.Mutex{},
+		ID:                    "pf-stop-before-cleanup",
+		Cluster:               "ephemeral",
+		cacheKey:              "owner-ephemeral",
+		contextKey:            "ephemeral",
+		storedContext:         true,
+		isStoredContextActive: func(string) bool { return active.Load() },
+		closeChan:             stopChan,
+		sessionStopChan:       sessionStopChan,
+		Status:                RUNNING,
+	}
+	portforwardstore(sessions, pf)
+
+	active.Store(false)
+
+	require.NoError(t, stopOrDeletePortForward(sessions, "owner-ephemeral", "pf-stop-before-cleanup", true))
+	awaitSignal(t, stopChan, "expected stopChan to close")
+	awaitSignal(t, sessionStopChan, "expected sessionStopChan to close")
+
+	_, getErr := getPortForwardByID(sessions, "owner-ephemeral", "pf-stop-before-cleanup")
+	require.ErrorIs(t, getErr, cache.ErrNotFound)
+}
+
+func testActiveStoredAndStatelessStop(t *testing.T) {
+	t.Helper()
+
+	sessions := cache.New[interface{}]()
+
+	t.Cleanup(func() { _ = sessions.Close() })
+
+	storedPF := portForward{
+		mu:                    &sync.Mutex{},
+		ID:                    "pf-active-stored",
+		Cluster:               "kept",
+		cacheKey:              "owner-kept",
+		contextKey:            "kept",
+		storedContext:         true,
+		isStoredContextActive: func(string) bool { return true },
+		closeChan:             make(chan struct{}),
+		sessionStopChan:       make(chan struct{}),
+		Status:                RUNNING,
+	}
+	statelessPF := portForward{
+		mu:              &sync.Mutex{},
+		ID:              "pf-stateless",
+		Cluster:         "stateless",
+		cacheKey:        "owner-stateless",
+		storedContext:   false,
+		closeChan:       make(chan struct{}),
+		sessionStopChan: make(chan struct{}),
+		Status:          RUNNING,
+	}
+
+	portforwardstore(sessions, storedPF)
+	portforwardstore(sessions, statelessPF)
+
+	require.NoError(t, stopOrDeletePortForward(sessions, "owner-kept", "pf-active-stored", true))
+	require.NoError(t, stopOrDeletePortForward(sessions, "owner-stateless", "pf-stateless", true))
+
+	gotStored, err := getPortForwardByID(sessions, "owner-kept", "pf-active-stored")
+	require.NoError(t, err)
+	assert.Equal(t, STOPPED, gotStored.Status)
+
+	gotStateless, err := getPortForwardByID(sessions, "owner-stateless", "pf-stateless")
+	require.NoError(t, err)
+	assert.Equal(t, STOPPED, gotStateless.Status)
+}
+
+func TestStopOrDeletePortForwardSerializedWithContextRemoval(t *testing.T) {
+	t.Run("cleanup_first_prevents_stale_stopped_entry", testStopCleanupFirst)
+	t.Run("stop_first_after_removal_deletes_instead_of_storing_stopped", testStopFirstAfterRemoval)
+	t.Run("active_stored_and_stateless_stop_persists_stopped", testActiveStoredAndStatelessStop)
 }

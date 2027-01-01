@@ -82,6 +82,9 @@ func portforwardstore(cache cache.Cache[interface{}], p portForward) {
 // isStopRequest is a boolean value indicating whether to stop or delete the port forward.
 // It returns an error value indicating whether the operation is successful or not.
 func stopOrDeletePortForward(cache cache.Cache[interface{}], cluster string, id string, isStopRequest bool) error {
+	storedContextSyncMu.Lock()
+	defer storedContextSyncMu.Unlock()
+
 	portforward, err := getPortForwardByID(cache, cluster, id)
 	if err != nil {
 		//nolint:goconst // Repeated log message keys are clearer inline than as package constants
@@ -94,6 +97,20 @@ func stopOrDeletePortForward(cache cache.Cache[interface{}], cluster string, id 
 	// Always signal the portforward to stop, whether it's a stop or delete request.
 	// This prevents orphaned goroutines and leaked ports.
 	safeCloseChan(portforward.closeChan)
+	safeCloseChan(portforward.sessionStopChan)
+
+	if portforward.storedContext &&
+		portforward.isStoredContextActive != nil &&
+		!portforward.isStoredContextActive(portforward.contextKey) {
+		if delErr := cache.Delete(context.Background(), portforwardKeyGenerator(portforward)); delErr != nil {
+			logger.Log(logger.LevelError, map[string]string{"cluster": cluster, "id": id},
+				delErr, "deleting portforward for removed context")
+
+			return delErr
+		}
+
+		return nil
+	}
 
 	if isStopRequest {
 		portforward.Status = STOPPED
@@ -144,4 +161,53 @@ func getPortForwardByID(cache cache.Cache[interface{}], cluster string, id strin
 	}
 
 	return pf, nil
+}
+
+// SyncStoredContexts stops and deletes any stored-context port-forward
+// sessions whose contextKey is no longer present in activeContextKeys.
+// Stateless port-forwards (storedContext == false) are never affected.
+func SyncStoredContexts(sessions cache.Cache[interface{}], activeContextKeys []string) {
+	if sessions == nil {
+		return
+	}
+
+	active := make(map[string]struct{}, len(activeContextKeys))
+	for _, key := range activeContextKeys {
+		active[key] = struct{}{}
+	}
+
+	storedContextSyncMu.Lock()
+	defer storedContextSyncMu.Unlock()
+
+	portforwards, err := sessions.GetAll(context.Background(), func(key string) bool {
+		return strings.HasPrefix(key, storeKeyPrefix)
+	})
+	if err != nil {
+		logger.Log(logger.LevelError, nil, err, "listing portforwards during context sync")
+		return
+	}
+
+	for key, v := range portforwards {
+		pf, ok := v.(portForward)
+		if !ok || !pf.storedContext || pf.contextKey == "" {
+			continue
+		}
+
+		_, exists := active[pf.contextKey]
+		if pf.isStoredContextActive != nil {
+			exists = pf.isStoredContextActive(pf.contextKey)
+		}
+
+		if exists {
+			continue
+		}
+
+		safeCloseChan(pf.closeChan)
+		safeCloseChan(pf.sessionStopChan)
+
+		if err := sessions.Delete(context.Background(), key); err != nil {
+			logger.Log(logger.LevelError, map[string]string{"cluster": pf.contextKey, "id": pf.ID},
+				err, "deleting portforward for removed context")
+		}
+	}
 }
