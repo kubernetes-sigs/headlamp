@@ -31,10 +31,7 @@ describe('generateGlobalVarDeclarations', () => {
   });
 
   it('should use string type when short and long string values are mixed', () => {
-    const objects = [
-      { status: 'Running' },
-      { status: 'ThisIsAVeryLongStringThatExceedsTheLimit' },
-    ];
+    const objects = [{ status: 'Running' }, { status: 'ThisIsAVeryLongStringThatExceedsTheLimit' }];
     expect(generateGlobalVarDeclarations(objects)).toBe('declare var status: string;');
   });
 
