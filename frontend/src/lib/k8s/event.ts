@@ -39,6 +39,20 @@ export interface KubeEvent {
   [otherProps: string]: any;
 }
 
+/** When an event last happened, from whichever field the API server filled in. */
+function lastOccurrenceOf(event: KubeEvent) {
+  if (!!event.series) {
+    return event.series.lastObservedTime;
+  }
+
+  return (
+    event.lastTimestamp ||
+    event.eventTime ||
+    event.firstTimestamp ||
+    event.metadata?.creationTimestamp
+  );
+}
+
 class Event extends KubeObject<KubeEvent> {
   static kind = 'Event';
   static apiName = 'events';
@@ -100,28 +114,7 @@ class Event extends KubeObject<KubeEvent> {
   }
 
   get lastOccurrence() {
-    const series = this.getValue('series');
-    if (!!series) {
-      return series.lastObservedTime;
-    }
-
-    const lastTimestamp = this.getValue('lastTimestamp');
-    if (!!lastTimestamp) {
-      return lastTimestamp;
-    }
-
-    const eventTime = this.getValue('eventTime');
-    if (!!eventTime) {
-      return eventTime;
-    }
-
-    const firstTimestamp = this.getValue('firstTimestamp');
-    if (!!firstTimestamp) {
-      return firstTimestamp;
-    }
-
-    const creationTimestamp = this.metadata.creationTimestamp;
-    return creationTimestamp;
+    return lastOccurrenceOf(this.jsonData);
   }
 
   get firstOccurrence() {
@@ -151,7 +144,13 @@ class Event extends KubeObject<KubeEvent> {
       'involvedObject.name': name,
     };
 
-    if (object.metadata.uid) {
+    // The kubelet records events about its Node with the node's name as the UID (up to
+    // Kubernetes 1.34) or with no UID (1.35 on). From 1.37 it adds the Node's real UID once it
+    // knows it (kubernetes/kubernetes#139921), but early events such as Starting still have
+    // none, so a UID field selector would drop them. See kubernetes/kubernetes#138524.
+    // This is only about the core Node: a custom resource can also be of kind Node.
+    const isNode = objectKind === 'Node' && !object.jsonData?.apiVersion?.includes('/');
+    if (object.metadata.uid && !isNode) {
       fieldSelector['involvedObject.uid'] = object.metadata.uid;
     }
 
@@ -170,6 +169,27 @@ class Event extends KubeObject<KubeEvent> {
     };
 
     const response = await request(path, { cluster }, true, true, queryParams);
+
+    if (isNode && object.metadata.uid) {
+      // Still leave out events that name an earlier Node of the same name by its UID. The kubelet
+      // doesn't refresh the UID it cached if its Node is deleted and recreated, so an event that
+      // happened after this Node was created is kept whatever its UID.
+      const createdAt = Date.parse(object.metadata.creationTimestamp ?? '');
+      return response.items.filter((event: KubeEvent) => {
+        // The kind and name selector also matches a custom resource of kind Node, whose
+        // apiVersion names its API group: its events are never this Node's.
+        if (event.involvedObject?.apiVersion?.includes('/')) {
+          return false;
+        }
+        const uid = event.involvedObject?.uid;
+        return (
+          !uid ||
+          uid === name ||
+          uid === object.metadata.uid ||
+          Date.parse(lastOccurrenceOf(event) ?? '') >= createdAt
+        );
+      });
+    }
 
     return response.items;
   }
