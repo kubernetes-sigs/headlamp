@@ -669,7 +669,9 @@ function ResourceTableContent<RowItem extends KubeObject>(props: ResourceTablePr
     () => [
       {
         id: DefaultHeaderAction.RESTART,
-        action: ({ item }) => <RestartButton item={item} buttonStyle="menu" key="restart" />,
+        action: ({ item, closeMenu }) => (
+          <RestartButton item={item} buttonStyle="menu" afterConfirm={closeMenu} key="restart" />
+        ),
       },
       {
         id: DefaultHeaderAction.SCALE,
