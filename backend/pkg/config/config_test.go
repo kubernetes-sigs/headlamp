@@ -2163,6 +2163,11 @@ func TestParseNamespaceDiscoveryLimits(t *testing.T) {
 		"go run ./cmd", "--in-cluster", "--enable-namespace-discovery", "--namespace-discovery-qps=0",
 	})
 	require.ErrorContains(t, err, "must be greater than zero")
+
+	for _, qps := range []string{"NaN", "+Inf", "-Inf"} {
+		_, err = config.Parse([]string{"go run ./cmd", "--in-cluster", "--enable-namespace-discovery", "--namespace-discovery-qps=" + qps})
+		require.ErrorContains(t, err, "must be greater than zero")
+	}
 }
 
 func TestParseHelmRepositoryFailureLimits(t *testing.T) {
