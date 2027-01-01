@@ -1663,6 +1663,42 @@ func TestInstallAndUpgradeInvalidValues(t *testing.T) {
 	}
 }
 
+func TestInstallReleaseNamespaceLength(t *testing.T) {
+	h := newChartRefHandler(t, "myrepo")
+	h.Cache = newTestCache()
+
+	t.Cleanup(func() { _ = h.Cache.Close() })
+
+	req := InstallRequest{CommonInstallUpdateRequest: CommonInstallUpdateRequest{
+		Name:        "demo-new",
+		Namespace:   strings.Repeat("a", 63),
+		Description: "test",
+		Chart:       "myrepo/demo",
+		Version:     "1.0.0",
+	}}
+	require.NoError(t, req.Validate())
+
+	req.Namespace += "a"
+
+	body, err := json.Marshal(req)
+	require.NoError(t, err)
+
+	client := fakeClientConfig()
+	install := httptest.NewRecorder()
+	h.InstallRelease(client, install, httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		"/helm/release/install", bytes.NewReader(body)))
+	assert.Equal(t, http.StatusBadRequest, install.Code)
+	assert.Contains(t, install.Body.String(), "namespace is longer than 63 characters")
+
+	poll := httptest.NewRecorder()
+	h.GetActionStatus(client, poll, httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+		"/helm/action/status?action=install&name="+req.Name+"&namespace="+req.Namespace, nil))
+	assert.Equal(t, http.StatusNotFound, poll.Code)
+
+	_, err = h.readActionStatusAlias("install", req.Name)
+	assert.ErrorIs(t, err, cache.ErrNotFound)
+}
+
 func TestReleaseHandlers_InstallErrors(t *testing.T) {
 	badClientCfg := clientcmd.NewDefaultClientConfig(api.Config{}, nil)
 	h := newTestChartRepoHandler(t)

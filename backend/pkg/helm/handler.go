@@ -1108,12 +1108,24 @@ func (h *Handler) setReleaseStatus(actionName, releaseName, status string, err e
 	return h.setReleaseStatusForNamespace(actionName, "", releaseName, status, err)
 }
 
+func validateActionStatusNamespace(namespace string) error {
+	if len(namespace) > maxActionStatusNamespaceLength {
+		return fmt.Errorf("namespace is longer than %d characters", maxActionStatusNamespaceLength)
+	}
+
+	return nil
+}
+
 // setReleaseStatusForNamespace stores processing/success/failure status in the
 // caller's owner and namespace scope, then updates the compatibility alias.
 func (h *Handler) setReleaseStatusForNamespace(
 	actionName, namespace, releaseName, status string,
 	err error,
 ) error {
+	if err := validateActionStatusNamespace(namespace); err != nil {
+		return err
+	}
+
 	key := h.releaseStatusKey(actionName, namespace, releaseName)
 
 	stat := stat{
@@ -1139,10 +1151,6 @@ func (h *Handler) setReleaseStatusForNamespace(
 // recordActionStatusNamespace records a live namespace candidate for legacy
 // namespace-less polling while retaining expiration timestamps for each entry.
 func (h *Handler) recordActionStatusNamespace(actionName, namespace, releaseName string) error {
-	if len(namespace) > maxActionStatusNamespaceLength {
-		return fmt.Errorf("namespace is longer than %d characters", maxActionStatusNamespaceLength)
-	}
-
 	actionStatusAliasMu.Lock()
 	defer actionStatusAliasMu.Unlock()
 
