@@ -7,7 +7,6 @@
     "CI will pass with these violations but fail on any NEW violations."
   ],
   "baseline": {
-    "DropZoneBox/Upload Files": ["aria-allowed-role"],
     "Settings/NumRowsInput/Default": ["aria-input-field-name"],
     "Settings/SettingsCluster/Default": ["heading-order"],
     "Settings/SettingsCluster/With Saved Settings": ["heading-order"],
@@ -21,9 +20,6 @@
     "cluster/KubeConfigLoader/File Upload": ["label"],
     "cluster/KubeConfigLoader/Invalid YAML Error": ["label"],
     "Resource/DownloadButton/Menu Style": ["aria-required-parent"],
-    "CronJobs/CreateCronJobForm/Default": ["label"],
-    "CronJobs/CreateCronJobForm/Filled": ["label"],
-    "CronJobs/CreateCronJobForm/Empty": ["label"],
     "GlobalSearch/GlobalSearchContent/With Empty Input": [
       "aria-input-field-name",
       "aria-progressbar-name",
