@@ -291,7 +291,7 @@ describe('Activity close buttons', () => {
     const onCloseRequest = vi.fn();
     launchAndRender({ id: 'guarded', onCloseRequest });
 
-    fireEvent.click(screen.getByTitle('Close'));
+    fireEvent.click(screen.getByRole('button', { name: 'Close Some activity' }));
 
     expect(onCloseRequest).toHaveBeenCalledTimes(1);
     expect(store.getState().activity.activities['guarded']).toBeDefined();
@@ -300,7 +300,7 @@ describe('Activity close buttons', () => {
   it('closes from the title-bar X when there is no guard', () => {
     launchAndRender({ id: 'plain' });
 
-    fireEvent.click(screen.getByTitle('Close'));
+    fireEvent.click(screen.getByRole('button', { name: 'Close Some activity' }));
 
     expect(store.getState().activity.activities['plain']).toBeUndefined();
   });
@@ -319,7 +319,7 @@ describe('Activity close buttons', () => {
     const onCloseRequest = vi.fn();
     launchAndRender({ id: 'guarded', onCloseRequest });
 
-    fireEvent.mouseDown(screen.getByRole('button', { name: /Some activity/ }), { button: 1 });
+    fireEvent.mouseDown(screen.getByRole('button', { name: 'Some activity' }), { button: 1 });
 
     expect(onCloseRequest).toHaveBeenCalledTimes(1);
     expect(store.getState().activity.activities['guarded']).toBeDefined();
@@ -328,7 +328,7 @@ describe('Activity close buttons', () => {
   it('closes from a middle-click on the taskbar button when there is no guard', () => {
     launchAndRender({ id: 'plain' });
 
-    fireEvent.mouseDown(screen.getByRole('button', { name: /Some activity/ }), { button: 1 });
+    fireEvent.mouseDown(screen.getByRole('button', { name: 'Some activity' }), { button: 1 });
 
     expect(store.getState().activity.activities['plain']).toBeUndefined();
   });
@@ -540,10 +540,20 @@ describe('Activity title bar', () => {
     );
   });
 
+  it('renders distinct accessible names for minimize and close buttons in multi-pane mode', () => {
+    Activity.launch({ id: 'left', title: 'Left', content: 'Left content', location: 'split-left' });
+    renderActivity({ id: 'right', title: 'Right', location: 'split-right' });
+
+    expect(screen.getByRole('button', { name: 'Minimize Left' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Minimize Right' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close Left' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close Right' })).toBeInTheDocument();
+  });
+
   it('minimizes from the title bar and hides the activity', () => {
     renderActivity({ id: 'a' });
 
-    fireEvent.click(screen.getByTitle('Minimize'));
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize Some activity' }));
 
     expect(store.getState().activity.activities['a'].minimized).toBe(true);
     expect(store.getState().activity.history).toEqual([]);
