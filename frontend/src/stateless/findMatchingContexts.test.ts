@@ -90,3 +90,60 @@ it.each([false, true])(
     );
   }
 );
+
+it.each([
+  [
+    'last entry sets customName',
+    [
+      { name: 'headlamp_info', extension: { customName: 'decoy' } },
+      { name: 'headlamp_info', extension: { customName: 'prod' } },
+    ],
+    'prod',
+    'prod',
+  ],
+  [
+    'last entry clears customName with empty object',
+    [
+      { name: 'headlamp_info', extension: { customName: 'decoy' } },
+      { name: 'headlamp_info', extension: {} },
+    ],
+    'team--prod',
+    undefined,
+  ],
+  [
+    'last entry clears customName with null extension',
+    [
+      { name: 'headlamp_info', extension: { customName: 'decoy' } },
+      { name: 'headlamp_info', extension: null },
+    ],
+    'team--prod',
+    undefined,
+  ],
+  [
+    'trailing entry without extension field is ignored like Go',
+    [{ name: 'headlamp_info', extension: { customName: 'decoy' } }, { name: 'headlamp_info' }],
+    'decoy',
+    'decoy',
+  ],
+])(
+  'resolves duplicate headlamp_info entries using last valid entry: %s',
+  (_label, extensions, expectedEffective, expectedCustomName) => {
+    const document = {
+      contexts: [
+        {
+          name: 'team/prod',
+          context: { extensions },
+        },
+      ],
+    } as KubeconfigObject;
+    expect(kubeconfigContextNames(document.contexts[0])).toEqual({
+      aliases: [expectedEffective],
+      mutationAliases: ['team/prod', expectedEffective],
+      effective: expectedEffective,
+      customName: expectedCustomName,
+    });
+    expect(findMatchingContexts(expectedEffective, document).matchingContext?.name).toBe(
+      'team/prod'
+    );
+  }
+);

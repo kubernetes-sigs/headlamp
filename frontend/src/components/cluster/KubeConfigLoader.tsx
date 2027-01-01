@@ -47,6 +47,10 @@ import {
   fingerprintStatelessConfig,
   fingerprintStatelessConnections,
 } from '../../stateless/configFingerprint';
+import {
+  kubeconfigContextNames,
+  normalizeKubeconfigContextName,
+} from '../../stateless/findMatchingContexts';
 import { DialogTitle } from '../common/Dialog';
 import { DropZoneBox } from '../common/DropZoneBox';
 import Loader from '../common/Loader';
@@ -71,7 +75,14 @@ interface User {
 interface kubeconfig {
   clusters: Cluster[];
   users: User[];
-  contexts: { name: string; context: { cluster: string; user?: string } }[];
+  contexts: {
+    name: string;
+    context: {
+      cluster: string;
+      user?: string;
+      extensions?: Array<{ name?: string; extension?: { customName?: unknown } }>;
+    };
+  }[];
   currentContext: string;
 }
 
@@ -474,9 +485,30 @@ function KubeConfigLoader() {
 
   useEffect(() => {
     if (state === Step.ValidateKubeConfig) {
-      const alreadyConfiguredClusters = selectedClusters.filter(
-        clusterName => configuredClusters && configuredClusters[clusterName]
-      );
+      const contextsByName = new Map(fileContent.contexts.map(context => [context.name, context]));
+      const hasConfiguredCluster = (name: string) =>
+        Boolean(
+          configuredClusters &&
+            Object.prototype.hasOwnProperty.call(configuredClusters, name) &&
+            configuredClusters[name]
+        );
+      const alreadyConfiguredClusters = selectedClusters.filter(clusterName => {
+        if (!configuredClusters) {
+          return false;
+        }
+        const context = contextsByName.get(clusterName);
+        if (context) {
+          const { effective, customName } = kubeconfigContextNames(context);
+          if (customName) {
+            return hasConfiguredCluster(effective);
+          }
+          return hasConfiguredCluster(clusterName) || hasConfiguredCluster(effective);
+        }
+        return (
+          hasConfiguredCluster(clusterName) ||
+          hasConfiguredCluster(normalizeKubeconfigContextName(clusterName))
+        );
+      });
 
       if (alreadyConfiguredClusters.length > 0) {
         setError(

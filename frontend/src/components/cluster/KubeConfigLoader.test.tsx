@@ -21,7 +21,7 @@ import { decodeBase64, encodeBase64 } from '../../helpers/base64';
 import { clusterConfigReadiness } from '../../lib/clusterPreOpen';
 import { setCluster } from '../../lib/k8s/api/v1/clusterApi';
 import { createMuiTheme } from '../../lib/themes';
-import { setStatelessConfig } from '../../redux/configSlice';
+import { setConfig, setStatelessConfig } from '../../redux/configSlice';
 import store from '../../redux/stores/store';
 import {
   fingerprintStatelessConfig,
@@ -635,5 +635,288 @@ describe('KubeConfigLoader', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('No kubeconfig files selected');
     });
     expect(screen.getByText('No kubeconfig files selected')).not.toHaveClass('MuiAlertTitle-root');
+  });
+
+  it.each([
+    ['team/prod', 'team--prod'],
+    ['team prod', 'team__prod'],
+    ['arn:aws:eks:us-east-1:123:cluster/my prod', 'arn:aws:eks:us-east-1:123:cluster--my__prod'],
+  ])(
+    'rejects duplicate context %s when %s is already configured',
+    async (rawName, configuredName) => {
+      const previous = store.getState().config;
+      store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+      store.dispatch(
+        setStatelessConfig({
+          statelessClusters: {
+            [configuredName]: { name: configuredName, auth_type: '' },
+          },
+          statelessConfigLoaded: true,
+          statelessConfigFingerprint: previous.statelessConfigFingerprint,
+          statelessConfigConnectionFingerprint: previous.statelessConfigConnectionFingerprint,
+        })
+      );
+      const { input, unmount } = renderLoader();
+      try {
+        await importFiles(input, [
+          file('duplicate.yaml', {
+            clusters: [{ name: 'c1', cluster: { server: 'https://cluster.example.com' } }],
+            users: [{ name: 'u1', user: { token: 'token' } }],
+            contexts: [
+              { name: rawName, context: { cluster: 'c1', user: 'u1' } },
+              { name: 'fresh/ctx', context: { cluster: 'c1', user: 'u1' } },
+            ],
+          }),
+        ]);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent(
+          `Duplicate cluster: ${rawName} in the list. Please edit the context name.`
+        );
+        expect(setCluster).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole('checkbox', { name: rawName }));
+        fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+        await screen.findByText('Clusters successfully set up!');
+        expect(submittedConfig()).toMatchObject({
+          contexts: [{ name: 'fresh/ctx' }],
+        });
+      } finally {
+        unmount();
+        store.dispatch(
+          setConfig({
+            clusters: previous.clusters,
+            isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+          })
+        );
+        store.dispatch(
+          setStatelessConfig({
+            statelessClusters: previous.statelessClusters,
+            statelessConfigLoaded: previous.statelessConfigLoaded,
+            statelessConfigFingerprint: previous.statelessConfigFingerprint,
+            statelessConfigConnectionFingerprint: previous.statelessConfigConnectionFingerprint,
+          })
+        );
+      }
+    }
+  );
+
+  it('uses headlamp_info.customName instead of the normalized raw name for duplicate checks', async () => {
+    const previous = store.getState().config;
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+    store.dispatch(
+      setStatelessConfig({
+        statelessClusters: {
+          'team--prod': { name: 'team--prod', auth_type: '' },
+        },
+        statelessConfigLoaded: true,
+        statelessConfigFingerprint: previous.statelessConfigFingerprint,
+        statelessConfigConnectionFingerprint: previous.statelessConfigConnectionFingerprint,
+      })
+    );
+    const { input, unmount } = renderLoader();
+    try {
+      await importFiles(input, [
+        file('custom-name.yaml', {
+          clusters: [{ name: 'c1', cluster: { server: 'https://cluster.example.com' } }],
+          users: [{ name: 'u1', user: { token: 'token' } }],
+          contexts: [
+            {
+              name: 'team/prod',
+              context: {
+                cluster: 'c1',
+                user: 'u1',
+                extensions: [{ name: 'headlamp_info', extension: { customName: 'Independent' } }],
+              },
+            },
+          ],
+        }),
+      ]);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+      await screen.findByText('Clusters successfully set up!');
+      expect(setCluster).toHaveBeenCalledTimes(1);
+    } finally {
+      unmount();
+      store.dispatch(
+        setConfig({
+          clusters: previous.clusters,
+          isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+        })
+      );
+      store.dispatch(
+        setStatelessConfig({
+          statelessClusters: previous.statelessClusters,
+          statelessConfigLoaded: previous.statelessConfigLoaded,
+          statelessConfigFingerprint: previous.statelessConfigFingerprint,
+          statelessConfigConnectionFingerprint: previous.statelessConfigConnectionFingerprint,
+        })
+      );
+    }
+  });
+
+  it('rejects a context whose headlamp_info.customName matches a configured cluster', async () => {
+    const previous = store.getState().config;
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+    store.dispatch(
+      setStatelessConfig({
+        statelessClusters: {
+          Independent: { name: 'Independent', auth_type: '' },
+        },
+        statelessConfigLoaded: true,
+        statelessConfigFingerprint: previous.statelessConfigFingerprint,
+        statelessConfigConnectionFingerprint: previous.statelessConfigConnectionFingerprint,
+      })
+    );
+    const { input, unmount } = renderLoader();
+    try {
+      await importFiles(input, [
+        file('custom-name-duplicate.yaml', {
+          clusters: [{ name: 'c1', cluster: { server: 'https://cluster.example.com' } }],
+          users: [{ name: 'u1', user: { token: 'token' } }],
+          contexts: [
+            {
+              name: 'team/prod',
+              context: {
+                cluster: 'c1',
+                user: 'u1',
+                extensions: [{ name: 'headlamp_info', extension: { customName: 'Independent' } }],
+              },
+            },
+          ],
+        }),
+      ]);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(
+        'Duplicate cluster: team/prod in the list. Please edit the context name.'
+      );
+      expect(setCluster).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      store.dispatch(
+        setConfig({
+          clusters: previous.clusters,
+          isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+        })
+      );
+      store.dispatch(
+        setStatelessConfig({
+          statelessClusters: previous.statelessClusters,
+          statelessConfigLoaded: previous.statelessConfigLoaded,
+          statelessConfigFingerprint: previous.statelessConfigFingerprint,
+          statelessConfigConnectionFingerprint: previous.statelessConfigConnectionFingerprint,
+        })
+      );
+    }
+  });
+
+  it.each([
+    [
+      'last entry overrides decoy customName with configured name',
+      'prod',
+      [
+        { name: 'headlamp_info', extension: { customName: 'decoy' } },
+        { name: 'headlamp_info', extension: { customName: 'prod' } },
+      ],
+    ],
+    [
+      'last empty entry falls back to raw context name',
+      'prod',
+      [
+        { name: 'headlamp_info', extension: { customName: 'decoy' } },
+        { name: 'headlamp_info', extension: {} },
+      ],
+    ],
+  ])('rejects duplicate context when %s', async (_label, contextName, extensions) => {
+    const previous = store.getState().config;
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+    store.dispatch(
+      setStatelessConfig({
+        statelessClusters: {
+          prod: { name: 'prod', auth_type: '' },
+        },
+        statelessConfigLoaded: true,
+        statelessConfigFingerprint: previous.statelessConfigFingerprint,
+        statelessConfigConnectionFingerprint: previous.statelessConfigConnectionFingerprint,
+      })
+    );
+    const { input, unmount } = renderLoader();
+    try {
+      await importFiles(input, [
+        file('duplicate-extensions.yaml', {
+          clusters: [{ name: 'c1', cluster: { server: 'https://cluster.example.com' } }],
+          users: [{ name: 'u1', user: { token: 'token' } }],
+          contexts: [
+            {
+              name: contextName,
+              context: { cluster: 'c1', user: 'u1', extensions },
+            },
+          ],
+        }),
+      ]);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(
+        `Duplicate cluster: ${contextName} in the list. Please edit the context name.`
+      );
+      expect(setCluster).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      store.dispatch(
+        setConfig({
+          clusters: previous.clusters,
+          isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+        })
+      );
+      store.dispatch(
+        setStatelessConfig({
+          statelessClusters: previous.statelessClusters,
+          statelessConfigLoaded: previous.statelessConfigLoaded,
+          statelessConfigFingerprint: previous.statelessConfigFingerprint,
+          statelessConfigConnectionFingerprint: previous.statelessConfigConnectionFingerprint,
+        })
+      );
+    }
+  });
+
+  it('does not treat inherited Object.prototype keys as configured duplicate clusters', async () => {
+    const previous = store.getState().config;
+    store.dispatch(setConfig({ clusters: {}, isDynamicClusterEnabled: true }));
+    store.dispatch(
+      setStatelessConfig({
+        statelessClusters: {},
+        statelessConfigLoaded: true,
+        statelessConfigFingerprint: previous.statelessConfigFingerprint,
+        statelessConfigConnectionFingerprint: previous.statelessConfigConnectionFingerprint,
+      })
+    );
+    const { input, unmount } = renderLoader();
+    try {
+      await importFiles(input, [file('proto-key.yaml', config('toString'))]);
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+      await screen.findByText('Clusters successfully set up!');
+      expect(setCluster).toHaveBeenCalledTimes(1);
+    } finally {
+      unmount();
+      store.dispatch(
+        setConfig({
+          clusters: previous.clusters,
+          isDynamicClusterEnabled: previous.isDynamicClusterEnabled,
+        })
+      );
+      store.dispatch(
+        setStatelessConfig({
+          statelessClusters: previous.statelessClusters,
+          statelessConfigLoaded: previous.statelessConfigLoaded,
+          statelessConfigFingerprint: previous.statelessConfigFingerprint,
+          statelessConfigConnectionFingerprint: previous.statelessConfigConnectionFingerprint,
+        })
+      );
+    }
   });
 });

@@ -56,11 +56,25 @@ export function normalizeKubeconfigContextName(name: string) {
 }
 
 /** Returns every raw, normalized, or custom name represented by one context. */
-export function kubeconfigContextNames(context: KubeconfigObject['contexts'][number]) {
+export function kubeconfigContextNames(context: {
+  name: string;
+  context: {
+    extensions?: Array<{ name?: string; extension?: { customName?: unknown } }>;
+  };
+}) {
   const extensions = context.context.extensions;
-  const extension = Array.isArray(extensions)
-    ? extensions.find(extension => extension?.name === 'headlamp_info')?.extension
-    : undefined;
+  // Match backend/pkg/kubeconfig/kubeconfig.go: last headlamp_info entry with an extension field wins.
+  let extension: { customName?: unknown } | undefined;
+  if (Array.isArray(extensions)) {
+    for (const entry of extensions) {
+      if (
+        entry?.name === 'headlamp_info' &&
+        Object.prototype.hasOwnProperty.call(entry, 'extension')
+      ) {
+        extension = entry.extension;
+      }
+    }
+  }
   const customName = typeof extension?.customName === 'string' ? extension.customName : undefined;
   const effective = customName || normalizeKubeconfigContextName(context.name);
   return {
