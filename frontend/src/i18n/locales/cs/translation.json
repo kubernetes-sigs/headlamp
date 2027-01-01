@@ -1045,6 +1045,7 @@
   "Scheduling Enabled": "Plánování povoleno",
   "Scheduling gates: {{ gates }}": "",
   "Search": "Hledat",
+  "Search \"{{query}}\" with Advanced Search": "",
   "Search Resources": "Prohledat prostředky",
   "Search resources by query": "Hledat prostředky podle dotazu",
   "Search resources, pages, clusters by name": "Hledat prostředky, stránky a clustery podle názvu",

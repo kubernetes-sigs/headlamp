@@ -1039,6 +1039,7 @@
   "Scheduling Enabled": "ஷெட்யூலிங் இயக்கப்பட்டது",
   "Scheduling gates: {{ gates }}": "",
   "Search": "தேடு",
+  "Search \"{{query}}\" with Advanced Search": "",
   "Search Resources": "ரிசோர்ஸ்களைத் தேடு",
   "Search resources by query": "வினாவை கொண்டு ரிசோர்ஸ்களைத் தேடு",
   "Search resources, pages, clusters by name": "ரிசோர்ஸ்கள், பக்கங்கள், க்ளஸ்டர்களை பெயரால் தேடு",

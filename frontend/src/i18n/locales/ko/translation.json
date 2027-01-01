@@ -1036,6 +1036,7 @@
   "Scheduling Enabled": "스케줄링 활성화",
   "Scheduling gates: {{ gates }}": "",
   "Search": "검색",
+  "Search \"{{query}}\" with Advanced Search": "",
   "Search Resources": "",
   "Search resources by query": "",
   "Search resources, pages, clusters by name": "이름으로 리소스, 페이지, 클러스터 검색",

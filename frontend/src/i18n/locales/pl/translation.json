@@ -1045,6 +1045,7 @@
   "Scheduling Enabled": "Planowanie włączone",
   "Scheduling gates: {{ gates }}": "",
   "Search": "Wyszukaj",
+  "Search \"{{query}}\" with Advanced Search": "",
   "Search Resources": "Wyszukaj zasoby",
   "Search resources by query": "Wyszukaj zasoby według zapytania",
   "Search resources, pages, clusters by name": "Wyszukaj zasoby, strony, klastry według nazwy",

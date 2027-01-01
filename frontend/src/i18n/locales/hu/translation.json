@@ -1039,6 +1039,7 @@
   "Scheduling Enabled": "Ütemezés engedélyezve",
   "Scheduling gates: {{ gates }}": "",
   "Search": "Keresés",
+  "Search \"{{query}}\" with Advanced Search": "",
   "Search Resources": "Erőforrások keresése",
   "Search resources by query": "Erőforrások keresése lekérdezés szerint",
   "Search resources, pages, clusters by name": "Erőforrások, lapok és fürtök keresése név szerint",

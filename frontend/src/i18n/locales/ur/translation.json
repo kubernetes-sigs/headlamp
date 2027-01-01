@@ -1039,6 +1039,7 @@
   "Scheduling Enabled": "شیڈولنگ فعال",
   "Scheduling gates: {{ gates }}": "",
   "Search": "تلاش",
+  "Search \"{{query}}\" with Advanced Search": "",
   "Search Resources": "وسائل تلاش کریں",
   "Search resources by query": "سوال کے ذریعے وسائل تلاش کریں",
   "Search resources, pages, clusters by name": "نام کے ذریعے ریسورسز، صفحات اور کلسٹرز تلاش کریں",

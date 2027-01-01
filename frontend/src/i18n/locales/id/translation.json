@@ -1036,6 +1036,7 @@
   "Scheduling Enabled": "Penjadwalan Diaktifkan",
   "Scheduling gates: {{ gates }}": "",
   "Search": "Cari",
+  "Search \"{{query}}\" with Advanced Search": "",
   "Search Resources": "Cari Sumber Daya",
   "Search resources by query": "Cari sumber daya berdasarkan kueri",
   "Search resources, pages, clusters by name": "Cari sumber daya, halaman, kluster berdasarkan nama",

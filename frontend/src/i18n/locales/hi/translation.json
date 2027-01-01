@@ -1039,6 +1039,7 @@
   "Scheduling Enabled": "",
   "Scheduling gates: {{ gates }}": "",
   "Search": "खोजें",
+  "Search \"{{query}}\" with Advanced Search": "",
   "Search Resources": "संसाधन खोजें",
   "Search resources by query": "क्वेरी से संसाधन खोजें",
   "Search resources, pages, clusters by name": "",

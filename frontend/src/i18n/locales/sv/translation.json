@@ -1039,6 +1039,7 @@
   "Scheduling Enabled": "Schemaläggning har aktiverats",
   "Scheduling gates: {{ gates }}": "",
   "Search": "Sök",
+  "Search \"{{query}}\" with Advanced Search": "",
   "Search Resources": "Sök efter resurser",
   "Search resources by query": "Sök resurser med fråga",
   "Search resources, pages, clusters by name": "Sök resurser, sidor, kluster med namn",

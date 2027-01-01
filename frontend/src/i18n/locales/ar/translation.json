@@ -1051,6 +1051,7 @@
   "Scheduling Enabled": "تم تفعيل الجدولة",
   "Scheduling gates: {{ gates }}": "",
   "Search": "بحث",
+  "Search \"{{query}}\" with Advanced Search": "",
   "Search Resources": "البحث في الموارد",
   "Search resources by query": "البحث في الموارد باستخدام الاستعلام",
   "Search resources, pages, clusters by name": "ابحث عن الموارد والصفحات والكتل حسب الاسم",
