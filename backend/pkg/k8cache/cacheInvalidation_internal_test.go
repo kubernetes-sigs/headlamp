@@ -26,19 +26,27 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
 type watchAPI struct {
-	server      *httptest.Server
-	mu          sync.Mutex
-	streams     map[chan any]string
-	denied      map[string]bool
-	watches     atomic.Int32
-	listGate    chan struct{}
-	listStarted chan struct{}
+	server       *httptest.Server
+	mu           sync.Mutex
+	streams      map[chan any]string
+	denied       map[string]bool
+	watches      atomic.Int32
+	lists        atomic.Int32
+	watchRVs     []string
+	expiredRVs   map[string]bool
+	listRV       string
+	listGate     chan struct{}
+	listStarted  chan struct{}
+	watchGate    chan struct{}
+	watchStarted chan struct{}
+	blockWatchRV string
 }
 
 func newWatchAPI(t *testing.T) *watchAPI {
@@ -85,19 +93,67 @@ func (a *watchAPI) handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.URL.Query().Get("watch") != "true" {
-		if a.listGate != nil {
-			a.listStarted <- struct{}{}
+		a.handleList(w, r)
+		return
+	}
 
-			select {
-			case <-a.listGate:
-			case <-r.Context().Done():
-				return
-			}
+	a.handleWatch(w, r, token)
+}
+
+func (a *watchAPI) handleList(w http.ResponseWriter, r *http.Request) {
+	if a.listGate != nil {
+		a.listStarted <- struct{}{}
+
+		select {
+		case <-a.listGate:
+		case <-r.Context().Done():
+			return
 		}
+	}
 
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadataList",
-			"metadata": map[string]string{"resourceVersion": "1"}, "items": []any{},
+	a.lists.Add(1)
+
+	a.mu.Lock()
+	rv := a.listRV
+	a.mu.Unlock()
+
+	if rv == "" {
+		rv = "1"
+	}
+
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadataList",
+		"metadata": map[string]string{"resourceVersion": rv}, "items": []any{},
+	})
+}
+
+func (a *watchAPI) handleWatch(w http.ResponseWriter, r *http.Request, token string) {
+	rv := r.URL.Query().Get("resourceVersion")
+
+	a.mu.Lock()
+	a.watchRVs = append(a.watchRVs, rv)
+	expired := a.expiredRVs[rv]
+	block := a.blockWatchRV != "" && rv == a.blockWatchRV
+	a.mu.Unlock()
+
+	if block && a.watchGate != nil {
+		a.watchStarted <- struct{}{}
+
+		select {
+		case <-a.watchGate:
+		case <-r.Context().Done():
+			return
+		}
+	}
+
+	if expired {
+		w.WriteHeader(http.StatusGone)
+		_ = json.NewEncoder(w).Encode(&metav1.Status{
+			TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Status"},
+			Status:   metav1.StatusFailure,
+			Message:  "too old resource version",
+			Reason:   metav1.StatusReasonExpired,
+			Code:     http.StatusGone,
 		})
 
 		return
@@ -563,4 +619,239 @@ func TestCacheObserverCountsOnlyWritesAndEffectiveWatchEvents(t *testing.T) {
 
 	storePod(t, read)
 	require.EqualValues(t, 1, observer.stores.Load(), "a late fill must not count as a store")
+}
+
+func TestCleanWatchCloseResumesFromBookmarkRV(t *testing.T) {
+	a, c, request, key := newWatchFixture(t, "/api/v1/namespaces/team/pods")
+	read := readyRead(t, c, key, a.connection(), "user")
+	storePod(t, read)
+
+	initialGen := read.generation
+
+	require.EqualValues(t, 1, a.lists.Load())
+
+	a.mu.Lock()
+	for events := range a.streams {
+		events <- map[string]any{
+			"type": "BOOKMARK",
+			"object": map[string]any{
+				"apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadata",
+				"metadata": map[string]string{"resourceVersion": "10"},
+			},
+		}
+
+		close(events)
+	}
+	a.mu.Unlock()
+
+	require.Eventually(t, func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+
+		return len(a.watchRVs) >= 2 && read.Ready()
+	}, time.Second, time.Millisecond)
+
+	a.mu.Lock()
+	watchRVs := append([]string(nil), a.watchRVs[:2]...)
+	a.mu.Unlock()
+
+	require.Equal(t, []string{"1", "10"}, watchRVs)
+	require.EqualValues(t, 1, a.lists.Load(), "clean close must resume without re-listing")
+
+	watcherMu.Lock()
+	ready := read.watcher.ready
+	failed := read.watcher.failed
+	gen := read.watcher.generation
+	watcherMu.Unlock()
+
+	require.True(t, ready)
+	require.False(t, failed)
+	require.Equal(t, initialGen, gen)
+
+	served, err := read.Load(httptest.NewRecorder(), request)
+	require.NoError(t, err)
+	require.True(t, served, "warm cache entry must remain valid across clean watch resume")
+}
+
+func TestCleanWatchCloseResumesFromEventAndIdleRV(t *testing.T) {
+	a, c, request, key := newWatchFixture(t, "/api/v1/namespaces/team/pods")
+	readyRead(t, c, key, a.connection(), "user")
+
+	a.mu.Lock()
+	for events := range a.streams {
+		events <- map[string]any{
+			"type": "MODIFIED",
+			"object": map[string]any{
+				"apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadata",
+				"metadata": map[string]string{"name": "web", "namespace": "team", "resourceVersion": "15"},
+			},
+		}
+
+		close(events)
+	}
+	a.mu.Unlock()
+
+	require.Eventually(t, func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+
+		return len(a.watchRVs) >= 2 && len(a.streams) == 1
+	}, time.Second, time.Millisecond)
+
+	a.mu.Lock()
+	watchRVs := append([]string(nil), a.watchRVs[:2]...)
+	a.mu.Unlock()
+
+	require.Equal(t, []string{"1", "15"}, watchRVs)
+	require.EqualValues(t, 1, a.lists.Load(), "clean close after event must resume without re-listing")
+
+	currentRead := BeginCacheRead(c, key, a.connection(), "user", NewClientsetCache())
+	require.True(t, currentRead.Ready())
+	storePod(t, currentRead)
+
+	a.mu.Lock()
+	for events := range a.streams {
+		close(events)
+	}
+	a.mu.Unlock()
+
+	require.Eventually(t, func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+
+		return len(a.watchRVs) >= 3 && currentRead.Ready()
+	}, time.Second, time.Millisecond)
+
+	a.mu.Lock()
+	watchRVs = append([]string(nil), a.watchRVs[:3]...)
+	a.mu.Unlock()
+
+	require.Equal(t, []string{"1", "15", "15"}, watchRVs)
+	require.EqualValues(t, 1, a.lists.Load())
+
+	served, err := currentRead.Load(httptest.NewRecorder(), request)
+	require.NoError(t, err)
+	require.True(t, served)
+}
+
+func TestWatchReconnectPausesCacheWithoutInvalidation(t *testing.T) {
+	a, c, request, key := newWatchFixture(t, "/api/v1/pods")
+	a.watchGate = make(chan struct{})
+	a.watchStarted = make(chan struct{}, 1)
+	a.blockWatchRV = "10"
+
+	read := readyRead(t, c, key, a.connection(), "user")
+	storePod(t, read)
+
+	initialGen := read.generation
+
+	a.mu.Lock()
+	for events := range a.streams {
+		events <- map[string]any{
+			"type": "BOOKMARK",
+			"object": map[string]any{
+				"apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadata",
+				"metadata": map[string]string{"resourceVersion": "10"},
+			},
+		}
+
+		close(events)
+	}
+	a.mu.Unlock()
+
+	select {
+	case <-a.watchStarted:
+	case <-time.After(time.Second):
+		t.Fatal("resumed watch did not start")
+	}
+
+	require.False(t, read.Ready(), "cache eligibility must pause while watch reconnects")
+
+	served, err := read.Load(httptest.NewRecorder(), request)
+	require.NoError(t, err)
+	require.False(t, served, "must not serve cached responses while watch reconnects")
+
+	watcherMu.Lock()
+	failed := read.watcher.failed
+	gen := read.watcher.generation
+	watcherMu.Unlock()
+
+	require.False(t, failed)
+	require.Equal(t, initialGen, gen, "reconnecting must not bump generation")
+
+	close(a.watchGate)
+
+	require.Eventually(t, read.Ready, time.Second, time.Millisecond)
+
+	served, err = read.Load(httptest.NewRecorder(), request)
+	require.NoError(t, err)
+	require.True(t, served, "warm cache entry must remain valid once resumed watch opens")
+	require.EqualValues(t, 1, a.lists.Load())
+}
+
+func TestWatchExpiredInvalidatesAndRelists(t *testing.T) {
+	a, c, request, key := newWatchFixture(t, "/api/v1/pods")
+	read := readyRead(t, c, key, a.connection(), "user")
+	storePod(t, read)
+
+	a.mu.Lock()
+	a.expiredRVs = map[string]bool{"10": true}
+	a.listRV = "20"
+
+	for events := range a.streams {
+		events <- map[string]any{
+			"type": "BOOKMARK",
+			"object": map[string]any{
+				"apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadata",
+				"metadata": map[string]string{"resourceVersion": "10"},
+			},
+		}
+
+		close(events)
+	}
+	a.mu.Unlock()
+
+	// Resuming from RV 10 hits 410 Gone, which must invalidate, mark failed, and re-list.
+	require.Eventually(t, func() bool {
+		watcherMu.Lock()
+		defer watcherMu.Unlock()
+
+		return read.watcher.failed
+	}, time.Second, time.Millisecond)
+
+	served, err := read.Load(httptest.NewRecorder(), request)
+	require.NoError(t, err)
+	require.False(t, served)
+
+	// After backoff, the watcher re-lists and opens a new watch from RV 20.
+	require.Eventually(t, func() bool {
+		watcherMu.Lock()
+		ready := read.watcher.ready
+		watcherMu.Unlock()
+
+		return a.lists.Load() >= 2 && ready
+	}, 5*time.Second, 10*time.Millisecond)
+
+	a.mu.Lock()
+	watchRVs := append([]string(nil), a.watchRVs...)
+	a.mu.Unlock()
+
+	require.Equal(t, []string{"1", "10", "20"}, watchRVs)
+}
+
+func TestWatchConsumeErrorWrapsStatus(t *testing.T) {
+	w := &resourceWatcher{}
+	fw := watch.NewFake()
+	expired := &metav1.Status{
+		Status:  metav1.StatusFailure,
+		Reason:  metav1.StatusReasonExpired,
+		Code:    http.StatusGone,
+		Message: "too old resource version",
+	}
+
+	go func() { fw.Error(expired) }()
+
+	err := w.consume(t.Context(), fw)
+	require.ErrorContains(t, err, "resource watch failed")
+	require.True(t, apierrors.IsResourceExpired(err))
 }

@@ -24,6 +24,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -34,6 +35,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -43,7 +45,10 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-const responseTTL = 10 * time.Minute
+const (
+	responseTTL      = 10 * time.Minute
+	minWatchDuration = time.Second
+)
 
 // resourceScope identifies the objects that one shared watch covers: a resource within a
 // connection, narrowed by namespace and selectors.
@@ -63,16 +68,18 @@ type CacheObserver interface {
 // resourceWatcher is the shared watch of one scope. It invalidates the cached responses
 // of the scope when an object changes or the watch is interrupted.
 type resourceWatcher struct {
-	scope         resourceScope
-	cache         cache.Cache[string]
-	observer      CacheObserver
-	cancel        context.CancelFunc
-	done          chan struct{}
-	generation    uint64
-	ready, failed bool
-	lastUsed      time.Time
-	credential    [32]byte
-	idleTimer     *time.Timer
+	scope               resourceScope
+	cache               cache.Cache[string]
+	observer            CacheObserver
+	cancel              context.CancelFunc
+	done                chan struct{}
+	generation          uint64
+	ready, failed       bool
+	resuming            bool
+	lastUsed            time.Time
+	credential          [32]byte
+	idleTimer           *time.Timer
+	lastResourceVersion string
 }
 
 var (
@@ -293,8 +300,9 @@ func (r *CacheRead) Store(response *ResponseCapture) error {
 }
 
 // run keeps the watch going until ctx is cancelled or the watcher is replaced, retrying
-// with a backoff of up to thirty seconds. Each interruption invalidates the cached
-// responses of the scope.
+// with a backoff of up to thirty seconds. Clean stream closes resume from the last
+// observed resourceVersion without invalidating cached responses; errors invalidate the
+// scope, back off, and re-list.
 func (w *resourceWatcher) run(ctx context.Context, config *rest.Config) {
 	defer close(w.done)
 	defer func() {
@@ -314,9 +322,11 @@ func (w *resourceWatcher) run(ctx context.Context, config *rest.Config) {
 	}
 
 	delay := time.Second
+	shortEmptyCloses := 0
 
 	for ctx.Err() == nil {
-		err := w.watch(ctx, client)
+		start := time.Now()
+		receivedEvent, err := w.watch(ctx, client)
 
 		watcherMu.Lock()
 		if resourceWatchers[w.scope] != w {
@@ -324,10 +334,40 @@ func (w *resourceWatcher) run(ctx context.Context, config *rest.Config) {
 			return
 		}
 
+		if err == nil && ctx.Err() == nil && w.lastResourceVersion != "" {
+			w.ready = false
+			w.resuming = true
+			watcherMu.Unlock()
+
+			if receivedEvent || time.Since(start) >= minWatchDuration {
+				shortEmptyCloses = 0
+				delay = time.Second
+
+				continue
+			}
+
+			shortEmptyCloses++
+			if shortEmptyCloses < 2 {
+				continue
+			}
+
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+			}
+
+			delay = min(delay*2, 30*time.Second)
+
+			continue
+		}
+
 		if w.ready {
 			delay = time.Second
 		}
 
+		shortEmptyCloses = 0
+		w.lastResourceVersion = ""
 		invalidateWatchLocked(w)
 		w.failed = true
 		watcherMu.Unlock()
@@ -350,82 +390,129 @@ func (w *resourceWatcher) run(ctx context.Context, config *rest.Config) {
 	}
 }
 
-// watch lists the scope to learn where to start, then watches it until the stream ends.
-// The watcher becomes ready once the stream is open.
-func (w *resourceWatcher) watch(ctx context.Context, client metadata.Interface) error {
+// watch lists the scope when no resourceVersion is cached, then watches it until the
+// stream ends. It reports whether any valid watch event was received before returning.
+func (w *resourceWatcher) watch(ctx context.Context, client metadata.Interface) (bool, error) {
 	resource := client.Resource(w.scope.Resource).Namespace(w.scope.Namespace)
-	// The list only supplies the snapshot resourceVersion to start watching from.
-	options := metav1.ListOptions{LabelSelector: w.scope.Labels, FieldSelector: w.scope.Fields, Limit: 1}
-	listCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	list, err := resource.List(listCtx, options)
+	options := metav1.ListOptions{LabelSelector: w.scope.Labels, FieldSelector: w.scope.Fields}
 
-	cancel()
+	if w.lastResourceVersion == "" {
+		// The list only supplies the snapshot resourceVersion to start watching from.
+		options.Limit = 1
+		listCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		list, err := resource.List(listCtx, options)
 
-	if err != nil {
-		return err
-	}
+		cancel()
 
-	if list.GetResourceVersion() == "" {
-		return errors.New("resource list has no resourceVersion")
+		if err != nil {
+			return false, err
+		}
+
+		if list.GetResourceVersion() == "" {
+			return false, errors.New("resource list has no resourceVersion")
+		}
+
+		w.lastResourceVersion = list.GetResourceVersion()
 	}
 
 	options.Limit = 0
-	options.ResourceVersion = list.GetResourceVersion()
+	options.ResourceVersion = w.lastResourceVersion
 	options.AllowWatchBookmarks = true
 	timeout := int64(300)
 	options.TimeoutSeconds = &timeout
 
 	stream, err := resource.Watch(ctx, options)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer stream.Stop()
 
 	watcherMu.Lock()
 	if resourceWatchers[w.scope] != w || ctx.Err() != nil {
 		watcherMu.Unlock()
-		return ctx.Err()
+		return false, ctx.Err()
 	}
 
-	w.fenceLocked()
-	w.ready, w.failed = true, false
+	if !w.resuming {
+		w.fenceLocked()
+	}
+
+	w.ready, w.resuming, w.failed = true, false, false
 	watcherMu.Unlock()
 
-	return w.consume(ctx, stream)
+	return w.consumeStream(ctx, stream)
 }
 
 // consume invalidates the cached responses affected by each changed object until the
 // stream closes or fails, or ctx is cancelled.
 func (w *resourceWatcher) consume(ctx context.Context, stream watch.Interface) error {
+	_, err := w.consumeStream(ctx, stream)
+	return err
+}
+
+func (w *resourceWatcher) consumeStream(ctx context.Context, stream watch.Interface) (bool, error) {
+	receivedEvent := false
+
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return receivedEvent, ctx.Err()
 		case event, open := <-stream.ResultChan():
 			if !open {
-				return nil
+				return receivedEvent, nil
 			}
 
-			switch event.Type {
-			case watch.Bookmark:
-			case watch.Added, watch.Modified, watch.Deleted:
-				object, err := meta.Accessor(event.Object)
-				if err != nil {
-					return err
-				}
+			seen, err := w.handleEvent(ctx, event)
+			if seen {
+				receivedEvent = true
+			}
 
-				matched := invalidateCacheKeysForResourceEvent(
-					w.scope.Resource, object.GetNamespace(), object.GetName(), w.scope.Context, w.cache,
-				)
-				if matched && w.observer != nil {
-					w.observer.RecordCacheInvalidation(ctx)
-				}
-			case watch.Error:
-				return errors.New("resource watch failed")
-			default:
-				return errors.New("unexpected resource watch event")
+			if err != nil {
+				return receivedEvent, err
 			}
 		}
+	}
+}
+
+func (w *resourceWatcher) handleEvent(ctx context.Context, event watch.Event) (bool, error) {
+	switch event.Type {
+	case watch.Bookmark:
+		object, err := meta.Accessor(event.Object)
+		if err != nil {
+			return false, nil
+		}
+
+		if rv := object.GetResourceVersion(); rv != "" {
+			w.lastResourceVersion = rv
+		}
+
+		return true, nil
+	case watch.Added, watch.Modified, watch.Deleted:
+		object, err := meta.Accessor(event.Object)
+		if err != nil {
+			return false, err
+		}
+
+		if rv := object.GetResourceVersion(); rv != "" {
+			w.lastResourceVersion = rv
+		}
+
+		matched := invalidateCacheKeysForResourceEvent(
+			w.scope.Resource, object.GetNamespace(), object.GetName(), w.scope.Context, w.cache,
+		)
+		if matched && w.observer != nil {
+			w.observer.RecordCacheInvalidation(ctx)
+		}
+
+		return true, nil
+	case watch.Error:
+		if status, ok := event.Object.(*metav1.Status); ok {
+			return false, fmt.Errorf("resource watch failed: %w", apierrors.FromObject(status))
+		}
+
+		return false, errors.New("resource watch failed")
+	default:
+		return false, errors.New("unexpected resource watch event")
 	}
 }
 
@@ -460,13 +547,14 @@ func retireLocked(w *resourceWatcher) {
 // invalidateWatchLocked marks w as not ready, rejects the reads of its earlier generations
 // and purges the responses stored for its scope. The caller holds watcherMu.
 func invalidateWatchLocked(w *resourceWatcher) {
-	wasReady := w.ready
+	wasActive := w.ready || w.resuming
 	w.ready = false
+	w.resuming = false
 	w.fenceLocked()
 
-	// Responses are stored only while the watch is ready, so a watcher that never
-	// synchronized (or already failed) has nothing to purge from the shared cache.
-	if wasReady {
+	// Responses are stored only while the watch is ready (and preserved while resuming),
+	// so a watcher that never synchronized (or already failed) has nothing to purge.
+	if wasActive {
 		purgeMatching(w.cache, func(key string) bool { scope, ok := scopeForKey(key); return ok && scope == w.scope })
 	}
 }
