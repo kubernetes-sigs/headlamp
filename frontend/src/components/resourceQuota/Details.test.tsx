@@ -42,6 +42,11 @@ describe('getUsageRatio', () => {
     expect(getUsageRatio('limits.cpu', '900m', '1000m')).toBeCloseTo(0.9);
   });
 
+  // The API server returns 1000 as "1k"; parseFloat would read it as 1 core.
+  it('computes ratio for cpu when hard has a k suffix', () => {
+    expect(getUsageRatio('requests.cpu', '500', '1k')).toBeCloseTo(0.5);
+  });
+
   // Memory
   it('computes ratio for memory', () => {
     expect(getUsageRatio('memory', '512Mi', '1Gi')).toBeCloseTo(0.5);
