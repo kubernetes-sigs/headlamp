@@ -69,6 +69,13 @@ export default function ColorPicker({
   const [customColorInput, setCustomColorInput] = React.useState('');
   const [useCustomColor, setUseCustomColor] = React.useState(false);
 
+  // The dialog stays mounted while closed, so reset unsaved custom input each time it opens.
+  const handleEnter = () => {
+    setCustomColorInput('');
+    setUseCustomColor(false);
+  };
+
+  const trimmedCustomColor = customColorInput.trim();
   const isValidAccentColor = (color: string): boolean => !color || isValidCssColor(color);
 
   const handlePresetColorClick = (color: string) => {
@@ -78,14 +85,14 @@ export default function ColorPicker({
   };
 
   const handleApplyCustomColor = () => {
-    if (isValidAccentColor(customColorInput)) {
-      onSelectColor(customColorInput);
+    if (trimmedCustomColor && isValidAccentColor(trimmedCustomColor)) {
+      onSelectColor(trimmedCustomColor);
       onClose();
     }
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm">
+    <Dialog open={open} onClose={onClose} TransitionProps={{ onEnter: handleEnter }} maxWidth="sm">
       <DialogTitle>{t('translation|Choose Accent Color')}</DialogTitle>
       <DialogContent>
         <Box sx={{ pt: 1 }}>
@@ -141,7 +148,7 @@ export default function ColorPicker({
               variant="outlined"
               size="small"
               helperText={t('translation|Hex, rgb(), or rgba()')}
-              error={!!customColorInput && !isValidAccentColor(customColorInput)}
+              error={!!trimmedCustomColor && !isValidAccentColor(trimmedCustomColor)}
               sx={{ mt: 1 }}
             />
           )}
@@ -155,7 +162,7 @@ export default function ColorPicker({
           <Button
             variant="contained"
             onClick={handleApplyCustomColor}
-            disabled={!customColorInput || !isValidAccentColor(customColorInput)}
+            disabled={!trimmedCustomColor || !isValidAccentColor(trimmedCustomColor)}
           >
             {t('translation|Apply')}
           </Button>
