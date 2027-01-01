@@ -52,7 +52,7 @@ export default function IngressClassList() {
             const params = ingressClass.spec?.parameters;
             if (!params) return '';
             const { kind, apiGroup, name } = params;
-            return apiGroup ? `${kind}.${apiGroup}/${name}` : name;
+            return apiGroup ? `${kind}.${apiGroup}/${name}` : `${kind}/${name}`;
           },
         },
         'labels',
