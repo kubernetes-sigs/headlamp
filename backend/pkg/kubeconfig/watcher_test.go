@@ -928,10 +928,6 @@ func TestWatcherFollowsDeepSymlinkTarget(t *testing.T) {
 }
 
 func TestWatchRejectsRetargetedPersistenceAlias(t *testing.T) {
-	if os.Getenv("HEADLAMP_RUN_INTEGRATION_TESTS") != "true" {
-		t.Skip("skipping integration test")
-	}
-
 	dir := t.TempDir()
 	trustedPath := filepath.Join(dir, "trusted")
 	excludedPath := filepath.Join(dir, "dynamic")
@@ -1184,10 +1180,6 @@ func TestReloadWaitsForKubeconfigPublicationLock(t *testing.T) {
 
 //nolint:funlen // Integration test function covering file watcher events across multiple kubeconfigs.
 func TestWatchAndLoadFiles(t *testing.T) {
-	if os.Getenv("HEADLAMP_RUN_INTEGRATION_TESTS") != "true" {
-		t.Skip("skipping integration test")
-	}
-
 	dir := t.TempDir()
 	paths := []string{filepath.Join(dir, "kubeconfig1"), filepath.Join(dir, "kubeconfig2")}
 
@@ -1300,10 +1292,6 @@ func TestWatchAndLoadFiles(t *testing.T) {
 //
 //nolint:funlen // Integration test covering the full watch -> remove -> sync flow.
 func TestWatchFileRemovalRemovesContexts(t *testing.T) {
-	if os.Getenv("HEADLAMP_RUN_INTEGRATION_TESTS") != "true" {
-		t.Skip("skipping integration test")
-	}
-
 	src, err := os.ReadFile("./test_data/kubeconfig1")
 	require.NoError(t, err)
 
@@ -1641,10 +1629,6 @@ func TestReAddMissingFilesReloadsRecreatedCredentialFile(t *testing.T) {
 // sees the token file change, reloads the contexts, and the proxy then sends
 // the new token.
 func TestWatchAndLoadReferencedCredentialFiles(t *testing.T) {
-	if os.Getenv("HEADLAMP_RUN_INTEGRATION_TESTS") != "true" {
-		t.Skip("skipping integration test")
-	}
-
 	seen := make(chan string, 10)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen <- r.Header.Get("Authorization")
@@ -1699,10 +1683,6 @@ func TestWatchAndLoadReferencedCredentialFiles(t *testing.T) {
 }
 
 func TestRemoveContextWithSharedCluster(t *testing.T) {
-	if os.Getenv("HEADLAMP_RUN_INTEGRATION_TESTS") != "true" {
-		t.Skip("skipping integration test")
-	}
-
 	tempDir := t.TempDir()
 	kubeconfigPath := filepath.Join(tempDir, "kubeconfig")
 	config := clientcmdapi.NewConfig()
