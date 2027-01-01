@@ -287,6 +287,8 @@
   "Debug Image": "",
   "Debug Pod": "تصحيح Pod",
   "Debug Pod: {{ name }}": "",
+  "Debug pod is not available for pods in {{ phase }} phase": "",
+  "Debug pod is not available while the pod is terminating": "",
   "Debug: {{ itemName }}": "تصحيح: {{ itemName }}",
   "Decrement": "تقليل",
   "Default": "افتراضي",

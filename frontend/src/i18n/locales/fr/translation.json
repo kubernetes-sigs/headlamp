@@ -287,6 +287,8 @@
   "Debug Image": "Image de débogage",
   "Debug Pod": "Déboguer le pod",
   "Debug Pod: {{ name }}": "Déboguer le pod : {{ name }}",
+  "Debug pod is not available for pods in {{ phase }} phase": "",
+  "Debug pod is not available while the pod is terminating": "",
   "Debug: {{ itemName }}": "Débogage : {{ itemName }}",
   "Decrement": "Décrémenter",
   "Default": "Par défaut",

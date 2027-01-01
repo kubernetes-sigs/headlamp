@@ -287,6 +287,8 @@
   "Debug Image": "",
   "Debug Pod": "Debug Pod",
   "Debug Pod: {{ name }}": "",
+  "Debug pod is not available for pods in {{ phase }} phase": "",
+  "Debug pod is not available while the pod is terminating": "",
   "Debug: {{ itemName }}": "Debug: {{ itemName }}",
   "Decrement": "Decrement",
   "Default": "Default",

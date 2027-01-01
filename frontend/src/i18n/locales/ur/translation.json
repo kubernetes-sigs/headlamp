@@ -287,6 +287,8 @@
   "Debug Image": "",
   "Debug Pod": "ڈیبگ پوڈ",
   "Debug Pod: {{ name }}": "",
+  "Debug pod is not available for pods in {{ phase }} phase": "",
+  "Debug pod is not available while the pod is terminating": "",
   "Debug: {{ itemName }}": "ڈیبگ: {{ itemName }}",
   "Decrement": "کم کریں",
   "Default": "ڈیفالٹ",

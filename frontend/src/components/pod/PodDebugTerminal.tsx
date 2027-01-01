@@ -92,6 +92,34 @@ function generateContainerName(item: Pod): string {
   return 'headlamp-debug';
 }
 
+const NON_DEBUGGABLE_POD_PHASES = ['Succeeded', 'Failed', 'Unknown'] as const;
+export type NonDebuggablePodState = 'Terminating' | (typeof NON_DEBUGGABLE_POD_PHASES)[number];
+
+/**
+ * Returns the non-debuggable state of a pod if it cannot accept ephemeral debug containers,
+ * or null if debugging is allowed.
+ */
+export function getNonDebuggablePodState(item: Pod | null): NonDebuggablePodState | null {
+  if (!item) {
+    return null;
+  }
+  if (item.metadata?.deletionTimestamp) {
+    return 'Terminating';
+  }
+  const phase = item.status?.phase;
+  if (phase && (NON_DEBUGGABLE_POD_PHASES as readonly string[]).includes(phase)) {
+    return phase as (typeof NON_DEBUGGABLE_POD_PHASES)[number];
+  }
+  return null;
+}
+
+function getNonDebuggablePodErrorMessage(state: NonDebuggablePodState): string {
+  if (state === 'Terminating') {
+    return 'Pod is terminating and cannot be debugged';
+  }
+  return `Pod is in ${state} phase and cannot be debugged`;
+}
+
 /**
  * Creates an ephemeral debug container and waits for it to be ready.
  * Polls pod status up to 30 times (30 seconds) for container to reach running state.
@@ -113,6 +141,11 @@ async function debugPod(
   targetContainerName?: string
 ) {
   try {
+    const initialNonDebuggableState = getNonDebuggablePodState(item);
+    if (initialNonDebuggableState) {
+      throw new Error(getNonDebuggablePodErrorMessage(initialNonDebuggableState));
+    }
+
     // Add ephemeral container to the pod
     await item.addEphemeralContainer(containerName, debugImage, ['sh'], targetContainerName);
 
@@ -137,7 +170,11 @@ async function debugPod(
           item.getName(),
           item.getNamespace(),
           (err: any) => {
-            if (err) reject(err);
+            if (err) {
+              isRead = true;
+              cancel?.();
+              reject(err);
+            }
           },
           {
             cluster: item.cluster || undefined,
@@ -147,6 +184,11 @@ async function debugPod(
           if (isRead) cancelStream();
         });
       });
+
+      const updatedNonDebuggableState = getNonDebuggablePodState(updatedPod);
+      if (updatedNonDebuggableState) {
+        throw new Error(getNonDebuggablePodErrorMessage(updatedNonDebuggableState));
+      }
 
       // Check if ephemeral container is running
       const ephemeralStatus = updatedPod.status?.ephemeralContainerStatuses?.find(
@@ -192,6 +234,7 @@ export function PodDebugTerminal(props: PodDebugTerminalProps) {
   const { t } = useTranslation(['translation']);
   const { enqueueSnackbar } = useSnackbar();
   const [terminalContainerRef, setTerminalContainerRef] = useState<HTMLElement | null>(null);
+  const [hasError, setHasError] = useState(false);
   const exitSentRef = useRef(false);
   const pendingExitRef = useRef(false);
   const containerCreatedRef = useRef(false);
@@ -208,8 +251,11 @@ export function PodDebugTerminal(props: PodDebugTerminalProps) {
 
   const connectStream = useCallback(
     async (onDataCallback: (data: ArrayBuffer) => void, onConnect: () => void) => {
+      setHasError(false);
+
       const cluster = getCluster();
       if (!cluster) {
+        setHasError(true);
         enqueueSnackbar(t('translation|No cluster selected'), { variant: 'error' });
         return { stream: null };
       }
@@ -221,6 +267,7 @@ export function PodDebugTerminal(props: PodDebugTerminalProps) {
       const isEnabled = config?.isEnabled ?? true;
 
       if (!isEnabled) {
+        setHasError(true);
         enqueueSnackbar(t('translation|Pod debug is disabled in settings'), {
           variant: 'error',
         });
@@ -261,6 +308,7 @@ export function PodDebugTerminal(props: PodDebugTerminalProps) {
         );
 
         if (!readyContainerName) {
+          setHasError(true);
           return { stream: null };
         }
 
@@ -441,13 +489,15 @@ export function PodDebugTerminal(props: PodDebugTerminalProps) {
         },
       })}
     >
-      <Box sx={{ p: 1 }}>
-        <Typography variant="body2" color="text.secondary">
-          {t(
-            'translation|Press Ctrl+D or type "exit" to terminate the ephemeral container. If you don\'t, the container will stay running.'
-          )}
-        </Typography>
-      </Box>
+      {!hasError && (
+        <Box sx={{ p: 1 }}>
+          <Typography variant="body2" color="text.secondary">
+            {t(
+              'translation|Press Ctrl+D or type "exit" to terminate the ephemeral container. If you don\'t, the container will stay running.'
+            )}
+          </Typography>
+        </Box>
+      )}
       <Box
         sx={theme => ({
           paddingTop: theme.spacing(1),

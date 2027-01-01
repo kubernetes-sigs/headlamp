@@ -287,6 +287,8 @@
   "Debug Image": "Ladicí image",
   "Debug Pod": "Ladit pod",
   "Debug Pod: {{ name }}": "",
+  "Debug pod is not available for pods in {{ phase }} phase": "",
+  "Debug pod is not available while the pod is terminating": "",
   "Debug: {{ itemName }}": "Ladit: {{ itemName }}",
   "Decrement": "Snížení",
   "Default": "Výchozí",

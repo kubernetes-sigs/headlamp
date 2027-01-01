@@ -35,7 +35,7 @@ import { Activity } from '../activity/Activity';
 import type { ActivityState } from '../activity/activitySlice';
 import ActionButton from '../common/ActionButton';
 import { AuthVisible } from '../common/Resource';
-import { PodDebugTerminal } from './PodDebugTerminal';
+import { getNonDebuggablePodState, PodDebugTerminal } from './PodDebugTerminal';
 
 /**
  * Props for PodDebugAction.
@@ -91,6 +91,17 @@ export function PodDebugAction(props: PodDebugActionProps) {
     return null;
   }
 
+  const nonDebuggableState = getNonDebuggablePodState(item);
+  const isDebugDisabled = nonDebuggableState !== null;
+  const debugButtonTooltip =
+    nonDebuggableState === 'Terminating'
+      ? t('translation|Debug pod is not available while the pod is terminating')
+      : nonDebuggableState
+      ? t('translation|Debug pod is not available for pods in {{ phase }} phase', {
+          phase: nonDebuggableState,
+        })
+      : undefined;
+
   const containers = item.spec.containers || [];
 
   function launchDebugTerminal(targetContainer?: string) {
@@ -118,6 +129,10 @@ export function PodDebugAction(props: PodDebugActionProps) {
   }
 
   function handleDebugClick() {
+    if (isDebugDisabled) {
+      return;
+    }
+
     // If only one regular container, auto-target it without showing dialog.
     // Init containers are not considered here since they are typically not
     // running application processes that users would want to debug.
@@ -133,6 +148,9 @@ export function PodDebugAction(props: PodDebugActionProps) {
 
   function handleStartDebug() {
     setDialogOpen(false);
+    if (isDebugDisabled) {
+      return;
+    }
     launchDebugTerminal(selectedContainer || undefined);
   }
 
@@ -141,8 +159,12 @@ export function PodDebugAction(props: PodDebugActionProps) {
       <AuthVisible item={item} authVerb="get" subresource="attach">
         <ActionButton
           description={t('translation|Debug Pod')}
+          longDescription={debugButtonTooltip}
           icon="mdi:bug"
           onClick={handleDebugClick}
+          iconButtonProps={{
+            disabled: isDebugDisabled,
+          }}
         />
         <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="xs" fullWidth>
           <DialogTitle>
@@ -178,7 +200,7 @@ export function PodDebugAction(props: PodDebugActionProps) {
           </DialogContent>
           <DialogActions>
             <Button onClick={() => setDialogOpen(false)}>{t('translation|Cancel')}</Button>
-            <Button variant="contained" onClick={handleStartDebug}>
+            <Button variant="contained" onClick={handleStartDebug} disabled={isDebugDisabled}>
               {t('translation|Start Debug')}
             </Button>
           </DialogActions>
