@@ -131,7 +131,8 @@ export function RollbackButton(props: RollbackButtonProps) {
   return (
     <AuthVisible
       item={item}
-      authVerb="update"
+      // rollback() sends a JSON patch to the resource, so RBAC needs the patch verb.
+      authVerb="patch"
       onError={(err: Error) => {
         console.error(`Error while getting authorization for rollback button in ${item}:`, err);
       }}
