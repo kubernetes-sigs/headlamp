@@ -316,7 +316,7 @@
   "Description": "Description",
   "Desired number of pod replicas": "Nombre souhaité de répliques de Pod",
   "Desired number of replicas:": "Nombre souhaité de réplique(s) :",
-  "Desired//context:pods": "Actuels",
+  "Desired//context:pods": "Souhaités",
   "Desired//context:replicas": "Souhaités",
   "Desired: {{ replicas }}": "Souhaitées : {{ replicas }}",
   "Details": "Détails",
