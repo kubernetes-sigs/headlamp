@@ -91,6 +91,7 @@ const LabelAndCheckbox = ({
       checked={checked}
       indeterminate={indeterminate}
       size="small"
+      inputProps={{ 'aria-label': label }}
       onClick={e => {
         e.stopPropagation();
         onClick();
@@ -138,6 +139,7 @@ function ApiResourceGroup({
       <NodeHeader
         role="button"
         tabIndex={0}
+        aria-expanded={isActive}
         onClick={() => setActiveItemId(isActive ? undefined : name)}
         onKeyDown={e => {
           if (e.key === 'Enter' || e.key === ' ') {

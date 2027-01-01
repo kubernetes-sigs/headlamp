@@ -119,6 +119,24 @@ describe('ApiResourcesView', () => {
     mockCallbacks.kubeIconRender.mockClear();
   });
 
+  it('exposes accessible names for group and resource checkboxes and group expansion state', async () => {
+    const { user } = renderPicker();
+    await openPicker(user);
+
+    expect(screen.getByRole('checkbox', { name: 'core' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'apps' })).toBeInTheDocument();
+    expect(getGroupHeader('apps')).toHaveAttribute('aria-expanded', 'false');
+
+    await expandGroup(user, 'apps');
+    expect(getGroupHeader('apps')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('checkbox', { name: 'Deployment' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'StatefulSet' })).toBeInTheDocument();
+
+    await expandGroup(user, 'apps');
+    expect(getGroupHeader('apps')).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('checkbox', { name: 'Deployment' })).not.toBeInTheDocument();
+  });
+
   describe('Trigger button and popover', () => {
     it('renders the trigger button and keeps the popover closed initially', () => {
       renderPicker();
