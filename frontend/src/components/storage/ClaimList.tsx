@@ -24,6 +24,8 @@ import { sortByCapacity } from './sortByCapacity';
 
 export default function VolumeClaimList() {
   const { t } = useTranslation(['glossary', 'translation']);
+  const storageClassLabel = (name: string | undefined) =>
+    name === '' ? t('translation|No StorageClass') : name ?? t('translation|Unassigned');
 
   return (
     <ResourceListView
@@ -36,11 +38,11 @@ export default function VolumeClaimList() {
           id: 'className',
           label: t('Class Name'),
           filterVariant: 'multi-select',
-          getValue: volumeClaim => volumeClaim.spec?.storageClassName,
+          getValue: volumeClaim => storageClassLabel(volumeClaim.spec?.storageClassName),
           render: volumeClaim => {
             const name = volumeClaim.spec?.storageClassName;
             if (!name) {
-              return '';
+              return storageClassLabel(name);
             }
             return (
               <Link
