@@ -452,12 +452,13 @@ export class MCPToolStateStore {
       for (const toolInfo of toolsInfo) {
         const toolName = toolInfo.name;
 
-        // Check if this tool existed in the old config to preserve enabled state and usage count
+        // Check if this tool existed in the old config to preserve enabled state and usage stats
         const oldToolState = this.config[serverName]?.[toolName];
 
         newConfig[serverName][toolName] = {
           enabled: oldToolState?.enabled ?? true, // Preserve enabled state or default to true
           usageCount: oldToolState?.usageCount ?? 0, // Preserve usage count or default to 0
+          lastUsed: oldToolState?.lastUsed, // Preserve last used time, unset if never used
           inputSchema: toolInfo.inputSchema || null,
           description: toolInfo.description || '',
         };

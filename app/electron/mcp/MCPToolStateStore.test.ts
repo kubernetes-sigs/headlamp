@@ -428,6 +428,29 @@ describe('initConfigFromClientTools', () => {
     expect((p as any).inputSchema).toEqual({ type: 'string' });
     expect((p as any).description).toBe('new desc');
   });
+
+  it('preserves lastUsed when tools are initialized again after a restart', async () => {
+    const beforeRestart = new MCPToolStateStore(toolStatePath);
+    await beforeRestart.initialize();
+    beforeRestart.recordToolUsage('myServer', 'usedTool');
+    const lastUsed = beforeRestart.getToolStats('myServer', 'usedTool')?.lastUsed;
+    expect(lastUsed).toBeInstanceOf(Date);
+
+    const afterRestart = new MCPToolStateStore(toolStatePath);
+    await afterRestart.initialize();
+    const clientTools: any[] = [
+      { name: 'myServer__usedTool', description: 'used' },
+      { name: 'myServer__unusedTool', description: 'unused' },
+    ];
+    afterRestart.initConfigFromClientTools(clientTools);
+
+    const used = afterRestart.getToolStats('myServer', 'usedTool');
+    expect(used?.usageCount).toBe(1);
+    // The date is a string once it has been loaded from the JSON file.
+    expect(used?.lastUsed).toBe(lastUsed?.toISOString());
+    // A tool that was never used has no last used time.
+    expect(afterRestart.getToolStats('myServer', 'unusedTool')?.lastUsed).toBeUndefined();
+  });
 });
 
 describe('validateToolArgs', () => {
