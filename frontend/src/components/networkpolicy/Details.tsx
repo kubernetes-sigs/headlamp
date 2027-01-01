@@ -69,6 +69,18 @@ export function NetworkPolicyDetails(props: {
     );
   }
 
+  /**
+   * Whether the policy applies to a direction. The API server fills in policyTypes; without
+   * them the API defaults apply: always Ingress, and Egress if there are egress rules.
+   */
+  function isAffected(networkPolicy: NetworkPolicy, direction: 'Ingress' | 'Egress') {
+    const { policyTypes } = networkPolicy;
+    if (!policyTypes.length) {
+      return direction === 'Ingress' || !!networkPolicy.spec?.egress?.length;
+    }
+    return policyTypes.includes(direction);
+  }
+
   function PodSelector(props: { networkPolicy: NetworkPolicy }) {
     const { networkPolicy } = props;
     return prepareMatchLabelsAndExpressions(
@@ -170,8 +182,20 @@ export function NetworkPolicyDetails(props: {
     );
   }
 
-  function Ingress(props: { ingress: NetworkPolicyIngressRule[] }) {
-    const { ingress } = props;
+  function Ingress(props: { ingress: NetworkPolicyIngressRule[]; isAffected: boolean }) {
+    const { ingress, isAffected } = props;
+
+    if (!isAffected || !ingress.length) {
+      return (
+        <SectionBox title={t('Ingress')}>
+          <Typography>
+            {isAffected
+              ? t('translation|None (selected pods are isolated for ingress connectivity)')
+              : t('translation|Not affecting ingress traffic')}
+          </Typography>
+        </SectionBox>
+      );
+    }
 
     return (
       <>
@@ -192,8 +216,20 @@ export function NetworkPolicyDetails(props: {
     );
   }
 
-  function Egress(props: { egress: NetworkPolicyEgressRule[] }) {
-    const { egress } = props;
+  function Egress(props: { egress: NetworkPolicyEgressRule[]; isAffected: boolean }) {
+    const { egress, isAffected } = props;
+
+    if (!isAffected || !egress.length) {
+      return (
+        <SectionBox title={t('Egress')}>
+          <Typography>
+            {isAffected
+              ? t('translation|None (selected pods are isolated for egress connectivity)')
+              : t('translation|Not affecting egress traffic')}
+          </Typography>
+        </SectionBox>
+      );
+    }
 
     return (
       <>
@@ -238,11 +274,18 @@ export function NetworkPolicyDetails(props: {
         item && [
           {
             id: 'networkpolicy-ingress',
-            section: <Ingress ingress={item.spec?.ingress ?? []} />,
+            section: (
+              <Ingress
+                ingress={item.spec?.ingress ?? []}
+                isAffected={isAffected(item, 'Ingress')}
+              />
+            ),
           },
           {
             id: 'networkpolicy-egress',
-            section: <Egress egress={item.spec?.egress ?? []} />,
+            section: (
+              <Egress egress={item.spec?.egress ?? []} isAffected={isAffected(item, 'Egress')} />
+            ),
           },
         ]
       }
