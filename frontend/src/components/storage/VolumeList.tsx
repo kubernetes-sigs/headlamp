@@ -23,6 +23,12 @@ import LightTooltip from '../common/Tooltip/TooltipLight';
 import { compareCapacity } from './sortByCapacity';
 import { makePVStatusLabel } from './VolumeDetails';
 
+function claimLabel(volume: PersistentVolume) {
+  const { namespace, name } = volume.spec?.claimRef ?? {};
+  if (!name) return '';
+  return namespace ? `${namespace}/${name}` : name;
+}
+
 export default function VolumeList() {
   const { t } = useTranslation(['glossary', 'translation']);
 
@@ -90,7 +96,7 @@ export default function VolumeList() {
         {
           id: 'claim',
           label: t('Claim'),
-          getValue: volume => volume.spec?.claimRef?.name ?? '',
+          getValue: claimLabel,
           render: volume => {
             const claim = volume.spec.claimRef?.name;
             if (!claim) {
@@ -105,7 +111,7 @@ export default function VolumeList() {
                 activeCluster={volume.cluster}
                 tooltip
               >
-                {claim}
+                {claimLabel(volume)}
               </Link>
             );
           },

@@ -49,6 +49,25 @@ describe('VolumeList', () => {
     mockResourceListView.mockReset();
   });
 
+  it('distinguishes claims with the same name in different namespaces', () => {
+    render(<VolumeList />);
+    const props = mockResourceListView.mock.calls[0][0];
+    const claim = props.columns.find((column: any) => column.id === 'claim');
+    const pv = volume('pv');
+
+    expect(claim.getValue(pv)).toBe('');
+    expect(claim.render(pv)).toBeNull();
+
+    for (const namespace of ['team-a', 'team-b', undefined]) {
+      pv.spec.claimRef = { namespace, name: 'data' };
+      const label = namespace ? namespace + '/data' : 'data';
+      expect(claim.getValue(pv)).toBe(label);
+      const link = claim.render(pv);
+      expect(link.props.children).toBe(label);
+      expect(link.props.params).toEqual({ namespace, name: 'data' });
+    }
+  });
+
   it('sorts the Capacity column by size, not as text', () => {
     render(<VolumeList />);
 
