@@ -15,7 +15,7 @@
  */
 
 import { act, render, waitFor } from '@testing-library/react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
 import { GraphEdge, GraphNode, GraphSource, Relation } from '../graph/graphModel';
 import {
@@ -29,9 +29,17 @@ import {
   useSources,
 } from './GraphSources';
 
-vi.mock('lodash', () => ({
-  throttle: (callback: (...args: any[]) => unknown) => callback,
-}));
+const mocks = vi.hoisted(() => ({ useRealThrottle: false }));
+
+vi.mock('lodash', async importOriginal => {
+  const { throttle } = await importOriginal<typeof import('lodash')>();
+  return {
+    throttle: (callback: (...args: any[]) => unknown, wait: number) =>
+      mocks.useRealThrottle
+        ? throttle(callback, wait)
+        : Object.assign((...args: any[]) => callback(...args), { flush: () => {} }),
+  };
+});
 
 const object = (uid: string, ownerReferences?: { uid: string }[]) =>
   ({ metadata: { uid, ownerReferences } } as KubeObject);
@@ -421,5 +429,64 @@ describe('GraphSourceManager', () => {
         label: undefined,
       },
     ]);
+  });
+
+  describe('with the real throttle', () => {
+    let setSlowData: (data: { nodes: GraphNode[] } | null) => void;
+    const useSlowSource = () => {
+      const [data, setData] = useState<{ nodes: GraphNode[] } | null>(null);
+      useEffect(() => {
+        setSlowData = setData;
+      }, []);
+      return data;
+    };
+    const shownNodeIds = () => context.nodes.map(node => node.id);
+
+    beforeEach(() => {
+      mocks.useRealThrottle = true;
+      vi.useFakeTimers();
+      render(
+        <GraphSourceManager
+          sources={[
+            source('fast', { nodes: [{ id: 'fast-node' }] }),
+            source('slow', null, { hook: useSlowSource }),
+          ]}
+          relations={[]}
+        >
+          <Probe />
+        </GraphSourceManager>
+      );
+      act(() => void vi.advanceTimersByTime(100));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      mocks.useRealThrottle = false;
+    });
+
+    it('shows the graph as soon as the last source has loaded, then throttles updates', () => {
+      expect(context.isLoading).toBe(true);
+
+      act(() => setSlowData({ nodes: [{ id: 'slow-node' }] }));
+      expect(context.isLoading).toBe(false);
+      expect(shownNodeIds()).toEqual(['fast-node', 'slow-node']);
+
+      act(() => setSlowData({ nodes: [{ id: 'updated-node' }] }));
+      expect(shownNodeIds()).toEqual(['fast-node', 'slow-node']);
+      act(() => void vi.advanceTimersByTime(1000));
+      expect(shownNodeIds()).toEqual(['fast-node', 'updated-node']);
+    });
+
+    it('shows a reload right away while updates are being throttled', () => {
+      act(() => setSlowData({ nodes: [{ id: 'slow-node' }] }));
+      act(() => setSlowData({ nodes: [{ id: 'updated-node' }] }));
+
+      act(() => setSlowData(null));
+      expect(context.isLoading).toBe(true);
+
+      act(() => setSlowData({ nodes: [{ id: 'reloaded-node' }] }));
+      expect(context.isLoading).toBe(false);
+      expect(shownNodeIds()).toEqual(['fast-node', 'reloaded-node']);
+    });
   });
 });
