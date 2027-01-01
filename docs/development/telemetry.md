@@ -41,7 +41,7 @@ Telemetry can be configured with CLI flags or environment variables. Environment
 | Flag | Environment variable | Default | Description |
 |------|---------------------|---------|-------------|
 | `--service-name` | `HEADLAMP_CONFIG_SERVICE_NAME` | `headlamp` | OpenTelemetry service name |
-| `--service-version` | `HEADLAMP_CONFIG_SERVICE_VERSION` | `0.30.0` | Service version resource attribute |
+| `--service-version` | `HEADLAMP_CONFIG_SERVICE_VERSION` | the Headlamp version | Service version resource attribute |
 | `--tracing-enabled` | `HEADLAMP_CONFIG_TRACING_ENABLED` | `false` | Enable distributed tracing |
 | `--metrics-enabled` | `HEADLAMP_CONFIG_METRICS_ENABLED` | `false` | Enable metrics and `/metrics` endpoint |
 | `--otlp-endpoint` | `HEADLAMP_CONFIG_OTLP_ENDPOINT` | `localhost:4317` | OTLP collector endpoint (host:port) |
