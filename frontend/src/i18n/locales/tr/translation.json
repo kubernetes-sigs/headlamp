@@ -224,6 +224,7 @@
   "Container command": "Kapsayıcı komutu",
   "Container image": "Kapsayıcı görüntüsü",
   "Container name": "Kapsayıcı adı",
+  "Container names must be unique": "",
   "Container port": "Kapsayıcı bağlantı noktası",
   "Container was terminated due to OOMKilled (Out of Memory)": "",
   "Container: {{ container }}": "",

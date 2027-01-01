@@ -224,6 +224,7 @@
   "Container command": "",
   "Container image": "صورة الحاوية",
   "Container name": "اسم الحاوية",
+  "Container names must be unique": "",
   "Container port": "منفذ الحاوية",
   "Container was terminated due to OOMKilled (Out of Memory)": "",
   "Container: {{ container }}": "",
