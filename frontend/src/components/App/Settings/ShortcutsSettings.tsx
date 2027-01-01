@@ -39,6 +39,29 @@ import {
 import { Dialog } from '../../common/Dialog';
 import NameValueTable from '../../common/NameValueTable';
 
+/**
+ * Characters that react-hotkeys-hook cannot match by name: `,` and `+` split its
+ * shortcut strings, and it reads `-` and `#` as other keys. A shortcut saved with one
+ * of them never fires, so these are recorded by the physical key (`event.code`).
+ */
+const KEYS_RECORDED_BY_CODE = new Set([',', '+', '-', '#']);
+
+/**
+ * Returns the name to record for a pressed key: the physical key for the characters
+ * react-hotkeys-hook cannot match, in the form it derives from `event.code` (Comma →
+ * comma, Equal → equal, Digit3 → 3, NumpadAdd → add), and the character otherwise.
+ *
+ * @param key - The lowercased `event.key`.
+ * @param code - The `event.code` of the pressed key.
+ * @returns The key name to store in the shortcut.
+ */
+export function recordedKeyName(key: string, code: string): string {
+  if (!KEYS_RECORDED_BY_CODE.has(key) || !code) {
+    return key;
+  }
+  return code.toLowerCase().replace(/key|digit|numpad|arrow/, '');
+}
+
 interface ShortcutEditorProps {
   shortcut: ShortcutConfig;
   isEditing: boolean;
@@ -101,7 +124,7 @@ function ShortcutEditor({
       if (event.altKey) parts.push('alt');
       if (event.metaKey) parts.push('meta');
 
-      let keyName = key;
+      let keyName = recordedKeyName(key, event.code);
       if (key === ' ') keyName = 'space';
       if (key === 'arrowup') keyName = 'ArrowUp';
       if (key === 'arrowdown') keyName = 'ArrowDown';

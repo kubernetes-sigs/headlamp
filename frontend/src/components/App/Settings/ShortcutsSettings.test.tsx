@@ -16,10 +16,11 @@
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
+import { useShortcut } from '../../../lib/useShortcut';
 import { resetAllShortcuts, setShortcutsDialogOpen } from '../../../redux/shortcutsSlice';
 import defaultStore from '../../../redux/stores/store';
 import { TestContext } from '../../../test';
-import ShortcutsSettings from './ShortcutsSettings';
+import ShortcutsSettings, { recordedKeyName } from './ShortcutsSettings';
 
 let mockLang = 'en';
 let changeLanguageMock: (lang: string) => void;
@@ -212,5 +213,77 @@ describe('ShortcutsSettings Editing and Controls', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByPlaceholderText('Press keys...')).not.toBeInTheDocument();
+  });
+});
+
+describe('recordedKeyName', () => {
+  it.each([
+    [',', 'Comma', 'comma'],
+    ['-', 'Minus', 'minus'],
+    ['-', 'NumpadSubtract', 'subtract'],
+    ['+', 'Equal', 'equal'],
+    ['+', 'NumpadAdd', 'add'],
+    ['#', 'Digit3', '3'],
+    ['#', 'Backslash', 'backslash'],
+  ])('records %j on %s as %j', (key, code, expected) => {
+    expect(recordedKeyName(key, code)).toBe(expected);
+  });
+
+  it.each([
+    ['k', 'KeyK'],
+    ['.', 'Period'],
+    [';', 'Semicolon'],
+    ['/', 'Slash'],
+    ['!', 'Digit1'],
+  ])('keeps %j on %s as the character', (key, code) => {
+    expect(recordedKeyName(key, code)).toBe(key);
+  });
+
+  it('keeps the character when the event has no code', () => {
+    expect(recordedKeyName(',', '')).toBe(',');
+  });
+});
+
+describe('ShortcutsSettings recorded shortcuts fire', () => {
+  function ShortcutProbe({ onFire }: { onFire: () => void }) {
+    useShortcut('GLOBAL_SEARCH', onFire);
+    return null;
+  }
+
+  beforeEach(() => {
+    mockLang = 'en';
+    defaultStore.dispatch(resetAllShortcuts());
+    defaultStore.dispatch(setShortcutsDialogOpen(true));
+  });
+
+  afterAll(() => {
+    defaultStore.dispatch(resetAllShortcuts());
+  });
+
+  it.each([
+    ['Ctrl + ,', { key: ',', code: 'Comma', ctrlKey: true }, 'ctrl+comma'],
+    ['Ctrl + -', { key: '-', code: 'Minus', ctrlKey: true }, 'ctrl+minus'],
+    ['Shift + =', { key: '+', code: 'Equal', shiftKey: true }, 'shift+equal'],
+    ['Shift + 3', { key: '#', code: 'Digit3', shiftKey: true }, 'shift+3'],
+    ['Ctrl + .', { key: '.', code: 'Period', ctrlKey: true }, 'ctrl+.'],
+  ])('saves %s so that pressing it again fires the shortcut', (display, keyEvent, stored) => {
+    const onFire = vi.fn();
+    render(
+      <TestContext store={defaultStore}>
+        <ShortcutsSettings />
+        <ShortcutProbe onFire={onFire} />
+      </TestContext>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '/' }));
+    const input = screen.getByPlaceholderText('Press keys...');
+    fireEvent.keyDown(input, keyEvent);
+    expect(input).toHaveValue(display);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(defaultStore.getState().shortcuts.shortcuts.GLOBAL_SEARCH.key).toBe(stored);
+
+    fireEvent.keyDown(document, keyEvent);
+    fireEvent.keyUp(document, keyEvent);
+    expect(onFire).toHaveBeenCalledTimes(1);
   });
 });
