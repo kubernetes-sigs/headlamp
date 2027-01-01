@@ -34,10 +34,12 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useHistory } from 'react-router';
 import Namespace from '../../lib/k8s/namespace';
 import K8sNode from '../../lib/k8s/node';
 import { useTypedSelector } from '../../redux/hooks';
 import { selectEffectiveSettings } from '../../settings/useAdminSettings';
+import { Activity } from '../activity/Activity';
 import { NamespacesAutocomplete } from '../common/NamespacesAutocomplete';
 import { MAP_PERFORMANCE_FEATURES_ENABLED } from './config';
 import { filterGraph, filterGraphIncremental, GraphFilter } from './graph/graphFiltering';
@@ -170,14 +172,66 @@ function GraphViewContent({
   );
   const setSelectedNodeId = useCallback(
     (id: string | undefined) => {
-      if (id === 'root') {
-        _setSelectedNodeId(undefined);
-        return;
-      }
-      _setSelectedNodeId(id);
+      _setSelectedNodeId(id === 'root' ? undefined : id);
     },
     [_setSelectedNodeId]
   );
+
+  // The details panel and the ?node= history entry are two views of the same selection,
+  // so keep them in sync: closing the panel pops the entry that opened it, and popping it
+  // (Back) closes the panel. Without this, Back only cleared the highlight of an
+  // already-closed panel and looked like a no-op.
+  const history = useHistory();
+  // A taskbar click minimizes the panel instead of removing it, which counts as closed too.
+  const panelState = useTypedSelector(state => {
+    const panel = selectedNodeId ? state.activity.activities[selectedNodeId] : undefined;
+    return !panel ? 'closed' : panel.minimized ? 'minimized' : 'open';
+  });
+  const isPanelOpen = panelState === 'open';
+  const panelNodeId = useRef<string | undefined>(undefined);
+  // Key of the ?node= entry opening the panel pushed. None when the node came from a
+  // direct link or was already selected, and popping then would leave the Map.
+  const panelEntryKey = useRef<string | undefined>(undefined);
+  // A minimized panel stays in the taskbar, so clearing its selection must not close it.
+  const keepActivityId = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (isPanelOpen) {
+      if (panelNodeId.current !== selectedNodeId) {
+        panelNodeId.current = selectedNodeId;
+        panelEntryKey.current = history.action === 'PUSH' ? history.location.key : undefined;
+      }
+      return;
+    }
+    const closedId = panelNodeId.current;
+    panelNodeId.current = undefined;
+    // Panel closed while its node is still selected: undo the selection too.
+    // A different selection means history already moved, so leave it alone.
+    if (closedId && closedId === selectedNodeId) {
+      if (panelState === 'minimized') {
+        keepActivityId.current = closedId;
+      }
+      // Only pop the entry when it is still current, so newer Map changes such as
+      // Group By survive; otherwise drop the node in place.
+      if (panelEntryKey.current && panelEntryKey.current === history.location.key) {
+        history.goBack();
+      } else {
+        _setSelectedNodeId(undefined, { replace: true });
+      }
+    }
+  }, [isPanelOpen, panelState, selectedNodeId, history, _setSelectedNodeId]);
+
+  const prevSelectedNodeId = useRef(selectedNodeId);
+  useEffect(() => {
+    const prevId = prevSelectedNodeId.current;
+    prevSelectedNodeId.current = selectedNodeId;
+    if (prevId && prevId !== selectedNodeId) {
+      if (keepActivityId.current === prevId) {
+        keepActivityId.current = undefined;
+      } else {
+        Activity.close(prevId);
+      }
+    }
+  }, [selectedNodeId]);
 
   // Expand all groups state
   const [expandAll, setExpandAll] = useState(false);
