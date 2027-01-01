@@ -282,10 +282,10 @@ func (r *CacheRead) Store(response *ResponseCapture) error {
 	}
 
 	ctx := context.Background()
-	err = r.watcher.cache.SetWithTTL(ctx, r.key, encoded, responseTTL)
+	stored, err := storeWithinLimits(r.watcher.cache, r.key, encoded, responseTTL)
 	watcherMu.Unlock()
 
-	if err == nil && r.watcher.observer != nil {
+	if stored && r.watcher.observer != nil {
 		r.watcher.observer.RecordCacheStore(ctx)
 	}
 
