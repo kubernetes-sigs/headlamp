@@ -91,15 +91,26 @@ class Job extends KubeObject<KubeJob> {
     return 'transitional';
   }
 
-  /** Returns the duration of the job in milliseconds. */
+  /**
+   * Returns the duration of the job in milliseconds, or -1 if it has not started. A job
+   * without a completionTime (still running, or failed) counts up to now, like kubectl.
+   */
   getDuration(): number {
     const startTime = this.status?.startTime;
-    const completionTime = this.status?.completionTime;
-    if (startTime && completionTime) {
-      const duration = new Date(completionTime).getTime() - new Date(startTime).getTime();
-      return duration;
+    if (!startTime) {
+      return -1;
     }
-    return -1;
+    const startMs = new Date(startTime).getTime();
+    if (Number.isNaN(startMs)) {
+      return -1;
+    }
+    const completionTime = this.status?.completionTime;
+    if (completionTime) {
+      return new Date(completionTime).getTime() - startMs;
+    }
+    // Under test, now is 90 days after the start, like in timeAgo(), so snapshots don't change.
+    const nowMs = import.meta.env.UNDER_TEST ? startMs + 90 * 24 * 3600 * 1000 : Date.now();
+    return Math.max(0, nowMs - startMs);
   }
   static getBaseObject(): KubeJob {
     const baseObject = super.getBaseObject() as KubeJob;
