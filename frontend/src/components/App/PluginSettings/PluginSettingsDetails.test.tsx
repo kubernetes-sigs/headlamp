@@ -728,6 +728,44 @@ describe('PluginSettingsDetails metadata', () => {
     expect(label).toHaveValue('Default label');
   });
 
+  it('exposes distinct reset labels for optional boolean fields and resets only the selected field', async () => {
+    const onSave = vi.fn();
+    render(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <PluginSettingsDetailsPure
+            config={{ featureA: true, featureB: false }}
+            plugin={{
+              ...plugin,
+              headlamp: {
+                settingsSchema: {
+                  type: 'object',
+                  properties: {
+                    featureA: { type: 'boolean', title: 'Feature A' },
+                    featureB: { type: 'boolean', title: 'Feature B' },
+                  },
+                },
+              },
+            }}
+            onSave={onSave}
+            onDelete={() => {}}
+          />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    const resetFeatureA = screen.getByRole('button', { name: 'Reset to default: Feature A' });
+    const resetFeatureB = screen.getByRole('button', { name: 'Reset to default: Feature B' });
+    expect(resetFeatureA).toBeInTheDocument();
+    expect(resetFeatureB).toBeInTheDocument();
+
+    await userEvent.click(resetFeatureA);
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(onSave).toHaveBeenLastCalledWith({ featureB: false });
+    expect(screen.getByRole('checkbox', { name: 'Feature A' })).not.toBeChecked();
+  });
+
   it('can reset an optional schema-false field rendered as text', async () => {
     const onSave = vi.fn();
     render(
@@ -1077,7 +1115,7 @@ describe('PluginSettingsDetails metadata', () => {
     );
 
     expect(screen.getByRole('checkbox', { name: 'Enabled' })).toBeChecked();
-    await userEvent.click(screen.getByRole('button', { name: 'Default' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Reset to default: Enabled' }));
     expect(screen.getByRole('checkbox', { name: 'Enabled' })).not.toBeChecked();
     const save = screen.getByRole('button', { name: 'Save' });
     await waitFor(() => expect(save).toBeEnabled());
