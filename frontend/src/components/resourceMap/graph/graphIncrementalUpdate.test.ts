@@ -16,6 +16,7 @@
 
 import App from '../../../App';
 import Pod from '../../../lib/k8s/pod';
+import { filterGraph, filterGraphIncremental, GraphFilter } from './graphFiltering';
 import { detectGraphChanges, shouldUseIncrementalUpdate } from './graphIncrementalUpdate';
 import { GraphEdge, GraphNode } from './graphModel';
 
@@ -116,6 +117,66 @@ describe('graphIncrementalUpdate', () => {
       expect(result.modifiedNodes.has('node-1')).toBe(true);
       expect(result.addedNodes.size).toBe(0);
       expect(result.deletedNodes.size).toBe(0);
+    });
+
+    it('should detect nodes whose explicit status changed', () => {
+      const pod = new Pod({
+        kind: 'Pod',
+        metadata: { name: 'pod-1', namespace: 'default', uid: 'uid-1', resourceVersion: '1' },
+        status: {},
+      } as any);
+      const prevNodes: GraphNode[] = [
+        { id: 'custom', status: 'success' },
+        { id: 'custom-unchanged', status: 'warning' },
+        { id: 'custom-without-status' },
+        { id: 'pod', kubeObject: pod, status: 'error' },
+      ];
+      const currentNodes: GraphNode[] = [
+        { id: 'custom', status: 'error' },
+        { id: 'custom-unchanged', status: 'warning' },
+        { id: 'custom-without-status' },
+        { id: 'pod', kubeObject: pod, status: 'success' },
+      ];
+
+      const result = detectGraphChanges(prevNodes, [], currentNodes, []);
+
+      expect([...result.modifiedNodes]).toEqual(['custom', 'pod']);
+      expect(result.changePercentage).toBe(50);
+    });
+
+    it('should keep the error filter in step with explicit status changes', () => {
+      const filters: GraphFilter[] = [{ type: 'hasErrors' }];
+      const healthy: GraphNode[] = Array.from({ length: 20 }, (_, i) => ({
+        id: `healthy-${i}`,
+        status: 'success',
+      }));
+      const prevNodes: GraphNode[] = [
+        ...healthy,
+        { id: 'starts-failing', status: 'success' },
+        { id: 'recovers', status: 'error' },
+      ];
+      const currentNodes: GraphNode[] = [
+        ...healthy,
+        { id: 'starts-failing', status: 'error' },
+        { id: 'recovers', status: 'success' },
+      ];
+
+      const changes = detectGraphChanges(prevNodes, [], currentNodes, []);
+      expect(shouldUseIncrementalUpdate(changes)).toBe(true);
+
+      const prevFiltered = filterGraph(prevNodes, [], filters);
+      const result = filterGraphIncremental(
+        prevFiltered.nodes,
+        prevFiltered.edges,
+        changes.addedNodes,
+        changes.modifiedNodes,
+        changes.deletedNodes,
+        currentNodes,
+        [],
+        filters
+      );
+
+      expect(result.nodes.map(node => node.id)).toEqual(['starts-failing']);
     });
 
     it('should detect added edges', () => {
