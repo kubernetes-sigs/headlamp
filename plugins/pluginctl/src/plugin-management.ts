@@ -1728,6 +1728,20 @@ async function acquirePluginLifecycleLock(
   };
 }
 
+const installedBundleNames = new WeakMap<ProgressCallback, string>();
+
+/**
+ * Returns and clears the bundle directory name written by the most recent
+ * {@link PluginManager.install} call using `callback`.
+ *
+ * @internal
+ */
+export function consumeInstalledBundleName(callback: ProgressCallback): string | undefined {
+  const bundleName = installedBundleNames.get(callback);
+  installedBundleNames.delete(callback);
+  return bundleName;
+}
+
 /** Installs, updates, lists, and removes Headlamp plugins. */
 export class PluginManager {
   /**
@@ -1925,6 +1939,7 @@ export class PluginManager {
       }
       removeStagingRootIfEmpty(stagingRoot);
       if (progressCallback) {
+        installedBundleNames.set(progressCallback, path.basename(name));
         progressCallback({ type: 'success', message: 'Plugin Installed' });
       }
 

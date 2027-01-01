@@ -453,6 +453,215 @@ plugins:
       );
     });
 
+    test.each([
+      {
+        label: 'versioned URL without version field',
+        source: 'https://artifacthub.io/packages/headlamp/example/bulk-plugin/1.0.0',
+        version: undefined,
+        pkgName: 'bulk-plugin',
+      },
+      {
+        label: 'versioned URL with matching version field',
+        source: 'https://artifacthub.io/packages/headlamp/example/bulk-plugin/1.0.0',
+        version: '1.0.0',
+        pkgName: 'bulk-plugin',
+      },
+      {
+        label: 'query-string URL',
+        source: 'https://artifacthub.io/packages/headlamp/example/bulk-plugin?modal=install',
+        version: undefined,
+        pkgName: 'bulk-plugin',
+      },
+      {
+        label: 'fragment URL',
+        source: 'https://artifacthub.io/packages/headlamp/example/bulk-plugin#readme',
+        version: undefined,
+        pkgName: 'bulk-plugin',
+      },
+      {
+        label: 'API name differs from URL slug',
+        source: 'https://artifacthub.io/packages/headlamp/example/url-slug',
+        version: undefined,
+        pkgName: 'bulk-plugin',
+      },
+    ])(
+      'keeps installed bundle and removes stale plugins for $label',
+      async ({ source, version, pkgName }) => {
+        installMock.mockRestore();
+        const pluginsDir = path.join(tempDir, 'installed');
+        const staleDir = path.join(pluginsDir, 'stale-plugin');
+        const sourceFolder = path.join(tempDir, 'package-src');
+        await fsp.mkdir(staleDir, { recursive: true });
+        await fsp.writeFile(path.join(staleDir, 'main.js'), '// stale');
+        await fsp.mkdir(sourceFolder, { recursive: true });
+        await fsp.writeFile(path.join(sourceFolder, 'main.js'), '// real plugin');
+        await fsp.writeFile(
+          path.join(sourceFolder, 'package.json'),
+          JSON.stringify({ name: pkgName, version: '1.0.0' })
+        );
+        const archivePath = path.join(tempDir, 'plugin.tar.gz');
+        await tar.c({ gzip: true, cwd: tempDir, file: archivePath }, ['package-src']);
+        const archive = await fsp.readFile(archivePath);
+        const archiveURL = 'https://github.com/example/plugin/releases/download/v1/plugin.tar.gz';
+        const apiURL = source.replace(
+          'https://artifacthub.io/packages/headlamp/',
+          'https://artifacthub.io/api/v1/packages/headlamp/'
+        );
+        const checksum = crypto.createHash('sha256').update(archive).digest('hex');
+
+        global.fetch = vi.fn(async url => {
+          if (url === apiURL) {
+            return new Response(
+              JSON.stringify({
+                name: pkgName,
+                version: '1.0.0',
+                repository: { name: 'example' },
+                data: {
+                  'headlamp/plugin/archive-url': archiveURL,
+                  'headlamp/plugin/archive-checksum': checksum,
+                },
+              }),
+              { status: 200 }
+            );
+          }
+          if (url === archiveURL) return new Response(archive, { status: 200 });
+          throw new Error(`Unexpected fetch: ${url}`);
+        });
+
+        await fsp.writeFile(
+          configPath,
+          `
+plugins:
+  - name: ${pkgName}
+    source: ${source}${version ? `\n    version: ${version}` : ''}
+`
+        );
+
+        const manager = new MultiPluginManager(pluginsDir);
+        const result = await manager.installFromConfig(configPath);
+
+        expect(result).toEqual({ total: 1, failed: 0, skipped: 0, successful: 1 });
+        expect(await fsp.readFile(path.join(pluginsDir, pkgName, 'main.js'), 'utf8')).toBe(
+          '// real plugin'
+        );
+        expect(fs.existsSync(staleDir)).toBe(false);
+      }
+    );
+
+    it('keeps all installed bundles in parallel mode when source URLs differ from package names', async () => {
+      installMock.mockRestore();
+      const pluginsDir = path.join(tempDir, 'installed-parallel');
+      const staleDir = path.join(pluginsDir, 'stale-plugin');
+      await fsp.mkdir(staleDir, { recursive: true });
+      await fsp.writeFile(path.join(staleDir, 'main.js'), '// stale');
+
+      const packages = [
+        {
+          pkgName: 'alpha-plugin',
+          source: 'https://artifacthub.io/packages/headlamp/example/alpha-plugin/1.0.0',
+          archiveURL: 'https://github.com/example/alpha/releases/download/v1/alpha.tar.gz',
+        },
+        {
+          pkgName: 'beta-plugin',
+          source: 'https://artifacthub.io/packages/headlamp/example/beta-slug',
+          archiveURL: 'https://github.com/example/beta/releases/download/v1/beta.tar.gz',
+        },
+      ];
+
+      const responses = new Map<string, () => Response>();
+      for (const pkg of packages) {
+        const srcDir = path.join(tempDir, `src-${pkg.pkgName}`);
+        await fsp.mkdir(srcDir, { recursive: true });
+        await fsp.writeFile(path.join(srcDir, 'main.js'), `// ${pkg.pkgName}`);
+        await fsp.writeFile(
+          path.join(srcDir, 'package.json'),
+          JSON.stringify({ name: pkg.pkgName, version: '1.0.0' })
+        );
+        const archivePath = path.join(tempDir, `${pkg.pkgName}.tar.gz`);
+        await tar.c({ gzip: true, cwd: tempDir, file: archivePath }, [`src-${pkg.pkgName}`]);
+        const archive = await fsp.readFile(archivePath);
+        const checksum = crypto.createHash('sha256').update(archive).digest('hex');
+        const apiURL = pkg.source.replace(
+          'https://artifacthub.io/packages/headlamp/',
+          'https://artifacthub.io/api/v1/packages/headlamp/'
+        );
+        responses.set(
+          apiURL,
+          () =>
+            new Response(
+              JSON.stringify({
+                name: pkg.pkgName,
+                version: '1.0.0',
+                repository: { name: 'example' },
+                data: {
+                  'headlamp/plugin/archive-url': pkg.archiveURL,
+                  'headlamp/plugin/archive-checksum': checksum,
+                },
+              }),
+              { status: 200 }
+            )
+        );
+        responses.set(pkg.archiveURL, () => new Response(archive, { status: 200 }));
+      }
+
+      global.fetch = vi.fn(async url => {
+        const responder = responses.get(String(url));
+        if (!responder) throw new Error(`Unexpected fetch: ${url}`);
+        return responder();
+      });
+
+      await fsp.writeFile(
+        configPath,
+        `
+plugins:
+  - name: alpha-plugin
+    source: ${packages[0].source}
+  - name: beta-plugin
+    source: ${packages[1].source}
+installOptions:
+  parallel: true
+  maxConcurrent: 2
+`
+      );
+
+      const manager = new MultiPluginManager(pluginsDir);
+      const result = await manager.installFromConfig(configPath);
+
+      expect(result).toEqual({ total: 2, failed: 0, skipped: 0, successful: 2 });
+      expect(await fsp.readFile(path.join(pluginsDir, 'alpha-plugin/main.js'), 'utf8')).toBe(
+        '// alpha-plugin'
+      );
+      expect(await fsp.readFile(path.join(pluginsDir, 'beta-plugin/main.js'), 'utf8')).toBe(
+        '// beta-plugin'
+      );
+      expect(fs.existsSync(staleDir)).toBe(false);
+    });
+
+    it('skips cleanup when an installation fails so existing plugins are preserved', async () => {
+      const pluginsDir = path.join(tempDir, 'installed-partial');
+      const existingDir = path.join(pluginsDir, 'existing-plugin');
+      await fsp.mkdir(existingDir, { recursive: true });
+      await fsp.writeFile(path.join(existingDir, 'main.js'), '// existing');
+
+      await fsp.writeFile(
+        configPath,
+        `
+plugins:
+  - name: valid-plugin
+    source: https://artifacthub.io/packages/headlamp/example/valid-plugin
+  - name: invalid-plugin
+    source: https://artifacthub.io/packages/headlamp/example/invalid-plugin
+`
+      );
+
+      const manager = new MultiPluginManager(pluginsDir);
+      const result = await manager.installFromConfig(configPath);
+
+      expect(result).toEqual({ total: 2, failed: 1, skipped: 0, successful: 1 });
+      expect(fs.existsSync(existingDir)).toBe(true);
+      expect(fs.existsSync(path.join(pluginsDir, 'valid-plugin'))).toBe(true);
+    });
+
     it('should handle missing configuration file', async () => {
       await expect(installer.installFromConfig('/nonexistent/config.yaml')).rejects.toThrow(
         'Configuration file not found'
