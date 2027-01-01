@@ -22,6 +22,8 @@ import { LimitRange } from '../../lib/k8s/limitRange';
 import { DetailsGrid } from '../common/Resource';
 import { MetadataDictGrid } from '../common/Resource';
 
+const hasEntries = (dict?: Record<string, string>) => Boolean(dict && Object.keys(dict).length > 0);
+
 export function LimitRangeDetails(props: { name?: string; namespace?: string; cluster?: string }) {
   const params = useParams<{ namespace: string; name: string }>();
   const { name = params.name, namespace = params.namespace, cluster } = props;
@@ -33,41 +35,62 @@ export function LimitRangeDetails(props: { name?: string; namespace?: string; cl
       namespace={namespace}
       cluster={cluster}
       withEvents
-      extraInfo={item =>
-        item && [
-          {
-            name: t('translation|Container Limits'),
+      extraInfo={item => {
+        if (!item) {
+          return null;
+        }
+        const limits = item.jsonData?.spec?.limits ?? [];
+        return limits
+          .filter(
+            (limit: any) =>
+              hasEntries(limit.default) ||
+              hasEntries(limit.defaultRequest) ||
+              hasEntries(limit.max) ||
+              hasEntries(limit.min) ||
+              hasEntries(limit.maxLimitRequestRatio)
+          )
+          .map((limit: any) => ({
+            name: !limit.type
+              ? t('translation|Limits')
+              : limit.type === 'Container'
+              ? t('translation|Container Limits')
+              : t('translation|{{ type }} Limits', { type: limit.type }),
             value: (
               <>
-                <Box m={1}>
-                  <Typography variant="h6">{t('translation|Default')}</Typography>
-                  <MetadataDictGrid dict={item?.jsonData?.spec?.limits?.[0]?.default} />
-                </Box>
-                <Box m={1}>
-                  <Typography variant="h6">{t('translation|Default Request')}</Typography>
-                  <MetadataDictGrid dict={item?.jsonData?.spec?.limits?.[0]?.defaultRequest} />
-                </Box>
-                <Box m={1}>
-                  <Typography variant="h6">{t('translation|Max')}</Typography>
-                  <MetadataDictGrid dict={item?.jsonData?.spec?.limits?.[0]?.max} />
-                </Box>
-                <Box m={1}>
-                  <Typography variant="h6">{t('translation|Min')}</Typography>
-                  <MetadataDictGrid dict={item?.jsonData?.spec?.limits?.[0]?.min} />
-                </Box>
-                {item?.jsonData?.spec?.limits?.[0]?.maxLimitRequestRatio && (
+                {hasEntries(limit.default) && (
+                  <Box m={1}>
+                    <Typography variant="h6">{t('translation|Default')}</Typography>
+                    <MetadataDictGrid dict={limit.default} />
+                  </Box>
+                )}
+                {hasEntries(limit.defaultRequest) && (
+                  <Box m={1}>
+                    <Typography variant="h6">{t('translation|Default Request')}</Typography>
+                    <MetadataDictGrid dict={limit.defaultRequest} />
+                  </Box>
+                )}
+                {hasEntries(limit.max) && (
+                  <Box m={1}>
+                    <Typography variant="h6">{t('translation|Max')}</Typography>
+                    <MetadataDictGrid dict={limit.max} />
+                  </Box>
+                )}
+                {hasEntries(limit.min) && (
+                  <Box m={1}>
+                    <Typography variant="h6">{t('translation|Min')}</Typography>
+                    <MetadataDictGrid dict={limit.min} />
+                  </Box>
+                )}
+                {hasEntries(limit.maxLimitRequestRatio) && (
                   <Box m={1}>
                     <Typography variant="h6">{t('translation|Max Limit/Request Ratio')}</Typography>
-                    <MetadataDictGrid
-                      dict={item?.jsonData?.spec?.limits?.[0]?.maxLimitRequestRatio}
-                    />
+                    <MetadataDictGrid dict={limit.maxLimitRequestRatio} />
                   </Box>
                 )}
               </>
             ),
-          },
-        ]
-      }
+          }));
+      }}
     />
   );
 }

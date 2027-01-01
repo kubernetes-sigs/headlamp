@@ -1398,6 +1398,7 @@
   "{{ podCount }} pods are waiting for scheduling gates": "",
   "{{ productName }} Version": "",
   "{{ seconds }}s": "",
+  "{{ type }} Limits": "",
   "{{ used }} / {{ total }} Pods": "{{ used }} / {{ total }} Подов",
   "{{ value }} pods per {{ seconds }}s": "",
   "{{ value }}% per {{ seconds }}s": "",
