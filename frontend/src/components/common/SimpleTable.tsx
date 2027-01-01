@@ -207,18 +207,18 @@ export default function SimpleTable(props: SimpleTableProps) {
     setPage(newPage);
   }
 
-  // Protect against invalid page values
-  React.useEffect(() => {
-    if (page < 0) {
-      setPage(0);
-      return;
-    }
+  const filteredData =
+    displayData && filterFunction ? displayData.filter(filterFunction) : displayData;
+  const maxPage = filteredData
+    ? Math.max(0, Math.ceil(filteredData.length / rowsPerPage) - 1)
+    : page;
+  const validPage = Math.max(0, Math.min(page, maxPage));
 
-    if (displayData && page * rowsPerPage > displayData.length) {
-      setPage(Math.floor(displayData.length / rowsPerPage));
+  React.useEffect(() => {
+    if (page !== validPage) {
+      setPage(validPage);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, displayData, rowsPerPage]);
+  }, [page, validPage, setPage]);
 
   function handleChangeRowsPerPage(
     event: React.ChangeEvent<HTMLTextAreaElement> | React.ChangeEvent<HTMLInputElement>
@@ -337,29 +337,15 @@ export default function SimpleTable(props: SimpleTableProps) {
   }, [statusMsg]);
 
   let content;
-  if (displayData === null) {
+  if (filteredData === null) {
     if (!!errorMessage) {
       content = <Empty color="error">{errorMessage}</Empty>;
     } else {
       content = <Loader title={t('Loading table data')} />;
     }
   } else {
-    let filteredData = displayData;
-    if (filterFunction) {
-      filteredData = displayData?.filter(filterFunction);
-    }
-
-    function getPagedRows() {
-      const startIndex = page * rowsPerPage;
-      return filteredData!.slice(startIndex, startIndex + rowsPerPage);
-    }
-
-    if (
-      (filteredData?.length === 0 || (filteredData?.length ?? 0) < page * rowsPerPage) &&
-      page !== 0
-    ) {
-      setPage(0);
-    }
+    const startIndex = validPage * rowsPerPage;
+    const pagedRows = filteredData.slice(startIndex, startIndex + rowsPerPage);
 
     function sortClickHandler(isIncreasingOrder: boolean, index: number) {
       setIsIncreasingOrder(isIncreasingOrder);
@@ -478,8 +464,8 @@ export default function SimpleTable(props: SimpleTableProps) {
               </TableHead>
             )}
             <TableBody>
-              {filteredData!.length > 0 ? (
-                getPagedRows().map((row: any, i: number) => (
+              {filteredData.length > 0 ? (
+                pagedRows.map((row: any, i: number) => (
                   <TableRow key={i}>
                     {columns.map((col, i) => {
                       const { cellProps = {} } = col;
@@ -511,15 +497,15 @@ export default function SimpleTable(props: SimpleTableProps) {
               )}
             </TableBody>
           </Table>
-          {filteredData!.length > rowsPerPageOptions[0] && showPagination && (
+          {filteredData.length > rowsPerPageOptions[0] && showPagination && (
             <TablePagination
               rowsPerPageOptions={rowsPerPageOptions}
               component="div"
-              count={filteredData!.length}
+              count={filteredData.length}
               rowsPerPage={rowsPerPage}
               showFirstButton
               showLastButton
-              page={page}
+              page={validPage}
               backIconButtonProps={{
                 'aria-label': 'previous page',
               }}
