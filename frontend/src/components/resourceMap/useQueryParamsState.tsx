@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useHistory, useLocation } from 'react-router';
 
 type UseQueryParamsStateReturnType<T> = [
@@ -67,17 +67,23 @@ export function useQueryParamsState<T extends string | undefined>(
         history.push(newSearch);
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [history.location.search, param]
+    // The current search is read from history when the setter is called, so the setter
+    // doesn't need to change when the URL does.
+    [history, param]
   );
 
-  // Apply initialState if any
+  // Apply initialState when it is first given or changes, but not again after the param is
+  // cleared, so that clearing a value doesn't bring the initial state back.
+  const appliedInitialState = useRef<{ initialState: T } | null>(null);
   useEffect(() => {
+    if (appliedInitialState.current?.initialState === initialState) {
+      return;
+    }
+    appliedInitialState.current = { initialState };
     if (initialState && !value) {
       setValue(initialState, { replace: true });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialState]);
+  }, [initialState, value, setValue]);
 
   return [value, setValue];
 }
