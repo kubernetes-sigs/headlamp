@@ -20,6 +20,54 @@ export type LogSeverity = 'error' | 'warn' | 'info' | 'debug';
 /** All severity levels in descending order of importance. */
 export const ALL_SEVERITIES: LogSeverity[] = ['error', 'warn', 'info', 'debug'];
 
+const SEVERITY_TOKEN_PATTERN = /^(error|err|fatal|panic|warn|warning|info|debug|trace)$/;
+
+/**
+ * Extract severity from a top-level `level` or `severity` field in a JSON object
+ * embedded in the log entry (optionally preceded by a pod-name or timestamp prefix).
+ */
+function detectTopLevelJsonSeverity(line: string): LogSeverity | null {
+  const start = line.indexOf('{');
+  const end = line.lastIndexOf('}');
+  if (start === -1 || end <= start) {
+    return null;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return null;
+  }
+
+  let severityValue: LogSeverity | null = null;
+  for (const [key, value] of Object.entries(parsed)) {
+    if (typeof value !== 'string') {
+      continue;
+    }
+    const lowerKey = key.toLowerCase();
+    if (lowerKey !== 'level' && lowerKey !== 'severity') {
+      continue;
+    }
+    const match = value.trim().toLowerCase().match(SEVERITY_TOKEN_PATTERN);
+    if (!match) {
+      continue;
+    }
+    if (lowerKey === 'level') {
+      return normalizeSeverity(match[1]);
+    }
+    if (severityValue === null) {
+      severityValue = normalizeSeverity(match[1]);
+    }
+  }
+
+  return severityValue;
+}
+
 /**
  * Detect the severity level of a single log line.
  *
@@ -32,6 +80,11 @@ export const ALL_SEVERITIES: LogSeverity[] = ['error', 'warn', 'info', 'debug'];
  * @returns The detected severity, or null if none is found.
  */
 export function detectSeverity(line: string): LogSeverity | null {
+  const topLevelJsonSeverity = detectTopLevelJsonSeverity(line);
+  if (topLevelJsonSeverity !== null) {
+    return topLevelJsonSeverity;
+  }
+
   const lower = line.toLowerCase();
 
   // --- JSON fields: "level":"error", "severity":"warn" ---

@@ -26,6 +26,72 @@ describe('logSeverityFilter', () => {
       expect(detectSeverity('{"level":"fatal","msg":"died"}')).toBe('error');
     });
 
+    it('prefers top-level JSON level or severity over nested values', () => {
+      expect(
+        detectSeverity('{"context":{"level":"debug"},"level":"error","message":"request failed"}')
+      ).toBe('error');
+      expect(
+        detectSeverity('{"level":"error","context":{"level":"debug"},"message":"request failed"}')
+      ).toBe('error');
+      expect(
+        detectSeverity(
+          '{"context":{"severity":"error"},"severity":"info","message":"request succeeded"}'
+        )
+      ).toBe('info');
+      expect(
+        detectSeverity(
+          '{"severity":"info","context":{"severity":"error"},"message":"request succeeded"}'
+        )
+      ).toBe('info');
+      expect(
+        detectSeverity(
+          '{"context":{"severity":"debug"},"level":"error","message":"request failed"}'
+        )
+      ).toBe('error');
+      expect(
+        detectSeverity('{"context":{"level":"debug"},"severity":"warn","message":"slow request"}')
+      ).toBe('warn');
+      expect(detectSeverity('{"severity":"info","level":"error","message":"conflict"}')).toBe(
+        'error'
+      );
+      expect(detectSeverity('{"level":"error","severity":"info","message":"conflict"}')).toBe(
+        'error'
+      );
+      expect(
+        detectSeverity('{"context":{"level":"debug"},"LEVEL":"ERROR","message":"request failed"}')
+      ).toBe('error');
+      expect(
+        detectSeverity('{"context":{"level":"debug"},"level":null,"severity":"warn","msg":"slow"}')
+      ).toBe('warn');
+      expect(
+        detectSeverity(
+          '{"context":{"level":"debug"},"level":"custom","severity":"error","msg":"boom"}'
+        )
+      ).toBe('error');
+      expect(detectSeverity('{"message":"payload {\'level\':\'error\'}","level":"info"}')).toBe(
+        'info'
+      );
+    });
+
+    it('prefers top-level JSON severity when prefixed with timestamp or pod name', () => {
+      expect(
+        detectSeverity(
+          '2025-01-01T00:00:00Z {"context":{"level":"debug"},"level":"error","message":"failed"}\n'
+        )
+      ).toBe('error');
+      expect(
+        detectSeverity(
+          '[my-pod] 2025-01-01T00:00:00Z {"context":{"severity":"error"},"severity":"info","message":"ok"}\n'
+        )
+      ).toBe('info');
+    });
+
+    it('falls back when JSON has no valid top-level severity or is malformed', () => {
+      expect(detectSeverity('{"log":{"level":"warn"},"message":"slow"}')).toBe('warn');
+      expect(detectSeverity('{"level":"error", truncated')).toBe('error');
+      expect(detectSeverity('2025-01-01 ERROR {"message":"boom"}')).toBe('error');
+    });
+
     it('detects key-value formats', () => {
       expect(detectSeverity('time="2023-01-01" level=error msg="failed"')).toBe('error');
       expect(detectSeverity('severity=WARNING message="slow"')).toBe('warn');
@@ -155,6 +221,39 @@ describe('logSeverityFilter', () => {
       const timestamped = '2025-01-01T00:00:00Z\n' + prettify('error', 'boom');
       expect(filterLogsBySeverity([timestamped], ['error'])).toEqual([timestamped]);
       expect(filterLogsBySeverity([timestamped], ['info'])).toEqual([]);
+    });
+
+    it('filters nested conflicting JSON fields by top-level severity', () => {
+      const errorWithNestedDebug =
+        '{"context":{"level":"debug"},"level":"error","message":"request failed"}\n';
+      const infoWithNestedError =
+        '{"context":{"severity":"error"},"severity":"info","message":"request succeeded"}\n';
+      expect(filterLogsBySeverity([errorWithNestedDebug, infoWithNestedError], ['error'])).toEqual([
+        errorWithNestedDebug,
+      ]);
+
+      const prettifiedError =
+        '[my-pod] 2025-01-01T00:00:00Z\n' +
+        JSON.stringify(
+          { context: { level: 'debug' }, level: 'error', message: 'request failed' },
+          null,
+          2
+        ) +
+        '\n';
+      const prettifiedInfo =
+        '[my-pod] 2025-01-01T00:00:00Z\n' +
+        JSON.stringify(
+          { context: { severity: 'error' }, severity: 'info', message: 'request succeeded' },
+          null,
+          2
+        ) +
+        '\n';
+      expect(filterLogsBySeverity([prettifiedError, prettifiedInfo], ['error'])).toEqual([
+        prettifiedError,
+      ]);
+      expect(filterLogsBySeverity([prettifiedError, prettifiedInfo], ['info'])).toEqual([
+        prettifiedInfo,
+      ]);
     });
   });
 });
