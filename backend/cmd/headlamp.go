@@ -5212,8 +5212,7 @@ func (c *HeadlampConfig) drainNodePods(
 			fmt.Sprintf("node drain: refused to evict %d pod(s): %s",
 				len(safetyErrors), strings.Join(safetyErrors, "; ")))
 
-		finish(fmt.Sprintf("error: failed to evict %d pod(s): %s",
-			len(safetyErrors), strings.Join(safetyErrors, "; ")))
+		finish(evictErrorStatus(safetyErrors))
 
 		return
 	}
