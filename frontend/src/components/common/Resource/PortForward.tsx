@@ -212,10 +212,6 @@ function PortForwardView(props: PortForwardViewProps) {
     ? parseInt(containerPort, 10)
     : containerPort;
 
-  const displayPodName = React.useMemo(() => {
-    return isPod ? name : pods && pods.length > 0 ? pods[0].metadata.name : '';
-  }, [isPod, name, pods]);
-
   const targetPod = isPod ? resource : pods?.[0];
   const podData =
     (targetPod as KubeObject<KubePod> | undefined)?.jsonData ?? (targetPod as KubePod);
@@ -597,7 +593,7 @@ function PortForwardView(props: PortForwardViewProps) {
           <PortForwardStartDialog
             open
             defaultPort={portForward?.port}
-            podName={displayPodName}
+            podName={authTarget?.getName() ?? ''}
             namespace={authNamespace}
             containerPort={numericContainerPort}
             isDockerDesktop={isDockerDesktop()}
