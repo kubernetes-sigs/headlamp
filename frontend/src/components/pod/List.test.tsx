@@ -883,3 +883,30 @@ describe('makePodStatusLabel container indicators', () => {
     ).toEqual(['green']);
   });
 });
+
+describe('container limits during a pending resize', () => {
+  it.each([
+    ['containers', 'containerStatuses'],
+    ['initContainers', 'initContainerStatuses'],
+  ])('matches applied limits by name for %s', (containers, statuses) => {
+    const app = { name: 'app', resources: { limits: { cpu: '1', memory: '100Mi' } } };
+    const pod = {
+      spec: {
+        [containers]: [{ name: 'app', resources: { limits: { cpu: '2', memory: '200Mi' } } }],
+      },
+      status: { [statuses]: [{ name: 'other' }, app] },
+    } as any;
+    const metric = {
+      jsonData: { containers: [{ name: 'app', usage: { cpu: '960m', memory: '92Mi' } }] },
+    } as any;
+
+    expect(getMaxContainerCpuLimitPercent(pod, metric)).toBe(96);
+    expect(getMaxContainerMemoryLimitPercent(pod, metric)).toBe(92);
+    pod.status[statuses][1] = { name: 'app', resources: {} };
+    expect(getMaxContainerCpuLimitPercent(pod, metric)).toBe(0);
+    expect(getMaxContainerMemoryLimitPercent(pod, metric)).toBe(0);
+    pod.status[statuses][1] = { name: 'app' };
+    expect(getMaxContainerCpuLimitPercent(pod, metric)).toBe(48);
+    expect(getMaxContainerMemoryLimitPercent(pod, metric)).toBe(46);
+  });
+});

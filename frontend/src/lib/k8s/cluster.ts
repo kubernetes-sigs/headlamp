@@ -678,6 +678,8 @@ export interface ResourceStatus {
 }
 
 export interface KubeContainerStatus {
+  /** CPU and memory resources currently applied by the kubelet. */
+  resources?: Pick<NonNullable<KubeContainer['resources']>, 'limits' | 'requests'>;
   containerID?: string;
   image: string;
   imageID: string;

@@ -23,7 +23,7 @@ import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { DEFAULT_LIST_LIMIT } from '../../lib/k8s/api/v2/useKubeObjectList';
-import { KubeContainerStatus } from '../../lib/k8s/cluster';
+import { KubeContainer, KubeContainerStatus } from '../../lib/k8s/cluster';
 import Pod from '../../lib/k8s/pod';
 import { METRIC_REFETCH_INTERVAL_MS, PodMetrics } from '../../lib/k8s/PodMetrics';
 import { parseCpu, parseRam, unparseCpu, unparseRam } from '../../lib/units';
@@ -256,6 +256,15 @@ function getPodResourceQuantity(
     : pod.spec.resources?.[kind]?.[resource];
 }
 
+// During a resize the spec can lead the kubelet. An empty applied resource
+// set means there is no limit, so fall back only when resources are absent.
+function getContainerResources(pod: Pod, container: KubeContainer) {
+  const status =
+    pod.status?.containerStatuses?.find(item => item.name === container.name) ??
+    pod.status?.initContainerStatuses?.find(item => item.name === container.name);
+  return status?.resources ?? container.resources;
+}
+
 /**
  * Returns the highest CPU limit usage for a Pod. Container usage is compared with each
  * container's limit, and total Pod usage is also compared with the optional applied Pod-level
@@ -272,7 +281,7 @@ export function getMaxContainerCpuLimitPercent(pod: Pod, metric?: PodMetrics): n
   let maxPercent = 0;
   const containers = [...(pod.spec?.containers ?? []), ...(pod.spec?.initContainers ?? [])];
   for (const container of containers) {
-    const limit = parseCpu(container.resources?.limits?.cpu || '0');
+    const limit = parseCpu(getContainerResources(pod, container)?.limits?.cpu || '0');
     if (limit > 0) {
       const cMetric = metric.jsonData?.containers?.find(c => c.name === container.name);
       if (cMetric) {
@@ -312,7 +321,7 @@ export function getMaxContainerMemoryLimitPercent(pod: Pod, metric?: PodMetrics)
   let maxPercent = 0;
   const containers = [...(pod.spec?.containers ?? []), ...(pod.spec?.initContainers ?? [])];
   for (const container of containers) {
-    const limit = parseRam(container.resources?.limits?.memory || '0');
+    const limit = parseRam(getContainerResources(pod, container)?.limits?.memory || '0');
     if (limit > 0) {
       const cMetric = metric.jsonData?.containers?.find(c => c.name === container.name);
       if (cMetric) {
@@ -554,13 +563,13 @@ export function PodListRenderer(props: PodListProps) {
                   const request = podRequest
                     ? parseCpu(podRequest)
                     : (pod.spec?.containers ?? [])
-                        .map(c => parseCpu(c.resources?.requests?.cpu || '0'))
+                        .map(c => parseCpu(getContainerResources(pod, c)?.requests?.cpu || '0'))
                         .reduce((a, b) => a + b, 0);
                   const podLimit = getPodResourceQuantity(pod, 'limits', 'cpu');
                   const limit = podLimit
                     ? parseCpu(podLimit)
                     : (pod.spec?.containers ?? [])
-                        .map(c => parseCpu(c.resources?.limits?.cpu || '0'))
+                        .map(c => parseCpu(getContainerResources(pod, c)?.limits?.cpu || '0'))
                         .reduce((a, b) => a + b, 0);
 
                   const tooltipLines = [];
@@ -646,13 +655,13 @@ export function PodListRenderer(props: PodListProps) {
                   const request = podRequest
                     ? parseRam(podRequest)
                     : (pod.spec?.containers ?? [])
-                        .map(c => parseRam(c.resources?.requests?.memory || '0'))
+                        .map(c => parseRam(getContainerResources(pod, c)?.requests?.memory || '0'))
                         .reduce((a, b) => a + b, 0);
                   const podLimit = getPodResourceQuantity(pod, 'limits', 'memory');
                   const limit = podLimit
                     ? parseRam(podLimit)
                     : (pod.spec?.containers ?? [])
-                        .map(c => parseRam(c.resources?.limits?.memory || '0'))
+                        .map(c => parseRam(getContainerResources(pod, c)?.limits?.memory || '0'))
                         .reduce((a, b) => a + b, 0);
 
                   const tooltipLines = [];
