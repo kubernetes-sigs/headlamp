@@ -44,6 +44,7 @@ import {
   PodsStatusCircleChart,
 } from './Charts';
 import { ClusterGroupErrorMessage } from './ClusterGroupErrorMessage';
+import { getEventNode } from './eventNode';
 
 const OVERVIEW_REFETCH_INTERVAL_MS = 60_000;
 
@@ -233,7 +234,8 @@ function EventsSection() {
           label: t('glossary|Node'),
           gridTemplate: 'min-content',
           filterVariant: 'multi-select',
-          getValue: event => event.source?.host ?? '',
+          getValue: getEventNode,
+          show: false,
         },
         {
           id: 'reason',
