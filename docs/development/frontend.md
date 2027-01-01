@@ -99,6 +99,23 @@ For large dropdowns, scope option assertions to the listbox and inspect its
 option nodes directly. Role queries compute visibility for every option, which
 can exceed the test timeout for thousand-item menus in jsdom under CI load.
 
+### Vitest cannot find `setupTests.ts` on Windows
+
+If you open the repository through a symbolic link or directory junction,
+Vitest may report the following error before any tests run.
+
+```text
+Error: Cannot find module '/@fs/<real-path>/frontend/src/setupTests.ts'
+```
+
+In PowerShell, switch to the physical path of the `frontend` directory and
+rerun your test. Replace `D:\src\headlamp` with your actual checkout path.
+
+```powershell
+Set-Location 'D:\src\headlamp\frontend'
+npx vitest run src/lib/k8s/api/v1/factories.test.ts
+```
+
 ## API documentation
 
 API documentation for TypeScript is done with [typedoc](https://typedoc.org/) and [typedoc-plugin-markdown](https://github.com/tgreyuk/typedoc-plugin-markdown), and is configured in tsconfig.json.
