@@ -111,6 +111,8 @@ export function streamResult<T extends KubeObjectInterface>(
         cluster: clusterName,
       });
     } catch (err) {
+      if (isCancelled) return;
+
       console.error('Error in api request', { err, url });
       if (errCb && typeof errCb === 'function') errCb(err as ApiError, cancel);
     }
