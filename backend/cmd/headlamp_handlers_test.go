@@ -17,12 +17,14 @@ limitations under the License.
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -1833,6 +1835,11 @@ func TestRecordRequestCompletionLogsByStatus(t *testing.T) {
 			wantMsg: "Request canceled by client",
 		},
 		{
+			name: "abort with canceled ctx after 5xx keeps error", status: http.StatusBadGateway, writeHeader: true,
+			canceled: true, recovered: http.ErrAbortHandler, wantLevel: uint(logger.LevelError), wantStatus: "502",
+			wantMsg: "Request aborted before completion",
+		},
+		{
 			name: "panic before header omits status", recovered: "boom",
 			wantLevel: uint(logger.LevelError), wantMsg: "Request aborted before completion",
 		},
@@ -1947,4 +1954,53 @@ func TestStatusResponseWriterFlushesThroughUnwrap(t *testing.T) {
 
 	assert.True(t, base.flushed)
 	assert.Equal(t, http.StatusOK, gotStatus)
+}
+
+func TestHandleClusterAPICachedMissingContextLogs404(t *testing.T) {
+	cfg := newCmdTestConfig(t)
+	cfg.CacheEnabled = true
+
+	router := mux.NewRouter()
+	handleClusterAPI(cfg, router)
+
+	readLog := captureCompletionLogs(t)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/missing/api/v1/pods", nil)
+	rr := httptest.NewRecorder()
+
+	router.ServeHTTP(rr, req)
+	assert.Equal(t, http.StatusNotFound, rr.Code)
+
+	got := readLog()
+	assert.Equal(t, uint(logger.LevelWarn), got.level)
+	assert.Equal(t, "404", got.fields[logFieldStatus])
+	assert.Equal(t, "Request completed with client error", got.msg)
+}
+
+type hijackTrackingWriter struct {
+	*httptest.ResponseRecorder
+	hijacked bool
+}
+
+func (h *hijackTrackingWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h.hijacked = true
+	return nil, nil, nil
+}
+
+type unwrapOnlyHTTPWriter struct {
+	http.ResponseWriter
+}
+
+func (u *unwrapOnlyHTTPWriter) Unwrap() http.ResponseWriter {
+	return u.ResponseWriter
+}
+
+func TestStatusResponseWriterHijacksThroughUnwrap(t *testing.T) {
+	base := &hijackTrackingWriter{ResponseRecorder: httptest.NewRecorder()}
+	sw := newStatusResponseWriter(&unwrapOnlyHTTPWriter{ResponseWriter: base})
+
+	_, _, err := http.NewResponseController(sw).Hijack()
+	require.NoError(t, err)
+	assert.True(t, base.hijacked)
+	assert.True(t, sw.hijacked)
 }

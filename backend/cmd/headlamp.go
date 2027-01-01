@@ -2808,6 +2808,29 @@ func writeDecodeError(w http.ResponseWriter, err error, badRequestMsg string) {
 	http.Error(w, msg, status)
 }
 
+type requestCompletionLoggedKey struct{}
+
+// wrapRequestCompletion records completion status and duration around next.
+// It marks the request context so nested clusterRequestHandler calls do not log twice.
+func wrapRequestCompletion(c *HeadlampConfig, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := newStatusResponseWriter(w)
+		r = r.WithContext(context.WithValue(r.Context(), requestCompletionLoggedKey{}, true))
+
+		defer func() {
+			rErr := recover()
+			recordRequestCompletion(c, r.Context(), start, r, sw, rErr)
+
+			if rErr != nil {
+				panic(rErr)
+			}
+		}()
+
+		next.ServeHTTP(sw, r)
+	})
+}
+
 // clusterRequestHandler proxies a request to the cluster named in the route.
 // Errors resolving the context map to 401 (with the owner session header when
 // a login is required), 429 for connection limits and 503 when logins cannot
@@ -2828,17 +2851,20 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 		c.TelemetryHandler.RecordEvent(span, "Cluster API request started")
 
 		// A deferred function to record duration metrics & log the request completion
-		sw := newStatusResponseWriter(w)
-		w = sw
+		// when not already wrapped by an outer middleware (e.g. cached cluster route).
+		if logged, _ := ctx.Value(requestCompletionLoggedKey{}).(bool); !logged {
+			sw := newStatusResponseWriter(w)
+			w = sw
 
-		defer func() {
-			rErr := recover()
-			recordRequestCompletion(c, ctx, start, r, sw, rErr)
+			defer func() {
+				rErr := recover()
+				recordRequestCompletion(c, ctx, start, r, sw, rErr)
 
-			if rErr != nil {
-				panic(rErr)
-			}
-		}()
+				if rErr != nil {
+					panic(rErr)
+				}
+			}()
+		}
 
 		contextKey, err := c.getContextKeyForRequest(r)
 		if err != nil {
@@ -2951,7 +2977,7 @@ func handleClusterAPI(c *HeadlampConfig, router *mux.Router) {
 
 	handler := clusterRequestHandler(c)
 	if c.CacheEnabled {
-		handler = CacheMiddleWare(c)(handler)
+		handler = wrapRequestCompletion(c, CacheMiddleWare(c)(handler))
 	}
 
 	router.PathPrefix("/clusters/{clusterName}/{api:.*}").Handler(c.authenticatedHandler(handler))
@@ -3045,12 +3071,7 @@ func (w *statusResponseWriter) FlushError() error {
 }
 
 func (w *statusResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	h, ok := w.ResponseWriter.(http.Hijacker)
-	if !ok {
-		return nil, nil, errors.New("response writer does not support hijacking")
-	}
-
-	conn, rw, err := h.Hijack()
+	conn, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
 	if err == nil {
 		w.hijacked = true
 	}
@@ -3082,8 +3103,10 @@ func recordRequestCompletion(c *HeadlampConfig, ctx context.Context,
 
 		// When a client cancels an active watch stream after headers were sent,
 		// ReverseProxy panics with http.ErrAbortHandler during the body copy.
+		// Keep upstream 5xx responses at error level since the disconnect did not cause them.
 		if errVal, ok := recovered.(error); ok && errors.Is(errVal, http.ErrAbortHandler) &&
-			errors.Is(ctx.Err(), context.Canceled) {
+			errors.Is(ctx.Err(), context.Canceled) &&
+			!(sw.wroteHeader && sw.status >= http.StatusInternalServerError) {
 			logger.Log(logger.LevelInfo, fields, nil, "Request canceled by client")
 			return
 		}

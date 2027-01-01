@@ -1532,8 +1532,13 @@ func sharedDynamicProxyErrorHandler(contextName string) func(http.ResponseWriter
 			return
 		}
 
-		logger.Log(logger.LevelError, map[string]string{logFieldContext: contextName}, err,
-			"proxying dynamic cluster request")
+		if errors.Is(err, context.Canceled) {
+			recordProxyCanceled(w)
+		} else {
+			logger.Log(logger.LevelError, map[string]string{logFieldContext: contextName}, err,
+				"proxying dynamic cluster request")
+		}
+
 		writeProxyBadGateway(w, err)
 	}
 }

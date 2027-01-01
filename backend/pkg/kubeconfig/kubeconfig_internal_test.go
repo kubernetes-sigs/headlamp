@@ -473,3 +473,21 @@ func TestProxyErrorHandlerRecordsCanceledThroughUnwrap(t *testing.T) {
 	assert.False(t, baseOther.canceled)
 	assert.Equal(t, http.StatusBadGateway, baseOther.Code)
 }
+
+func TestSharedDynamicProxyErrorHandlerRecordsCanceledThroughUnwrap(t *testing.T) {
+	handler := sharedDynamicProxyErrorHandler("dynamic")
+
+	baseCanceled := &cancelTrackingWriter{ResponseRecorder: httptest.NewRecorder()}
+	handler(&unwrapOnlyWriter{ResponseWriter: baseCanceled},
+		httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), context.Canceled)
+
+	assert.True(t, baseCanceled.canceled)
+	assert.Equal(t, http.StatusBadGateway, baseCanceled.Code)
+
+	baseOther := &cancelTrackingWriter{ResponseRecorder: httptest.NewRecorder()}
+	handler(&unwrapOnlyWriter{ResponseWriter: baseOther},
+		httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), io.ErrUnexpectedEOF)
+
+	assert.False(t, baseOther.canceled)
+	assert.Equal(t, http.StatusBadGateway, baseOther.Code)
+}
