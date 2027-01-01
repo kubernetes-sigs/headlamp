@@ -276,6 +276,7 @@ function EventsSection() {
       filterFunction={warningActionFilterFunc}
       defaultSortingColumn={{ id: 'last-seen', desc: false }}
       id="headlamp-cluster.overview.events"
+      persistColumnFilters
     />
   );
 }
