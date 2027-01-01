@@ -237,6 +237,57 @@ describe('ConditionsTable', () => {
     const cell = within(screen.getAllByRole('row')[1]).getAllByRole('cell')[3];
     expect(cell.querySelector('p')).toHaveAttribute('aria-label', '2026-01-02T00:00:00.000Z');
   });
+
+  it('shows the message of a condition that has no reason', () => {
+    const message =
+      'Waiting for user to (re-)start a pod to finish file system resize of volume on node.';
+    const resource = {
+      kind: 'PersistentVolumeClaim',
+      metadata,
+      status: { conditions: [{ type: 'FileSystemResizePending', status: 'True', message }] },
+    };
+    render(
+      <TestContext>
+        <ThemedContext>
+          <ConditionsTable resource={resource} />
+        </ThemedContext>
+      </TestContext>
+    );
+    expect(screen.getByRole('cell', { name: message })).toBeInTheDocument();
+  });
+
+  it('shows when conditions were last probed only when asked to', () => {
+    const resource = {
+      kind: 'PersistentVolumeClaim',
+      metadata,
+      status: {
+        conditions: [
+          { type: 'Probed', status: 'True', lastProbeTime: '2026-01-02T00:00:00Z' },
+          { type: 'NotProbed', status: 'True', lastProbeTime: null },
+        ],
+      },
+    };
+    const table = (showLastProbe?: boolean) => (
+      <TestContext>
+        <ThemedContext>
+          <ConditionsTable
+            resource={resource}
+            showLastUpdate={false}
+            showLastProbe={showLastProbe}
+          />
+        </ThemedContext>
+      </TestContext>
+    );
+    const { rerender } = render(table());
+    expect(screen.queryByRole('columnheader', { name: /Last Probe/ })).not.toBeInTheDocument();
+
+    rerender(table(true));
+    expect(screen.getByRole('columnheader', { name: /Last Probe/ })).toBeInTheDocument();
+    const rows = screen.getAllByRole('row');
+    const probedCell = within(rows[1]).getAllByRole('cell')[3];
+    expect(probedCell.querySelector('p')).toHaveAttribute('aria-label', '2026-01-02T00:00:00.000Z');
+    expect(within(rows[2]).getAllByRole('cell')[3]).toHaveTextContent('-');
+  });
 });
 
 function resourceResponse<T extends KubeObject>(

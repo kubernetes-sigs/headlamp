@@ -150,6 +150,7 @@
   "Kube Proxy Version": "Kube Ara sunucu Sürümü",
   "Kubelet Version": "Kubelet Sürümü",
   "Kubernetes Version": "Kubernetes Sürümü",
+  "Last Probe": "",
   "Last Schedule": "Son Zamanlama",
   "Last Successful Time": "",
   "Last Transition": "Son Geçiş",

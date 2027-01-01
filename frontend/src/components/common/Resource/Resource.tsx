@@ -667,10 +667,12 @@ export function SecretField(props: SecretFieldProps) {
 export interface ConditionsTableProps {
   resource: KubeObjectInterface | KubeEvent | null;
   showLastUpdate?: boolean;
+  /** Show when each condition was last probed. Defaults to false, few resources report it. */
+  showLastProbe?: boolean;
 }
 
 export function ConditionsTable(props: ConditionsTableProps) {
-  const { resource, showLastUpdate = true } = props;
+  const { resource, showLastUpdate = true, showLastProbe = false } = props;
   const { t } = useTranslation(['glossary', 'translation']);
 
   function makeStatusLabel(condition: KubeCondition) {
@@ -718,12 +720,22 @@ export function ConditionsTable(props: ConditionsTableProps) {
         hide: !showLastUpdate,
       },
       {
+        label: t('Last Probe'),
+        getter: condition =>
+          condition.lastProbeTime !== null && condition.lastProbeTime !== undefined ? (
+            <DateLabel date={condition.lastProbeTime} />
+          ) : (
+            '-'
+          ),
+        hide: !showLastProbe,
+      },
+      {
         label: t('translation|Reason'),
         getter: condition =>
           condition.reason ? (
             <HoverInfoLabel label={condition.reason} hoverInfo={condition.message} />
           ) : (
-            '-'
+            condition.message || '-'
           ),
       },
     ];
@@ -2163,8 +2175,12 @@ export function ContainersSection(props: { resource: KubeObjectInterface | null 
   );
 }
 
-export function ConditionsSection(props: { resource: KubeObjectInterface | null }) {
-  const { resource } = props;
+export interface ConditionsSectionProps extends Omit<ConditionsTableProps, 'resource'> {
+  resource: KubeObjectInterface | null;
+}
+
+export function ConditionsSection(props: ConditionsSectionProps) {
+  const { resource, ...tableProps } = props;
   const { t } = useTranslation(['glossary']);
 
   if (!resource) {
@@ -2173,7 +2189,7 @@ export function ConditionsSection(props: { resource: KubeObjectInterface | null 
 
   return (
     <SectionBox title={t('translation|Conditions')}>
-      <ConditionsTable resource={resource} />
+      <ConditionsTable resource={resource} {...tableProps} />
     </SectionBox>
   );
 }

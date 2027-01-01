@@ -32,6 +32,7 @@ vi.mock('../common/Resource', () => ({
     mockDetailsGrid(props);
     return null;
   },
+  ConditionsSection: () => null,
 }));
 
 const pvc = {
@@ -115,5 +116,33 @@ describe('VolumeClaimDetails', () => {
     expect(bound['Requested'].value).toBe('20Gi');
     expect(bound['Capacity'].value).toBe('25Gi');
     expect(isHidden(bound['Capacity'])).toBe(false);
+  });
+
+  it('shows the conditions of the claim, such as a pending file system resize', () => {
+    const jsonData = {
+      ...pvc,
+      status: {
+        ...pvc.status,
+        conditions: [{ type: 'FileSystemResizePending', status: 'True' }],
+      },
+    };
+    const sections = mockDetailsGrid.mock.calls[0][0].extraSections({ ...jsonData, jsonData });
+
+    expect(sections).toHaveLength(1);
+    expect(sections[0].id).toBe('headlamp.persistentvolumeclaim-conditions');
+    expect(sections[0].section.props).toEqual({
+      resource: jsonData,
+      showLastUpdate: false,
+      showLastProbe: true,
+    });
+  });
+
+  it('leaves the conditions section out when the claim reports none', () => {
+    const { extraSections } = mockDetailsGrid.mock.calls[0][0];
+
+    expect(extraSections({ ...pvc, jsonData: pvc })).toEqual([]);
+    expect(
+      extraSections({ ...pvc, status: { ...pvc.status, conditions: [] }, jsonData: pvc })
+    ).toEqual([]);
   });
 });

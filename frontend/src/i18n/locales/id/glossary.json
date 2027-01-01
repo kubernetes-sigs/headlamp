@@ -150,6 +150,7 @@
   "Kube Proxy Version": "Versi Proksi Kube",
   "Kubelet Version": "Versi Kubelet",
   "Kubernetes Version": "Versi Kubernetes",
+  "Last Probe": "",
   "Last Schedule": "Jadwal Terakhir",
   "Last Successful Time": "",
   "Last Transition": "Transisi Terakhir",

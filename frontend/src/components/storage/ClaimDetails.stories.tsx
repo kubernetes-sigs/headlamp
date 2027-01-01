@@ -67,6 +67,41 @@ WithVolumeAttributesClassChange.parameters = {
   },
 };
 
+const PVC_WITH_CONDITIONS = {
+  ...BASE_PVC,
+  status: {
+    ...BASE_PVC.status,
+    conditions: [
+      {
+        type: 'FileSystemResizePending',
+        status: 'True',
+        lastProbeTime: null,
+        lastTransitionTime: '2023-04-27T20:31:27Z',
+        message:
+          'Waiting for user to (re-)start a pod to finish file system resize of volume on node.',
+      },
+    ],
+  },
+};
+
+/** The volume has grown, but the file system on it is only resized once a pod uses the claim. */
+export const WithConditions = Template.bind({});
+WithConditions.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(`${API_BASE}/api/v1/persistentvolumeclaims/my-pvc`, () =>
+          HttpResponse.json(PVC_WITH_CONDITIONS)
+        ),
+        http.get(`${API_BASE}/api/v1/namespaces/default/events`, () =>
+          HttpResponse.json({ kind: 'EventList', items: [], metadata: {} })
+        ),
+        http.get(`${API_BASE}/api/v1/persistentvolumeclaims`, () => HttpResponse.error()),
+      ],
+    },
+  },
+};
+
 export const Base = Template.bind({});
 Base.args = {
   json: BASE_PVC,
