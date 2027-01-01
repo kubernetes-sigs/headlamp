@@ -37,9 +37,11 @@ const {
   capturedAction,
 } = vi.hoisted(() => {
   const textarea = document.createElement('textarea');
+
   class YAMLException extends Error {
     reason: string;
     mark: any;
+
     constructor(reason: string, mark: any) {
       super(reason);
       this.name = 'YAMLException';
@@ -47,6 +49,7 @@ const {
       this.mark = mark;
     }
   }
+
   return {
     mockApply: vi.fn(),
     mockClusterAction: vi.fn((action: () => Promise<void>) => {
@@ -85,9 +88,12 @@ vi.mock('js-yaml', () => {
   return {
     YAMLException: MockYAMLException,
     dump: vi.fn((value: unknown) => JSON.stringify(value, null, 2)),
-    loadAll: mockLoadAll,
   };
 });
+
+vi.mock('../../../lib/yaml', () => ({
+  parseKubernetesYamlDocuments: mockLoadAll,
+}));
 
 vi.mock('../../../lib/cluster', () => ({
   getCluster: mockGetCluster,

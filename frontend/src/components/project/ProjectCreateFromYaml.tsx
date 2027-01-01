@@ -30,7 +30,6 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { loadAll } from 'js-yaml';
 import { Dispatch, FormEvent, SetStateAction, useMemo, useState } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { Trans, useTranslation } from 'react-i18next';
@@ -41,6 +40,7 @@ import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { KubeObjectInterface } from '../../lib/k8s/KubeObject';
 import Namespace from '../../lib/k8s/namespace';
 import { createRouteURL } from '../../lib/router/createRouteURL';
+import { parseKubernetesYamlDocuments } from '../../lib/yaml';
 import { ViewYaml } from '../advancedSearch/ResourceSearch';
 import AllowedNamespacesSelectorGate, {
   AllowedNamespacesSelectorProvider,
@@ -302,7 +302,9 @@ function CreateNewForm() {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
       const content = await response.text();
-      const { resources, rejected } = splitKubernetesResources(loadAll(content));
+      const { resources, rejected } = splitKubernetesResources(
+        parseKubernetesYamlDocuments(content)
+      );
       setItems(resources);
       setRejectedDocuments(describeRejected(yamlUrl, rejected));
       setErrors(prev => ({ ...prev, items: '' }));
@@ -328,7 +330,9 @@ function CreateNewForm() {
         reader.onload = () => {
           const content = reader.result as string;
           try {
-            const { resources, rejected } = splitKubernetesResources(loadAll(content));
+            const { resources, rejected } = splitKubernetesResources(
+              parseKubernetesYamlDocuments(content)
+            );
             resolve({ docs: resources, rejected: describeRejected(file.name, rejected) });
           } catch (err) {
             console.error('Error parsing YAML file:', file.name, err);
