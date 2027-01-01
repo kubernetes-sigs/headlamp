@@ -128,6 +128,18 @@ export interface AllocatedDeviceStatus {
   device: string;
   shareID?: string;
   conditions?: BaseCondition[];
+  /** Network details the driver reports, for example for a network card. */
+  networkData?: NetworkDeviceData;
+}
+
+/** Network details a driver reports for an allocated device. */
+export interface NetworkDeviceData {
+  /** The name of the network interface in the Pod, for example `net1`. */
+  interfaceName?: string;
+  /** The IP addresses of the interface, in CIDR notation. */
+  ips?: string[];
+  /** The MAC address of the interface. */
+  hardwareAddress?: string;
 }
 
 export interface KubeResourceClaim extends KubeObjectInterface {
