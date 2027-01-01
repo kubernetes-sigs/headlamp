@@ -71,3 +71,15 @@ describe('PDB selectors', () => {
     expect(makePDB({}).selectors).toEqual([]);
   });
 });
+
+describe('PDB.getBaseObject', () => {
+  it('sets a budget so a draft created as-is does not block every eviction', () => {
+    const draft = PDB.getBaseObject();
+
+    expect(draft.apiVersion).toBe('policy/v1');
+    expect(draft.spec.minAvailable).toBe(1);
+    // The API rejects a spec that sets both.
+    expect(draft.spec.maxUnavailable).toBeUndefined();
+    expect(draft.spec.selector).toEqual({ matchLabels: {} });
+  });
+});

@@ -58,7 +58,7 @@ class PDB extends KubeObject<KubePDB> {
 
   static getBaseObject(): KubePDB {
     const baseObject = super.getBaseObject() as KubePDB;
-    baseObject.spec = { selector: { matchLabels: {} } };
+    baseObject.spec = { minAvailable: 1, selector: { matchLabels: {} } };
     return baseObject;
   }
 
