@@ -30,6 +30,8 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import Event from '../../lib/k8s/event';
 import Node from '../../lib/k8s/node';
+import { isValidTimezone } from '../../lib/util';
+import { useSettings } from '../App/Settings/hook';
 import { hasAKSManagedNodes, useIsUpgradeDetected } from './upgradeDetection';
 import {
   buildNodeUpgradeStates,
@@ -65,14 +67,16 @@ const STAGE_ICONS: Record<UpgradeStage, string> = {
 };
 
 /**
- * Format a timestamp string to a locale time string like "09:36:43 AM".
+ * Format a timestamp string to a locale time string like "09:36:43 AM",
+ * in the given timezone or the system one if it is unset or invalid.
  */
-function formatTimestamp(ts: string): string {
+function formatTimestamp(ts: string, timezone?: string): string {
   const date = new Date(ts);
   return date.toLocaleTimeString(undefined, {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
+    timeZone: timezone && isValidTimezone(timezone) ? timezone : undefined,
   });
 }
 
@@ -151,6 +155,7 @@ function NodeUpgradeStepper({ state, node }: { state: NodeUpgradeState; node: No
   const theme = useTheme();
   const activeBg = useActiveBgColor();
   const successBg = successBgColor;
+  const timezone = useSettings('timezone');
 
   const activeStepIndex = state.currentStage ? UPGRADE_STAGES.indexOf(state.currentStage) : -1;
 
@@ -219,7 +224,7 @@ function NodeUpgradeStepper({ state, node }: { state: NodeUpgradeState; node: No
                       color="text.secondary"
                       sx={{ display: 'block', textAlign: 'center' }}
                     >
-                      {formatTimestamp(timestamp)}
+                      {formatTimestamp(timestamp, timezone)}
                     </Typography>
                   ) : undefined
                 }
