@@ -25,6 +25,7 @@ import { ApiError } from '../../lib/k8s/api/v2/ApiError';
 import { DEFAULT_LIST_LIMIT } from '../../lib/k8s/api/v2/useKubeObjectList';
 import { KubeContainerStatus } from '../../lib/k8s/cluster';
 import Pod from '../../lib/k8s/pod';
+import { getAppAndSidecarContainers } from '../../lib/k8s/podContainers';
 import { METRIC_REFETCH_INTERVAL_MS, PodMetrics } from '../../lib/k8s/PodMetrics';
 import { parseCpu, parseRam, unparseCpu, unparseRam } from '../../lib/units';
 import { localeDate, timeAgo } from '../../lib/util';
@@ -550,16 +551,20 @@ export function PodListRenderer(props: PodListProps) {
 
                   const { value: aValue, unit: aUnit } = unparseCpu(String(cpu));
 
+                  const containers = getAppAndSidecarContainers(
+                    pod.spec?.containers,
+                    pod.spec?.initContainers
+                  );
                   const podRequest = getPodResourceQuantity(pod, 'requests', 'cpu');
                   const request = podRequest
                     ? parseCpu(podRequest)
-                    : (pod.spec?.containers ?? [])
+                    : containers
                         .map(c => parseCpu(c.resources?.requests?.cpu || '0'))
                         .reduce((a, b) => a + b, 0);
                   const podLimit = getPodResourceQuantity(pod, 'limits', 'cpu');
                   const limit = podLimit
                     ? parseCpu(podLimit)
-                    : (pod.spec?.containers ?? [])
+                    : containers
                         .map(c => parseCpu(c.resources?.limits?.cpu || '0'))
                         .reduce((a, b) => a + b, 0);
 
@@ -642,16 +647,20 @@ export function PodListRenderer(props: PodListProps) {
                   if (memory === undefined) return;
                   const { value: aValue, unit: aUnit } = unparseRam(memory);
 
+                  const containers = getAppAndSidecarContainers(
+                    pod.spec?.containers,
+                    pod.spec?.initContainers
+                  );
                   const podRequest = getPodResourceQuantity(pod, 'requests', 'memory');
                   const request = podRequest
                     ? parseRam(podRequest)
-                    : (pod.spec?.containers ?? [])
+                    : containers
                         .map(c => parseRam(c.resources?.requests?.memory || '0'))
                         .reduce((a, b) => a + b, 0);
                   const podLimit = getPodResourceQuantity(pod, 'limits', 'memory');
                   const limit = podLimit
                     ? parseRam(podLimit)
-                    : (pod.spec?.containers ?? [])
+                    : containers
                         .map(c => parseRam(c.resources?.limits?.memory || '0'))
                         .reduce((a, b) => a + b, 0);
 
