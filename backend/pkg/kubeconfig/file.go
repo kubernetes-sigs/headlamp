@@ -30,6 +30,7 @@ import (
 
 	"github.com/gofrs/flock"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
+	"gopkg.in/yaml.v2"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
@@ -1789,11 +1790,273 @@ func mergeMapValues[K comparable, V any](destination, source map[K]V) map[K]V {
 	return destination
 }
 
+// configsForUpdate keeps the locked origin in path-list order. Other files
+// are read through the policy and never merged into the file being written.
+func (p *FilePolicy) configsForUpdate(
+	path string, source int, config *clientcmdapi.Config,
+) ([]*clientcmdapi.Config, error) {
+	if source != KubeConfig || len(p.administratorPaths) < 2 {
+		return []*clientcmdapi.Config{config}, nil
+	}
+
+	origin, err := absolutePathWithoutCleaning(path)
+	if err != nil {
+		return nil, err
+	}
+
+	originInfo, err := os.Stat(origin)
+	if err != nil {
+		return nil, err
+	}
+
+	// Freeze the identity now; Windows may defer identity lookup until SameFile.
+	_ = os.SameFile(originInfo, originInfo)
+
+	if !configuredUpdateOrigin(p.administratorPaths, origin, originInfo) {
+		return []*clientcmdapi.Config{config}, nil
+	}
+
+	files := make([]*clientcmdapi.Config, 0, len(p.administratorPaths))
+	addedOrigin := false
+
+	for _, candidate := range p.administratorPaths {
+		other, err := p.configForUpdate(candidate, origin, originInfo, config)
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrPersistenceOverlap) {
+			continue
+		}
+
+		if err != nil {
+			return nil, err
+		}
+
+		if other == config {
+			if addedOrigin {
+				continue
+			}
+
+			addedOrigin = true
+		}
+
+		files = append(files, other)
+	}
+
+	return files, nil
+}
+
+func configuredUpdateOrigin(paths []string, origin string, info os.FileInfo) bool {
+	if slices.Contains(paths, origin) {
+		return true
+	}
+
+	for _, path := range paths {
+		candidate, err := os.Stat(path)
+		if err == nil && os.SameFile(info, candidate) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (p *FilePolicy) configForUpdate(candidate, origin string, originInfo os.FileInfo,
+	config *clientcmdapi.Config,
+) (*clientcmdapi.Config, error) {
+	if candidate == origin {
+		return config, nil
+	}
+
+	data, info, err := p.readFileWithIdentity(candidate, KubeConfig)
+	if err != nil {
+		return nil, err
+	}
+
+	// Aliases of the locked file refer to its writable snapshot, not
+	// another copy whose selected entries have different identities.
+	if os.SameFile(originInfo, info) {
+		return config, nil
+	}
+
+	other, err := loadExternalUpdateConfig(data)
+	if err != nil {
+		return nil, fmt.Errorf("loading kubeconfig %q: %w", candidate, err)
+	}
+
+	return other, nil
+}
+
+// loadExternalUpdateConfig decodes external entries individually, like the
+// context loader. An unused malformed entry does not prevent an unrelated
+// write; a named invalid entry remains present so it cannot be skipped in
+// favor of a lower-precedence definition.
+func loadExternalUpdateConfig(data []byte) (*clientcmdapi.Config, error) {
+	raw, err := UnmarshalKubeconfig(data)
+	if err != nil {
+		return nil, err
+	}
+
+	config := clientcmdapi.NewConfig()
+
+	config.Contexts, err = externalUpdateContextReferences(raw)
+	if err != nil {
+		return nil, err
+	}
+
+	config.Clusters, err = externalUpdateEntries(raw, "clusters",
+		func(c *clientcmdapi.Config) map[string]*clientcmdapi.Cluster { return c.Clusters },
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	config.AuthInfos, err = externalUpdateEntries(raw, "users",
+		func(c *clientcmdapi.Config) map[string]*clientcmdapi.AuthInfo { return c.AuthInfos },
+	)
+
+	return config, err
+}
+
+// externalUpdateContextReferences reads each context's references independently.
+// The update snapshot uses external contexts only for orphan pruning; it does
+// not load them for connections. Keep any usable references even when another
+// field (or the context name) is malformed, so deletion cannot discard a
+// cluster or user still referenced in an untouched file.
+func externalUpdateContextReferences(raw map[string]interface{}) (map[string]*clientcmdapi.Context, error) {
+	result := make(map[string]*clientcmdapi.Context)
+	if raw["contexts"] == nil {
+		return result, nil
+	}
+
+	items, ok := raw["contexts"].([]interface{})
+	if !ok {
+		return nil, errors.New("invalid kubeconfig contexts collection")
+	}
+
+	for i, item := range items {
+		entry, ok := item.(map[interface{}]interface{})
+		if !ok {
+			continue
+		}
+
+		contextData, ok := entry["context"].(map[interface{}]interface{})
+		if !ok {
+			continue
+		}
+
+		cluster, _ := contextData["cluster"].(string)
+		user, _ := contextData["user"].(string)
+
+		if cluster == "" && user == "" {
+			continue
+		}
+
+		// Only the values are used for pruning. Index keys retain every
+		// reference, including those from duplicate context names.
+		result[fmt.Sprint(i)] = &clientcmdapi.Context{Cluster: cluster, AuthInfo: user}
+	}
+
+	return result, nil
+}
+
+func externalUpdateEntries[T any](raw map[string]interface{}, section string,
+	entries func(*clientcmdapi.Config) map[string]*T,
+) (map[string]*T, error) {
+	result := make(map[string]*T)
+	if raw[section] == nil {
+		return result, nil
+	}
+
+	items, ok := raw[section].([]interface{})
+	if !ok {
+		return nil, fmt.Errorf("invalid kubeconfig %s collection", section)
+	}
+
+	for _, item := range items {
+		entry, ok := item.(map[interface{}]interface{})
+		if !ok {
+			continue
+		}
+
+		// Match the context loader: an entry without a usable name cannot
+		// be selected by a context. Keep the sentinel for named entries.
+		name, ok := entry["name"].(string)
+		if !ok || name == "" {
+			continue
+		}
+
+		if _, exists := result[name]; exists {
+			continue
+		}
+
+		result[name] = nil
+
+		encoded, err := yaml.Marshal(map[string]interface{}{
+			"apiVersion": "v1", "kind": "Config", section: []interface{}{entry},
+		})
+		if err != nil {
+			continue
+		}
+
+		parsed, err := clientcmd.Load(encoded)
+		if err == nil {
+			result[name] = entries(parsed)[name]
+		}
+	}
+
+	return result, nil
+}
+
+// ResolveContextReferences looks up the connection for a context during a
+// file update without copying external entries into the writable config.
+func (p *FilePolicy) ResolveContextReferences(
+	path string, source int, config *clientcmdapi.Config, ctx *clientcmdapi.Context,
+) (*clientcmdapi.Cluster, *clientcmdapi.AuthInfo, error) {
+	cluster, user, err := resolveContextReferences(config, ctx, nil)
+	if err != nil || (cluster != nil && (ctx.AuthInfo == "" || user != nil)) {
+		return cluster, user, err
+	}
+
+	files, err := p.configsForUpdate(path, source, config)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return resolveContextReferences(config, ctx, files)
+}
+
+// Match findKubeconfigEntry's local-first precedence for client-go configs.
+// A present nil entry is an invalid external definition, not an absent one.
+func resolveContextReferences(
+	config *clientcmdapi.Config, ctx *clientcmdapi.Context, files []*clientcmdapi.Config,
+) (*clientcmdapi.Cluster, *clientcmdapi.AuthInfo, error) {
+	cluster, clusterFound := config.Clusters[ctx.Cluster]
+	user, userFound := config.AuthInfos[ctx.AuthInfo]
+
+	for _, file := range files {
+		if clusterFound && (userFound || ctx.AuthInfo == "") {
+			break
+		}
+
+		if !clusterFound {
+			cluster, clusterFound = file.Clusters[ctx.Cluster]
+		}
+
+		if !userFound && ctx.AuthInfo != "" {
+			user, userFound = file.AuthInfos[ctx.AuthInfo]
+		}
+	}
+
+	if (clusterFound && cluster == nil) || (ctx.AuthInfo != "" && userFound && user == nil) {
+		return cluster, user, errors.New("invalid referenced kubeconfig entry")
+	}
+
+	return cluster, user, nil
+}
+
 // RemoveContextFromFile removes the given context and its related
 // cluster and user from the kubeconfig file.
 func RemoveContextFromFile(contextName string, path string) error {
 	return ModifyConfigFile(path, func(config *clientcmdapi.Config) error {
-		return removeContextFromConfig(config, contextName)
+		return removeContextFromConfig(config, contextName, []*clientcmdapi.Config{config})
 	})
 }
 
@@ -1814,7 +2077,12 @@ func (p *FilePolicy) RemoveContextFromFileAndPublish(
 		path,
 		source,
 		func(config *clientcmdapi.Config, _ int) error {
-			return removeContextFromConfig(config, contextName)
+			files, err := p.configsForUpdate(path, source, config)
+			if err != nil {
+				return err
+			}
+
+			return removeContextFromConfig(config, contextName, files)
 		},
 		committed,
 	)
@@ -1831,15 +2099,22 @@ func (p *FilePolicy) RemoveContextFromFileIfCurrentAndPublish(
 	}
 
 	return p.ModifyConfigFile(path, source, func(config *clientcmdapi.Config, _ int) error {
-		if err := currentKubeconfigContextMatches(config, contextName, expected); err != nil {
+		files, err := p.configsForUpdate(path, source, config)
+		if err != nil {
 			return err
 		}
 
-		return removeContextFromConfig(config, contextName)
+		if err := currentKubeconfigContextMatches(config, contextName, expected, files); err != nil {
+			return err
+		}
+
+		return removeContextFromConfig(config, contextName, files)
 	}, committed)
 }
 
-func currentKubeconfigContextMatches(config *clientcmdapi.Config, contextName string, expected *Context) error {
+func currentKubeconfigContextMatches(
+	config *clientcmdapi.Config, contextName string, expected *Context, files []*clientcmdapi.Config,
+) error {
 	mismatch := func() error {
 		return fmt.Errorf("%w: cluster %q changed in kubeconfig", ErrContextExists, contextName)
 	}
@@ -1867,8 +2142,8 @@ func currentKubeconfigContextMatches(config *clientcmdapi.Config, contextName st
 		return mismatch()
 	}
 
-	cluster := config.Clusters[current.Cluster]
-	if cluster == nil || expected.Cluster == nil || cluster.Server != expected.Cluster.Server {
+	cluster, _, err := resolveContextReferences(config, current, files)
+	if err != nil || cluster == nil || expected.Cluster == nil || cluster.Server != expected.Cluster.Server {
 		return mismatch()
 	}
 
@@ -1876,52 +2151,34 @@ func currentKubeconfigContextMatches(config *clientcmdapi.Config, contextName st
 }
 
 // removeContextFromConfig removes contextName and any cluster/user it orphaned.
-func removeContextFromConfig(config *clientcmdapi.Config, contextName string) error {
-	contextConfig, ok := config.Contexts[contextName]
+func removeContextFromConfig(config *clientcmdapi.Config, contextName string, files []*clientcmdapi.Config) error {
+	removed, ok := config.Contexts[contextName]
 	if !ok {
 		return errors.New("context not found in kubeconfig")
 	}
 
-	clusterToRemove := contextConfig.Cluster
-	userToRemove := contextConfig.AuthInfo
-
 	delete(config.Contexts, contextName)
 
-	removeOrphanedClusterAndUser(config, clusterToRemove, userToRemove)
+	// Compare the selected entries, since another file can define its
+	// own cluster or user with the same name.
+	cluster, user := config.Clusters[removed.Cluster], config.AuthInfos[removed.AuthInfo]
+	clusterUsed, userUsed := false, false
+
+	for _, file := range files {
+		for _, ctx := range file.Contexts {
+			selectedCluster, selectedUser, _ := resolveContextReferences(file, ctx, files)
+			clusterUsed = clusterUsed || selectedCluster == cluster
+			userUsed = userUsed || selectedUser == user
+		}
+	}
+
+	if !clusterUsed {
+		delete(config.Clusters, removed.Cluster)
+	}
+
+	if !userUsed {
+		delete(config.AuthInfos, removed.AuthInfo)
+	}
 
 	return nil
-}
-
-// removeOrphanedClusterAndUser deletes the named cluster and user entries
-// from config if no remaining context references them.
-func removeOrphanedClusterAndUser(config *clientcmdapi.Config, clusterToRemove, userToRemove string) {
-	// check if cluster is used in other contexts
-	clusterUsed := false
-
-	for _, ctxCfg := range config.Contexts {
-		if ctxCfg.Cluster == clusterToRemove {
-			clusterUsed = true
-			break
-		}
-	}
-
-	// remove the cluster from the config
-	if !clusterUsed {
-		delete(config.Clusters, clusterToRemove)
-	}
-
-	// check if user is used in other contexts
-	userUsed := false
-
-	for _, ctxCfg := range config.Contexts {
-		if ctxCfg.AuthInfo == userToRemove {
-			userUsed = true
-			break
-		}
-	}
-
-	// remove the user from the config
-	if !userUsed {
-		delete(config.AuthInfos, userToRemove)
-	}
 }
