@@ -45,6 +45,8 @@ import DaemonSetList from '../../components/daemonset/List';
 import DeploymentsList from '../../components/deployments/List';
 import DeviceClassDetails from '../../components/device/DeviceClassDetails';
 import DeviceClassList from '../../components/device/DeviceClassList';
+import DeviceTaintRuleDetails from '../../components/device/DeviceTaintRuleDetails';
+import DeviceTaintRuleList from '../../components/device/DeviceTaintRuleList';
 import PoolAvailability from '../../components/device/PoolAvailability';
 import ResourceClaimDetails from '../../components/device/ResourceClaimDetails';
 import ResourceClaimList from '../../components/device/ResourceClaimList';
@@ -891,6 +893,20 @@ const defaultRoutes: { [routeName: string]: Route } = {
     name: 'Resource Slice',
     sidebar: 'resourceSlices',
     component: () => <ResourceSliceDetails />,
+  },
+  devicetaintrules: {
+    path: '/devicetaintrules',
+    exact: true,
+    name: 'Device Taint Rules',
+    sidebar: 'deviceTaintRules',
+    component: () => <DeviceTaintRuleList />,
+  },
+  deviceTaintRule: {
+    path: '/devicetaintrules/:name',
+    exact: true,
+    name: 'Device Taint Rule',
+    sidebar: 'deviceTaintRules',
+    component: () => <DeviceTaintRuleDetails />,
   },
   poolAvailability: {
     path: '/poolavailability',

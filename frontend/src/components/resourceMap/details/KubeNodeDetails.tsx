@@ -26,6 +26,7 @@ import CustomResourceDefinitionDetails from '../../crd/Details';
 import DaemonSetDetails from '../../daemonset/Details';
 import { DetailsGridContext } from '../../DetailsViewSection/detailsViewSectionSlice';
 import DeviceClassDetails from '../../device/DeviceClassDetails';
+import DeviceTaintRuleDetails from '../../device/DeviceTaintRuleDetails';
 import ResourceClaimDetails from '../../device/ResourceClaimDetails';
 import ResourceClaimTemplateDetails from '../../device/ResourceClaimTemplateDetails';
 import ResourceSliceDetails from '../../device/ResourceSliceDetails';
@@ -141,6 +142,7 @@ const kindComponentMap: Record<
   PodDisruptionBudget: PDBDetails,
   PriorityClass: PriorityClassDetails,
   DeviceClass: DeviceClassDetails,
+  DeviceTaintRule: DeviceTaintRuleDetails,
   ResourceClaim: ResourceClaimDetails,
   ResourceClaimTemplate: ResourceClaimTemplateDetails,
   ResourceSlice: ResourceSliceDetails,
