@@ -1679,6 +1679,17 @@ func TestReleaseHandlers_InstallErrors(t *testing.T) {
 			body:   `{"name":"r","namespace":"default","description":"d","chart":"../bad","version":"1.0.0"}`,
 			status: http.StatusBadRequest,
 		},
+		{
+			name:   "values_not_base64",
+			body:   `{"name":"r","namespace":"default","description":"d","chart":"myrepo/demo","version":"1.0.0","values":"!"}`,
+			status: http.StatusBadRequest,
+		},
+		{
+			name: "values_not_yaml",
+			body: `{"name":"r","namespace":"default","description":"d","chart":"myrepo/demo","version":"1.0.0","values":"` +
+				base64.StdEncoding.EncodeToString([]byte("key: [unclosed")) + `"}`,
+			status: http.StatusBadRequest,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost,
@@ -1704,6 +1715,17 @@ func TestReleaseHandlers_UpgradeErrors(t *testing.T) {
 		{
 			name:   "bad_chart_ref",
 			body:   `{"name":"r","namespace":"default","description":"d","chart":"../bad","version":"1.0.0"}`,
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "values_not_base64",
+			body:   `{"name":"r","namespace":"default","description":"d","chart":"myrepo/demo","version":"1.0.0","values":"!"}`,
+			status: http.StatusBadRequest,
+		},
+		{
+			name: "values_not_yaml",
+			body: `{"name":"r","namespace":"default","description":"d","chart":"myrepo/demo","version":"1.0.0","values":"` +
+				base64.StdEncoding.EncodeToString([]byte("key: [unclosed")) + `"}`,
 			status: http.StatusBadRequest,
 		},
 		{
