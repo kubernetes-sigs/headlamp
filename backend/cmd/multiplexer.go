@@ -2840,13 +2840,9 @@ func createWebSocketURL(host, path, query string) string {
 	if err != nil {
 		// Log a warning but continue with best effort - the connection will fail anyway
 		logger.Log(logger.LevelWarn, nil, err, "parsing cluster host URL")
-		// Return a fallback URL that will cause a clear connection error.
-		// A client path with ".." is omitted so the fallback cannot carry it.
-		if !pathOK {
-			return SecureWebSocketScheme + "://invalid-url"
-		}
-
-		return SecureWebSocketScheme + "://invalid-url" + prepared
+		// Return a fallback URL that will cause a clear connection error. It
+		// leaves out the client path, which could otherwise extend the host name.
+		return SecureWebSocketScheme + "://invalid-url"
 	}
 
 	// Convert HTTP/HTTPS scheme to WebSocket scheme and preserve existing ws/wss schemes.

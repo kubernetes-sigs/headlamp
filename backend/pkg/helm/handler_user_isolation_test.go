@@ -320,6 +320,77 @@ func TestHandlerForUserReclaimsDynamicStoresWithoutRepositories(t *testing.T) {
 	}
 }
 
+func TestRetainUserKeepsStoreUntilEveryOperationEnds(t *testing.T) {
+	previousLimit := maxUserRepositoryStores
+	maxUserRepositoryStores = 1
+
+	t.Cleanup(func() { maxUserRepositoryStores = previousLimit })
+
+	settings := cli.New()
+	settings.RepositoryConfig = filepath.Join(t.TempDir(), "repositories.yaml")
+	settings.RepositoryCache = filepath.Join(t.TempDir(), "cache")
+	baseHandler, err := NewHandlerWithSettings(newTestCache(), settings)
+	require.NoError(t, err)
+
+	alice, err := baseHandler.ForUser("alice", false)
+	require.NoError(t, err)
+
+	finishInstall := alice.RetainUser()
+	finishUpgrade := alice.RetainUser()
+
+	alice.ReleaseUser()
+
+	requireStoreInUse := func() {
+		t.Helper()
+
+		_, err := baseHandler.ForUser("bob", false)
+		require.ErrorContains(t, err, "maximum dynamic Helm user repository stores")
+		assert.DirExists(t, filepath.Dir(alice.RepositoryConfig))
+	}
+
+	requireStoreInUse()
+
+	// Ending one operation twice must not end the other one's hold.
+	finishInstall()
+	finishInstall()
+	requireStoreInUse()
+
+	finishUpgrade()
+
+	bob, err := baseHandler.ForUser("bob", false)
+	require.NoError(t, err)
+	t.Cleanup(bob.ReleaseUser)
+	assert.NoDirExists(t, filepath.Dir(alice.RepositoryConfig))
+}
+
+func TestHandlerForUserReleasesStoreWhenSetupFails(t *testing.T) {
+	previousLimit := maxUserRepositoryStores
+	maxUserRepositoryStores = 1
+
+	t.Cleanup(func() { maxUserRepositoryStores = previousLimit })
+
+	settings := cli.New()
+	settings.RepositoryConfig = filepath.Join(t.TempDir(), "repositories.yaml")
+	settings.RepositoryCache = filepath.Join(t.TempDir(), "cache")
+	baseHandler, err := NewHandlerWithSettings(newTestCache(), settings)
+	require.NoError(t, err)
+
+	alice, err := baseHandler.ForUser("alice", false)
+	require.NoError(t, err)
+	alice.ReleaseUser()
+
+	// A file where alice's cache folder belongs makes preparing her store fail.
+	require.NoError(t, os.RemoveAll(alice.RepositoryCache))
+	require.NoError(t, os.WriteFile(alice.RepositoryCache, nil, privateRepositoryFileMode))
+
+	_, err = baseHandler.ForUser("alice", false)
+	require.Error(t, err)
+
+	bob, err := baseHandler.ForUser("bob", false)
+	require.NoError(t, err, "a failed store must not keep using the only slot")
+	t.Cleanup(bob.ReleaseUser)
+}
+
 func TestHandlerForUserRetainsTrustedSavedStoresAboveSoftTarget(t *testing.T) {
 	previousLimit := maxUserRepositoryStores
 	maxUserRepositoryStores = 1
@@ -751,6 +822,62 @@ func TestHandlerForUserRejectsCredentialedTemplateURL(t *testing.T) {
 
 	_, err = baseHandler.ForUser("alice", true, "authority")
 	require.ErrorContains(t, err, "must not contain userinfo")
+}
+
+func TestHandlerForUserProvisionsAfterTemplateIsFixed(t *testing.T) {
+	const (
+		validConfig = "apiVersion: v1\nrepositories:\n  - name: trusted\n    url: https://charts.example.test\n"
+		invalidURL  = "apiVersion: v1\nrepositories:\n  - name: trusted\n    url: https://charts.example.test/%zz\n"
+		validIndex  = "apiVersion: v1\nentries: {}\n"
+	)
+
+	tests := []struct {
+		name, config, index, cacheSetting, wantError string
+	}{
+		{"cache location is not set", validConfig, validIndex, "", "are required"},
+		{"invalid YAML", ":::invalid-yaml", validIndex, "set", "decoding Helm repository template config"},
+		{"invalid repository URL", invalidURL, validIndex, "set", `parsing Helm repository template URL for "trusted"`},
+		{"missing index", validConfig, "", "set", `reading Helm repository template cache entry "trusted-index.yaml"`},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			templateCache := t.TempDir()
+			templateConfig := filepath.Join(t.TempDir(), "repositories.yaml")
+			writeTemplates := func(config, index string) {
+				require.NoError(t, os.WriteFile(templateConfig, []byte(config), 0o600))
+
+				if index != "" {
+					require.NoError(t, os.WriteFile(
+						filepath.Join(templateCache, "trusted-index.yaml"), []byte(index), 0o600))
+				}
+			}
+
+			writeTemplates(test.config, test.index)
+			t.Setenv(repositoryTemplateConfigEnv, templateConfig)
+			t.Setenv(repositoryTemplateCacheEnv, strings.Replace(test.cacheSetting, "set", templateCache, 1))
+
+			settings := cli.New()
+			settings.RepositoryConfig = filepath.Join(t.TempDir(), "repositories.yaml")
+			settings.RepositoryCache = filepath.Join(t.TempDir(), "cache")
+			baseHandler, err := NewHandlerWithSettings(newTestCache(), settings)
+			require.NoError(t, err)
+
+			_, err = baseHandler.ForUser("alice", true, "authority")
+			require.ErrorContains(t, err, test.wantError)
+
+			writeTemplates(validConfig, validIndex)
+			t.Setenv(repositoryTemplateCacheEnv, templateCache)
+
+			alice, err := baseHandler.ForUser("alice", true, "authority")
+			require.NoError(t, err)
+			t.Cleanup(alice.ReleaseUser)
+
+			repositories := listReposForHandler(t, alice)
+			require.Len(t, repositories.Repositories, 1)
+			assert.Equal(t, "trusted", repositories.Repositories[0].Name)
+		})
+	}
 }
 
 func TestHandlerForUserRejectsTemplateURLQuery(t *testing.T) {

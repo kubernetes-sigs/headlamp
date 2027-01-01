@@ -42,6 +42,14 @@ export default {
   },
 
   webpackFinal: async config => {
+    // Minifying Storybook's page would need html-minifier-terser, which the
+    // overrides replace with an empty package.
+    config.plugins = config.plugins?.map(plugin =>
+      plugin?.constructor?.name === 'HtmlWebpackPlugin'
+        ? new plugin.constructor({ ...plugin.userOptions, minify: false })
+        : plugin
+    );
+
     // Support vite style environment variables in components
     config.plugins?.push(
       new webpack.DefinePlugin({

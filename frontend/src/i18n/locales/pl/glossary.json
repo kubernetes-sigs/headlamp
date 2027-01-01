@@ -103,7 +103,7 @@
   "Failed": "",
   "Failed Indexes": "",
   "Failed Jobs History Limit": "",
-  "Failed to cordon node {{name}}.": "Nie można przywrócić węzła {{name}} do planowania.",
+  "Failed to cordon node {{name}}.": "Nie można wyłączyć węzła {{name}} z planowania.",
   "Failed to drain node {{name}}.": "Nie można opróżnić węzła {{name}}.",
   "Failed to uncordon node {{name}}.": "Nie można przywrócić węzła {{name}} do planowania.",
   "Failure Policy": "Zasady niepowodzenia",

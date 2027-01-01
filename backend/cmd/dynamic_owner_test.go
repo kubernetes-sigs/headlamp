@@ -41,6 +41,7 @@ import (
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/telemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
 )
@@ -617,6 +618,187 @@ func TestSharedStatelessRequestRequiresValidatedLogin(t *testing.T) {
 	keys, err := c.KubeConfigStore.GetContextKeys()
 	require.NoError(t, err)
 	assert.Empty(t, keys, "a rejected request must not register a stateless context")
+}
+
+// TestSharedStatelessRequestKubeconfig checks which request kubeconfigs open a connection
+// in a shared deployment. A rejected one must not leave a connection behind.
+//
+//nolint:funlen // The table shares the trusted cluster and the route.
+func TestSharedStatelessRequestKubeconfig(t *testing.T) {
+	review := dynamicOwnerReviewServer(t)
+	t.Cleanup(review.Close)
+
+	for _, tt := range []struct {
+		name string
+		edit func(config *api.Config)
+		// connections is how many connections the caller already has open.
+		connections int
+		status      int
+		want        string
+	}{
+		{
+			name:   "broken context next to the requested one",
+			edit:   func(config *api.Config) { config.Contexts["broken"] = &api.Context{Cluster: "missing"} },
+			status: http.StatusNoContent,
+		},
+		{
+			name:   "requested context is broken",
+			edit:   func(config *api.Config) { config.Contexts["shared"].Cluster = "missing" },
+			status: http.StatusBadRequest, want: "invalid request context",
+		},
+		{
+			name: "other context only",
+			edit: func(config *api.Config) {
+				config.Contexts = map[string]*api.Context{"other": config.Contexts["shared"]}
+			},
+			status: http.StatusBadRequest, want: "invalid request context",
+		},
+		{
+			name: "unreadable custom name",
+			edit: func(config *api.Config) {
+				config.Contexts["shared"].Extensions = map[string]runtime.Object{
+					"headlamp_info": &runtime.Unknown{Raw: []byte(`{"customName":123}`)},
+				}
+			},
+			status: http.StatusBadRequest, want: "invalid request context",
+		},
+		{
+			name: "program that provides the credentials",
+			edit: func(config *api.Config) {
+				config.AuthInfos["embedded"] = &api.AuthInfo{Exec: &api.ExecConfig{
+					APIVersion: "client.authentication.k8s.io/v1", Command: "sh", InteractiveMode: api.NeverExecInteractiveMode,
+				}}
+			},
+			status: http.StatusBadRequest, want: "invalid request context",
+		},
+		{
+			name: "too many connections", connections: maxStatelessContextsPerOwner,
+			status: http.StatusTooManyRequests, want: "too many stateless cluster connections",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := dynamicOwnerConfig(t, review.URL)
+
+			for i := range tt.connections {
+				_, err := c.handleStatelessReq(
+					dynamicRequest(t, "alice-token", ""), dynamicKubeconfigWithToken(fmt.Sprintf("open-%d", i)))
+				require.NoError(t, err)
+			}
+
+			raw, err := base64.StdEncoding.DecodeString(dynamicKubeconfig())
+			require.NoError(t, err)
+			config, err := clientcmd.Load(raw)
+			require.NoError(t, err)
+
+			if tt.edit != nil {
+				tt.edit(config)
+			}
+
+			raw, err = clientcmd.Write(*config)
+			require.NoError(t, err)
+
+			before, err := c.KubeConfigStore.GetContextKeys()
+			require.NoError(t, err)
+
+			router := mux.NewRouter()
+			router.Handle("/clusters/{clusterName}/version", c.authenticatedHandler(
+				http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })))
+
+			request := dynamicRequest(t, "alice-token", "")
+			request.Header.Set("KUBECONFIG", base64.StdEncoding.EncodeToString(raw))
+
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			require.Equal(t, tt.status, response.Code, response.Body.String())
+			assert.Contains(t, response.Body.String(), tt.want)
+
+			after, err := c.KubeConfigStore.GetContextKeys()
+			require.NoError(t, err)
+
+			if tt.status == http.StatusNoContent {
+				assert.Len(t, after, len(before)+1)
+			} else {
+				assert.Equal(t, before, after)
+			}
+		})
+	}
+}
+
+// TestSharedModeHidesGlobalDynamicClusters checks that a dynamic cluster that is not bound
+// to an owner cannot be used in a shared deployment, by any route that names a cluster.
+func TestSharedModeHidesGlobalDynamicClusters(t *testing.T) {
+	c := dynamicOwnerConfig(t, "https://trusted.example")
+	c.EnableNamespaceDiscovery = true
+
+	require.NoError(t, c.KubeConfigStore.AddContext(&kubeconfig.Context{
+		Name: "global", Source: kubeconfig.DynamicCluster,
+		Cluster: &api.Cluster{Server: "https://global.example"}, KubeContext: &api.Context{},
+		AuthInfo: &api.AuthInfo{Token: "global-token"},
+	}))
+
+	router := mux.NewRouter()
+	handleClusterAPI(c, router)
+
+	for _, tt := range []struct{ method, path, body string }{
+		{http.MethodGet, "/clusters/global/version", ""},
+		{http.MethodPost, "/clusters/global/drain-node", `{"cluster":"global","nodeName":"node"}`},
+		{http.MethodGet, "/clusters/global/accessible-namespaces", ""},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			request := httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, strings.NewReader(tt.body))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Authorization", "Bearer alice-token")
+
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			assert.Equal(t, http.StatusNotFound, response.Code, response.Body.String())
+		})
+	}
+}
+
+// TestSharedModeWebSocketConnectionProtocols checks which connection a WebSocket selects by
+// its subprotocols when a registered cluster has the same name as the caller's own.
+func TestSharedModeWebSocketConnectionProtocols(t *testing.T) {
+	const prefix = "base64url.headlamp.connection.authorization.k8s.io."
+
+	first, second := "connection-"+strings.Repeat("a", 64), "connection-"+strings.Repeat("b", 64)
+	c := dynamicOwnerConfig(t, "https://trusted.example")
+
+	for _, tt := range []struct {
+		name, protocols string
+		wantErr         error
+	}{
+		{"invalid connection", prefix + "main, v4.channel.k8s.io", errWebSocketConnectionCapabilityRequired},
+		{
+			"two connections", prefix + first + ", " + prefix + second + ", v4.channel.k8s.io",
+			errWebSocketConnectionCapabilityRequired,
+		},
+		{"connection of the backend", "headlamp.backend.connection.k8s.io, v4.channel.k8s.io", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/clusters/main/exec", nil)
+			request = mux.SetURLVars(request, map[string]string{"clusterName": "main"})
+			request.Header.Set("Upgrade", "websocket")
+			request.Header.Set("Sec-Websocket-Protocol", tt.protocols)
+
+			// The caller also has a connection of the same name, chosen by a cookie.
+			cookies := httptest.NewRecorder()
+			auth.SetMultiplexerOwnerCookie(cookies, request, "main", first, "", 60)
+
+			for _, cookie := range cookies.Result().Cookies() {
+				request.AddCookie(cookie)
+			}
+
+			key, err := c.getContextKeyForRequest(request)
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.Equal(t, "v4.channel.k8s.io", request.Header.Get("Sec-Websocket-Protocol"),
+				"connection details must not reach the cluster")
+
+			if tt.wantErr == nil {
+				assert.Equal(t, "main", key)
+			}
+		})
+	}
 }
 
 func TestWebSocketKubeconfigPreservesResolvedConnectionKey(t *testing.T) {

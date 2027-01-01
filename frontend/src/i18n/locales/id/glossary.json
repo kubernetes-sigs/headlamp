@@ -329,7 +329,7 @@
   "Uncapped Target": "Target Tidak Tercapai",
   "Uncordon": "Batalkan cordon",
   "Uncordon node {{name}} cancelled.": "Pembatalan cordon node {{name}} dibatalkan.",
-  "Uncordoned node {{name}}.": "Cordon node {{name}} dibatalkan.",
+  "Uncordoned node {{name}}.": "Cordon node {{name}} telah dilepas.",
   "Uncordoning node {{name}}…": "Membatalkan cordon node {{name}}…",
   "Update Mode": "Mode Pembaruan",
   "Update Policy": "Perbarui Kebijakan",
