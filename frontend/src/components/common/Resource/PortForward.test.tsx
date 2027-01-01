@@ -562,4 +562,73 @@ describe('PortForward stop handler', () => {
     expect(screen.queryByLabelText(/Start port forward/i)).not.toBeInTheDocument();
     expect(mockListPortForward).not.toHaveBeenCalled();
   });
+
+  it('clears stale port forward state when switching to a resource without a forward', async () => {
+    const podA = makePod();
+    const podB = makePod();
+    podB.metadata.name = 'other-pod';
+
+    mockListPortForward.mockResolvedValue([runningPortForward]);
+
+    const { rerender } = render(
+      <TestContext>
+        <PortForward containerPort={80} resource={podA} />
+      </TestContext>
+    );
+
+    await screen.findByLabelText(/Stop port forward/i);
+    expect(screen.getByRole('link', { name: /127\.0\.0\.1:8080/ })).toBeInTheDocument();
+
+    rerender(
+      <TestContext>
+        <PortForward containerPort={80} resource={podB} />
+      </TestContext>
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByLabelText(/Stop port forward/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /127\.0\.0\.1:8080/ })).not.toBeInTheDocument();
+      expect(screen.getByLabelText(/Start port forward/i)).toBeInTheDocument();
+    });
+  });
+
+  it('ignores an out-of-order list response from a previous target', async () => {
+    const podA = makePod();
+    const podB = makePod();
+    podB.metadata.name = 'other-pod';
+
+    let resolveFirst: (value: (typeof runningPortForward)[]) => void = () => {};
+    let resolveSecond: (value: (typeof runningPortForward)[]) => void = () => {};
+
+    mockListPortForward
+      .mockReturnValueOnce(
+        new Promise<(typeof runningPortForward)[]>(resolve => {
+          resolveFirst = resolve;
+        })
+      )
+      .mockReturnValueOnce(
+        new Promise<(typeof runningPortForward)[]>(resolve => {
+          resolveSecond = resolve;
+        })
+      );
+
+    const { rerender } = render(
+      <TestContext>
+        <PortForward containerPort={80} resource={podA} />
+      </TestContext>
+    );
+
+    rerender(
+      <TestContext>
+        <PortForward containerPort={80} resource={podB} />
+      </TestContext>
+    );
+
+    await act(async () => resolveSecond([]));
+    await act(async () => resolveFirst([runningPortForward]));
+
+    expect(screen.queryByLabelText(/Stop port forward/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /127\.0\.0\.1:8080/ })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Start port forward/i)).toBeInTheDocument();
+  });
 });
