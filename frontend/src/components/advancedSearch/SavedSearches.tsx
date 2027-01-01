@@ -27,7 +27,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { useHistory, useLocation } from 'react-router-dom';
@@ -39,8 +39,9 @@ import {
   deleteSavedAdvancedSearch,
   readSavedAdvancedSearches,
   renameSavedAdvancedSearch,
+  SAVED_ADVANCED_SEARCHES_KEY,
   SavedAdvancedSearch,
-  writeSavedAdvancedSearches,
+  updateSavedAdvancedSearches,
 } from './savedAdvancedSearches';
 
 export function updateNamespaceQuery(
@@ -90,15 +91,27 @@ export function SavedSearches({
     setAnchorEl(null);
   };
 
-  const updateSearches = (updater: (current: SavedAdvancedSearch[]) => SavedAdvancedSearch[]) => {
-    const current = searchesRef.current;
-    const next = updater(current);
-    if (next === current) {
-      return;
-    }
+  // Keep this tab in sync when another tab changes the saved searches.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== SAVED_ADVANCED_SEARCHES_KEY) {
+        return;
+      }
 
+      const next = readSavedAdvancedSearches();
+      searchesRef.current = next;
+      setSearches(next);
+    };
+
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  const updateSearches = (updater: (current: SavedAdvancedSearch[]) => SavedAdvancedSearch[]) => {
     try {
-      writeSavedAdvancedSearches(next);
+      // updateSavedAdvancedSearches re-reads storage before applying the
+      // change, so saves made in another tab are not overwritten.
+      const next = updateSavedAdvancedSearches(updater);
       searchesRef.current = next;
       setSearches(next);
       setError('');
