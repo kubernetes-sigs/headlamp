@@ -2945,12 +2945,22 @@ func handleClusterAPI(c *HeadlampConfig, router *mux.Router) {
 	router.PathPrefix("/clusters/{clusterName}/{api:.*}").Handler(c.authenticatedHandler(handler))
 }
 
-// handleClearToken clears the login cookie for the cluster in the route. It
-// requires a JSON content type, so a cross-site form cannot log the user out.
-func (c *HeadlampConfig) handleClearToken(w http.ResponseWriter, r *http.Request) {
+// requireJSONContentType checks that the request carries an application/json
+// Content-Type media type, writing HTTP 415 otherwise.
+func requireJSONContentType(w http.ResponseWriter, r *http.Request) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+		return false
+	}
+
+	return true
+}
+
+// handleClearToken clears the login cookie for the cluster in the route. It
+// requires a JSON content type, so a cross-site form cannot log the user out.
+func (c *HeadlampConfig) handleClearToken(w http.ResponseWriter, r *http.Request) {
+	if !requireJSONContentType(w, r) {
 		return
 	}
 
@@ -5692,6 +5702,10 @@ func (c *HeadlampConfig) handleMultiplexerAuth(w http.ResponseWriter, r *http.Re
 // handleSetToken sets the authentication token in a cookie.
 // If the token is an empty string, the cookie is cleared.
 func (c *HeadlampConfig) handleSetToken(w http.ResponseWriter, r *http.Request) {
+	if !requireJSONContentType(w, r) {
+		return
+	}
+
 	cluster := mux.Vars(r)["clusterName"]
 
 	var req struct {
