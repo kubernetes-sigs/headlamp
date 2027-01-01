@@ -250,4 +250,71 @@ describe('IngressDetails', () => {
     expect(screen.getByText('(Prefix)')).toBeInTheDocument();
     expect(screen.getByText('(Exact)')).toBeInTheDocument();
   });
+
+  it('deduplicates ports and sorts numeric ports before named or resource ports', () => {
+    const multiPortIngress: any = {
+      cluster: 'cluster-1',
+      spec: {
+        tls: [{ hosts: ['app.example.com', 'api.example.com'], secretName: 'demo-tls' }],
+      },
+      getAddresses: () => '',
+      getRules: () => [
+        {
+          host: 'app.example.com',
+          http: {
+            paths: [
+              { backend: { service: { name: 'svc-a', port: { number: 80 } } } },
+              { backend: { service: { name: 'svc-b', port: { number: 80 } } } },
+              { backend: { service: { name: 'svc-c', port: { name: 'http' } } } },
+            ],
+          },
+        },
+        {
+          host: 'api.example.com',
+          http: {
+            paths: [
+              { backend: { service: { name: 'svc-d', port: { number: 80 } } } },
+              { backend: { service: { name: 'svc-e', port: { number: 1000 } } } },
+              { backend: { resource: { kind: 'Service', name: 'svc-r' } } },
+              { backend: { resource: { kind: 'Service', name: 'svc-r' } } },
+            ],
+          },
+        },
+      ],
+    };
+
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-ingress' }}>
+        <IngressDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const extraInfo = props.extraInfo(multiPortIngress);
+    const portsField = extraInfo.find((f: any) => String(f.name).includes('Ports'));
+
+    expect(portsField?.value).toBe('80, 443, 1000, http, Service:svc-r');
+  });
+
+  it('does not include port 443 when spec.tls is empty', () => {
+    const emptyTlsIngress: any = {
+      ...fakeIngress,
+      spec: {
+        ...fakeIngress.spec,
+        tls: [],
+      },
+    };
+
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-ingress' }}>
+        <IngressDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const extraInfo = props.extraInfo(emptyTlsIngress);
+    const portsField = extraInfo.find((f: any) => String(f.name).includes('Ports'));
+
+    expect(portsField?.value).toBe('8080');
+  });
 });
