@@ -42,7 +42,7 @@ function withSidebarOpen(isSidebarOpen: boolean) {
     preloadedState: { sidebar: { ...sidebarInitialState, isSidebarOpen } },
   });
   return (Story: React.ComponentType) => (
-    <TestContext store={store}>
+    <TestContext store={store} routerMap={{ cluster: 'main' }} urlPrefix="/c">
       <Story />
     </TestContext>
   );
@@ -54,7 +54,9 @@ const meta: Meta<typeof VersionButton> = {
   parameters: {
     msw: {
       handlers: {
-        story: [http.get(`${API_BASE}/version`, () => HttpResponse.json(CLUSTER_VERSION))],
+        story: [
+          http.get(`${API_BASE}/clusters/main/version`, () => HttpResponse.json(CLUSTER_VERSION)),
+        ],
       },
     },
   },
