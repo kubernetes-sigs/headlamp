@@ -213,6 +213,7 @@
   "Persistent Volumes": "Beständiga volymer",
   "Platform": "Plattform",
   "Plural": "Plural",
+  "Pod": "",
   "Pod CIDR": "Podd-CIDR",
   "Pod Disruption Budget": "Störningsbudget för podd",
   "Pod Disruption Budgets": "Störningsbudgetar för podd",

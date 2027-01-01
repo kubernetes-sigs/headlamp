@@ -213,6 +213,7 @@
   "Persistent Volumes": "持續性卷",
   "Platform": "平台",
   "Plural": "複數",
+  "Pod": "",
   "Pod CIDR": "Pod CIDR",
   "Pod Disruption Budget": "Pod 中斷預算",
   "Pod Disruption Budgets": "Pod 中斷預算",
