@@ -73,7 +73,8 @@ function aggregateTypeInfo(value: any, node: TypeInfoNode, parentObjectCount: nu
     node.primitiveTypes.add('string');
     // Add the literal value if within reasonable limits for tracking
     // Avoid storing excessive amounts of unique strings if the threshold is eventually exceeded
-    if (node.stringLiterals.size < MAX_STRING_LITERALS) {
+    if (node.stringLiterals.size < MAX_STRING_LITERALS
+    ) {
       if (value.length < MAX_STRING_LITERAL_LENGTH) {
         node.stringLiterals.add(value);
       }
@@ -140,7 +141,11 @@ function generateTypeString(
 
   if (node.hasStringType) {
     // Check if we should use literals (size > 0 and within limit)
-    if (!node.hasLongStringValue && node.stringLiterals.size > 0 && node.stringLiterals.size < MAX_STRING_LITERALS) {
+    if (
+      !node.hasLongStringValue &&
+      node.stringLiterals.size > 0 &&
+      node.stringLiterals.size < MAX_STRING_LITERALS
+    ) {
       node.stringLiterals.forEach(literal => types.push(JSON.stringify(literal)));
     } else {
       // Fallback to generic 'string' if too many literals or none were stored
