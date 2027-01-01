@@ -19,7 +19,11 @@ import { ApiError } from './ApiError';
 const MAX_RETRIES = 3;
 
 export function shouldRetryKubeRequest(failureCount: number, error: unknown) {
-  if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+  // A 4xx answer will not change if we ask again (not found, forbidden, bad
+  // request), so only 408 and 429 are worth retrying. This is the same rule as
+  // shouldRetryQuery in lib/queryClient.ts, which these hooks override.
+  const status = error instanceof ApiError ? error.status : undefined;
+  if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) {
     return false;
   }
 
