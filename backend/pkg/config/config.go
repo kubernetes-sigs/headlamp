@@ -476,7 +476,19 @@ func ParseHelmRepositoryFailureRate(value string) (rate.Limit, error) {
 	return rate.Limit(float64(count) / period.Seconds()), nil
 }
 
+func validateSamplingRate(rate float64) error {
+	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate < 0 || rate > 1 {
+		return fmt.Errorf("invalid sampling-rate %v: must be between 0.0 and 1.0", rate)
+	}
+
+	return nil
+}
+
 func (c *Config) validateOptionValues() error {
+	if err := validateSamplingRate(c.SamplingRate); err != nil {
+		return err
+	}
+
 	if c.Port == 0 || c.Port > maxPort {
 		return fmt.Errorf("port must be between 1 and %d", maxPort)
 	}
