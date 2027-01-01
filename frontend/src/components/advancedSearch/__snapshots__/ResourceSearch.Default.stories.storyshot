@@ -12,7 +12,7 @@
       </div>
       <button
         aria-label="Clear"
-        class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeMedium css-jmoa2l-MuiButtonBase-root-MuiIconButton-root"
+        class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeMedium css-whz9ym-MuiButtonBase-root-MuiIconButton-root"
         data-mui-internal-clone-element="true"
         tabindex="0"
         type="button"

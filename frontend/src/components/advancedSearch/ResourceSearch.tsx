@@ -204,11 +204,13 @@ export function ResourceSearch({
             }}
           />
         </Box>
-        <Tooltip title={<Trans>Clear</Trans>} sx={{ opacity: rawQuery.length ? 1 : 0 }}>
-          <IconButton onClick={() => setRawQuery('')} aria-label={t('Clear')}>
-            <Icon icon="mdi:close" />
-          </IconButton>
-        </Tooltip>
+        {rawQuery.length > 0 && (
+          <Tooltip title={<Trans>Clear</Trans>}>
+            <IconButton onClick={() => setRawQuery('')} aria-label={t('Clear')}>
+              <Icon icon="mdi:close" />
+            </IconButton>
+          </Tooltip>
+        )}
       </Box>
       <Box
         sx={{

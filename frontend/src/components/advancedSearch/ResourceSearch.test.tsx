@@ -19,6 +19,7 @@ import '../../lib/router';
 import { ThemeProvider } from '@mui/material/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { ApiResource } from '../../lib/k8s/api/v2/ApiResource';
 import { KubeObject } from '../../lib/k8s/KubeObject';
 import Pod from '../../lib/k8s/pod';
@@ -103,7 +104,7 @@ function makeItem(ctor: any, name: string, apiVersion: string): KubeObject {
   );
 }
 
-function renderSearch() {
+function renderSearch(rawQuery = 'true', setRawQuery = vi.fn()) {
   const queryClient = new QueryClient();
   return render(
     <QueryClientProvider client={queryClient}>
@@ -112,16 +113,40 @@ function renderSearch() {
           <ResourceSearch
             resources={[builtinPodResource, crdPodResource, vpaResource]}
             selectedClusters={['test-cluster']}
-            rawQuery="true"
+            rawQuery={rawQuery}
             maxItemsPerResource={100}
             refetchIntervalMs={60000}
-            setRawQuery={() => {}}
+            setRawQuery={setRawQuery}
           />
         </ThemeProvider>
       </TestContext>
     </QueryClientProvider>
   );
 }
+
+describe('ResourceSearch clear button', () => {
+  beforeEach(() => {
+    mockUseKubeLists.mockReturnValue({ items: [], errors: [], isLoading: false });
+  });
+
+  it('keeps the clear action out of the tab order for an empty query', async () => {
+    const user = userEvent.setup();
+    renderSearch('');
+    await user.tab();
+    expect(document.activeElement).not.toHaveAccessibleName('Clear');
+    expect(screen.queryByRole('button', { name: 'Clear' })).not.toBeInTheDocument();
+  });
+
+  it('lets users clear a nonempty query', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    renderSearch('true', onChange);
+    const clear = screen.getByRole('button', { name: 'Clear' });
+    expect(clear).toBeVisible();
+    await user.click(clear);
+    expect(onChange).toHaveBeenCalledWith('');
+  });
+});
 
 describe('ResourceSearch result-link eligibility (issue #7321)', () => {
   beforeEach(() => {

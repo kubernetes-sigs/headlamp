@@ -178,17 +178,6 @@
             class="mock-monaco-editor"
           />
         </div>
-        <button
-          aria-label="Clear"
-          class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeMedium css-owp46j-MuiButtonBase-root-MuiIconButton-root"
-          data-mui-internal-clone-element="true"
-          tabindex="0"
-          type="button"
-        >
-          <span
-            class="MuiTouchRipple-root css-8je8zh-MuiTouchRipple-root"
-          />
-        </button>
       </div>
       <div
         class="MuiBox-root css-186y2zl"
