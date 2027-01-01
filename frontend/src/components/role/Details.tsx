@@ -51,23 +51,23 @@ export default function RoleDetails(props: {
                       label: t('API Groups'),
                       // "" is the core API group, which the resource map also calls core.
                       getter: ({ apiGroups = [] }) =>
-                        apiGroups.map((group: string) => group || 'core').join(', '),
+                        apiGroups.map((group: string) => group || 'core').join(', ') || '-',
                     },
                     {
                       label: t('Resources'),
-                      getter: ({ resources = [] }) => resources.join(', '),
+                      getter: ({ resources = [] }) => resources.join(', ') || '-',
                     },
                     {
                       label: t('Non Resources'),
-                      getter: ({ nonResourceURLs = [] }) => nonResourceURLs.join(', '),
+                      getter: ({ nonResourceURLs = [] }) => nonResourceURLs.join(', ') || '-',
                     },
                     {
                       label: t('Resource Names'),
-                      getter: ({ resourceNames = [] }) => resourceNames.join(', '),
+                      getter: ({ resourceNames = [] }) => resourceNames.join(', ') || '-',
                     },
                     {
                       label: t('Verbs'),
-                      getter: ({ verbs = [] }) => verbs.join(', '),
+                      getter: ({ verbs = [] }) => verbs.join(', ') || '-',
                     },
                   ]}
                   data={item.rules || []}
