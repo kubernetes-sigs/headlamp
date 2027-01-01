@@ -36,11 +36,12 @@ import {
 } from '../../../lib/k8s/api/v1/portForward';
 import { KubeContainer } from '../../../lib/k8s/cluster';
 import { KubeObject, KubeObjectInterface } from '../../../lib/k8s/KubeObject';
-import Pod from '../../../lib/k8s/pod';
+import Pod, { KubePod } from '../../../lib/k8s/pod';
 import Service from '../../../lib/k8s/service';
 import ActionButton from '../ActionButton';
 export { type PortForward as PortForwardState } from '../../../lib/k8s/api/v1/portForward';
 import PortForwardStartDialog from '../../portforward/PortForwardStartDialog';
+import AuthVisible from './AuthVisible';
 
 interface PortForwardKubeObjectProps {
   containerPort: number | string;
@@ -153,25 +154,36 @@ function getPortForwardsFromStorage(): PortForwardState[] {
   }
 }
 
-function PortForwardContent(props: PortForwardProps) {
-  const { containerPort, resource } = props;
+type PortForwardViewProps = PortForwardProps & {
+  pods?: Pod[] | null;
+  podsFetchError?: unknown;
+};
+
+function ServicePortForwardContent(props: PortForwardProps) {
+  const { resource } = props;
+  const service = resource as Service;
+  const namespace = service?.metadata?.namespace || '';
+  const [pods, podsFetchError] = Pod.useList({
+    namespace,
+    labelSelector: getPodsSelectorFilter(service),
+    cluster: service?.cluster,
+  });
+
+  return <PortForwardView {...props} pods={pods} podsFetchError={podsFetchError} />;
+}
+
+function PortForwardView(props: PortForwardViewProps) {
+  const { containerPort, resource, pods, podsFetchError } = props;
   const isPod = resource?.kind !== 'Service';
-  const service = !isPod ? (resource as Service) : undefined;
   const namespace = resource?.metadata?.namespace || '';
   const name = resource?.metadata?.name || '';
 
   const [error, setError] = React.useState<string | null>(null);
   const [portForward, setPortForward] = React.useState<PortForwardState | null>(null);
   const [loading, setLoading] = React.useState(false);
-  const [startDialogOpen, setStartDialogOpen] = React.useState(false);
+  const [dialogTarget, setDialogTarget] = React.useState<string | null>(null);
 
   const { t } = useTranslation(['translation', 'resource']);
-
-  const [pods, podsFetchError] = Pod.useList({
-    namespace,
-    labelSelector: getPodsSelectorFilter(service),
-    cluster: resource?.cluster,
-  });
 
   const cluster = React.useMemo(() => {
     if (!resource) {
@@ -184,24 +196,46 @@ function PortForwardContent(props: PortForwardProps) {
   }, [resource]);
 
   const isNamedPort = typeof containerPort === 'string' && !/^\d+$/.test(containerPort.trim());
+  const podSpec = isPod
+    ? (resource as Pod | undefined)?.spec ??
+      (resource as KubeObject<KubePod> | undefined)?.jsonData?.spec
+    : undefined;
+  const podStatus = isPod
+    ? (resource as Pod | undefined)?.status ??
+      (resource as KubeObject<KubePod> | undefined)?.jsonData?.status
+    : undefined;
+  const targetContainers = isPod ? podSpec?.containers : pods?.[0]?.spec?.containers;
 
   const numericContainerPort = isNamedPort
-    ? !pods || pods.length === 0
-      ? 0
-      : getPortNumberFromPortName(pods[0]?.spec?.containers, containerPort)
+    ? getPortNumberFromPortName(targetContainers, containerPort)
     : typeof containerPort === 'string'
     ? parseInt(containerPort, 10)
     : containerPort;
 
-  const displayPodName = React.useMemo(() => {
-    return isPod ? name : pods && pods.length > 0 ? pods[0].metadata.name : '';
-  }, [isPod, name, pods]);
+  const targetPod = isPod ? resource : pods?.[0];
+  const podData =
+    (targetPod as KubeObject<KubePod> | undefined)?.jsonData ?? (targetPod as KubePod);
+  const authTarget = podData?.metadata?.name ? new Pod(podData, cluster ?? undefined) : null;
+  const authNamespace = authTarget?.getNamespace() || namespace;
+  const targetKey = authTarget
+    ? JSON.stringify([
+        cluster,
+        authNamespace,
+        authTarget.getName(),
+        podData.metadata.uid,
+        numericContainerPort,
+      ])
+    : null;
+
+  React.useEffect(() => {
+    setDialogTarget(null);
+  }, [targetKey]);
 
   const shouldRender =
     isElectron() &&
     !(!isPod && podsFetchError) &&
     !(!isPod && (!pods || pods.length === 0)) &&
-    !(isPod && (!resource || (resource as Pod).status.phase === 'Failed'));
+    !(isPod && (!resource || podStatus?.phase === 'Failed'));
 
   React.useEffect(() => {
     if (!cluster || !shouldRender) {
@@ -269,14 +303,14 @@ function PortForwardContent(props: PortForwardProps) {
   }
 
   function startPortForwardWithSelection(chosenPort?: string) {
-    if (!namespace || !cluster || !pods) {
+    if (!namespace || !cluster || (!isPod && (!pods || pods.length === 0))) {
       return;
     }
 
     setError(null);
 
     const resourceName = name || '';
-    const podNamespace = isPod ? namespace : pods[0].metadata.namespace!;
+    const podNamespace = isPod ? namespace : pods![0].metadata.namespace!;
     const serviceNamespace = namespace;
     const serviceName = !isPod ? resourceName : '';
     const podName = isPod ? resourceName : pods![0].metadata.name;
@@ -356,11 +390,11 @@ function PortForwardContent(props: PortForwardProps) {
   }
 
   function openStartDialog() {
-    setStartDialogOpen(true);
+    setDialogTarget(targetKey);
   }
 
   function closeStartDialog() {
-    setStartDialogOpen(false);
+    setDialogTarget(null);
   }
 
   function portForwardStopHandler() {
@@ -430,19 +464,27 @@ function PortForwardContent(props: PortForwardProps) {
           {loading ? (
             <CircularProgress size={18} />
           ) : (
-            <Button
-              onClick={openStartDialog}
-              aria-label={t('translation|Start port forward')}
-              color="primary"
-              variant="outlined"
-              style={{
-                textTransform: 'none',
-              }}
-              disabled={loading}
+            <AuthVisible
+              item={authTarget}
+              authVerb="create"
+              subresource="portforward"
+              namespace={authNamespace}
+              cluster={cluster}
             >
-              <InlineIcon icon="mdi:fast-forward" width={20} />
-              <Typography>{t('translation|Forward port')}</Typography>
-            </Button>
+              <Button
+                onClick={openStartDialog}
+                aria-label={t('translation|Start port forward')}
+                color="primary"
+                variant="outlined"
+                style={{
+                  textTransform: 'none',
+                }}
+                disabled={loading}
+              >
+                <InlineIcon icon="mdi:fast-forward" width={20} />
+                <Typography>{t('translation|Forward port')}</Typography>
+              </Button>
+            </AuthVisible>
           )}
         </>
       ) : (
@@ -454,18 +496,26 @@ function PortForwardContent(props: PortForwardProps) {
                   color: grey[500],
                 }}
               >{`${forwardBaseURL}:${portForward.port}`}</Typography>
-              <ActionButton
-                onClick={openStartDialog}
-                description={t('translation|Start port forward')}
-                color="primary"
-                icon="mdi:fast-forward"
-                iconButtonProps={{
-                  size: 'small',
-                  color: 'primary',
-                  disabled: loading,
-                }}
-                width={'25'}
-              />
+              <AuthVisible
+                item={authTarget}
+                authVerb="create"
+                subresource="portforward"
+                namespace={authNamespace}
+                cluster={cluster}
+              >
+                <ActionButton
+                  onClick={openStartDialog}
+                  description={t('translation|Start port forward')}
+                  color="primary"
+                  icon="mdi:fast-forward"
+                  iconButtonProps={{
+                    size: 'small',
+                    color: 'primary',
+                    disabled: loading,
+                  }}
+                  width={'25'}
+                />
+              </AuthVisible>
               <ActionButton
                 onClick={deletePortForwardHandler}
                 description={t('translation|Delete port forward')}
@@ -528,19 +578,33 @@ function PortForwardContent(props: PortForwardProps) {
           )}
         </>
       )}
-      <PortForwardStartDialog
-        open={startDialogOpen}
-        defaultPort={portForward?.port}
-        podName={displayPodName}
-        namespace={namespace}
-        containerPort={numericContainerPort}
-        isDockerDesktop={isDockerDesktop()}
-        onCancel={closeStartDialog}
-        onConfirm={portInput => {
-          closeStartDialog();
-          startPortForwardWithSelection(portInput);
-        }}
-      />
+      {dialogTarget !== null && dialogTarget === targetKey && (
+        <AuthVisible
+          item={authTarget}
+          authVerb="create"
+          subresource="portforward"
+          namespace={authNamespace}
+          cluster={cluster}
+          onAuthResult={result => {
+            if (!result.allowed) closeStartDialog();
+          }}
+          onError={closeStartDialog}
+        >
+          <PortForwardStartDialog
+            open
+            defaultPort={portForward?.port}
+            podName={authTarget?.getName() ?? ''}
+            namespace={authNamespace}
+            containerPort={numericContainerPort}
+            isDockerDesktop={isDockerDesktop()}
+            onCancel={closeStartDialog}
+            onConfirm={portInput => {
+              closeStartDialog();
+              startPortForwardWithSelection(portInput);
+            }}
+          />
+        </AuthVisible>
+      )}
     </Box>
   );
 }
@@ -548,5 +612,9 @@ function PortForwardContent(props: PortForwardProps) {
 export default function PortForward(props: PortForwardProps) {
   if (!isElectron()) return null;
 
-  return <PortForwardContent {...props} />;
+  if (props.resource?.kind === 'Service') {
+    return <ServicePortForwardContent {...props} />;
+  }
+
+  return <PortForwardView {...props} />;
 }
