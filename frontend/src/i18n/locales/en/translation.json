@@ -546,6 +546,7 @@
   "Image": "Image",
   "Image pull policy": "Image pull policy",
   "Images": "Images",
+  "Immutable": "Immutable",
   "In use by {{count}}_one": "In use by {{count}}",
   "In use by {{count}}_other": "In use by {{count}}",
   "In-cluster": "In-cluster",

@@ -546,6 +546,7 @@
   "Image": "Образ",
   "Image pull policy": "Политика загрузки образа",
   "Images": "Изображения",
+  "Immutable": "",
   "In use by {{count}}_few": "",
   "In use by {{count}}_many": "",
   "In use by {{count}}_one": "",
