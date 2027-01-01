@@ -25,6 +25,22 @@ const _dont_delete_me = App;
 
 describe('graphIncrementalUpdate', () => {
   describe('detectGraphChanges', () => {
+    it('reports timings at debug level only when performance logging is enabled', () => {
+      const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+      try {
+        vi.stubGlobal('__HEADLAMP_DEBUG_PERFORMANCE__', false);
+        detectGraphChanges([], [], [], []);
+        expect(debug).not.toHaveBeenCalled();
+
+        vi.stubGlobal('__HEADLAMP_DEBUG_PERFORMANCE__', true);
+        detectGraphChanges([], [], [], []);
+        expect(debug).toHaveBeenCalledWith(expect.stringContaining('detectGraphChanges'));
+      } finally {
+        debug.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    });
+
     it('should detect added nodes', () => {
       const prevNodes: GraphNode[] = [
         {

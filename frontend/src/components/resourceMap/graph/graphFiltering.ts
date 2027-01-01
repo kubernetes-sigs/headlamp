@@ -197,7 +197,7 @@ export function filterGraph(nodes: GraphNode[], edges: GraphEdge[], filters: Gra
   const totalTime = performance.now() - perfStart;
 
   if (typeof window !== 'undefined' && (window as any).__HEADLAMP_DEBUG_PERFORMANCE__) {
-    console.log(
+    console.debug(
       `[ResourceMap Performance] filterGraph: ${totalTime.toFixed(
         2
       )}ms (lookup: ${lookupTime.toFixed(2)}ms, filter: ${filterTime.toFixed(2)}ms, nodes: ${
@@ -328,7 +328,7 @@ export function filterGraphIncremental(
       currentNodes.length > 0
         ? ((nodesToCheck.length / currentNodes.length) * 100).toFixed(0)
         : '0';
-    console.log(
+    console.debug(
       `[ResourceMap Performance] filterGraphIncremental: ${totalTime.toFixed(2)}ms ` +
         `(processed ${nodesToCheck.length}/${currentNodes.length} nodes = ${changeRatio}% changed, ` +
         `result: ${resultNodes.length} nodes)`
