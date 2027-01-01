@@ -19,14 +19,14 @@ import { useTheme } from '@mui/material/styles';
 import Switch from '@mui/material/Switch';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { isElectron } from '../../../helpers/isElectron';
 import LocaleSelect from '../../../i18n/LocaleSelect/LocaleSelect';
 import { setAppSettings } from '../../../redux/configSlice';
 import { defaultTableRowsPerPageOptions } from '../../../redux/configSlice';
-import { HeadlampEventType, useEventCallback } from '../../../redux/headlampEventSlice';
+import { eventAction, HeadlampEventType } from '../../../redux/headlampEventSlice';
 import { useTypedSelector } from '../../../redux/hooks';
 import { uiSlice } from '../../../redux/uiSlice';
 import { useSetting } from '../../../settings/useAdminSettings';
@@ -81,12 +81,13 @@ export default function Settings() {
   const themeName = useTypedSelector(state => state.theme.name);
   const appThemes = useAppThemes();
   const forceTheme = useTypedSelector(state => state.config.forceTheme);
-  const dispatchHeadlampEvent = useEventCallback(HeadlampEventType.SETTINGS_VIEW);
+  const initialThemeName = useRef(themeName).current;
 
   useEffect(() => {
-    dispatchHeadlampEvent({ theme: themeName });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    dispatch(
+      eventAction({ type: HeadlampEventType.SETTINGS_VIEW, data: { theme: initialThemeName } })
+    );
+  }, [dispatch, initialThemeName]);
 
   useEffect(() => {
     if (!isElectron()) {
