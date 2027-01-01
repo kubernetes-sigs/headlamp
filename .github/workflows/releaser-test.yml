@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'tools/releaser/**'
+      - 'charts/headlamp/tests/update-version.sh'
       - 'eslint-config/prettier-config/**'
       - '.github/actions/**'
       - 'app/scripts/push-release-assets/**'
@@ -21,6 +22,7 @@ on:
       - main
     paths:
       - 'tools/releaser/**'
+      - 'charts/headlamp/tests/update-version.sh'
       - 'eslint-config/prettier-config/**'
       - '.github/actions/**'
       - 'app/scripts/push-release-assets/**'

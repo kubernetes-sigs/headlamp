@@ -639,7 +639,9 @@ function versionBumpRepo(t: TestContext) {
   writeFileSync('charts/headlamp/Chart.yaml', 'version: 0.46.0\nappVersion: 0.46.0\n');
   writeFileSync(
     join(dir, 'npm'),
-    '#!/bin/sh\ntest "$1" = install && cp package.json package-lock.json\n',
+    `#!/bin/sh
+test "$1" = install && node -e 'const fs = require("fs"); const pkg = require("./package.json"); fs.writeFileSync("package-lock.json", JSON.stringify({version: pkg.version, lockfileVersion: 3, packages: {"": pkg}}));'
+`,
     { mode: 0o755 }
   );
   writeFileSync(
@@ -693,7 +695,7 @@ test('prepare honors the release branch signer and builds the signed, signed-off
   );
 });
 
-test('prepare does not suggest committing an incomplete bump when staging fails', async t => {
+test('prepare does not suggest committing an incomplete bump when npm omits the lockfile', async t => {
   const { git, dir, base, configureSigning, version, dispatched } = versionBumpRepo(t);
   configureSigning();
   // Simulate an install that did not generate the required app lockfile.
@@ -704,7 +706,7 @@ test('prepare does not suggest committing an incomplete bump when staging fails'
   });
   await assert.rejects(run('prepare', version, '--remote', 'origin', '--force'), /start stopped/);
   const diagnostics = errors.mock.calls.map(call => call.arguments.join(' ')).join('\n');
-  assert.match(diagnostics, /Failed to stage/);
+  assert.match(diagnostics, /npm did not produce a regular app\/package-lock\.json/);
   assert.doesNotMatch(diagnostics, /git commit/);
   assert.equal(git('rev-parse', 'HEAD'), base);
   assert.equal(git('ls-remote', '--heads', 'origin'), '');
