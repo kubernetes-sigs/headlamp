@@ -23,7 +23,7 @@ import { getStatus, KubeObjectStatus } from '../resourceMap/nodes/KubeObjectStat
 
 export const PROJECT_ID_LABEL = 'headlamp.dev/project-id';
 
-export const getHealthIcon = (healthy: number, unhealthy: number, warning: number) => {
+export const getHealthIcon = (healthy = 0, unhealthy = 0, warning = 0) => {
   if (healthy + unhealthy + warning === 0) return 'mdi:help-circle';
   if (unhealthy > 0) return 'mdi:alert-circle';
   if (warning > 0) return 'mdi:alert';
@@ -35,8 +35,12 @@ export const getResourcesByKind = (resources: KubeObject[], kind: string) => {
 };
 
 // Calculate health status for the project
-export const getResourcesHealth = (resources: KubeObject[]) =>
-  countBy(resources, it => getStatus(it)) as Record<KubeObjectStatus, number>;
+export const getResourcesHealth = (resources: KubeObject[]): Record<KubeObjectStatus, number> => ({
+  success: 0,
+  warning: 0,
+  error: 0,
+  ...countBy(resources, it => getStatus(it)),
+});
 
 export const defaultApiResources = (() => {
   const resources: ApiResource[] = [
