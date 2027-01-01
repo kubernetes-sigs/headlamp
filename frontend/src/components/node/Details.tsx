@@ -585,8 +585,14 @@ function AllocatedResourcesSection(props: { node: Node; pods: KubePod[] | null }
         podMemoryLimits = Math.max(podMemoryLimits, initMemLimit);
       });
 
-      // Overhead applies to the effective pod total, after accounting for init
-      // containers. Kubernetes adds it to limits only when that limit is nonzero.
+      // Pod-level quantities replace only the corresponding container totals.
+      const { requests, limits } = pod.spec.resources ?? {};
+      if (requests?.cpu !== undefined) podCpuRequests = units.parseCpu(requests.cpu);
+      if (limits?.cpu !== undefined) podCpuLimits = units.parseCpu(limits.cpu);
+      if (requests?.memory !== undefined) podMemoryRequests = units.parseRam(requests.memory);
+      if (limits?.memory !== undefined) podMemoryLimits = units.parseRam(limits.memory);
+
+      // Apply overhead last, and only to limits that are nonzero.
       const overheadCpu = units.parseCpu(pod.spec.overhead?.cpu || '0');
       const overheadMemory = units.parseRam(pod.spec.overhead?.memory || '0');
       podCpuRequests += overheadCpu;
