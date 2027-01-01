@@ -328,7 +328,7 @@ func GeneratePluginPaths(
 		if isCatalogInstalledPlugin(pluginDir, pluginName) {
 			pluginType = PluginTypeUser
 
-			logger.Log(logger.LevelInfo, map[string]string{
+			logger.Log(logger.LevelDebug, map[string]string{
 				"plugin": pluginName,
 				"path":   pluginURL,
 			}, nil, "Treating catalog-installed plugin in development directory as user plugin")
@@ -447,7 +447,7 @@ func pluginBasePathListForDir(pluginDir string, baseURL string) ([]string, error
 	for _, f := range files {
 		if !f.IsDir() {
 			pluginPath := filepath.Join(pluginDir, f.Name())
-			logger.Log(logger.LevelInfo, map[string]string{"pluginPath": pluginPath},
+			logger.Log(logger.LevelDebug, map[string]string{"pluginPath": pluginPath},
 				nil, "Not including plugin path, it is not a folder")
 
 			continue

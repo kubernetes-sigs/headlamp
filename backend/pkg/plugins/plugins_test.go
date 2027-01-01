@@ -323,6 +323,7 @@ func createPlugin(t *testing.T, baseDir string, pluginName string) string {
 
 // logEntry captures a structured log event for test assertions.
 type logEntry struct {
+	level  uint
 	msg    string
 	fields map[string]string
 }
@@ -332,13 +333,96 @@ const (
 	testDevPluginName = "dev-plugin-1"
 )
 
+func TestGeneratePluginPathsLogsDiscoveryAtDebugLevel(t *testing.T) {
+	var logEntries []logEntry
+
+	originalLogFunc := logger.SetLogFunc(
+		func(level uint, fields map[string]string, _ interface{}, msg string) {
+			logEntries = append(logEntries, logEntry{level: level, msg: msg, fields: fields})
+		},
+	)
+	defer logger.SetLogFunc(originalLogFunc)
+
+	pluginDir := t.TempDir()
+	pluginPath := createPlugin(t, pluginDir, "catalog-plugin-1")
+	require.NoError(t, os.WriteFile(
+		filepath.Join(pluginPath, "package.json"),
+		[]byte(`{"name":"catalog-plugin-1","isManagedByHeadlampPlugin":true}`),
+		0o600,
+	))
+	require.NoError(t, os.WriteFile(filepath.Join(pluginDir, "README.md"), []byte("not a plugin"), 0o600))
+
+	pluginList, err := plugins.GeneratePluginPaths("", "", pluginDir)
+	require.NoError(t, err)
+	require.Len(t, pluginList, 1)
+
+	expected := map[string]bool{
+		"Treating catalog-installed plugin in development directory as user plugin": false,
+		"Not including plugin path, it is not a folder":                             false,
+	}
+	for _, entry := range logEntries {
+		if _, ok := expected[entry.msg]; !ok {
+			continue
+		}
+
+		assert.Equal(t, uint(logger.LevelDebug), entry.level, entry.msg)
+		expected[entry.msg] = true
+	}
+
+	for msg, seen := range expected {
+		assert.True(t, seen, "expected log message %q", msg)
+	}
+}
+
+func TestGeneratePluginPathsKeepsUnexpectedAccessErrorsAtInfo(t *testing.T) {
+	var logEntries []logEntry
+
+	originalLogFunc := logger.SetLogFunc(
+		func(level uint, fields map[string]string, _ interface{}, msg string) {
+			logEntries = append(logEntries, logEntry{level: level, msg: msg, fields: fields})
+		},
+	)
+	defer logger.SetLogFunc(originalLogFunc)
+
+	pluginDir := t.TempDir()
+	mainLoop := createPlugin(t, pluginDir, "main-loop")
+	require.NoError(t, os.Remove(filepath.Join(mainLoop, "main.js")))
+	require.NoError(t, os.Symlink("main.js", filepath.Join(mainLoop, "main.js")))
+
+	manifestLoop := createPlugin(t, pluginDir, "manifest-loop")
+	require.NoError(t, os.Remove(filepath.Join(manifestLoop, "package.json")))
+	require.NoError(t, os.Symlink("package.json", filepath.Join(manifestLoop, "package.json")))
+
+	_, err := plugins.GeneratePluginPaths("", "", pluginDir)
+	require.NoError(t, err)
+
+	var sawMainError, sawManifestError bool
+
+	for _, entry := range logEntries {
+		switch {
+		case entry.msg == "Not including plugin path, error checking main.js":
+			sawMainError = true
+
+			assert.Equal(t, uint(logger.LevelInfo), entry.level, entry.msg)
+		case entry.fields["packageJSONPath"] != "":
+			sawManifestError = true
+
+			assert.Contains(t, entry.msg, "Not including plugin path, package.json not found.")
+			assert.Equal(t, uint(logger.LevelInfo), entry.level, entry.msg)
+		}
+	}
+
+	assert.True(t, sawMainError, "expected main.js access error to be logged")
+	assert.True(t, sawManifestError, "expected package.json access error to be logged")
+}
+
 func TestListPlugins(t *testing.T) { //nolint:funlen // Long test function checking plugin discovery logs and manifests.
 	// Capture log output via logger.SetLogFunc.
 	var logEntries []logEntry
 
 	originalLogFunc := logger.SetLogFunc(
-		func(_ uint, fields map[string]string, _ interface{}, msg string) {
-			logEntries = append(logEntries, logEntry{msg: msg, fields: fields})
+		func(level uint, fields map[string]string, _ interface{}, msg string) {
+			logEntries = append(logEntries, logEntry{level: level, msg: msg, fields: fields})
 		},
 	)
 	defer logger.SetLogFunc(originalLogFunc)
@@ -367,9 +451,10 @@ func TestListPlugins(t *testing.T) { //nolint:funlen // Long test function check
 	assert.Contains(t, messages, "Listing development plugins")
 	assert.Contains(t, messages, msgFoundPlugin)
 
-	// Verify structured fields on "Found plugin" entries.
+	// Verify structured fields and info level on "Found plugin" entries.
 	for _, e := range logEntries {
 		if e.msg == msgFoundPlugin {
+			assert.Equal(t, uint(logger.LevelInfo), e.level)
 			assert.NotEmpty(t, e.fields["plugin"], "plugin field should be set")
 			assert.NotEmpty(t, e.fields["type"], "type field should be set")
 		}

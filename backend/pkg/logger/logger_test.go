@@ -69,6 +69,13 @@ func TestLog(t *testing.T) {
 			err:   nil,
 			msg:   "Test Error Log",
 		},
+		{
+			name:  "TestDebugLog",
+			level: logger.LevelDebug,
+			str:   map[string]string{"key": "value"},
+			err:   nil,
+			msg:   "Test Debug Log",
+		},
 	}
 
 	// Call the Log function

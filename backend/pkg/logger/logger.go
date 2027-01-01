@@ -32,6 +32,8 @@ const (
 	LevelWarn
 	// LevelError is the error level.
 	LevelError
+	// LevelDebug is the debug level. Appending it keeps existing level values stable.
+	LevelDebug
 )
 
 // callerDepth is the depth of the caller in the stack.
@@ -99,6 +101,8 @@ func log(level uint, str map[string]string, err interface{}, msg string) {
 		event = zlog.Warn()
 	case LevelError:
 		event = zlog.Error()
+	case LevelDebug:
+		event = zlog.Debug()
 	default:
 		event = zlog.Info()
 	}
