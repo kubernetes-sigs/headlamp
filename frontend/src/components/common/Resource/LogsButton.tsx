@@ -96,14 +96,17 @@ function isLoggableWorkload(
 
 /** Returns the names of the containers that the pod runs. */
 function podContainerNames(pod: Pod | undefined): string[] {
-  return pod?.spec?.containers?.map(container => container.name) ?? [];
+  return [...(pod?.spec?.containers ?? []), ...(pod?.spec?.initContainers ?? [])].map(
+    container => container.name
+  );
 }
 
 /** Returns whether the pod's container has been restarted, so it has previous logs. */
 function hasRestarted(pod: Pod | undefined, containerName: string): boolean {
-  return !!pod?.status?.containerStatuses?.some(
-    (status: KubeContainerStatus) => status.name === containerName && status.restartCount > 0
-  );
+  return [
+    ...(pod?.status?.containerStatuses ?? []),
+    ...(pod?.status?.initContainerStatuses ?? []),
+  ].some((status: KubeContainerStatus) => status.name === containerName && status.restartCount > 0);
 }
 
 // Styled component for consistent padding in form controls
