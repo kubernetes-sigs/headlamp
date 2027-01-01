@@ -1302,6 +1302,12 @@ export function useKubeObjectList<K extends KubeObject>({
   QueryListResponse<Array<ListResponse<K> | undefined | null>, K, ApiError> & {
     /** Oldest successful query update in the combined list, or zero while unresolved. */
     dataUpdatedAt: number;
+    /** Whether any enabled query without data yet is running or paused before its first response. */
+    hasInitialPendingRequest?: boolean;
+    /** Whether any query with no data yet is retrying after a previous failure. */
+    isRetryingFailedRequest?: boolean;
+    /** Whether any query with cached data has a refresh paused (e.g. offline). */
+    hasPausedRefresh?: boolean;
   } {
   const requestsKey = JSON.stringify(requests);
   /** The clusters to list, with the namespace candidates to probe each one with. */
@@ -1538,6 +1544,23 @@ export function useKubeObjectList<K extends KubeObject>({
         errors: results.map(result => result.error).filter(Boolean),
         isError: results.some(result => result.isError),
         isLoading: results.some(result => result.isLoading),
+        // With placeholderData: null, React Query reports pending initial fetches (including
+        // ones paused offline) as success with isPlaceholderData: true. Exclude disabled
+        // queries (fetchStatus: 'idle') and queries that already failed so only running or
+        // paused first requests count here.
+        hasInitialPendingRequest: results.some(
+          result =>
+            result.isPlaceholderData &&
+            result.errorUpdateCount === 0 &&
+            result.fetchStatus !== 'idle'
+        ),
+        isRetryingFailedRequest: results.some(
+          result => result.isPlaceholderData && result.errorUpdateCount > 0
+        ),
+        hasPausedRefresh: results.some(
+          result =>
+            result.data !== null && result.data !== undefined && result.fetchStatus === 'paused'
+        ),
         isFetching: results.some(result => result.isFetching),
         isSuccess: results.every(result => result.isSuccess),
         isPartial: results.some(result => result.data?.incomplete === true),
@@ -1857,6 +1880,9 @@ export function useKubeObjectList<K extends KubeObject>({
     items: resultItems,
     hasCompleteSnapshot,
     dataUpdatedAt: query.dataUpdatedAt,
+    hasInitialPendingRequest: query.hasInitialPendingRequest,
+    isRetryingFailedRequest: query.isRetryingFailedRequest,
+    hasPausedRefresh: query.hasPausedRefresh,
     errors: errors.length > 0 ? errors : null,
     watchErrors,
     error,

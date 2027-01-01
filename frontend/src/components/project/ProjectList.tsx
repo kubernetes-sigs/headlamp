@@ -94,52 +94,93 @@ export const useProject = (name: string) => {
 
   const {
     items: namespaces,
+    hasInitialPendingRequest,
+    hasMore,
+    hasPausedRefresh,
     isError,
     isFetching,
     isLoading,
     isPartial,
+    isRetryingFailedRequest,
   } = Namespace.useList({
     clusters: clusters.map(c => c.name),
     labelSelector: PROJECT_ID_LABEL + '=' + name,
   });
 
+  const isClusterConfLoading = clusterConf === null;
+  const hasNoVisibleClusters =
+    !isClusterConfLoading && clusters.length === 0 && !hasPendingClusters;
+
   return useMemo(() => {
     const foundProject = namespaces
       ? findProject(groupNamespacesIntoProjects(namespaces, projectGrouping), name, projectKey)
       : undefined;
+    const isWaitingForClusters = isClusterConfLoading && !namespaces;
+    const isRetryingWithoutData =
+      !isWaitingForClusters &&
+      !hasPendingClusters &&
+      !hasInitialPendingRequest &&
+      !hasMore &&
+      !isLoading &&
+      Boolean(isRetryingFailedRequest);
+
     const project = namespaces
       ? foundProject ?? {
           id: name,
           clusters: [],
           namespaces: [],
         }
+      : hasNoVisibleClusters || isRetryingWithoutData
+      ? {
+          id: name,
+          clusters: [],
+          namespaces: [],
+        }
       : undefined;
+
+    const isDiscoveryIncomplete =
+      isError || isPartial || areStatelessClustersUnavailable || Boolean(isRetryingFailedRequest);
 
     return {
       // Once the project is shown, a cluster joining later only adds members: keep showing it
       // (as incomplete) instead of replacing it with a loader. Before that, a cluster still
-      // being listed or waiting for discovery may be the only one holding the project.
-      isLoading: !foundProject && (isLoading || hasPendingClusters),
+      // being listed, waiting for its first response, refetching, waiting on a paused refresh,
+      // waiting for discovery, or not started yet (hasMore) may be the only one holding the project.
+      isLoading:
+        !foundProject &&
+        (isLoading ||
+          Boolean(hasInitialPendingRequest) ||
+          isWaitingForClusters ||
+          hasPendingClusters ||
+          Boolean(hasMore) ||
+          ((Boolean(isFetching) || Boolean(hasPausedRefresh)) && !isDiscoveryIncomplete)),
       // Namespaces the user could not read, or in a cluster still waiting for namespace
       // discovery or not loaded at all, may belong to the project too.
       project:
         project &&
-        (isError ||
+        (isDiscoveryIncomplete ||
           isFetching ||
+          Boolean(hasPausedRefresh) ||
           isLoading ||
-          isPartial ||
+          Boolean(hasInitialPendingRequest) ||
           hasPendingClusters ||
-          areStatelessClustersUnavailable)
+          hasMore)
           ? { ...project, namespaceDiscoveryComplete: false }
           : project,
     };
   }, [
     areStatelessClustersUnavailable,
+    hasInitialPendingRequest,
+    hasMore,
+    hasNoVisibleClusters,
+    hasPausedRefresh,
     hasPendingClusters,
+    isClusterConfLoading,
     isError,
     isFetching,
     isLoading,
     isPartial,
+    isRetryingFailedRequest,
     name,
     namespaces,
     projectGrouping,
