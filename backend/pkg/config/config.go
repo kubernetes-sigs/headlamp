@@ -266,8 +266,8 @@ func (c *Config) Validate() error {
 		return err
 	}
 
-	if c.BaseURL != "" && !strings.HasPrefix(c.BaseURL, "/") {
-		return errors.New("base-url needs to start with a '/' or be empty")
+	if err := c.validateBaseURL(); err != nil {
+		return err
 	}
 
 	if err := c.validateTTLAndCache(); err != nil {
