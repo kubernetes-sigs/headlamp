@@ -1,0 +1,29 @@
+<body>
+  <div>
+    <div
+      class="MuiBox-root css-z3d2gu"
+    >
+      <span
+        class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+      >
+        Addresses
+        : 
+        10.244.0.5, 10.244.2.3
+      </span>
+      <span
+        class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+      >
+        TCP
+        :
+        8080
+      </span>
+      <span
+        class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+      >
+        TCP
+        :
+        9090
+      </span>
+    </div>
+  </div>
+</body>

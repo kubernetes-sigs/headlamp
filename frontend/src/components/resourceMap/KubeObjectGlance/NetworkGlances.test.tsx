@@ -44,15 +44,44 @@ describe('EndpointsGlance', () => {
       />
     );
 
-    expect(screen.getByText('Addresses: 10.0.0.1, 10.0.0.2, 10.0.0.3,')).toBeInTheDocument();
+    expect(screen.getByText('Addresses: 10.0.0.1, 10.0.0.2, 10.0.0.3')).toBeInTheDocument();
     expect(screen.getByText('TCP:80')).toBeInTheDocument();
     expect(screen.getByText('UDP:53')).toBeInTheDocument();
   });
 
-  it('renders an empty address list when subsets are missing', () => {
+  it('renders not-ready addresses separately from ready ones', () => {
+    render(
+      <EndpointsGlance
+        endpoints={
+          {
+            subsets: [
+              { addresses: [{ ip: '10.0.0.1' }], notReadyAddresses: [{ ip: '10.0.0.2' }] },
+              { notReadyAddresses: [{ ip: '10.0.0.3' }] },
+            ],
+          } as any
+        }
+      />
+    );
+
+    expect(screen.getByText('Addresses: 10.0.0.1')).toBeInTheDocument();
+    expect(screen.getByText('Not Ready Addresses: 10.0.0.2, 10.0.0.3')).toBeInTheDocument();
+  });
+
+  it('omits the ready addresses label when no address is ready', () => {
+    render(
+      <EndpointsGlance
+        endpoints={{ subsets: [{ notReadyAddresses: [{ ip: '10.0.0.1' }] }] } as any}
+      />
+    );
+
+    expect(screen.queryByText(/^Addresses:/)).not.toBeInTheDocument();
+    expect(screen.getByText('Not Ready Addresses: 10.0.0.1')).toBeInTheDocument();
+  });
+
+  it('omits both address labels when subsets are missing', () => {
     render(<EndpointsGlance endpoints={{} as any} />);
 
-    expect(screen.getByText('Addresses:')).toBeInTheDocument();
+    expect(screen.queryByText(/Addresses:/)).not.toBeInTheDocument();
   });
 });
 
