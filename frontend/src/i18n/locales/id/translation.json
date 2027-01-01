@@ -1313,6 +1313,7 @@
   "Warnings": "Peringatan",
   "Weight": "Bobot",
   "Welcome to Headlamp": "",
+  "Well-Known CA Certificates": "",
   "When ExcludeAdmissionWebhookVirtualResources is enabled (the default since Kubernetes 1.37), admission webhooks do not receive requests for these virtual review resources: {{resources}}.": "",
   "Whoops! This page doesn't exist": "",
   "Window": "Jendela",
