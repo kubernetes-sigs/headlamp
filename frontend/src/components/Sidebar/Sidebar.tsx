@@ -229,8 +229,7 @@ export default function Sidebar() {
 
   const handleToggleOpen = useCallback(() => {
     dispatch(setWhetherSidebarOpen(!sidebar.isSidebarOpen));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sidebar.isSidebarOpen]);
+  }, [dispatch, sidebar.isSidebarOpen]);
 
   const linkArea = useMemo(
     () => <DefaultLinkArea sidebarName={sidebar.selected.sidebar || ''} isOpen={isOpen} />,
@@ -511,13 +510,9 @@ export function useSidebarItem(
 
   const dispatch = useDispatch();
 
-  React.useEffect(
-    () => {
-      dispatch(setSidebarSelected({ item: itemName, sidebar: sidebar }));
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [itemName]
-  );
+  React.useEffect(() => {
+    dispatch(setSidebarSelected({ item: itemName, sidebar: sidebar }));
+  }, [dispatch, itemName, sidebar]);
 }
 
 export { NavigationTabs };
