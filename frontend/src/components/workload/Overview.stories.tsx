@@ -237,3 +237,26 @@ const Template: StoryFn = () => {
 };
 
 export const Workloads = Template.bind({});
+
+export const Loading = Template.bind({});
+Loading.parameters = {
+  storyshots: { disable: true },
+  msw: {
+    handlers: {
+      story: [
+        http.get(`${API_BASE}/api/v1/pods`, () => new Promise(() => {})),
+        http.get(`${API_BASE}/apis/apps/v1/deployments`, () => new Promise(() => {})),
+        http.get(`${API_BASE}/apis/apps/v1/statefulsets`, () => new Promise(() => {})),
+        http.get(`${API_BASE}/apis/apps/v1/daemonsets`, () => new Promise(() => {})),
+        http.get(`${API_BASE}/apis/apps/v1/replicasets`, () => new Promise(() => {})),
+        http.get(`${API_BASE}/apis/batch/v1/jobs`, () => new Promise(() => {})),
+        http.get(`${API_BASE}/apis/batch/v1/cronjobs`, () => new Promise(() => {})),
+        http.get(`${API_BASE}/apis/jobset.x-k8s.io/v1alpha2/jobsets`, () => new Promise(() => {})),
+        http.get(
+          `${API_BASE}/apis/leaderworkerset.x-k8s.io/v1/leaderworkersets`,
+          () => new Promise(() => {})
+        ),
+      ],
+    },
+  },
+};

@@ -36,7 +36,7 @@ import { SectionBox } from '../common/SectionBox';
 import { WorkloadCircleChart } from './Charts';
 
 interface WorkloadDict {
-  [key: string]: Workload[];
+  [key: string]: Workload[] | null;
 }
 
 export default function Overview() {
@@ -91,28 +91,56 @@ export default function Overview() {
     .flatMap(result => result.errors ?? [])
     .find(error => errors.includes(error));
 
+  // Treat a list as settled once it has items (including []) or an error so failed/missing CRDs do not spin forever.
+  const isSettled = (result: (typeof lists)[number]) => {
+    const [items, error] = result;
+    return (
+      (items !== null && items !== undefined) ||
+      (error !== null && error !== undefined) ||
+      (result.errors?.length ?? 0) > 0
+    );
+  };
+  const podsSettled = isSettled(podsList);
+  const deploymentsSettled = isSettled(deploymentsList);
+  const statefulSetsSettled = isSettled(statefulSetsList);
+  const daemonSetsSettled = isSettled(daemonSetsList);
+  const replicaSetsSettled = isSettled(replicaSetsList);
+  const jobsSettled = isSettled(jobsList);
+  const cronJobsSettled = isSettled(cronJobsList);
+  const jobSetsSettled = isSettled(jobSetsList);
+  const leaderWorkerSetsSettled = isSettled(leaderWorkerSetsList);
+
   const workloadsData: WorkloadDict = useMemo(
     () => ({
-      Pod: pods ?? [],
-      Deployment: deployments ?? [],
-      StatefulSet: statefulSets ?? [],
-      DaemonSet: daemonSets ?? [],
-      ReplicaSet: replicaSets ?? [],
-      Job: jobs ?? [],
-      CronJob: cronJobs ?? [],
-      JobSet: jobSets ?? [],
-      LeaderWorkerSet: leaderWorkerSets ?? [],
+      Pod: pods ?? (podsSettled ? [] : null),
+      Deployment: deployments ?? (deploymentsSettled ? [] : null),
+      StatefulSet: statefulSets ?? (statefulSetsSettled ? [] : null),
+      DaemonSet: daemonSets ?? (daemonSetsSettled ? [] : null),
+      ReplicaSet: replicaSets ?? (replicaSetsSettled ? [] : null),
+      Job: jobs ?? (jobsSettled ? [] : null),
+      CronJob: cronJobs ?? (cronJobsSettled ? [] : null),
+      JobSet: jobSets ?? (jobSetsSettled ? [] : null),
+      LeaderWorkerSet: leaderWorkerSets ?? (leaderWorkerSetsSettled ? [] : null),
     }),
     [
       pods,
+      podsSettled,
       deployments,
+      deploymentsSettled,
       statefulSets,
+      statefulSetsSettled,
       daemonSets,
+      daemonSetsSettled,
       replicaSets,
+      replicaSetsSettled,
       jobs,
+      jobsSettled,
       cronJobs,
+      cronJobsSettled,
       jobSets,
+      jobSetsSettled,
       leaderWorkerSets,
+      leaderWorkerSetsSettled,
     ]
   );
 
@@ -133,24 +161,14 @@ export default function Overview() {
 
   // All items except the pods since those shouldn't be shown in the table (only the chart).
   const jointItems = React.useMemo(() => {
-    let joint: Workload[] = [];
+    const tableEntries = Object.entries(workloadsData).filter(([key]) => key !== 'Pod');
 
-    // Get all items except the pods since those shouldn't be shown in the table (only the chart).
-    for (const [key, items] of Object.entries(workloadsData)) {
-      if (key === 'Pod') {
-        continue;
-      }
-      joint = joint.concat(items);
-    }
-
-    joint = joint.filter(Boolean);
-
-    // Return null if no items are yet loaded, so we show the spinner in the table.
-    if (joint.some(it => it === undefined)) {
+    // Return null until every table workload list has settled so the table shows its loading spinner.
+    if (tableEntries.some(([, items]) => items === null || items === undefined)) {
       return null;
     }
 
-    return joint;
+    return tableEntries.flatMap(([, items]) => items ?? []).filter(Boolean);
   }, [workloadsData]);
 
   const workloads: WorkloadClass[] = [
@@ -202,7 +220,7 @@ export default function Overview() {
           {workloads.map(workload => (
             <Grid item lg={3} md={4} xs={6} key={workload.className} style={{ minWidth: 0 }}>
               <WorkloadCircleChart
-                workloadData={workloadsData[workload.className] || null}
+                workloadData={workloadsData[workload.className]}
                 title={<ChartLink workload={workload} />}
                 loaderTitle={workloadLabel[workload.className]}
                 partialLabel={t('translation|Failed')}
