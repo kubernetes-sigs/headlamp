@@ -2495,8 +2495,32 @@ describe('useKubeObjectList', () => {
       items?.map(item => item.jsonData.metadata.name);
     expect(names(result.current.items)).toEqual(['pod-a', 'pod-b']);
     expect(names(result.current.clusterResults?.default.items)).toEqual(['pod-a', 'pod-b']);
+    expect(result.current.clusterResults?.default.loadedNamespaces).toEqual(['a', 'b']);
     expect(result.current.clusterResults?.default.isSuccess).toBe(true);
     expect(result.current.clusterResults?.default.status).toBe('success');
+  });
+
+  it('should record an empty string in loadedNamespaces for a cluster-wide request', async () => {
+    mockClusterFetch.mockResolvedValueOnce({
+      json: () => Promise.resolve(makeListResponse({ items: [makePod('pod-a', '1')] })),
+    } as Response);
+
+    const { result } = renderHook(
+      () =>
+        useKubeObjectList({
+          kubeObjectClass: mockClass,
+          requests: [{ cluster: 'default' }],
+        }),
+      {
+        wrapper: queryClientWrapper(new QueryClient()),
+      }
+    );
+
+    await waitFor(() =>
+      expect(result.current.clusterResults?.default.hasCompleteSnapshot).toBe(true)
+    );
+
+    expect(result.current.clusterResults?.default.loadedNamespaces).toEqual(['']);
   });
 
   it('should report a namespace that failed in clusterResults', async () => {

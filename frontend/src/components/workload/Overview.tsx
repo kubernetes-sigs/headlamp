@@ -35,8 +35,70 @@ import ResourceListView from '../common/Resource/ResourceListView';
 import { SectionBox } from '../common/SectionBox';
 import { WorkloadCircleChart } from './Charts';
 
+const JOBSET_NAME_LABEL = 'jobset.sigs.k8s.io/jobset-name';
+
 interface WorkloadDict {
   [key: string]: Workload[];
+}
+
+function getJobSetPodKey(cluster: string | undefined, namespace: string | undefined, name: string) {
+  return JSON.stringify([cluster ?? '', namespace ?? '', name]);
+}
+
+function getPodsCoverage(podsList: ReturnType<typeof Pod.useList>) {
+  const clusterResults = podsList.clusterResults;
+  const clusterCoverage: Record<string, string[]> | null = clusterResults
+    ? Object.create(null)
+    : null;
+  if (clusterResults && clusterCoverage) {
+    for (const cluster of Object.keys(clusterResults).sort()) {
+      const result = clusterResults[cluster];
+      if (
+        !result?.hasCompleteSnapshot ||
+        result.isError ||
+        !Array.isArray(result.loadedNamespaces)
+      ) {
+        continue;
+      }
+      clusterCoverage[cluster] = result.loadedNamespaces.includes('')
+        ? ['']
+        : [...new Set(result.loadedNamespaces)].sort();
+    }
+  }
+  const errors = podsList.errors ?? [];
+  const hasGlobalError = errors.some(err => !err.cluster);
+  const errorClusters = [
+    ...new Set(errors.map(err => err.cluster).filter((cluster): cluster is string => !!cluster)),
+  ].sort();
+  const hasCompleteSnapshot = podsList.hasCompleteSnapshot !== false;
+  return {
+    key: JSON.stringify([
+      clusterCoverage ? Object.entries(clusterCoverage) : null,
+      hasCompleteSnapshot,
+      hasGlobalError,
+      errorClusters,
+    ]),
+    clusterCoverage,
+    hasCompleteSnapshot,
+    hasGlobalError,
+    errorClusters,
+  };
+}
+
+function getJobSetTotalPods(jobSet: JobSet): number {
+  const replicatedJobs = jobSet.spec?.replicatedJobs;
+  if (!Array.isArray(replicatedJobs)) {
+    return 0;
+  }
+  return replicatedJobs.reduce((sum, rj) => {
+    const replicas = rj?.replicas ?? 1;
+    const jobSpec = rj?.template?.spec;
+    const parallelism = jobSpec?.parallelism ?? 1;
+    const completions = jobSpec?.completions;
+    const podsPerJob =
+      typeof completions === 'number' ? Math.min(parallelism, completions) : parallelism;
+    return sum + Math.max(0, replicas) * Math.max(0, podsPerJob);
+  }, 0);
 }
 
 export default function Overview() {
@@ -118,20 +180,96 @@ export default function Overview() {
 
   const { t } = useTranslation('glossary');
 
+  const jobSetReadyPods = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (!pods) {
+      return counts;
+    }
+    for (const pod of pods) {
+      const jobSetName = pod?.metadata?.labels?.[JOBSET_NAME_LABEL];
+      if (!jobSetName || pod.metadata?.deletionTimestamp) {
+        continue;
+      }
+      const isReady =
+        pod.status?.phase === 'Running' &&
+        (pod.status?.conditions ?? []).some(
+          condition => condition.type === 'Ready' && condition.status === 'True'
+        );
+      if (!isReady) {
+        continue;
+      }
+      const key = getJobSetPodKey(pod.cluster, pod.metadata?.namespace, jobSetName);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }, [pods]);
+
+  const podsCoverage = getPodsCoverage(podsList);
+
+  function hasClusterPods(cluster: string | undefined, namespace: string | undefined): boolean {
+    if (!pods) {
+      return false;
+    }
+    if (podsCoverage.clusterCoverage && cluster !== undefined) {
+      const loadedNamespaces = Object.prototype.hasOwnProperty.call(
+        podsCoverage.clusterCoverage,
+        cluster
+      )
+        ? podsCoverage.clusterCoverage[cluster]
+        : undefined;
+      return (
+        !!loadedNamespaces &&
+        (loadedNamespaces.includes('') ||
+          (namespace !== undefined && loadedNamespaces.includes(namespace)))
+      );
+    }
+    return (
+      podsCoverage.hasCompleteSnapshot &&
+      !podsCoverage.hasGlobalError &&
+      (cluster === undefined || !podsCoverage.errorClusters.includes(cluster))
+    );
+  }
+
+  function getPodCounts(item: Workload): { ready: number; total: number } | null {
+    if (CronJob.isClassOf(item)) {
+      return null;
+    }
+    if (JobSet.isClassOf(item)) {
+      const namespace = item.metadata?.namespace;
+      if (!hasClusterPods(item.cluster, namespace)) {
+        return null;
+      }
+      const key = getJobSetPodKey(item.cluster, namespace, item.metadata.name);
+      return {
+        ready: jobSetReadyPods.get(key) ?? 0,
+        total: getJobSetTotalPods(item),
+      };
+    }
+    return {
+      ready: getReadyReplicas(item),
+      total: getTotalReplicas(item),
+    };
+  }
+
   function getPods(item: Workload) {
-    return `${getReadyReplicas(item)}/${getTotalReplicas(item)}`;
+    const counts = getPodCounts(item);
+    return counts ? `${counts.ready}/${counts.total}` : '-';
   }
 
   function sortByReplicas(w1: Workload, w2: Workload) {
-    const totalReplicasDiff = getTotalReplicas(w1) - getTotalReplicas(w2);
+    const c1 = getPodCounts(w1);
+    const c2 = getPodCounts(w2);
+    const totalReplicasDiff = (c1?.total ?? -1) - (c2?.total ?? -1);
     if (totalReplicasDiff === 0) {
-      return getReadyReplicas(w1) - getReadyReplicas(w2);
+      return (c1?.ready ?? -1) - (c2?.ready ?? -1);
     }
 
     return totalReplicasDiff;
   }
 
   // All items except the pods since those shouldn't be shown in the table (only the chart).
+  // Rebuild when Pod coverage changes without new item arrays so TanStack Table clears cached
+  // getPods accessor values.
   const jointItems = React.useMemo(() => {
     let joint: Workload[] = [];
 
@@ -151,7 +289,8 @@ export default function Overview() {
     }
 
     return joint;
-  }, [workloadsData]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- invalidates cached getPods values
+  }, [workloadsData, podsCoverage.key]);
 
   const workloads: WorkloadClass[] = [
     Pod,
