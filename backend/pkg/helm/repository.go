@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"sigs.k8s.io/yaml"
 
@@ -58,6 +59,7 @@ const (
 	maxDynamicRepositoryTotalBytes   int64       = 32 << 20
 	maxDynamicRepositoryConfigBytes  int64       = 256 << 10
 	maxRepositoryRequestBytes        int64       = 64 << 10
+	maxRepositoryUpdateJournalBytes  int64       = 64 << 10
 	maxConcurrentRepositorySnapshots             = 8
 	defaultRepositoryDownloadTimeout             = 30 * time.Second
 	repositorySnapshotPrefix                     = ".helm-read-snapshot-"
@@ -477,7 +479,11 @@ func installRepositoryUpdateFile(source, destination string) (func(), func(), er
 func recoverRepositoryUpdate(settings *cli.EnvSettings) error {
 	journalPath := repositoryUpdateJournalPath(settings)
 
-	contents, err := os.ReadFile(journalPath) //nolint:gosec // Path derives from controlled Helm settings.
+	contents, err := kubeconfig.ReadBoundedRegularFile(
+		journalPath,
+		maxRepositoryUpdateJournalBytes,
+		"Helm repository update journal",
+	)
 	if errors.Is(err, os.ErrNotExist) {
 		return reclaimAbandonedRepositoryDirectories(
 			filepath.Dir(settings.RepositoryConfig),

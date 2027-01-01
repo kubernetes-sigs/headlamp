@@ -17,10 +17,12 @@ limitations under the License.
 package helm
 
 import (
+	"bytes"
 	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -160,6 +162,39 @@ func TestCorruptUpdateJournalIsReported(t *testing.T) {
 	currentConfig, currentIndex := readRepositoryFiles(t, settings)
 	assert.Equal(t, config, currentConfig)
 	assert.Equal(t, index, currentIndex)
+}
+
+func TestUpdateJournalBoundsAndFileTypeChecks(t *testing.T) {
+	t.Run("oversized journal is rejected", func(t *testing.T) {
+		settings, _ := seedMutableRepository(t)
+		config, index := readRepositoryFiles(t, settings)
+		oversized := bytes.Repeat([]byte("a"), int(maxRepositoryUpdateJournalBytes)+1)
+		require.NoError(t, os.WriteFile(repositoryUpdateJournalPath(settings), oversized, privateRepositoryFileMode))
+
+		_, err := listRepositories(settings)
+		require.ErrorContains(t, err, "Helm repository update journal exceeds")
+
+		currentConfig, currentIndex := readRepositoryFiles(t, settings)
+		assert.Equal(t, config, currentConfig)
+		assert.Equal(t, index, currentIndex)
+	})
+
+	t.Run("non-regular journal is rejected", func(t *testing.T) {
+		settings, _ := seedMutableRepository(t)
+		config, index := readRepositoryFiles(t, settings)
+		require.NoError(t, os.Mkdir(repositoryUpdateJournalPath(settings), privateRepositoryFolderMode))
+
+		_, err := listRepositories(settings)
+		if runtime.GOOS == "windows" {
+			require.ErrorContains(t, err, "file is not regular")
+		} else {
+			require.ErrorContains(t, err, "Helm repository update journal is not a regular file")
+		}
+
+		currentConfig, currentIndex := readRepositoryFiles(t, settings)
+		assert.Equal(t, config, currentConfig)
+		assert.Equal(t, index, currentIndex)
+	})
 }
 
 // A folder in place of a file makes publishing that file fail on every platform.
