@@ -144,6 +144,21 @@ declare var status: "Available" | "Running";`;
     expect(generateGlobalVarDeclarations(nestedTooManyKeys, 2)).toBe(expectedNested);
   });
 
+  it('uses the same key limit for objects inside arrays and plain objects', () => {
+    const item = { cpu: 1, memory: 2 };
+    expect(generateGlobalVarDeclarations([{ requests: [item] }], 2)).toBe(
+      'declare var requests: Record<string, any>[];'
+    );
+  });
+
+  it('preserves fields in nested arrays below the configured key limit', () => {
+    const ports = Object.fromEntries(Array.from({ length: 25 }, (_, i) => ['port' + i, i]));
+    const result = generateGlobalVarDeclarations([{ groups: [[ports]] }], 26);
+
+    expect(result).toContain('  port24: number;');
+    expect(result).not.toContain('Record<string, any>');
+  });
+
   it('should handle empty objects within an array', () => {
     const objects = [{}, { name: 'test' }];
     const expected = 'declare var name: "test";';

@@ -187,7 +187,11 @@ function generateTypeString(
         node.arrayElementInfo.isObject ||
         node.arrayElementInfo.isArray)
     ) {
-      const elementTypeString = generateTypeString(node.arrayElementInfo, indentation); // Recursive call
+      const elementTypeString = generateTypeString(
+        node.arrayElementInfo,
+        indentation,
+        maxKeysPerObject
+      );
       // Add parentheses if element type is complex
       if (
         elementTypeString.includes('|') ||
