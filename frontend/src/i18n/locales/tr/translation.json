@@ -1095,6 +1095,7 @@
   "Show system tray icon": "",
   "Show timestamps in the logs.": "Günlüklerde zaman damgalarını göster.",
   "Showing documentation for: {{ docsType }}": "{{ docsType }} için belgeler gösteriliyor",
+  "Showing results from the previous query while searching…": "",
   "Showing {{max}} values, some less common ones are not listed": "{{max}} değer gösteriliyor, daha az yaygın olanlardan bazıları listelenmedi",
   "Showing {{shown}} of {{total}} nodes": "",
   "Shrink sidebar": "Kenar çubuğunu küçült",

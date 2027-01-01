@@ -1115,6 +1115,7 @@
   "Show system tray icon": "",
   "Show timestamps in the logs.": "عرض الطوابع الزمنية في السجلات",
   "Showing documentation for: {{ docsType }}": "عرض التوثيق لـ: {{ docsType }}",
+  "Showing results from the previous query while searching…": "",
   "Showing {{max}} values, some less common ones are not listed": "",
   "Showing {{shown}} of {{total}} nodes": "",
   "Shrink sidebar": "تصغير الشريط الجانبي",

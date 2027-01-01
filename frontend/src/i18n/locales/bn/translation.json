@@ -1095,6 +1095,7 @@
   "Show system tray icon": "",
   "Show timestamps in the logs.": "Log-এ টাইমস্ট্যাম্প দেখান।",
   "Showing documentation for: {{ docsType }}": "এর জন্য ডকুমেন্টেশন দেখানো হচ্ছে: {{ docsType }}",
+  "Showing results from the previous query while searching…": "",
   "Showing {{max}} values, some less common ones are not listed": "",
   "Showing {{shown}} of {{total}} nodes": "",
   "Shrink sidebar": "সাইডবার সংকুচিত করুন",

@@ -1095,6 +1095,7 @@
   "Show system tray icon": "",
   "Show timestamps in the logs.": "",
   "Showing documentation for: {{ docsType }}": "Zeige die Dokumentation für: {{ docsType }}",
+  "Showing results from the previous query while searching…": "",
   "Showing {{max}} values, some less common ones are not listed": "{{max}} Werte werden angezeigt, einige seltenere sind nicht aufgeführt",
   "Showing {{shown}} of {{total}} nodes": "",
   "Shrink sidebar": "Seitenleiste verkleinern",
