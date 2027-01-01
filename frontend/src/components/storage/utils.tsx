@@ -15,7 +15,17 @@
  */
 
 import React from 'react';
+import type PersistentVolume from '../../lib/k8s/persistentVolume';
+import type PersistentVolumeClaim from '../../lib/k8s/persistentVolumeClaim';
 import { PhaseLabel } from '../common/PhaseLabel';
+
+/**
+ * The status to show for a volume or claim. A volume or claim that is being deleted
+ * keeps its old phase until its finalizers are done, so show Terminating like kubectl.
+ */
+export function getStorageStatus(item: PersistentVolume | PersistentVolumeClaim): string {
+  return item.metadata?.deletionTimestamp ? 'Terminating' : item.status?.phase ?? '';
+}
 
 /**
  * @deprecated Use PhaseLabel from common/PhaseLabel directly.
@@ -23,5 +33,7 @@ import { PhaseLabel } from '../common/PhaseLabel';
  * that previously passed t as a second argument must be updated.
  */
 export function StatusLabelByPhase(phase: string) {
-  return <PhaseLabel phase={phase} successPhase="Bound" warningPhases={['Available']} />;
+  return (
+    <PhaseLabel phase={phase} successPhase="Bound" warningPhases={['Available', 'Terminating']} />
+  );
 }

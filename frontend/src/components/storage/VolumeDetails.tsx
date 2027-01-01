@@ -23,11 +23,10 @@ import { useParams } from 'react-router-dom';
 import PersistentVolume, { KubeClaimRef } from '../../lib/k8s/persistentVolume';
 import Link from '../common/Link';
 import { DetailsGrid, metadataStyles } from '../common/Resource';
-import { StatusLabelByPhase } from './utils';
+import { getStorageStatus, StatusLabelByPhase } from './utils';
 
 export function makePVStatusLabel(item: PersistentVolume) {
-  const status = item.status?.phase ?? '';
-  return StatusLabelByPhase(status);
+  return StatusLabelByPhase(getStorageStatus(item));
 }
 
 function renderClaimRef(claimRef: KubeClaimRef, cluster?: string): ReactNode {

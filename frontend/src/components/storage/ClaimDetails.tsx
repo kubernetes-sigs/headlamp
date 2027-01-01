@@ -22,7 +22,7 @@ import PersistentVolumeClaim, {
 } from '../../lib/k8s/persistentVolumeClaim';
 import Link from '../common/Link';
 import { DetailsGrid } from '../common/Resource';
-import { StatusLabelByPhase } from './utils';
+import { getStorageStatus, StatusLabelByPhase } from './utils';
 
 export function formatObjectReference(
   reference?: KubeTypedLocalObjectReference | KubeTypedObjectReference,
@@ -47,8 +47,7 @@ function formatResourceMap(resources?: Record<string, string>) {
 }
 
 export function makePVCStatusLabel(item: PersistentVolumeClaim) {
-  const status = item.status?.phase ?? '';
-  return StatusLabelByPhase(status);
+  return StatusLabelByPhase(getStorageStatus(item));
 }
 
 export default function VolumeClaimDetails(props: {

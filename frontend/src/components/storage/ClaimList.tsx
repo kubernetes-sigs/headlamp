@@ -21,6 +21,7 @@ import Link from '../common/Link';
 import ResourceListView from '../common/Resource/ResourceListView';
 import { makePVCStatusLabel } from './ClaimDetails';
 import { sortByCapacity } from './sortByCapacity';
+import { getStorageStatus } from './utils';
 
 export default function VolumeClaimList() {
   const { t } = useTranslation(['glossary', 'translation']);
@@ -99,9 +100,9 @@ export default function VolumeClaimList() {
           id: 'status',
           label: t('translation|Status'),
           filterVariant: 'multi-select',
-          getValue: volume => volume.status?.phase,
+          getValue: volume => getStorageStatus(volume),
           render: volume => makePVCStatusLabel(volume),
-          gridTemplate: 0.3,
+          gridTemplate: 'auto',
         },
         'labels',
         'age',
