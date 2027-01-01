@@ -16,6 +16,7 @@
 
 import { useTranslation } from 'react-i18next';
 import GRPCRoute from '../../lib/k8s/grpcRoute';
+import LabelListItem from '../common/LabelListItem';
 import ResourceListView from '../common/Resource/ResourceListView';
 
 export default function GRPCRouteList() {
@@ -25,7 +26,18 @@ export default function GRPCRouteList() {
     <ResourceListView
       title={t('GRPCRoutes')}
       resourceClass={GRPCRoute}
-      columns={['name', 'namespace', 'cluster', 'age']}
+      columns={[
+        'name',
+        'namespace',
+        'cluster',
+        {
+          id: 'hostnames',
+          label: t('Hostnames'),
+          getValue: grpcRoute => grpcRoute.hostnames.join(', '),
+          render: grpcRoute => <LabelListItem labels={grpcRoute.hostnames} />,
+        },
+        'age',
+      ]}
     />
   );
 }

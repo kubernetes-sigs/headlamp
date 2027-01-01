@@ -86,7 +86,7 @@ class GRPCRoute extends KubeObject<KubeGRPCRoute> {
   }
 
   get hostnames(): string[] {
-    return this.jsonData.spec.hostnames || [];
+    return this.jsonData.spec?.hostnames || [];
   }
 
   get rules(): GRPCRouteRule[] {
