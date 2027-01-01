@@ -46,8 +46,7 @@ var logFunc LogFunc = log
 // logFuncMutex protects access to logFunc for concurrent reads/writes.
 var logFuncMutex sync.RWMutex
 
-// Init configures the global zerolog log level from environment variables.
-// The HEADLAMP_CONFIG_LOG_LEVEL environment variable controls the global log level.
+// Init configures the global zerolog log level.
 func Init(loglevel string) {
 	logLevel := strings.ToLower(strings.TrimSpace(loglevel))
 
@@ -62,7 +61,7 @@ func Init(loglevel string) {
 	if err != nil {
 		zlog.Warn().
 			Str("value", logLevel).
-			Msg("Invalid HEADLAMP_CONFIG_LOG_LEVEL, defaulting to info")
+			Msg("Invalid log level, defaulting to info")
 		zerolog.SetGlobalLevel(zerolog.InfoLevel)
 
 		return
@@ -71,8 +70,8 @@ func Init(loglevel string) {
 	// Set the global log level.
 	zerolog.SetGlobalLevel(level)
 	zlog.Info().
-		Str("level", level.String()).
-		Msg("Log level set from HEADLAMP_CONFIG_LOG_LEVEL")
+		Str("logLevel", level.String()).
+		Msg("Log level set")
 }
 
 // Log logs the message, source file, and line number at the specified level.

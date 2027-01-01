@@ -17,12 +17,17 @@ limitations under the License.
 package logger_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -168,4 +173,98 @@ func TestEmptyOrMissingEnvDefaultsToInfo(t *testing.T) {
 			t.Fatalf("expected info when env missing")
 		}
 	})
+}
+
+func parseJSONObjectUniqueKeys(t *testing.T, line string) map[string]any {
+	t.Helper()
+
+	dec := json.NewDecoder(strings.NewReader(line))
+
+	tok, err := dec.Token()
+	require.NoError(t, err)
+	require.Equal(t, json.Delim('{'), tok)
+
+	out := make(map[string]any)
+
+	for dec.More() {
+		keyTok, err := dec.Token()
+		require.NoError(t, err)
+
+		key, ok := keyTok.(string)
+		require.True(t, ok)
+		assert.NotContains(t, out, key, "duplicate JSON key %q in log line: %s", key, line)
+
+		var val any
+		require.NoError(t, dec.Decode(&val))
+
+		out[key] = val
+	}
+
+	endTok, err := dec.Token()
+	require.NoError(t, err)
+	require.Equal(t, json.Delim('}'), endTok)
+
+	return out
+}
+
+func TestInitLogOutput(t *testing.T) {
+	prevLogger := zlog.Logger
+	prevLevel := zerolog.GlobalLevel()
+
+	t.Cleanup(func() {
+		zlog.Logger = prevLogger
+
+		zerolog.SetGlobalLevel(prevLevel)
+	})
+
+	tests := []struct {
+		name     string
+		input    string
+		want     map[string]any
+		wantGlob zerolog.Level
+	}{
+		{
+			name:     "info emits single level key without env var name",
+			input:    "info",
+			want:     map[string]any{"level": "info", "logLevel": "info", "message": "Log level set"},
+			wantGlob: zerolog.InfoLevel,
+		},
+		{
+			name:     "debug keeps info severity and records configured logLevel",
+			input:    "debug",
+			want:     map[string]any{"level": "info", "logLevel": "debug", "message": "Log level set"},
+			wantGlob: zerolog.DebugLevel,
+		},
+		{
+			name:  "invalid level warns without naming env var",
+			input: "not-a-level",
+			want: map[string]any{
+				"level": "warn", "value": "not-a-level",
+				"message": "Invalid log level, defaulting to info",
+			},
+			wantGlob: zerolog.InfoLevel,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+
+			zlog.Logger = zlog.Output(&buf)
+
+			zerolog.SetGlobalLevel(zerolog.InfoLevel)
+			logger.Init(tt.input)
+			assert.Equal(t, tt.wantGlob, zerolog.GlobalLevel())
+
+			line := strings.TrimSpace(buf.String())
+			require.NotEmpty(t, line)
+			require.NotContains(t, line, "\n")
+
+			entry := parseJSONObjectUniqueKeys(t, line)
+			assert.Contains(t, entry, "time")
+			delete(entry, "time")
+			assert.Equal(t, tt.want, entry)
+			assert.NotContains(t, line, "HEADLAMP_CONFIG_LOG_LEVEL")
+		})
+	}
 }
