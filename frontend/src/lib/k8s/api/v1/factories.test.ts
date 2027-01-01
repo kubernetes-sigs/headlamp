@@ -311,4 +311,149 @@ describe('v1 api factories', () => {
     expect(mockStream.mock.calls[0][0]).toContain('new.example.com');
     expect(errCb).not.toHaveBeenCalled();
   });
+  it('does not cache 404 endpoints from get requests for subsequent list calls', async () => {
+    const mockStreamResult = vi.mocked(streamResult);
+    const mockStreamList = vi.mocked(streamResultsForCluster);
+    mockStreamResult.mockReset();
+    mockStreamList.mockReset();
+
+    const firstCancel = vi.fn();
+    const secondCancel = vi.fn();
+    const listCancel = vi.fn();
+
+    mockStreamResult
+      // get -> endpoint 1 returns 404 (e.g. object does not exist)
+      .mockImplementationOnce(async (_url, _name, _cb, innerErrCb) => {
+        queueMicrotask(() => {
+          if (innerErrCb) {
+            innerErrCb(Object.assign(new Error('404'), { status: 404 }), firstCancel);
+          }
+        });
+        return firstCancel;
+      })
+      // get -> endpoint 2 succeeds
+      .mockResolvedValueOnce(secondCancel);
+
+    // subsequent list -> should still start with endpoint 1
+    mockStreamList.mockResolvedValueOnce(listCancel);
+
+    const api = apiFactory(
+      ['get-miss-old.example.com', 'v1', 'widgets'],
+      ['get-miss-new.example.com', 'v1', 'widgets']
+    );
+
+    const cb = vi.fn();
+    const errCb = vi.fn();
+
+    await api.get('missing-widget', cb, errCb);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mockStreamResult).toHaveBeenCalledTimes(2);
+
+    await api.list(cb, errCb);
+    expect(mockStreamList).toHaveBeenCalledTimes(1);
+    expect(mockStreamList.mock.calls[0][0]).toContain('get-miss-old.example.com');
+  });
+
+  it('retries cached 404 endpoints after uncached endpoints return 404', async () => {
+    const mockStream = vi.mocked(streamResultsForCluster);
+    mockStream.mockReset();
+
+    const cancelA1 = vi.fn();
+    const cancelB1 = vi.fn();
+    const cancelB2 = vi.fn();
+    const cancelA2 = vi.fn();
+
+    mockStream
+      // 1st list -> A returns 404, B succeeds
+      .mockImplementationOnce(async (_url, { errCb: innerErrCb }) => {
+        queueMicrotask(() => {
+          if (innerErrCb) {
+            innerErrCb(Object.assign(new Error('404'), { status: 404 }), cancelA1);
+          }
+        });
+        return cancelA1;
+      })
+      .mockResolvedValueOnce(cancelB1)
+      // 2nd list -> tries B first (returns 404), then retries cached A (succeeds)
+      .mockImplementationOnce(async (_url, { errCb: innerErrCb }) => {
+        queueMicrotask(() => {
+          if (innerErrCb) {
+            innerErrCb(Object.assign(new Error('404'), { status: 404 }), cancelB2);
+          }
+        });
+        return cancelB2;
+      })
+      .mockResolvedValueOnce(cancelA2);
+
+    const api = apiFactory(
+      ['retry-a.example.com', 'v1', 'widgets'],
+      ['retry-b.example.com', 'v1', 'widgets']
+    );
+
+    const cb = vi.fn();
+    const errCb = vi.fn();
+
+    await api.list(cb, errCb);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mockStream).toHaveBeenCalledTimes(2);
+
+    mockStream.mockClear();
+
+    await api.list(cb, errCb);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mockStream).toHaveBeenCalledTimes(2);
+    expect(mockStream.mock.calls[0][0]).toContain('retry-b.example.com');
+    expect(mockStream.mock.calls[1][0]).toContain('retry-a.example.com');
+    expect(errCb).not.toHaveBeenCalled();
+  });
+
+  it('attributes async 404 errors to the cluster captured at invocation start', async () => {
+    const mockGetCluster = vi.mocked(getCluster);
+    const mockStream = vi.mocked(streamResultsForCluster);
+    mockStream.mockReset();
+
+    const cancelA = vi.fn();
+    const cancelB = vi.fn();
+    const cancelClusterB = vi.fn();
+
+    let triggerErrCb: ((err: any, cancel: () => void) => void) | undefined;
+
+    mockStream
+      .mockImplementationOnce(async (_url, { errCb: innerErrCb }) => {
+        triggerErrCb = innerErrCb;
+        return cancelA;
+      })
+      .mockResolvedValueOnce(cancelB)
+      .mockResolvedValueOnce(cancelClusterB);
+
+    const api = apiFactory(
+      ['cluster-switch-old.example.com', 'v1', 'widgets'],
+      ['cluster-switch-new.example.com', 'v1', 'widgets']
+    );
+
+    const cb = vi.fn();
+    const errCb = vi.fn();
+
+    // Start request while on cluster-a
+    mockGetCluster.mockReturnValue('cluster-a');
+    await api.list(cb, errCb);
+
+    // Switch to cluster-b before async 404 arrives
+    mockGetCluster.mockReturnValue('cluster-b');
+    triggerErrCb?.(Object.assign(new Error('404'), { status: 404 }), cancelA);
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    // Subsequent call on cluster-b should still try old endpoint first
+    mockStream.mockClear();
+    await api.list(cb, errCb);
+    expect(mockStream).toHaveBeenCalledTimes(1);
+    expect(mockStream.mock.calls[0][0]).toContain('cluster-switch-old.example.com');
+
+    // Subsequent call on cluster-a should skip old endpoint and start with new endpoint
+    mockGetCluster.mockReturnValue('cluster-a');
+    mockStream.mockClear();
+    await api.list(cb, errCb);
+    expect(mockStream).toHaveBeenCalledTimes(1);
+    expect(mockStream.mock.calls[0][0]).toContain('cluster-switch-new.example.com');
+  });
 });

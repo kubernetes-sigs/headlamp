@@ -192,10 +192,15 @@ const notFoundStreamEndpoints = new WeakMap<
   Set<string>
 >();
 
-function getClusterKey(args: any[], funcName: string, isNamespaced?: boolean): string {
+function getClusterKey(
+  args: any[],
+  funcName: string,
+  isNamespaced?: boolean,
+  fallbackCluster = getCluster() || ''
+): string {
   const clusterArgIndex = (funcName === 'get' ? 3 : 2) + (isNamespaced ? 1 : 0);
   const cluster = args[clusterArgIndex];
-  return (typeof cluster === 'string' && cluster) || getCluster() || '';
+  return (typeof cluster === 'string' && cluster) || fallbackCluster;
 }
 
 function isEndpointNotFound(
@@ -233,12 +238,21 @@ async function repeatStreamFunc<
     console.debug('k8s/apiProxy@repeatStreamFunc', { apiEndpoints, funcName, args });
   }
 
+  const initialCluster = getCluster() || '';
+
   // Try endpoints that haven't returned 404 for this cluster first.
   const orderedEndpoints = apiEndpoints.filter(
-    endpoint => !isEndpointNotFound(endpoint, getClusterKey(args, funcName, endpoint.isNamespaced))
+    endpoint =>
+      !isEndpointNotFound(
+        endpoint,
+        getClusterKey(args, funcName, endpoint.isNamespaced, initialCluster)
+      )
   );
-  // Fall back to trying all endpoints if every single one was previously marked 404.
-  const endpointsToTry = orderedEndpoints.length > 0 ? orderedEndpoints : apiEndpoints;
+  // Retry cached endpoints only after all uncached endpoints return 404.
+  const endpointsToTry = [
+    ...orderedEndpoints,
+    ...apiEndpoints.filter(endpoint => !orderedEndpoints.includes(endpoint)),
+  ];
 
   function runStreamFunc(
     endpointIndex: number,
@@ -270,10 +284,10 @@ async function repeatStreamFunc<
     }
     const lastEndpoint = endpointsToTry[endpointIndex - 1];
     if (err.status === 404) {
-      if (lastEndpoint) {
+      if (lastEndpoint && funcName === 'list') {
         markEndpointNotFound(
           lastEndpoint,
-          getClusterKey(args, funcName, lastEndpoint.isNamespaced)
+          getClusterKey(args, funcName, lastEndpoint.isNamespaced, initialCluster)
         );
       }
       if (endpointIndex < endpointsToTry.length) {
