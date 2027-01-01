@@ -54,7 +54,12 @@ import { fetchClusterConfig } from './fetchClusterConfig';
 import ResourceShortcuts from './ResourceShortcuts';
 import RouteSwitcher from './RouteSwitcher';
 import ShortcutsSettings from './Settings/ShortcutsSettings';
-import { applyAdminTheme, applyBackendThemeConfig, useAppThemes } from './themeSlice';
+import {
+  applyAdminTheme,
+  applyBackendThemeConfig,
+  applyUserTheme,
+  useAppThemes,
+} from './themeSlice';
 import TopBar from './TopBar';
 import { useClusterPreOpen } from './useClusterPreOpen';
 import VersionDialog from './VersionDialog';
@@ -149,10 +154,11 @@ export default function Layout({}: LayoutProps) {
       return;
     }
     const restricted = adminTheme.disabled || adminTheme.hidden;
-    const target = restricted
-      ? adminTheme.value
-      : getUserSelectedThemeName(appThemes) ?? adminTheme.value;
-    if (target) {
+    const userTheme = getUserSelectedThemeName(appThemes);
+    const target = restricted ? adminTheme.value : userTheme ?? adminTheme.value;
+    if (!restricted && userTheme) {
+      dispatch(applyUserTheme(userTheme));
+    } else {
       dispatch(applyAdminTheme(target));
     }
     // appThemes is read only for the user's pick; theme registration alone must

@@ -18,6 +18,7 @@ import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { useSelector } from 'react-redux';
 import { AppTheme } from '../../lib/AppTheme';
 import {
+  AUTOMATIC_THEME_PREFERENCE_KEY,
   clearSystemTheme,
   getThemeName,
   getUserSelectedThemeName,
@@ -40,7 +41,11 @@ export interface ThemeState {
   appThemes: AppTheme[];
   pluginDefault?: string;
   backendConfigReady: boolean;
+  /** Whether plugin-provided themes have finished registering. */
+  pluginsLoaded: boolean;
   forceTheme?: string;
+  /** Active theme applied from an administrator-controlled setting. */
+  adminTheme?: string;
 }
 
 export const initialState: ThemeState = {
@@ -48,6 +53,7 @@ export const initialState: ThemeState = {
   name: getThemeName(),
   appThemes: defaultAppThemes,
   backendConfigReady: false,
+  pluginsLoaded: false,
 };
 
 interface BackendThemeConfig {
@@ -130,12 +136,23 @@ const themeSlice = createSlice({
         setAutomaticTheme(action.payload);
       }
     },
-    /** Checks if the selected theme name doesn't exist anymore and sets a fallback */
+    /** Falls back when the active theme is missing and clears invalid automatic preferences. */
     ensureValidThemeName(state) {
+      state.pluginsLoaded = true;
       const existingTheme = state.appThemes.find(it => it.name === state.name);
+      const automaticTheme = localStorage.getItem(AUTOMATIC_THEME_PREFERENCE_KEY);
+      const automaticThemeExists = state.appThemes.some(it => it.name === automaticTheme);
+      if (automaticTheme && !automaticThemeExists) {
+        setAppTheme('');
+        if (existingTheme && (state.adminTheme === state.name || state.forceTheme === state.name)) {
+          return;
+        }
+        const defaultThemeName = getThemeName(undefined, state.appThemes);
+        state.name = defaultThemeName;
+        setAutomaticTheme(defaultThemeName);
+        return;
+      }
       if (!existingTheme) {
-        // Remove cached theme name so that getThemeName returns theme that
-        // preferred by OS and not the cached name
         setAppTheme('');
         const defaultThemeName = getThemeName(undefined, state.appThemes);
         state.name = defaultThemeName;
@@ -150,8 +167,18 @@ const themeSlice = createSlice({
      */
     applyAdminTheme(state, action: PayloadAction<string | undefined>) {
       const themeName = action.payload;
+      state.adminTheme = themeName;
       if (themeName && themeName !== state.name) {
         state.name = themeName;
+      }
+    },
+    /**
+     * Applies a user-selected theme without persisting it or marking it as admin-controlled.
+     */
+    applyUserTheme(state, action: PayloadAction<string>) {
+      state.adminTheme = undefined;
+      if (action.payload !== state.name) {
+        state.name = action.payload;
       }
     },
     /**
@@ -188,6 +215,7 @@ const currentThemeCacheKey = 'cached-current-theme';
 
 export const useCurrentAppTheme = () => {
   let themeName = useSelector((state: any) => state.theme.name);
+  const pluginsLoaded = useSelector((state: any) => state.theme.pluginsLoaded);
   if (!themeName) {
     themeName = getThemeName();
   }
@@ -197,20 +225,20 @@ export const useCurrentAppTheme = () => {
 
   if (currentTheme) {
     localStorage.setItem(currentThemeCacheKey, JSON.stringify(currentTheme));
-  } else {
-    // Try to load cached theme
+  } else if (!pluginsLoaded) {
     const cachedThemeRaw = localStorage.getItem(currentThemeCacheKey);
     if (cachedThemeRaw) {
       try {
         const cachedTheme = JSON.parse(cachedThemeRaw) as AppTheme | undefined;
-
-        if (cachedTheme && cachedTheme?.name === themeName) {
+        if (cachedTheme?.name === themeName) {
           currentTheme = cachedTheme;
         }
-      } catch (e) {
-        console.debug('Failed to parse cached theme from localStorage:', e);
+      } catch (error) {
+        console.debug('Failed to parse cached theme from localStorage:', error);
       }
     }
+  } else {
+    localStorage.removeItem(currentThemeCacheKey);
   }
 
   return currentTheme ?? defaultAppThemes[0];
@@ -221,6 +249,7 @@ export const {
   setTheme,
   applySystemTheme,
   applyAdminTheme,
+  applyUserTheme,
   applyBackendThemeConfig,
   reapplyThemePreferences,
   ensureValidThemeName,
