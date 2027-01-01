@@ -1,0 +1,12 @@
+# Test case: non-literal HEADLAMP_CONFIG_METRICS_ENABLED fails when ServiceMonitor is enabled
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+
+env:
+  - name: HEADLAMP_CONFIG_METRICS_ENABLED
+    valueFrom:
+      configMapKeyRef:
+        name: headlamp-config
+        key: metricsEnabled

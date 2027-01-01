@@ -1,0 +1,9 @@
+# Test case: env override disabling metrics suppresses ServiceMonitor rendering
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+
+env:
+  - name: HEADLAMP_CONFIG_METRICS_ENABLED
+    value: "false"

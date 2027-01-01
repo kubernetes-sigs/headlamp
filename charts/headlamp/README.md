@@ -716,6 +716,45 @@ httpRoute:
           port: 80
 ```
 
+### Metrics Configuration
+
+Headlamp exposes a Prometheus `/metrics` endpoint on the backend when `HEADLAMP_CONFIG_METRICS_ENABLED=true` is set. Use the `metrics` values below to enable the endpoint and optionally create a `monitoring.coreos.com/v1` `ServiceMonitor` resource for Prometheus Operator (for example, `kube-prometheus-stack`).
+
+> **Note:** Setting `metrics.serviceMonitor.enabled: true` requires `metrics.enabled: true` and requires the `monitoring.coreos.com/v1` `ServiceMonitor` CRD to be installed in the cluster.
+>
+> When `metrics.serviceMonitor.namespace` is empty, the `ServiceMonitor` is created in the Headlamp workload namespace (`headlamp.namespace`, which respects `namespaceOverride`). `spec.namespaceSelector.matchNames` always targets the Headlamp workload namespace so cross-namespace `ServiceMonitor` deployments continue scraping the Headlamp `Service`. The scraped endpoint path automatically includes `config.baseURL` when configured (for example, `/headlamp/metrics`). ServiceMonitor rendering respects literal `env` and `config.extraArgs` overrides for metrics enablement, `baseURL`, and TLS certificate/key paths.
+>
+> **Warning:** The backend serves `/metrics` without authentication on the shared `http` port (`4466`). When `metrics.enabled` is `true` and Headlamp is exposed through an Ingress, HTTPRoute, or LoadBalancer Service, block `/metrics` (or `<config.baseURL>/metrics`) in your external routing rules so Prometheus metrics are not publicly reachable.
+
+| Key                                        | Type   | Default | Description                                                                                                       |
+| ------------------------------------------ | ------ | ------- | ----------------------------------------------------------------------------------------------------------------- |
+| metrics.enabled                            | bool   | `false` | Enable the Prometheus `/metrics` endpoint on the Headlamp backend (`HEADLAMP_CONFIG_METRICS_ENABLED=true`)        |
+| metrics.serviceMonitor.enabled             | bool   | `false` | Create a `ServiceMonitor` resource (requires `metrics.enabled: true` and the Prometheus Operator CRD)             |
+| metrics.serviceMonitor.namespace           | string | `""`    | Namespace for the `ServiceMonitor`. Defaults to the Headlamp workload namespace (respecting `namespaceOverride`)  |
+| metrics.serviceMonitor.labels              | object | `{}`    | Additional labels for the `ServiceMonitor` (e.g. for Prometheus `serviceMonitorSelector` matching)                  |
+| metrics.serviceMonitor.annotations         | object | `{}`    | Annotations for the `ServiceMonitor`                                                                              |
+| metrics.serviceMonitor.interval            | string | `"30s"` | Prometheus scrape interval                                                                                        |
+| metrics.serviceMonitor.scrapeTimeout       | string | `"10s"` | Prometheus scrape timeout                                                                                         |
+| metrics.serviceMonitor.scheme              | string | `""`    | Scrape scheme (`"http"` or `"https"`). Defaults to `"https"` when `config.tlsCertPath` and `config.tlsKeyPath` are both set |
+| metrics.serviceMonitor.tlsConfig           | object | `{}`    | Prometheus Operator `tlsConfig` for HTTPS scrapes (for example, `ca`, `serverName`, or `insecureSkipVerify`)      |
+| metrics.serviceMonitor.honorLabels         | bool   | `false` | Whether to honor labels from the scraped data over labels attached by Prometheus                                  |
+| metrics.serviceMonitor.metricRelabelings   | list   | `[]`    | `MetricRelabelConfigs` to apply to samples before ingestion                                                       |
+| metrics.serviceMonitor.relabelings         | list   | `[]`    | `RelabelConfigs` to apply to samples before scraping                                                              |
+
+Example Metrics and ServiceMonitor configuration:
+
+```yaml
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    namespace: monitoring
+    labels:
+      release: kube-prometheus-stack
+    interval: '15s'
+    scrapeTimeout: '5s'
+```
+
 ### Probe Configuration
 
 | Key                                       | Type   | Default  | Description                                                                                             |

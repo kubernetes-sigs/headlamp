@@ -1,0 +1,20 @@
+# Test case: ServiceMonitor respects env and extraArgs overrides for metrics, baseURL, and TLS
+config:
+  baseURL: "/values-base"
+  extraArgs:
+    - "-metrics-enabled=true"
+    - "-base-url"
+    - "/arg-base"
+
+env:
+  - name: HEADLAMP_CONFIG_METRICS_ENABLED
+    value: "false"
+  - name: HEADLAMP_CONFIG_TLS_CERT_PATH
+    value: "/headlamp-cert/tls.crt"
+  - name: HEADLAMP_CONFIG_TLS_KEY_PATH
+    value: "/headlamp-cert/tls.key"
+
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true

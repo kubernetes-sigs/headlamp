@@ -1,0 +1,11 @@
+# Test case: ServiceMonitor resolves Deployment-injected env defaults referenced in args
+config:
+  tlsCertPath: "$(XDG_CONFIG_HOME)/tls.crt"
+  tlsKeyPath: "$(XDG_CONFIG_HOME)/tls.key"
+  extraArgs:
+    - "-metrics-enabled=$(HEADLAMP_CONFIG_METRICS_ENABLED)"
+
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true

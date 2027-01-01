@@ -1,0 +1,32 @@
+# Test case: metrics enabled with backend TLS and ServiceMonitor tlsConfig
+config:
+  tlsCertPath: "/headlamp-cert/headlamp-ca.crt"
+  tlsKeyPath: "/headlamp-cert/headlamp-tls.key"
+
+probes:
+  scheme: HTTPS
+
+volumes:
+  - name: "headlamp-cert"
+    secret:
+      secretName: "headlamp-tls"
+      items:
+        - key: "tls.crt"
+          path: "headlamp-ca.crt"
+        - key: "tls.key"
+          path: "headlamp-tls.key"
+
+volumeMounts:
+  - name: "headlamp-cert"
+    mountPath: "/headlamp-cert"
+
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    tlsConfig:
+      serverName: headlamp.example.com
+      ca:
+        secret:
+          name: headlamp-tls
+          key: tls.crt
