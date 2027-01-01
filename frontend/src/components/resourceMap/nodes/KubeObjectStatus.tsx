@@ -21,6 +21,7 @@ import CronJob from '../../../lib/k8s/cronJob';
 import Job from '../../../lib/k8s/job';
 import JobSet from '../../../lib/k8s/jobSet';
 import LeaderWorkerSet from '../../../lib/k8s/leaderWorkerSet';
+import PersistentVolumeClaim from '../../../lib/k8s/persistentVolumeClaim';
 import Pod from '../../../lib/k8s/pod';
 import type PodGroup from '../../../lib/k8s/podGroup';
 import type { WorkloadHealthCategory } from '../../../lib/k8s/Workload';
@@ -114,6 +115,21 @@ function getCertificateSigningRequestStatus(request: CertificateSigningRequest):
   return 'success';
 }
 
+/**
+ * Returns a generic status for the given PersistentVolumeClaim
+ * A claim is Lost when the volume it was bound to no longer exists
+ */
+function getPersistentVolumeClaimStatus(claim: PersistentVolumeClaim): KubeObjectStatus {
+  switch (claim.status?.phase) {
+    case 'Lost':
+      return 'error';
+    case 'Pending':
+      return 'warning';
+    default:
+      return 'success';
+  }
+}
+
 function isCertificateSigningRequest(w: KubeObject): w is CertificateSigningRequest {
   return w.kind === CertificateSigningRequest.kind;
 }
@@ -130,6 +146,8 @@ export function getStatus(w: KubeObject): KubeObjectStatus {
   if (isCompositePodGroup(w)) return getCompositePodGroupStatus(w);
 
   if (isCertificateSigningRequest(w)) return getCertificateSigningRequestStatus(w);
+
+  if (PersistentVolumeClaim.isClassOf(w)) return getPersistentVolumeClaimStatus(w);
 
   // These kinds have no replica counts to compare (or, for a LeaderWorkerSet, counts alone
   // can't tell a failed set from one still coming up), so they classify their own health.
