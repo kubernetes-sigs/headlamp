@@ -803,3 +803,30 @@ export const podWithResourceClaims: KubePod = {
     },
   },
 } as KubePod;
+
+/** A Pod whose containers each use only some of the requests of one claim. */
+export const podWithClaimRequests: KubePod = {
+  ...running,
+  metadata: { ...running.metadata, name: 'trainer-1', uid: 'trainer-1-uid' },
+  spec: {
+    ...running.spec,
+    resourceClaims: [{ name: 'devices', resourceClaimName: 'multi' }],
+    containers: [
+      {
+        ...running.spec.containers[0],
+        name: 'train',
+        resources: { claims: [{ name: 'devices', request: 'gpus' }] },
+      },
+      {
+        ...running.spec.containers[0],
+        name: 'net',
+        resources: { claims: [{ name: 'devices', request: 'nic' }] },
+      },
+      {
+        ...running.spec.containers[0],
+        name: 'debug',
+        resources: { claims: [{ name: 'devices' }] },
+      },
+    ],
+  },
+} as KubePod;

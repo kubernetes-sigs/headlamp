@@ -78,7 +78,14 @@ export default function PodResourceClaimsSection({ pod }: PodResourceClaimsSecti
           },
           {
             label: t('translation|Containers'),
-            getter: claim => claim.containers.join(', '),
+            getter: (claim: PodClaimReference) =>
+              claim.containers
+                .map(name => {
+                  const requests = claim.containerRequests?.[name];
+                  // A container can be named like an inherited property, such as "constructor".
+                  return Array.isArray(requests) ? `${name} (${requests.join(', ')})` : name;
+                })
+                .join(', '),
           },
         ]}
       />
