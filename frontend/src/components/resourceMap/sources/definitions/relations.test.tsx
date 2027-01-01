@@ -907,6 +907,45 @@ describe('useGetAllRelations', () => {
     });
     expect(relation.edgeAttributes?.(node(pvc(['ReadWriteOnce'])), node(matchingPod))).toEqual({});
   });
+
+  it('links a Pod to the claim of its generic ephemeral volume', () => {
+    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    const { result } = renderUseGetAllRelations();
+    const relation = relationById(result.current, 'pvc-pod');
+    const ephemeralPod = (uid: string, name: string, volumeName: string) =>
+      pod(
+        { uid, name, namespace: 'namespace-a' },
+        { volumes: [{ name: volumeName, ephemeral: { volumeClaimTemplate: { spec: {} } } }] }
+      );
+    const scratchPod = ephemeralPod('pod', 'web', 'scratch');
+    const claim = (name: string, ownerReferences?: Record<string, any>[]) =>
+      new PersistentVolumeClaim(
+        {
+          metadata: { uid: name, name, namespace: 'namespace-a', ownerReferences },
+          spec: {},
+        } as any,
+        'cluster-a'
+      );
+    const ownedByPod = [
+      { apiVersion: 'v1', kind: 'Pod', name: 'web', uid: 'pod', controller: true },
+    ];
+
+    // Kubernetes names the claim <pod name>-<volume name>.
+    expect(
+      relation.predicate(node(claim('web-scratch', ownedByPod)), node(scratchPod))
+    ).toBeTruthy();
+    expect(relation.predicate(node(claim('scratch', ownedByPod)), node(scratchPod))).toBeFalsy();
+    expect(relation.predicate(node(claim('web-data', ownedByPod)), node(scratchPod))).toBeFalsy();
+
+    // Another Pod and volume can produce the same claim name, so the owner decides.
+    const collidingPod = ephemeralPod('other-pod', 'web-a', 'scratch');
+    const collidingClaim = claim('web-a-scratch', ownedByPod);
+    expect(
+      relation.predicate(node(collidingClaim), node(ephemeralPod('pod', 'web', 'a-scratch')))
+    ).toBeTruthy();
+    expect(relation.predicate(node(collidingClaim), node(collidingPod))).toBeFalsy();
+    expect(relation.predicate(node(claim('web-scratch')), node(scratchPod))).toBeFalsy();
+  });
 });
 
 describe('DRA relations', () => {
