@@ -339,12 +339,8 @@ class Pod extends KubeObject<KubePod> {
           ? unescapeStringLiterals(prettyJson)
           : prettyJson;
 
-        if (showTimestamps) {
-          const timestamp = logLine.slice(0, jsonMatch.index).trim();
-          return timestamp ? `${timestamp}\n${terminalReadyJson}\n` : `${terminalReadyJson}\n`;
-        } else {
-          return `${terminalReadyJson}\n`;
-        }
+        const prefix = logLine.slice(0, jsonMatch.index).trim();
+        return prefix ? `${prefix}\n${terminalReadyJson}\n` : `${terminalReadyJson}\n`;
       } catch {
         return logLine; // Return original log line if parsing fails
       }
