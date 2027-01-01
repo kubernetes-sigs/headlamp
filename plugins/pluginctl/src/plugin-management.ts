@@ -24,16 +24,61 @@
  * - app/ to manage plugins.
  */
 import crypto from 'crypto';
+import dns from 'dns';
 import envPaths from 'env-paths';
 import fs from 'fs';
+import http from 'http';
+import https from 'https';
+import net from 'net';
 import os from 'os';
 import path from 'path';
+import { Readable } from 'stream';
 
 let appConfigDirName = 'Headlamp';
 let pluginDataPath: string | undefined;
 let installationIntegrityEnabled = false;
 let extraFileDownloadsEnabled = false;
 let localhostDownloadsEnabledForTesting = false;
+
+const MAX_ARCHIVE_REDIRECTS = 10;
+const DEFAULT_MAX_ARCHIVE_DOWNLOAD_BYTES = 256 * 1024 * 1024;
+const DEFAULT_MAX_ARCHIVE_EXTRACT_ENTRIES = 10_000;
+const DEFAULT_MAX_ARCHIVE_EXTRACT_BYTES = 512 * 1024 * 1024;
+
+/** Resource bounds applied when downloading and extracting plugin archives. */
+export interface ArchiveLimits {
+  /** Maximum compressed archive or extra-file download size in bytes. */
+  maxDownloadBytes: number;
+  /** Maximum number of tar archive entries permitted during extraction. */
+  maxEntries: number;
+  /** Maximum total uncompressed entry size in bytes permitted during extraction. */
+  maxExtractedBytes: number;
+}
+
+const DEFAULT_ARCHIVE_LIMITS: ArchiveLimits = {
+  maxDownloadBytes: DEFAULT_MAX_ARCHIVE_DOWNLOAD_BYTES,
+  maxEntries: DEFAULT_MAX_ARCHIVE_EXTRACT_ENTRIES,
+  maxExtractedBytes: DEFAULT_MAX_ARCHIVE_EXTRACT_BYTES,
+};
+
+let archiveLimits: ArchiveLimits = { ...DEFAULT_ARCHIVE_LIMITS };
+
+/**
+ * Overrides archive download and extraction limits in test environments.
+ *
+ * @param limits - Partial limits to override, or omit to restore defaults.
+ */
+export function setArchiveLimitsForTesting(limits?: Partial<ArchiveLimits>): void {
+  if (process.env.NODE_ENV !== 'test' || !limits) {
+    archiveLimits = { ...DEFAULT_ARCHIVE_LIMITS };
+    return;
+  }
+  archiveLimits = {
+    maxDownloadBytes: limits.maxDownloadBytes ?? DEFAULT_ARCHIVE_LIMITS.maxDownloadBytes,
+    maxEntries: limits.maxEntries ?? DEFAULT_ARCHIVE_LIMITS.maxEntries,
+    maxExtractedBytes: limits.maxExtractedBytes ?? DEFAULT_ARCHIVE_LIMITS.maxExtractedBytes,
+  };
+}
 
 /**
  * Sets the application name used for per-user storage directories.
@@ -137,14 +182,14 @@ function extractTlsErrorCode(err: unknown, tlsErrorCodes: string[]): string | un
  * @returns The final response, or the first non-transient failure response.
  * @throws When retries are exhausted or the request is aborted.
  */
-export async function fetchWithRetry(
-  url: string,
-  options: RequestInit & { follow?: number } = {},
+async function retryRequest(
+  performAttempt: () => Promise<Response>,
+  signal?: AbortSignal | null,
   maxRetries = 3
 ): Promise<Response> {
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      const response = await fetch(url, options);
+      const response = await performAttempt();
       const transient =
         response.status === 408 || response.status === 429 || response.status >= 500;
       if (response.ok || !transient || attempt === maxRetries) return response;
@@ -160,7 +205,7 @@ export async function fetchWithRetry(
         error.name = 'AbortError';
         reject(error);
       };
-      if (options.signal?.aborted) {
+      if (signal?.aborted) {
         rejectAbort();
         return;
       }
@@ -169,13 +214,21 @@ export async function fetchWithRetry(
         rejectAbort();
       };
       const timeout = setTimeout(() => {
-        options.signal?.removeEventListener('abort', abortHandler);
+        signal?.removeEventListener('abort', abortHandler);
         resolve();
       }, Math.pow(2, attempt) * 1000);
-      options.signal?.addEventListener('abort', abortHandler, { once: true });
+      signal?.addEventListener('abort', abortHandler, { once: true });
     });
   }
   throw new Error('Retry limit exhausted');
+}
+
+export async function fetchWithRetry(
+  url: string,
+  options: RequestInit & { follow?: number } = {},
+  maxRetries = 3
+): Promise<Response> {
+  return retryRequest(() => fetch(url, options), options.signal, maxRetries);
 }
 
 /**
@@ -2631,6 +2684,340 @@ async function downloadExtraFiles(
   return [...executablePaths];
 }
 
+function normalizeHostname(rawHostname: string): string {
+  return rawHostname
+    .trim()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '')
+    .toLowerCase();
+}
+
+function isPrivateOrReservedIPv4(hostname: string): boolean {
+  if (!net.isIPv4(hostname)) {
+    return false;
+  }
+  const [a, b] = hostname.split('.').map(Number);
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    a >= 224
+  );
+}
+
+function parseIPv6Hextets(ip: string): number[] | null {
+  if (!net.isIPv6(ip)) {
+    return null;
+  }
+  const lastColon = ip.lastIndexOf(':');
+  const tail = ip.slice(lastColon + 1);
+  let normalized = ip;
+  if (tail.includes('.')) {
+    const [a, b, c, d] = tail.split('.').map(Number);
+    const hi = ((a << 8) | b).toString(16);
+    const lo = ((c << 8) | d).toString(16);
+    normalized = `${ip.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+  const [headStr, tailStr = ''] = normalized.split('::');
+  const head = headStr ? headStr.split(':') : [];
+  const rest = tailStr ? tailStr.split(':') : [];
+  const missing = 8 - head.length - rest.length;
+  return [
+    ...head.map(part => parseInt(part, 16)),
+    ...Array<number>(missing).fill(0),
+    ...rest.map(part => parseInt(part, 16)),
+  ];
+}
+
+function isPrivateOrReservedIPv6(ip: string): boolean {
+  const hextets = parseIPv6Hextets(ip);
+  if (!hextets) {
+    return false;
+  }
+  // Unspecified (::), loopback (::1), IPv4-compatible, and IPv4-mapped (::ffff:0:0/96)
+  if (
+    hextets[0] === 0 &&
+    hextets[1] === 0 &&
+    hextets[2] === 0 &&
+    hextets[3] === 0 &&
+    hextets[4] === 0 &&
+    (hextets[5] === 0 || hextets[5] === 0xffff)
+  ) {
+    const ipv4 = `${(hextets[6] >> 8) & 0xff}.${hextets[6] & 0xff}.${(hextets[7] >> 8) & 0xff}.${
+      hextets[7] & 0xff
+    }`;
+    return isPrivateOrReservedIPv4(ipv4);
+  }
+  // Link-local (fe80::/10), unique local (fc00::/7), and multicast (ff00::/8)
+  return (
+    (hextets[0] & 0xffc0) === 0xfe80 ||
+    (hextets[0] & 0xfe00) === 0xfc00 ||
+    (hextets[0] & 0xff00) === 0xff00
+  );
+}
+
+function isPrivateOrReservedIP(ip: string): boolean {
+  return isPrivateOrReservedIPv4(ip) || isPrivateOrReservedIPv6(ip);
+}
+
+function isDisallowedRedirectHost(rawHostname: string): boolean {
+  const hostname = normalizeHostname(rawHostname);
+  if (!hostname) {
+    return true;
+  }
+  if (hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local')) {
+    return true;
+  }
+  return isPrivateOrReservedIP(hostname);
+}
+
+function validateArchiveRedirectURL(location: string, currentURL: string): string {
+  let targetURL: URL;
+  try {
+    targetURL = new URL(location, currentURL);
+  } catch {
+    throw new Error(`Disallowed archive redirect target: ${location}`);
+  }
+
+  if (targetURL.protocol !== 'http:' && targetURL.protocol !== 'https:') {
+    throw new Error(`Unsupported archive redirect scheme: ${targetURL.protocol}`);
+  }
+  if (targetURL.username || targetURL.password) {
+    throw new Error('Disallowed archive redirect with embedded credentials.');
+  }
+
+  const hasTrailingDot = targetURL.hostname.endsWith('.');
+  const normalizedHost = normalizeHostname(targetURL.hostname);
+  const isTestLocalhost =
+    localhostDownloadsEnabledForTesting &&
+    !hasTrailingDot &&
+    (normalizedHost === 'localhost' || normalizedHost === '127.0.0.1' || normalizedHost === '::1');
+
+  if (targetURL.protocol !== 'https:' && !isTestLocalhost) {
+    throw new Error(`Disallowed archive redirect downgrade to ${targetURL.protocol}`);
+  }
+  if (!isTestLocalhost && isDisallowedRedirectHost(targetURL.hostname)) {
+    throw new Error(`Disallowed archive redirect target host: ${targetURL.hostname}`);
+  }
+  if (!net.isIP(normalizedHost) && hasTrailingDot) {
+    targetURL.hostname = normalizedHost;
+  }
+
+  return targetURL.toString();
+}
+
+async function resolveValidatedArchiveTarget(
+  url: string
+): Promise<{ url: string; addresses: dns.LookupAddress[] }> {
+  const validatedURL = validateArchiveRedirectURL(url, url);
+  const parsed = new URL(validatedURL);
+  const host = normalizeHostname(parsed.hostname);
+  const ipFamily = net.isIP(host);
+  if (ipFamily === 4 || ipFamily === 6) {
+    return { url: validatedURL, addresses: [{ address: host, family: ipFamily }] };
+  }
+
+  const isTestLocalhost = localhostDownloadsEnabledForTesting && host === 'localhost';
+  const resolved = await dns.promises.lookup(host, { all: true });
+  if (!isTestLocalhost) {
+    if (resolved.length === 0) {
+      throw new Error(`Disallowed archive redirect target host: ${host}`);
+    }
+    for (const entry of resolved) {
+      if (isPrivateOrReservedIP(normalizeHostname(entry.address))) {
+        throw new Error(
+          `Disallowed archive target host ${host} resolved to private address: ${entry.address}`
+        );
+      }
+    }
+  }
+  return { url: validatedURL, addresses: resolved };
+}
+
+function isNativeGlobalFetch(): boolean {
+  const fn = globalThis.fetch;
+  if (typeof fn !== 'function' || fn.name !== 'fetch') {
+    return false;
+  }
+  const source = Function.prototype.toString.call(fn);
+  return source.includes('undici') || source.includes('[native code]');
+}
+
+async function performPinnedFetch(
+  url: string,
+  addresses: dns.LookupAddress[],
+  signal: AbortSignal | null
+): Promise<Response> {
+  const parsed = new URL(url);
+  const transport = parsed.protocol === 'https:' ? https : http;
+  const pinnedLookup = (
+    _hostname: string,
+    opts: dns.LookupOptions,
+    cb: (
+      err: NodeJS.ErrnoException | null,
+      address: string | dns.LookupAddress[],
+      family?: number
+    ) => void
+  ) => {
+    const candidates = opts.family
+      ? addresses.filter(entry => entry.family === opts.family)
+      : addresses;
+    if (candidates.length === 0) {
+      cb(new Error(`No pinned address available for IPv${opts.family}`), '');
+      return;
+    }
+    if (opts.all) {
+      cb(
+        null,
+        candidates.map(entry => ({ ...entry }))
+      );
+      return;
+    }
+    cb(null, candidates[0].address, candidates[0].family);
+  };
+
+  return await new Promise<Response>((resolve, reject) => {
+    const req = transport.request(
+      parsed,
+      {
+        method: 'GET',
+        lookup: pinnedLookup as unknown as typeof dns.lookup,
+        signal: signal ?? undefined,
+      },
+      res => {
+        const status = res.statusCode ?? 200;
+        const headers = new Headers();
+        for (const [key, value] of Object.entries(res.headers)) {
+          if (Array.isArray(value)) {
+            for (const item of value) {
+              headers.append(key, item);
+            }
+          } else if (value !== undefined) {
+            headers.set(key, value);
+          }
+        }
+        const isNullBody = status === 204 || status === 205 || (status >= 300 && status < 400);
+        if (isNullBody) {
+          // Destroy unused redirect/null-body streams instead of draining unbounded payloads.
+          res.destroy();
+        }
+        try {
+          const body = isNullBody
+            ? null
+            : (Readable.toWeb(res) as unknown as ConstructorParameters<typeof Response>[0]);
+          resolve(new Response(body, { status, headers }));
+        } catch (error) {
+          res.destroy();
+          reject(error);
+        }
+      }
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+export async function fetchPinnedArchiveWithRetry(
+  url: string,
+  addresses: dns.LookupAddress[],
+  signal: AbortSignal | null = null,
+  maxRetries = 3
+): Promise<Response> {
+  return retryRequest(() => performPinnedFetch(url, addresses, signal), signal, maxRetries);
+}
+
+async function fetchArchiveHop(
+  target: { url: string; addresses: dns.LookupAddress[] },
+  signal: AbortSignal | null
+): Promise<Response> {
+  try {
+    if (isNativeGlobalFetch()) {
+      return await fetchPinnedArchiveWithRetry(target.url, target.addresses, signal);
+    }
+    return await fetchWithRetry(target.url, {
+      redirect: 'manual',
+      signal,
+    });
+  } catch (err) {
+    const tlsCode = extractTlsErrorCode(err, TLS_ERROR_CODES);
+    if (tlsCode) {
+      throw new Error(
+        `TLS certificate verification failed (${tlsCode}). This may be due to a corporate TLS-inspecting proxy. ` +
+          'Ensure the proxy root CA is trusted by your OS certificate store, or configure a custom CA bundle (settings.json: customCAPath).',
+        { cause: err }
+      );
+    }
+    throw new Error('Failed to fetch archive. Please check the URL and your network connection.', {
+      cause: err,
+    });
+  }
+}
+
+async function fetchArchiveResponse(
+  archiveURL: string,
+  signal: AbortSignal | null
+): Promise<Response> {
+  let currentURL = archiveURL;
+  for (let redirects = 0; ; redirects += 1) {
+    const target = await resolveValidatedArchiveTarget(currentURL);
+    const response = await fetchArchiveHop(target, signal);
+    const status = response.status;
+    if (status >= 300 && status < 400) {
+      await response.body?.cancel().catch(() => {});
+      if (redirects >= MAX_ARCHIVE_REDIRECTS) {
+        throw new Error(
+          `Too many redirects while downloading archive (max ${MAX_ARCHIVE_REDIRECTS}).`
+        );
+      }
+      const location = response.headers.get('location');
+      if (!location) {
+        throw new Error(`Redirect response (${status}) missing Location header.`);
+      }
+      currentURL = validateArchiveRedirectURL(location, target.url);
+      continue;
+    }
+    return response;
+  }
+}
+
+async function readBoundedArchiveBuffer(
+  response: Response,
+  maxDownloadBytes: number
+): Promise<Buffer> {
+  const contentLengthHeader = response.headers?.get?.('content-length');
+  if (contentLengthHeader !== null && contentLengthHeader !== undefined) {
+    const declaredLength = Number(contentLengthHeader);
+    if (Number.isFinite(declaredLength) && declaredLength > maxDownloadBytes) {
+      const body = response.body as { cancel?: () => Promise<void> } | null;
+      await body?.cancel?.()?.catch?.(() => {});
+      throw new Error(`Archive exceeds download size limit of ${maxDownloadBytes} bytes.`);
+    }
+  }
+
+  if (!response.body) {
+    throw new Error('Download empty');
+  }
+
+  const archChunks: Uint8Array[] = [];
+  let archBufferLength = 0;
+
+  // @ts-ignore this code is using Node.js stream API, and it works.
+  for await (const chunk of response.body) {
+    archBufferLength += chunk.length;
+    if (archBufferLength > maxDownloadBytes) {
+      throw new Error(`Archive exceeds download size limit of ${maxDownloadBytes} bytes.`);
+    }
+    archChunks.push(chunk);
+  }
+
+  return Buffer.concat(archChunks, archBufferLength);
+}
+
 /**
  * Downloads and extracts a single archive file.
  *
@@ -2666,25 +3053,7 @@ async function downloadAndExtractSingleArchive(
   }
 
   // await sleep(4000); // comment out for testing
-  let archResponse: Awaited<ReturnType<typeof fetch>>;
-
-  try {
-    archResponse = await fetchWithRetry(archiveURL, {
-      redirect: 'follow',
-      follow: 10,
-      signal,
-    });
-  } catch (err) {
-    const tlsCode = extractTlsErrorCode(err, TLS_ERROR_CODES);
-    if (tlsCode) {
-      throw new Error(
-        `TLS certificate verification failed (${tlsCode}). This may be due to a corporate TLS-inspecting proxy. ` +
-          'Ensure the proxy root CA is trusted by your OS certificate store, or configure a custom CA bundle (settings.json: customCAPath).',
-        { cause: err }
-      );
-    }
-    throw new Error('Failed to fetch archive. Please check the URL and your network connection.');
-  }
+  const archResponse = await fetchArchiveResponse(archiveURL, signal);
 
   if (!archResponse.ok) {
     throw new Error(`Failed to download file. Status code: ${archResponse.status}`);
@@ -2694,20 +3063,7 @@ async function downloadAndExtractSingleArchive(
     throw new Error('Download cancelled');
   }
 
-  const archChunks: Uint8Array[] = [];
-  let archBufferLength = 0;
-
-  if (!archResponse.body) {
-    throw new Error('Download empty');
-  }
-
-  // @ts-ignore this code is using Node.js stream API, and it works.
-  for await (const chunk of archResponse.body) {
-    archChunks.push(chunk);
-    archBufferLength += chunk.length;
-  }
-
-  const archBuffer = Buffer.concat(archChunks, archBufferLength);
+  const archBuffer = await readBoundedArchiveBuffer(archResponse, archiveLimits.maxDownloadBytes);
 
   const computedChecksum = crypto.createHash('sha256').update(archBuffer).digest('hex');
   if (computedChecksum !== checksum) {
@@ -2738,6 +3094,8 @@ async function downloadAndExtractSingleArchive(
     }
     // Extract the archive
     let unsupportedArchiveEntry: string | undefined;
+    let entryCount = 0;
+    let extractedBytes = 0;
 
     try {
       await tar.extract({
@@ -2753,6 +3111,18 @@ async function downloadAndExtractSingleArchive(
             return false;
           }
           return true;
+        },
+        onEntry: entry => {
+          entryCount += 1;
+          extractedBytes += entry.size ?? 0;
+          if (entryCount > archiveLimits.maxEntries) {
+            throw new Error(`Plugin archive exceeds entry limit of ${archiveLimits.maxEntries}`);
+          }
+          if (extractedBytes > archiveLimits.maxExtractedBytes) {
+            throw new Error(
+              `Plugin archive exceeds extraction size limit of ${archiveLimits.maxExtractedBytes}`
+            );
+          }
         },
       });
       if (unsupportedArchiveEntry) {

@@ -3466,3 +3466,566 @@ describe('extraction pipeline', () => {
     );
   }
 });
+
+describe('archive download and extraction security limits', () => {
+  const crypto = require('crypto');
+  const dns = require('node:dns');
+  const http = require('node:http');
+  const tar = require('tar');
+  const zlib = require('zlib');
+  const archiveURL =
+    'https://github.com/example/security-plugin/releases/download/v1.0.0/security-plugin-1.0.0.tar.gz';
+  const pluginURL = 'https://artifacthub.io/packages/headlamp/example/security-plugin';
+  const apiURL = 'https://artifacthub.io/api/v1/packages/headlamp/example/security-plugin';
+  const originalFetch = global.fetch;
+
+  function mockPkgFetch(handler: (url: string, init?: RequestInit) => Promise<Response>) {
+    global.fetch = vi.fn(async (input, init) => {
+      const url = String(input);
+      if (url === apiURL) {
+        return new Response(
+          JSON.stringify({
+            name: 'security-plugin',
+            display_name: 'Security Plugin',
+            version: '1.0.0',
+            repository: { name: 'example' },
+            data: {
+              'headlamp/plugin/archive-url': archiveURL,
+              'headlamp/plugin/archive-checksum': '0'.repeat(64),
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return handler(url, init);
+    }) as typeof fetch;
+  }
+
+  function buildTarHeader(name: string, size: number): Buffer {
+    const header = Buffer.alloc(512, 0);
+    header.write(name, 0, Math.min(name.length, 100), 'utf8');
+    header.write('0000644\0', 100, 8, 'ascii');
+    header.write('0000000\0', 108, 8, 'ascii');
+    header.write('0000000\0', 116, 8, 'ascii');
+    header.write(`${size.toString(8).padStart(11, '0')}\0`, 124, 12, 'ascii');
+    header.write('00000000000\0', 136, 12, 'ascii');
+    header.fill(0x20, 148, 156); // checksum field spaces during calculation
+    header.write('0', 156, 1, 'ascii');
+    header.write('ustar\0', 257, 6, 'ascii');
+    header.write('00', 263, 2, 'ascii');
+    let sum = 0;
+    for (let i = 0; i < 512; i++) {
+      sum += header[i];
+    }
+    header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii');
+    return header;
+  }
+
+  async function buildTestArchive(workDir: string, content = 'console.log("redirected");\n') {
+    const srcDir = path.join(workDir, 'package');
+    fs.mkdirSync(srcDir, { recursive: true });
+    fs.writeFileSync(path.join(srcDir, 'main.js'), content);
+    fs.writeFileSync(
+      path.join(srcDir, 'package.json'),
+      JSON.stringify({ name: 'security-plugin', version: '1.0.0' })
+    );
+    const tgzPath = path.join(workDir, 'plugin.tar.gz');
+    await tar.c({ gzip: true, file: tgzPath, cwd: workDir }, ['package']);
+    const bytes = fs.readFileSync(tgzPath);
+    const checksum = crypto.createHash('sha256').update(bytes).digest('hex');
+    return { bytes, checksum };
+  }
+
+  beforeEach(() => {
+    vi.spyOn(dns.promises, 'lookup').mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    pluginManagement.setArchiveLimitsForTesting();
+    vi.restoreAllMocks();
+  });
+
+  test.each([
+    'https://objects.githubusercontent.com/assets/security-plugin-1.0.0.tar.gz',
+    'https://fcdn.example.com/archive.tgz',
+    'https://fd-downloads.example.com/archive.tgz',
+    'https://[fec0::1]/archive.tgz',
+  ])('follows safe HTTPS redirects across CDN domains (%s)', async cdnURL => {
+    const work = tmp.dirSync({ unsafeCleanup: true });
+    try {
+      const { bytes, checksum } = await buildTestArchive(work.name);
+
+      global.fetch = vi.fn(async input => {
+        const url = String(input);
+        if (url === apiURL) {
+          return new Response(
+            JSON.stringify({
+              name: 'security-plugin',
+              display_name: 'Security Plugin',
+              version: '1.0.0',
+              repository: { name: 'example' },
+              data: {
+                'headlamp/plugin/archive-url': archiveURL,
+                'headlamp/plugin/archive-checksum': checksum,
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url === archiveURL) {
+          return new Response(null, { status: 302, headers: { Location: cdnURL } });
+        }
+        if (url === cdnURL) {
+          return new Response(bytes, { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as typeof fetch;
+
+      const destDir = path.join(work.name, 'installed');
+      await PluginManager.install(pluginURL, destDir, '', mockProgressCallback);
+      expect(fs.existsSync(path.join(destDir, 'security-plugin', 'main.js'))).toBe(true);
+    } finally {
+      work.removeCallback();
+    }
+  });
+
+  test.each([
+    ['HTTP downgrade', 'http://objects.githubusercontent.com/plugin.tar.gz'],
+    ['loopback host', 'https://127.0.0.1:8443/plugin.tar.gz'],
+    ['trailing-dot localhost', 'https://localhost./archive.tgz'],
+    ['subdomain trailing-dot localhost', 'https://sub.localhost./archive.tgz'],
+    ['mDNS local host with trailing dot', 'https://internal.local./archive.tgz'],
+    ['link-local metadata IP', 'https://169.254.169.254/latest/meta-data/'],
+    ['IPv6 unspecified', 'https://[::]/archive.tgz'],
+    ['IPv6 loopback', 'https://[::1]/archive.tgz'],
+    ['IPv6 link-local fe80', 'https://[fe80::1]/archive.tgz'],
+    ['IPv6 link-local fe90 boundary', 'https://[fe90::1]/archive.tgz'],
+    ['IPv6 link-local febf upper boundary', 'https://[febf::1]/archive.tgz'],
+    ['IPv6 unique-local fc00', 'https://[fc00::1]/archive.tgz'],
+    ['IPv6 unique-local fd12', 'https://[fd12:3456::1]/archive.tgz'],
+    ['IPv4-mapped IPv6 loopback hex', 'https://[::ffff:7f00:1]/archive.tgz'],
+    ['IPv4-mapped IPv6 loopback dotted', 'https://[::ffff:127.0.0.1]/archive.tgz'],
+    ['IPv6 multicast', 'https://[ff02::1]/archive.tgz'],
+    ['embedded credentials', 'https://user:pass@objects.githubusercontent.com/plugin.tar.gz'],
+    ['invalid URL target', 'http://[::1'],
+    ['non-HTTP scheme', 'file:///etc/passwd'],
+  ])('rejects archive redirect to %s (%s)', async (_label, targetURL) => {
+    const work = tmp.dirSync({ unsafeCleanup: true });
+    try {
+      mockPkgFetch(async url => {
+        if (url === archiveURL) {
+          return new Response(null, { status: 302, headers: { Location: targetURL } });
+        }
+        throw new Error(`Should not have followed disallowed redirect to ${url}`);
+      });
+
+      await expect(
+        PluginManager.install(pluginURL, path.join(work.name, 'installed'), '', null)
+      ).rejects.toThrow(/Disallowed archive redirect|Unsupported archive redirect/i);
+    } finally {
+      work.removeCallback();
+    }
+  });
+
+  test.each([
+    ['private IPv4', [{ address: '10.0.0.8', family: 4 }]],
+    ['loopback IPv4', [{ address: '127.0.0.1', family: 4 }]],
+    ['IPv6 link-local fe90', [{ address: 'fe90::1', family: 6 }]],
+    [
+      'mixed public and metadata IPs',
+      [
+        { address: '93.184.216.34', family: 4 },
+        { address: '169.254.169.254', family: 4 },
+      ],
+    ],
+    ['empty DNS record list', []],
+  ])('rejects redirect DNS resolution returning %s', async (_label, resolved) => {
+    const work = tmp.dirSync({ unsafeCleanup: true });
+    try {
+      const lookupSpy = vi
+        .spyOn(dns.promises, 'lookup')
+        .mockImplementation(async (hostname: string) => {
+          if (hostname === 'rebind.example.com') {
+            return resolved;
+          }
+          return [{ address: '93.184.216.34', family: 4 }];
+        });
+
+      mockPkgFetch(async url => {
+        if (url === archiveURL) {
+          return new Response(null, {
+            status: 302,
+            headers: { Location: 'https://rebind.example.com./archive.tgz' },
+          });
+        }
+        throw new Error(`Should not have fetched resolved private target ${url}`);
+      });
+
+      await expect(
+        PluginManager.install(pluginURL, path.join(work.name, 'installed'), '', null)
+      ).rejects.toThrow(/Disallowed archive/i);
+      expect(lookupSpy).toHaveBeenCalledWith('rebind.example.com', { all: true });
+    } finally {
+      work.removeCallback();
+    }
+  });
+
+  test('rejects initial archive host resolving to a private address before connecting', async () => {
+    const work = tmp.dirSync({ unsafeCleanup: true });
+    try {
+      vi.spyOn(dns.promises, 'lookup').mockResolvedValue([{ address: '127.0.0.1', family: 4 }]);
+      const archiveFetchSpy = vi.fn();
+      mockPkgFetch(async url => {
+        archiveFetchSpy(url);
+        return new Response(null, { status: 200 });
+      });
+
+      await expect(
+        PluginManager.install(pluginURL, path.join(work.name, 'installed'), '', null)
+      ).rejects.toThrow(/Disallowed archive target host.*private address/i);
+      expect(archiveFetchSpy).not.toHaveBeenCalled();
+    } finally {
+      work.removeCallback();
+    }
+  });
+
+  test('pins validated IP addresses across pinned HTTP retries without re-querying DNS', async () => {
+    let requests = 0;
+    const server = http.createServer((_req: unknown, res: any) => {
+      requests += 1;
+      if (requests === 1) {
+        res.writeHead(503, { 'X-Attempt': ['1', 'retry'], 'Content-Type': 'text/plain' });
+        res.end('retry later');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('pinned-ok');
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+
+    try {
+      const address = server.address() as { port: number };
+      const lookupSpy = vi
+        .spyOn(dns.promises, 'lookup')
+        .mockRejectedValue(new Error('DNS must not be queried by pinned transport'));
+      vi.spyOn(global, 'setTimeout').mockImplementation(((fn: () => void) => {
+        fn();
+        return 0 as unknown as NodeJS.Timeout;
+      }) as typeof setTimeout);
+
+      const response = await pluginManagement.fetchPinnedArchiveWithRetry(
+        `http://rebind-test.example:${address.port}/archive.tgz`,
+        [{ address: '127.0.0.1', family: 4 }],
+        null,
+        2
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe('pinned-ok');
+      expect(requests).toBe(2);
+      expect(lookupSpy).not.toHaveBeenCalled();
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  test.each([204, 205])(
+    'handles %i null-body pinned responses cleanly without unhandled exceptions',
+    async status => {
+      const server = http.createServer((_req: unknown, res: any) => {
+        res.writeHead(status, { 'Content-Length': '0' });
+        res.end();
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+
+      try {
+        const address = server.address() as { port: number };
+        const noBody = await pluginManagement.fetchPinnedArchiveWithRetry(
+          `http://rebind-test.example:${address.port}/empty`,
+          [{ address: '127.0.0.1', family: 4 }]
+        );
+        expect(noBody.status).toBe(status);
+        expect(noBody.body).toBeNull();
+      } finally {
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    }
+  );
+
+  test('destroys redirect response streams instead of draining unbounded bodies', async () => {
+    let connectionClosed = false;
+    let closeTimer: ReturnType<typeof setInterval> | undefined;
+    const server = http.createServer((req: any, res: any) => {
+      res.writeHead(302, { Location: 'https://objects.githubusercontent.com/plugin.tar.gz' });
+      res.write('redirect-payload-chunk-1\n');
+      closeTimer = setInterval(() => {
+        if (!res.destroyed) {
+          res.write('x'.repeat(1024));
+        }
+      }, 10);
+      req.on('close', () => {
+        connectionClosed = true;
+        if (closeTimer) clearInterval(closeTimer);
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+
+    try {
+      const address = server.address() as { port: number };
+      const redirectResp = await pluginManagement.fetchPinnedArchiveWithRetry(
+        `http://rebind-test.example:${address.port}/redirect`,
+        [{ address: '127.0.0.1', family: 4 }],
+        null,
+        0
+      );
+      expect(redirectResp.status).toBe(302);
+      expect(redirectResp.body).toBeNull();
+      expect(redirectResp.headers.get('location')).toBe(
+        'https://objects.githubusercontent.com/plugin.tar.gz'
+      );
+      await new Promise<void>(resolve => setTimeout(resolve, 50));
+      expect(connectionClosed).toBe(true);
+    } finally {
+      if (closeTimer) clearInterval(closeTimer);
+      server.closeAllConnections?.();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  test('handles pinned Set-Cookie headers and TLS errors on pinned HTTPS hops', async () => {
+    const cookieServer = http.createServer((_req: unknown, res: any) => {
+      res.writeHead(200, { 'Set-Cookie': ['a=1', 'b=2'] });
+      res.end('ok');
+    });
+    await new Promise<void>(resolve => cookieServer.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = cookieServer.address() as { port: number };
+      const res = await pluginManagement.fetchPinnedArchiveWithRetry(
+        `http://rebind-test.example:${address.port}/cookie`,
+        [{ address: '127.0.0.1', family: 4 }],
+        null,
+        0
+      );
+      expect(res.headers.get('set-cookie')).toContain('a=1');
+    } finally {
+      await new Promise<void>(resolve => cookieServer.close(() => resolve()));
+    }
+
+    await expect(
+      pluginManagement.fetchPinnedArchiveWithRetry(
+        'https://unreachable-pinned.example:1/archive.tgz',
+        [{ address: '127.0.0.1', family: 4 }],
+        null,
+        0
+      )
+    ).rejects.toThrow();
+  });
+
+  test('reports TLS verification errors, missing Location headers, and progress during archive fetch', async () => {
+    const work = tmp.dirSync({ unsafeCleanup: true });
+    try {
+      vi.spyOn(global, 'setTimeout').mockImplementation(((fn: () => void) => {
+        fn();
+        return 0 as unknown as NodeJS.Timeout;
+      }) as typeof setTimeout);
+      const tlsErr = Object.assign(new Error('self-signed cert'), {
+        code: 'SELF_SIGNED_CERT_IN_CHAIN',
+      });
+      mockPkgFetch(async url => {
+        if (url === archiveURL) {
+          return Promise.reject(tlsErr);
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      });
+
+      await expect(
+        PluginManager.install(pluginURL, path.join(work.name, 'installed'), '', null)
+      ).rejects.toThrow(/TLS certificate verification failed/i);
+
+      mockPkgFetch(async url => {
+        if (url === archiveURL) {
+          return new Response(null, { status: 302 });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      });
+
+      await expect(
+        PluginManager.install(pluginURL, path.join(work.name, 'installed'), '', null)
+      ).rejects.toThrow(/missing Location header/i);
+    } finally {
+      work.removeCallback();
+    }
+  });
+
+  test('rejects archive redirect loops exceeding the hop limit', async () => {
+    const work = tmp.dirSync({ unsafeCleanup: true });
+    try {
+      mockPkgFetch(async () => {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: 'https://objects.githubusercontent.com/loop.tar.gz' },
+        });
+      });
+
+      await expect(
+        PluginManager.install(pluginURL, path.join(work.name, 'installed'), '', null)
+      ).rejects.toThrow(/Too many redirects/i);
+    } finally {
+      work.removeCallback();
+    }
+  });
+
+  test('rejects archive downloads whose Content-Length exceeds the size limit', async () => {
+    const work = tmp.dirSync({ unsafeCleanup: true });
+    try {
+      const bodyPulled = vi.fn();
+      mockPkgFetch(async url => {
+        if (url === archiveURL) {
+          const hugeLength = 256 * 1024 * 1024 + 1;
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'Content-Length': String(hugeLength) }),
+            body: {
+              async *[Symbol.asyncIterator]() {
+                bodyPulled();
+                yield new Uint8Array(16);
+              },
+              cancel: async () => {},
+            },
+          } as unknown as Response;
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      });
+
+      await expect(
+        PluginManager.install(pluginURL, path.join(work.name, 'installed'), '', null)
+      ).rejects.toThrow(/exceeds download size limit/i);
+      expect(bodyPulled).not.toHaveBeenCalled();
+    } finally {
+      work.removeCallback();
+    }
+  });
+
+  test('rejects chunked archive downloads exceeding the streaming size limit without Content-Length', async () => {
+    const work = tmp.dirSync({ unsafeCleanup: true });
+    try {
+      const chunk = new Uint8Array(1024 * 1024);
+      mockPkgFetch(async url => {
+        if (url === archiveURL) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            body: {
+              async *[Symbol.asyncIterator]() {
+                for (let i = 0; i < 257; i++) {
+                  yield chunk;
+                }
+              },
+              cancel: async () => {},
+            },
+          } as unknown as Response;
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      });
+
+      await expect(
+        PluginManager.install(pluginURL, path.join(work.name, 'installed'), '', null)
+      ).rejects.toThrow(/exceeds download size limit/i);
+    } finally {
+      work.removeCallback();
+    }
+  });
+
+  test('rejects tar archives exceeding the maximum entry count limit', async () => {
+    const work = tmp.dirSync({ unsafeCleanup: true });
+    try {
+      const chunks: Buffer[] = [];
+      for (let i = 0; i < 10_001; i++) {
+        chunks.push(buildTarHeader(`package/f-${i}`, 0));
+      }
+      chunks.push(Buffer.alloc(1024, 0));
+      const gzBytes = zlib.gzipSync(Buffer.concat(chunks));
+      const checksum = crypto.createHash('sha256').update(gzBytes).digest('hex');
+
+      global.fetch = vi.fn(async input => {
+        const url = String(input);
+        if (url === apiURL) {
+          return new Response(
+            JSON.stringify({
+              name: 'security-plugin',
+              display_name: 'Security Plugin',
+              version: '1.0.0',
+              repository: { name: 'example' },
+              data: {
+                'headlamp/plugin/archive-url': archiveURL,
+                'headlamp/plugin/archive-checksum': checksum,
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === archiveURL) {
+          return new Response(gzBytes, { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as typeof fetch;
+
+      await expect(
+        PluginManager.install(pluginURL, path.join(work.name, 'installed'), '', null)
+      ).rejects.toThrow(/exceeds entry limit/i);
+    } finally {
+      work.removeCallback();
+    }
+  });
+
+  test('rejects tar archives exceeding the maximum extracted bytes limit', async () => {
+    const work = tmp.dirSync({ unsafeCleanup: true });
+    try {
+      pluginManagement.setArchiveLimitsForTesting({ maxExtractedBytes: 1024 });
+      const payload = Buffer.alloc(2048, 0x41);
+      const srcDir = path.join(work.name, 'package');
+      fs.mkdirSync(srcDir);
+      fs.writeFileSync(path.join(srcDir, 'main.js'), payload);
+      fs.writeFileSync(
+        path.join(srcDir, 'package.json'),
+        JSON.stringify({ name: 'security-plugin', version: '1.0.0' })
+      );
+      const tgzPath = path.join(work.name, 'bomb.tar.gz');
+      await tar.c({ gzip: true, file: tgzPath, cwd: work.name }, ['package']);
+      const gzBytes = fs.readFileSync(tgzPath);
+      const checksum = crypto.createHash('sha256').update(gzBytes).digest('hex');
+
+      global.fetch = vi.fn(async input => {
+        const url = String(input);
+        if (url === apiURL) {
+          return new Response(
+            JSON.stringify({
+              name: 'security-plugin',
+              display_name: 'Security Plugin',
+              version: '1.0.0',
+              repository: { name: 'example' },
+              data: {
+                'headlamp/plugin/archive-url': archiveURL,
+                'headlamp/plugin/archive-checksum': checksum,
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url === archiveURL) {
+          return new Response(gzBytes, { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as typeof fetch;
+
+      await expect(
+        PluginManager.install(pluginURL, path.join(work.name, 'installed'), '', null)
+      ).rejects.toThrow(/exceeds extraction size limit/i);
+    } finally {
+      work.removeCallback();
+    }
+  });
+});
