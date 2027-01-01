@@ -28,9 +28,11 @@ export function ServiceGlance({ service }: { service: Service }) {
       <StatusLabel status="">
         {t('Type')}: {service.spec.type}
       </StatusLabel>
-      <StatusLabel status="">
-        {t('glossary|Cluster IP')}: {service.spec.clusterIP}
-      </StatusLabel>
+      {service.spec.clusterIP && (
+        <StatusLabel status="">
+          {t('glossary|Cluster IP')}: {service.spec.clusterIP}
+        </StatusLabel>
+      )}
       {externalIP && (
         <StatusLabel status="">
           {t('glossary|External IP')}: {externalIP}
