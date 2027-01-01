@@ -15,6 +15,7 @@
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TestContext } from '../../test';
 import { SAVED_ADVANCED_SEARCHES_KEY } from './savedAdvancedSearches';
@@ -48,6 +49,26 @@ describe('SavedSearches', () => {
 
     expect(screen.getByText('Save current search')).toBeInTheDocument();
     expect(screen.getByText('No saved searches yet.')).toBeInTheDocument();
+  });
+
+  it('focuses the name field when Rename is activated with Enter', async () => {
+    const user = userEvent.setup();
+    render(
+      <TestContext>
+        <SavedSearches rawQuery="true" resourcesValue="all" onSearchSelected={() => {}} />
+      </TestContext>
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Saved Searches' }));
+    await user.type(screen.getByLabelText('Name'), 'My search');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    screen.getByRole('button', { name: 'Rename' }).focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByDisplayValue('My search')).toHaveFocus();
+
+    await user.keyboard(' updated{Enter}');
+    expect(screen.getByText('My search updated')).toBeInTheDocument();
   });
 
   it('clears transient popover state when dismissed', async () => {
