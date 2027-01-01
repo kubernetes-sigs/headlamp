@@ -23,6 +23,7 @@ import {
   hasClusterDependentServers,
   loadMCPSettings,
   makeMcpServersFromSettings,
+  mcpPermissionsCenter,
   MCPSettings,
   saveMCPSettings,
   showSettingsChangeDialog,
@@ -574,6 +575,25 @@ export default class MCPClient {
     }
   }
 
+  private async mcpGetPermissions() {
+    try {
+      const currentSettings = loadMCPSettings(this.settingsPath);
+      const toolsConfig = this.mcpToolState?.getConfig() || {};
+
+      return {
+        success: true,
+        permissions: mcpPermissionsCenter(currentSettings, toolsConfig),
+      };
+    } catch (error) {
+      console.error('Error getting MCP permissions:', error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error',
+        permissions: [],
+      };
+    }
+  }
+
   private async mcpUpdateToolsConfig(toolsConfig: MCPToolsConfig) {
     try {
       mcpDebugLog(
@@ -690,6 +710,7 @@ export default class MCPClient {
     handle('mcp-update-config', (mcpSettings: MCPSettings) => this.mcpUpdateConfig(mcpSettings));
     handle('mcp-get-config', () => this.mcpGetConfig());
     handle('mcp-get-tools-config', () => this.mcpGetToolsConfig());
+    handle('mcp-get-permissions', () => this.mcpGetPermissions());
     handle('mcp-update-tools-config', (toolsConfig: MCPToolsConfig) =>
       this.mcpUpdateToolsConfig(toolsConfig)
     );
