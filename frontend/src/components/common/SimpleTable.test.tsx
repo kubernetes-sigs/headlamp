@@ -186,6 +186,23 @@ describe('SimpleTable', () => {
     await waitFor(() => expect(getBodyCellText()).toEqual(['first', 'second']));
   });
 
+  it('uses the first row count when the saved one is not offered', () => {
+    localStorage.setItem('tables_rows_per_page', '50');
+    try {
+      renderTable({
+        columns,
+        data: [{ value: 'first' }, { value: 'second' }, { value: 'third' }],
+        rowsPerPage: [1, 2],
+        showPagination: true,
+      });
+
+      expect(getBodyCellText()).toEqual(['first']);
+      expect(screen.getByRole('combobox')).toHaveTextContent('1');
+    } finally {
+      localStorage.removeItem('tables_rows_per_page');
+    }
+  });
+
   it('returns to the first page when refreshing from a later page', async () => {
     const initialProps: SimpleTableProps = {
       columns,

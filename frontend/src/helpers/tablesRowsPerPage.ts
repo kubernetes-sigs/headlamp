@@ -40,15 +40,21 @@ export function parseTablesRowsPerPage(value: string): number | null {
  * Gets the number of rows per page for tables from local storage.
  *
  * @param defaultRowsPerPage - The default number of rows per page if local storage is empty or invalid.
+ * @param options - The row counts the table offers. A saved value that is not one of them is ignored.
  * @returns {number} - The number of rows per page.
  * If not set or invalid, returns the default value.
  */
-export function getTablesRowsPerPage(defaultRowsPerPage: number = minTablesRowsPerPage) {
+export function getTablesRowsPerPage(
+  defaultRowsPerPage: number = minTablesRowsPerPage,
+  options?: number[]
+) {
   try {
     const perPageStr = localStorage.getItem(tablesRowsPerPageKey);
-    return perPageStr
-      ? parseTablesRowsPerPage(perPageStr) ?? defaultRowsPerPage
-      : defaultRowsPerPage;
+    const rowsPerPage = perPageStr ? parseTablesRowsPerPage(perPageStr) : null;
+    if (rowsPerPage === null || (options && !options.includes(rowsPerPage))) {
+      return defaultRowsPerPage;
+    }
+    return rowsPerPage;
   } catch (error) {
     console.warn(`Failed to read ${tablesRowsPerPageKey} from localStorage:`, error);
     return defaultRowsPerPage;
