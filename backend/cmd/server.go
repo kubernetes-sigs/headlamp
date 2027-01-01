@@ -563,5 +563,8 @@ func runListPlugins() {
 	staticPluginDir := os.Getenv("HEADLAMP_STATIC_PLUGINS_DIR")
 	if err := plugins.ListPlugins(staticPluginDir, conf.UserPluginsDir, conf.PluginsDir); err != nil {
 		logger.Log(logger.LevelError, nil, err, "listing plugins")
+		// Exit nonzero so callers, such as the desktop app, can tell a failed
+		// listing apart from a successful listing of an empty directory.
+		os.Exit(1)
 	}
 }
