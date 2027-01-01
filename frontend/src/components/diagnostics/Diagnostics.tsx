@@ -609,13 +609,14 @@ function isUnhealthyPod(pod: PodLike) {
 
 /** Emits a warning diagnostic when a workload has unavailable, missing, or unready replicas. */
 function workloadReplicaDiagnostics(workload: Workload, t: Translate): DiagnosticItem[] {
-  const desiredReplicas = workload.spec?.replicas;
   const status = workload.status || {};
-  const unavailableReplicas = status.unavailableReplicas;
-  const availableReplicas = status.availableReplicas;
-  // The API omits readyReplicas when it is 0, so read a missing count as 0.
+  const isDaemonSet = workload.kind === 'DaemonSet';
+  const desiredReplicas = isDaemonSet ? status.desiredNumberScheduled : workload.spec?.replicas;
+  const unavailableReplicas = isDaemonSet ? status.numberUnavailable : status.unavailableReplicas;
+  const availableReplicas = isDaemonSet ? status.numberAvailable : status.availableReplicas;
+  // A missing readyReplicas count means zero; DaemonSets use numberReady instead.
   // availableReplicas is left alone: some kinds (e.g. LeaderWorkerSet) do not have it.
-  const readyReplicas = status.readyReplicas ?? 0;
+  const readyReplicas = (isDaemonSet ? status.numberReady : status.readyReplicas) ?? 0;
 
   if (desiredReplicas === undefined) {
     return [];

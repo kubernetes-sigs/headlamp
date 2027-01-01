@@ -33,6 +33,7 @@ vi.mock('../common/Link', () => ({
   __esModule: true,
 }));
 
+import DaemonSet, { type KubeDaemonSet } from '../../lib/k8s/daemonSet';
 import { getPodDiagnostics, getWorkloadDiagnostics } from './Diagnostics';
 
 function makePod(overrides: any = {}) {
@@ -93,6 +94,27 @@ function makePod(overrides: any = {}) {
   };
 
   return pod as any;
+}
+
+function makeDaemonSet(status: KubeDaemonSet['status']) {
+  return new DaemonSet({
+    ...DaemonSet.getBaseObject(),
+    metadata: {
+      name: 'node-agent',
+      namespace: 'default',
+      uid: 'daemonset-uid-1',
+      creationTimestamp: '2025-01-01T00:00:00Z',
+      generation: 1,
+    },
+    status: {
+      currentNumberScheduled: 3,
+      desiredNumberScheduled: 3,
+      numberMisscheduled: 0,
+      observedGeneration: 1,
+      updatedNumberScheduled: 3,
+      ...status,
+    },
+  });
 }
 
 describe('diagnostics helpers', () => {
@@ -221,6 +243,59 @@ describe('diagnostics helpers', () => {
 
     expect(item?.title).toBe('ReplicaSet has unavailable replicas');
     expect(item?.details).toEqual(['Desired: 2', 'Ready: 0']);
+  });
+
+  it.each([
+    { state: 'no ready pods', ready: 0, available: 0, unavailable: 3 },
+    { state: 'one ready pod', ready: 1, available: 1, unavailable: 2 },
+    {
+      state: 'an unavailable pod despite all pods being ready',
+      ready: 3,
+      available: 2,
+      unavailable: 1,
+    },
+  ])('warns when a DaemonSet has $state', ({ ready, available, unavailable }) => {
+    const daemonSet = makeDaemonSet({
+      numberReady: ready,
+      numberAvailable: available,
+      numberUnavailable: unavailable,
+    });
+
+    const item = getWorkloadDiagnostics(daemonSet).find(
+      diagnostic => diagnostic.id === 'workload-replicas-unavailable'
+    );
+
+    expect(item).toBeDefined();
+    expect(item).toMatchObject({
+      severity: 'warning',
+      title: 'DaemonSet has unavailable replicas',
+      details: [
+        'Desired: 3',
+        `Available: ${available}`,
+        `Ready: ${ready}`,
+        `Unavailable: ${unavailable}`,
+      ],
+    });
+  });
+
+  it('warns when a DaemonSet is unready without optional availability counts', () => {
+    const daemonSet = makeDaemonSet({ numberReady: 1 });
+
+    const item = getWorkloadDiagnostics(daemonSet).find(
+      diagnostic => diagnostic.id === 'workload-replicas-unavailable'
+    );
+
+    expect(item?.details).toEqual(['Desired: 3', 'Ready: 1']);
+  });
+
+  it('does not warn when all DaemonSet pods are ready and availability is not reported', () => {
+    const daemonSet = makeDaemonSet({ numberReady: 3 });
+
+    expect(
+      getWorkloadDiagnostics(daemonSet).find(
+        diagnostic => diagnostic.id === 'workload-replicas-unavailable'
+      )
+    ).toBeUndefined();
   });
 
   it('does not warn when all replicas are ready and the kind has no availableReplicas', () => {
