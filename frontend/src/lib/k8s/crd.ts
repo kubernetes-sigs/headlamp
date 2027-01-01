@@ -25,6 +25,28 @@ import type { KubeObjectClass, KubeObjectInterface } from './KubeObject';
 import { KubeObject } from './KubeObject';
 import { ResourceClasses } from './resourceClasses';
 
+/** A service reference used to call a webhook. */
+export interface KubeCRDServiceReference {
+  namespace: string;
+  name: string;
+  path?: string;
+  port?: number;
+}
+
+/** spec.conversion of a CustomResourceDefinition. */
+export interface KubeCRDConversion {
+  /** None (only apiVersion is changed) or Webhook. */
+  strategy: 'None' | 'Webhook' | string;
+  webhook?: {
+    clientConfig?: {
+      url?: string;
+      service?: KubeCRDServiceReference;
+      caBundle?: string;
+    };
+    conversionReviewVersions: string[];
+  };
+}
+
 export interface KubeCRD extends KubeObjectInterface {
   spec: {
     group: string;
@@ -50,8 +72,14 @@ export interface KubeCRD extends KubeObjectInterface {
       }[];
       /** The subresources (status, scale) of this version. */
       subresources?: { [name: string]: unknown };
+      /** Whether this version is deprecated. API requests to it get a warning. */
+      deprecated?: boolean;
+      /** The warning returned to API clients of a deprecated version, instead of the default one. */
+      deprecationWarning?: string;
     }[];
     scope: string;
+    /** How custom resources are converted between versions. */
+    conversion?: KubeCRDConversion;
     [other: string]: any;
   };
   status?: {
