@@ -226,3 +226,10 @@ If your platform requires all Kubernetes API traffic to pass through an
 OIDC-aware API proxy instead of reaching the kube-apiserver directly, see
 [OIDC API Proxy](./oidc-api-proxy.md) for the `-oidc-api-proxy` flags and the
 matching kubeconfig `auth-provider` keys.
+
+### Downloading a kubeconfig for kubectl
+
+Users can download a kubeconfig that sends `kubectl` requests through Headlamp
+with their own OIDC account, using the kubelogin plugin. See
+[Downloading a kubeconfig for kubectl](./oidc-kubeconfig-download.md) for the
+`-enable-kubeconfig-download` and `-oidc-cli-client-id` flags.

@@ -2936,6 +2936,8 @@ func handleClusterAPI(c *HeadlampConfig, router *mux.Router) {
 		c.authenticatedHandler(http.HandlerFunc(c.handleSetToken))).Methods("POST")
 	router.Handle("/clusters/{clusterName}/accessible-namespaces",
 		c.authenticatedHandler(http.HandlerFunc(c.handleAccessibleNamespaces))).Methods("GET")
+	router.Handle("/clusters/{clusterName}/kubeconfig",
+		c.authenticatedHandler(http.HandlerFunc(c.handleKubeconfigDownload))).Methods("GET")
 
 	handler := clusterRequestHandler(c)
 	if c.CacheEnabled {
@@ -3134,6 +3136,7 @@ func (c *HeadlampConfig) getClustersForOwner(ownerID string) []Cluster {
 			AuthType:                context.AuthType(),
 			Metadata:                metadata,
 			UsesServiceAccountToken: c.shouldUseUnsafeServiceAccountTokenForContext(context),
+			KubeconfigDownload:      c.kubeconfigDownloadAvailable(context),
 		})
 	}
 

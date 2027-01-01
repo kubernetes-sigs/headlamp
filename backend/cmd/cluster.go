@@ -29,6 +29,9 @@ type Cluster struct {
 	// UsesServiceAccountToken reports that requests to this cluster are authenticated with
 	// the backend's own service account token, so a user-supplied token is never applied.
 	UsesServiceAccountToken bool `json:"uses_service_account_token,omitempty"`
+	// KubeconfigDownload reports that users can download a kubeconfig that sends
+	// kubectl requests through Headlamp with their own OIDC token.
+	KubeconfigDownload bool `json:"kubeconfig_download,omitempty"`
 }
 
 type ClusterReq struct {
