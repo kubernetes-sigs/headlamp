@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { alpha } from '@mui/material/styles';
 import { renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -59,6 +60,13 @@ describe('themes.ts', () => {
           color: '#ffb74d',
         },
       });
+    });
+
+    it('should define dark theme warning.main in comma-separated rgb format compatible with alpha()', () => {
+      const theme = createMuiTheme({ base: 'dark', name: 'Dark Theme' });
+
+      expect(theme.palette.warning.main).toBe('rgb(255, 181, 104)');
+      expect(alpha(theme.palette.warning.main, 0.5)).toBe('rgba(255, 181, 104, 0.5)');
     });
 
     it('should set searchHint defaults for light and dark themes', () => {
