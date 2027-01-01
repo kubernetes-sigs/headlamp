@@ -18,7 +18,7 @@ import { Meta, StoryFn } from '@storybook/react';
 import { http, HttpResponse } from 'msw';
 import { API_BASE, TestContext } from '../../test';
 import { NetworkPolicyList } from './List';
-import { NETWORK_POLICY_ITEMS } from './storyHelper';
+import { NETWORK_POLICY_EMPTY_POD_SELECTOR, NETWORK_POLICY_ITEMS } from './storyHelper';
 
 export default {
   title: 'NetworkPolicy/ListView',
@@ -48,6 +48,23 @@ Items.parameters = {
           HttpResponse.json({
             kind: 'NetworkPolicyList',
             items: NETWORK_POLICY_ITEMS,
+            metadata: {},
+          })
+        ),
+      ],
+    },
+  },
+};
+
+export const EmptyPodSelector = Template.bind({});
+EmptyPodSelector.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(`${API_BASE}/apis/networking.k8s.io/v1/networkpolicies`, () =>
+          HttpResponse.json({
+            kind: 'NetworkPolicyList',
+            items: [NETWORK_POLICY_EMPTY_POD_SELECTOR],
             metadata: {},
           })
         ),
