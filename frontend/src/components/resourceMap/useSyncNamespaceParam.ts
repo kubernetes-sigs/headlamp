@@ -25,15 +25,17 @@ import { useQueryParamsState } from './useQueryParamsState';
  * When the 'namespace' parameter is present in the URL, it splits the value on spaces and
  * updates the namespace filter. When the parameter is absent (undefined), existing filter
  * selections are preserved untouched.
+ *
+ * @param enabled - When false the hook does nothing. Defaults to true.
  */
-export function useSyncNamespaceParam() {
+export function useSyncNamespaceParam(enabled = true) {
   const dispatch = useDispatch();
   const [namespacesParam] = useQueryParamsState<string>('namespace', '');
 
   useEffect(() => {
-    if (namespacesParam !== undefined) {
+    if (enabled && namespacesParam !== undefined) {
       const list = namespacesParam.split(' ');
       dispatch(setNamespaceFilter(list));
     }
-  }, [namespacesParam, dispatch]);
+  }, [enabled, namespacesParam, dispatch]);
 }
