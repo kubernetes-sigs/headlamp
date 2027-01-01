@@ -28,6 +28,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestValidateBaseURL(t *testing.T) {
+	t.Parallel()
+
+	valid := []string{"", "/", "/headlamp", "/headlamp/admin"}
+	for _, baseURL := range valid {
+		assert.NoError(t, (&Config{BaseURL: baseURL}).validateBaseURL(), baseURL)
+	}
+
+	invalid := []string{"headlamp", "//headlamp", "/headlamp?x=1", "/headlamp#fragment", "/head lamp", "/../admin", "/headlamp/./admin"}
+	for _, baseURL := range invalid {
+		assert.Error(t, (&Config{BaseURL: baseURL}).validateBaseURL(), baseURL)
+	}
+}
+
 func TestConfigParseAndDirHelpers(t *testing.T) {
 	t.Run("parseFlags returns error on unknown flag", func(t *testing.T) {
 		fs := flag.NewFlagSet("test", flag.ContinueOnError)

@@ -266,8 +266,8 @@ func (c *Config) Validate() error {
 		return err
 	}
 
-	if c.BaseURL != "" && !strings.HasPrefix(c.BaseURL, "/") {
-		return errors.New("base-url needs to start with a '/' or be empty")
+	if err := c.validateBaseURL(); err != nil {
+		return err
 	}
 
 	if err := c.validateTTLAndCache(); err != nil {
@@ -311,6 +311,28 @@ func (c *Config) Validate() error {
 
 	if _, err := networkpolicy.ParseAllowedPorts(c.DynamicClusterAllowedPorts); err != nil {
 		return fmt.Errorf("dynamic-cluster-allowed-ports: %w", err)
+	}
+
+	return nil
+}
+
+func (c *Config) validateBaseURL() error {
+	if c.BaseURL == "" {
+		return nil
+	}
+
+	if !strings.HasPrefix(c.BaseURL, "/") {
+		return errors.New("base-url needs to start with a '/' or be empty")
+	}
+
+	if strings.HasPrefix(c.BaseURL, "//") || strings.ContainsAny(c.BaseURL, "?# \t\r\n") {
+		return errors.New("base-url must be a path without a query, fragment or whitespace")
+	}
+
+	for _, segment := range strings.Split(c.BaseURL, "/") {
+		if segment == "." || segment == ".." {
+			return errors.New("base-url must not contain dot segments")
+		}
 	}
 
 	return nil
