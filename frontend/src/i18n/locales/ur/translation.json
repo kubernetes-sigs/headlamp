@@ -1223,6 +1223,7 @@
   "This value may differ in the container, since the pod is older than {{from}}": "یہ ویلیو کنٹینر میں مختلف ہو سکتی ہے کیونکہ پوڈ {{from}} سے پرانا ہے",
   "This will discard your changes in the editor. Do you want to proceed?": "اس سے ایڈیٹر میں کی گئی تبدیلیاں ختم ہو جائیں گی، کیا آپ آگے بڑھنا چاہتے ہیں؟",
   "This will trigger a new Job based on the CronJob {{ name }}": "یہ CronJob {{ name }} کی بنیاد پر نئی جاب شروع کرے گا",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which may reset its number of replicas. To change it, update the {{ ownerKind }} instead.": "",
   "Time": "",
   "Time Zone": "",
   "Timeouts": "",

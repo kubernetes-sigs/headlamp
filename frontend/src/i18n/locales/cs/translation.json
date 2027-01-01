@@ -1237,6 +1237,7 @@
   "This value may differ in the container, since the pod is older than {{from}}": "Tato hodnota se může v kontejneru lišit, protože pod je starší než {{from}}",
   "This will discard your changes in the editor. Do you want to proceed?": "Tím se zahodí vaše změny v editoru. Chcete pokračovat?",
   "This will trigger a new Job based on the CronJob {{ name }}": "Tím se aktivuje nová úloha založená na úloze CronJob {{ name }}",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which may reset its number of replicas. To change it, update the {{ ownerKind }} instead.": "",
   "Time": "",
   "Time Zone": "",
   "Timeouts": "",

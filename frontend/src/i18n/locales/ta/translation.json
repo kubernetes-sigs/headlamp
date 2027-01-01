@@ -1223,6 +1223,7 @@
   "This value may differ in the container, since the pod is older than {{from}}": "",
   "This will discard your changes in the editor. Do you want to proceed?": "இது எடிட்டரில் உங்கள் மாற்றங்களை நிராகரிக்கும். தொடர விரும்புகிறீர்களா?",
   "This will trigger a new Job based on the CronJob {{ name }}": "இது க்ரான்ஜாப் {{ name }}-ஐ அடிப்படையாகக் கொண்ட ஒரு புதிய ஜாப்பைத் தூண்டும்",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which may reset its number of replicas. To change it, update the {{ ownerKind }} instead.": "",
   "Time": "",
   "Time Zone": "",
   "Timeouts": "",

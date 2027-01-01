@@ -1223,6 +1223,7 @@
   "This value may differ in the container, since the pod is older than {{from}}": "Ez az érték eltérhet a tárolóban, mivel a pod régebbi, mint {{from}}",
   "This will discard your changes in the editor. Do you want to proceed?": "Ezzel elveti a módosításokat a szerkesztőben. Folytatja?",
   "This will trigger a new Job based on the CronJob {{ name }}": "Ez elindít egy új feladatot a(z) {{ name }} CronJob alapján",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which may reset its number of replicas. To change it, update the {{ ownerKind }} instead.": "",
   "Time": "",
   "Time Zone": "",
   "Timeouts": "",

@@ -1216,6 +1216,7 @@
   "This value may differ in the container, since the pod is older than {{from}}": "",
   "This will discard your changes in the editor. Do you want to proceed?": "這將放棄您在編輯器中的更改。您要繼續嗎？",
   "This will trigger a new Job based on the CronJob {{ name }}": "這將基於 CronJob {{ name }} 觸發一個新工作",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which may reset its number of replicas. To change it, update the {{ ownerKind }} instead.": "",
   "Time": "",
   "Time Zone": "",
   "Timeouts": "",

@@ -1223,6 +1223,7 @@
   "This value may differ in the container, since the pod is older than {{from}}": "Det här värdet kan skilja sig i containern eftersom podden är äldre än {{from}}",
   "This will discard your changes in the editor. Do you want to proceed?": "Det här raderar dina ändringar i redigeraren. Vill du fortsätta?",
   "This will trigger a new Job based on the CronJob {{ name }}": "Det här startar ett nytt jobb baserat på CronJob {{ name }}",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which may reset its number of replicas. To change it, update the {{ ownerKind }} instead.": "",
   "Time": "",
   "Time Zone": "",
   "Timeouts": "",

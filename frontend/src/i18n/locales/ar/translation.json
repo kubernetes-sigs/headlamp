@@ -1251,6 +1251,7 @@
   "This value may differ in the container, since the pod is older than {{from}}": "قد تختلف هذه القيمة داخل الحاوية لأن الـ pod أقدم من {{from}}",
   "This will discard your changes in the editor. Do you want to proceed?": "سيؤدي هذا إلى تجاهل التغييرات في المحرر، هل تريد المتابعة؟",
   "This will trigger a new Job based on the CronJob {{ name }}": "سيؤدي هذا إلى تشغيل Job جديد استنادًا إلى CronJob {{ name }}",
+  "This {{ kind }} is managed by {{ ownerKind }} {{ ownerName }}, which may reset its number of replicas. To change it, update the {{ ownerKind }} instead.": "",
   "Time": "",
   "Time Zone": "",
   "Timeouts": "",
