@@ -43,6 +43,7 @@ import { KubeCondition, KubeContainer, KubeContainerStatus } from '../../../lib/
 import ConfigMap from '../../../lib/k8s/configMap';
 import type { default as Event, KubeEvent } from '../../../lib/k8s/event';
 import Job from '../../../lib/k8s/job';
+import type { KubeMetadata } from '../../../lib/k8s/KubeMetadata';
 import { KubeObject } from '../../../lib/k8s/KubeObject';
 import { KubeObjectInterface } from '../../../lib/k8s/KubeObject';
 import { KubeObjectClass } from '../../../lib/k8s/KubeObject';
@@ -899,10 +900,16 @@ export function buildEnvironmentVariables(
 ): EnvironmentVariable[] {
   const variables = new Map<string, Omit<EnvironmentVariable, 'key'>>();
 
-  // Helper to compare timestamps
-  const isOutOfSync = (resourceTimestamp: string | undefined): boolean => {
-    if (!resourceTimestamp || !containerStartTimestamp) return false;
-    return new Date(resourceTimestamp).getTime() > new Date(containerStartTimestamp).getTime();
+  // Whether the resource was created or changed after the container started. Editing a
+  // resource keeps its creationTimestamp, so the managedFields times are checked too.
+  const isOutOfSync = (metadata: KubeMetadata | undefined): boolean => {
+    if (!containerStartTimestamp) return false;
+    const started = new Date(containerStartTimestamp).getTime();
+    const times = [
+      metadata?.creationTimestamp,
+      ...(metadata?.managedFields ?? []).map(f => f.time),
+    ];
+    return times.some(time => !!time && new Date(time).getTime() > started);
   };
 
   references.forEach(ref => {
@@ -939,7 +946,7 @@ export function buildEnvironmentVariables(
             from: secret,
             isError: false,
             isSecret: true,
-            isOutOfSync: isOutOfSync(secret.metadata?.creationTimestamp),
+            isOutOfSync: isOutOfSync(secret.metadata),
           });
         }
         break;
@@ -966,7 +973,7 @@ export function buildEnvironmentVariables(
             from: configMap,
             isError: false,
             isSecret: false,
-            isOutOfSync: isOutOfSync(configMap.metadata?.creationTimestamp),
+            isOutOfSync: isOutOfSync(configMap.metadata),
           });
         }
         break;
@@ -989,7 +996,7 @@ export function buildEnvironmentVariables(
           });
         } else if (secret) {
           const secretData = (secret as any).data || {};
-          const outOfSync = isOutOfSync(secret.metadata?.creationTimestamp);
+          const outOfSync = isOutOfSync(secret.metadata);
           Object.entries(secretData).forEach(([key, value]) => {
             variables.set(`${prefix}${key}`, {
               value: value ? Base64.decode(value as string) : '',
@@ -1020,7 +1027,7 @@ export function buildEnvironmentVariables(
           });
         } else if (configMap) {
           const configMapData = (configMap as any).data || {};
-          const outOfSync = isOutOfSync(configMap.metadata?.creationTimestamp);
+          const outOfSync = isOutOfSync(configMap.metadata);
           Object.entries(configMapData).forEach(([key, value]) => {
             variables.set(`${prefix}${key}`, {
               value: value as string,
