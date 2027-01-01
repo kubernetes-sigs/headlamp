@@ -40,6 +40,8 @@
   "Cluster": "Кластер",
   "Cluster IP": "Кластерный IP",
   "Cluster IPs": "",
+  "Cluster Role Bindings": "",
+  "Cluster Roles": "",
   "Cluster Trust Bundles": "",
   "Cluster selector": "Селектор кластера",
   "Command": "Команда",

@@ -40,6 +40,8 @@
   "Cluster": "Kluster",
   "Cluster IP": "IP-adress för kluster",
   "Cluster IPs": "",
+  "Cluster Role Bindings": "",
+  "Cluster Roles": "",
   "Cluster Trust Bundles": "",
   "Cluster selector": "Klusterväljare",
   "Command": "Kommando",

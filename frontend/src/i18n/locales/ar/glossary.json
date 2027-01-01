@@ -40,6 +40,8 @@
   "Cluster": "المجموعة",
   "Cluster IP": "IP المجموعة",
   "Cluster IPs": "عناوين IP للعنقود",
+  "Cluster Role Bindings": "",
+  "Cluster Roles": "",
   "Cluster Trust Bundles": "حزم الثقة للعنقود",
   "Cluster selector": "محدد المجموعة",
   "Command": "الأمر",

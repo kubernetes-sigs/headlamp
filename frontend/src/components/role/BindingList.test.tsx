@@ -16,10 +16,15 @@
 
 // Registers the app's routes, so the service account links can resolve their URLs.
 import '../../lib/router';
-import { render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ThemeProvider } from '@mui/material/styles';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { KubeObject } from '../../lib/k8s/KubeObject';
+import Namespace from '../../lib/k8s/namespace';
 import type RoleBinding from '../../lib/k8s/roleBinding';
 import type { KubeRoleBinding } from '../../lib/k8s/roleBinding';
+import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import RoleBindingList, { sortBindingsByKind } from './BindingList';
 
@@ -28,11 +33,17 @@ const { mockListView } = vi.hoisted(() => ({
 }));
 
 vi.mock('../../lib/k8s/roleBinding', () => ({
-  default: { useList: () => ({ items: [], errors: null }) },
+  default: {
+    useList: () => ({ items: [], errors: null }),
+    getAuthorization: () => Promise.resolve({ status: { allowed: false } }),
+  },
 }));
 
 vi.mock('../../lib/k8s/clusterRoleBinding', () => ({
-  default: { useList: () => ({ items: [], errors: null }) },
+  default: {
+    useList: () => ({ items: [], errors: null }),
+    getAuthorization: () => Promise.resolve({ status: { allowed: false } }),
+  },
 }));
 
 vi.mock('../common/Resource/ResourceListView', () => ({
@@ -41,6 +52,41 @@ vi.mock('../common/Resource/ResourceListView', () => ({
     return null;
   },
 }));
+
+const clients = new Set<QueryClient>();
+
+function renderRoleBindingList() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  clients.add(client);
+
+  return render(
+    <QueryClientProvider client={client}>
+      <ThemeProvider theme={createMuiTheme({ base: 'light', name: 'light' })}>
+        <TestContext>
+          <RoleBindingList />
+        </TestContext>
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+}
+
+beforeEach(() => {
+  mockListView.mockReset();
+  vi.spyOn(Namespace, 'useList').mockReturnValue([[], null] as unknown as ReturnType<
+    typeof Namespace.useList
+  >);
+  vi.spyOn(KubeObject, 'getAuthorization').mockResolvedValue({ status: { allowed: false } });
+});
+
+afterEach(async () => {
+  cleanup();
+  for (const client of clients) {
+    await client.cancelQueries();
+    client.clear();
+  }
+  clients.clear();
+  vi.restoreAllMocks();
+});
 
 function makeBinding(subjects: KubeRoleBinding['subjects'], namespace?: string) {
   return {
@@ -51,20 +97,12 @@ function makeBinding(subjects: KubeRoleBinding['subjects'], namespace?: string) 
 }
 
 function serviceAccountColumn() {
-  render(
-    <TestContext>
-      <RoleBindingList />
-    </TestContext>
-  );
+  renderRoleBindingList();
 
   return mockListView.mock.calls[0][0].columns.find((c: any) => c?.id === 'serviceaccounts');
 }
 
 describe('RoleBindingList service accounts column', () => {
-  beforeEach(() => {
-    mockListView.mockReset();
-  });
-
   it('links a service account to its details page', () => {
     const column = serviceAccountColumn();
     const binding = makeBinding([{ kind: 'ServiceAccount', name: 'default' }], 'team-a');
@@ -221,16 +259,8 @@ function makeItem(roleRefKind: string, roleRefName: string, namespace?: string) 
 }
 
 describe('RoleBinding list role reference link', () => {
-  beforeEach(() => {
-    mockListView.mockReset();
-  });
-
   it('links a namespaced binding that references a ClusterRole to the ClusterRole page', () => {
-    render(
-      <TestContext>
-        <RoleBindingList />
-      </TestContext>
-    );
+    renderRoleBindingList();
     render(
       <TestContext>
         {getRoleColumn().render(makeItem('ClusterRole', 'view', 'default'))}
@@ -243,11 +273,7 @@ describe('RoleBinding list role reference link', () => {
   });
 
   it('links a namespaced binding that references a Role to the Role page in its namespace', () => {
-    render(
-      <TestContext>
-        <RoleBindingList />
-      </TestContext>
-    );
+    renderRoleBindingList();
     render(
       <TestContext>{getRoleColumn().render(makeItem('Role', 'pod-reader', 'default'))}</TestContext>
     );
@@ -257,11 +283,7 @@ describe('RoleBinding list role reference link', () => {
   });
 
   it('links a ClusterRoleBinding to the ClusterRole page', () => {
-    render(
-      <TestContext>
-        <RoleBindingList />
-      </TestContext>
-    );
+    renderRoleBindingList();
     render(<TestContext>{getRoleColumn().render(makeItem('ClusterRole', 'admin'))}</TestContext>);
 
     const href = screen.getByRole('link', { name: 'admin' }).getAttribute('href') ?? '';

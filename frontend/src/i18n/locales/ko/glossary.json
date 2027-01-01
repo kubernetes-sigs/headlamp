@@ -40,6 +40,8 @@
   "Cluster": "클러스터",
   "Cluster IP": "클러스터 IP",
   "Cluster IPs": "클러스터 IP",
+  "Cluster Role Bindings": "",
+  "Cluster Roles": "",
   "Cluster Trust Bundles": "클러스터 트러스트 번들",
   "Cluster selector": "클러스터 선택",
   "Command": "명령어",

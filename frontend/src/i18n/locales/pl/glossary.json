@@ -40,6 +40,8 @@
   "Cluster": "Klaster",
   "Cluster IP": "Adres IP klastra",
   "Cluster IPs": "",
+  "Cluster Role Bindings": "",
+  "Cluster Roles": "",
   "Cluster Trust Bundles": "",
   "Cluster selector": "Selektor klastra",
   "Command": "Polecenie",
