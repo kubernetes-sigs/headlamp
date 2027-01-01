@@ -144,6 +144,7 @@
   "Cancelled scaling {{ itemsLength }} items.": "Масштабирование элементов ({{ itemsLength }}) отменено.",
   "Cancelled suspending CronJob {{ newItemName }}.": "Отменена приостановка CronJob {{ newItemName }}.",
   "Cancelled suspending Job {{ newItemName }}.": "",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Capacity Requests": "",
   "Categories": "Категории",
   "Certificate {{ index }}": "",

@@ -27,6 +27,7 @@ import {
 import { AppDispatch } from '../../../redux/stores/store';
 import ActionButton, { ButtonStyle } from '../ActionButton';
 import ConfirmDialog from '../ConfirmDialog';
+import { getRestartableResources } from './restartableResources';
 import { RestartableResource } from './RestartButton';
 
 interface RestartMultipleButtonProps {
@@ -56,10 +57,11 @@ export default function RestartMultipleButton(props: RestartMultipleButtonProps)
   const { t } = useTranslation(['translation']);
   const location = useLocation();
   const dispatchRestartEvent = useEventCallback(HeadlampEventType.RESTART_RESOURCES);
+  const restartableItems = getRestartableResources(items);
 
   async function restartResources() {
     return Promise.all(
-      items.map(item => {
+      restartableItems.map(item => {
         const patchData = {
           spec: {
             template: {
@@ -77,7 +79,7 @@ export default function RestartMultipleButton(props: RestartMultipleButtonProps)
   }
 
   const handleRestart = () => {
-    const itemsLength = items.length;
+    const itemsLength = restartableItems.length;
 
     dispatch(
       clusterAction(() => restartResources(), {
@@ -91,6 +93,10 @@ export default function RestartMultipleButton(props: RestartMultipleButtonProps)
       })
     );
   };
+
+  if (restartableItems.length === 0) {
+    return null;
+  }
 
   return (
     <>
@@ -106,12 +112,12 @@ export default function RestartMultipleButton(props: RestartMultipleButtonProps)
         <ConfirmDialog
           open={openDialog}
           title={t('translation|Restart items')}
-          description={<RestartMultipleButtonDescription items={items} />}
+          description={<RestartMultipleButtonDescription items={restartableItems} />}
           handleClose={() => setOpenDialog(false)}
           onConfirm={() => {
             handleRestart();
             dispatchRestartEvent({
-              resources: items,
+              resources: restartableItems,
               status: EventStatus.CONFIRMED,
             });
             if (afterConfirm) {

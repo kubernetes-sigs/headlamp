@@ -144,6 +144,7 @@
   "Cancelled scaling {{ itemsLength }} items.": "",
   "Cancelled suspending CronJob {{ newItemName }}.": "க்ரான்ஜாப் {{ newItemName }}-ஐ இடைநிறுத்துவது ரத்து செய்யப்பட்டது.",
   "Cancelled suspending Job {{ newItemName }}.": "",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Capacity Requests": "",
   "Categories": "வகைகள்",
   "Certificate {{ index }}": "",

@@ -144,6 +144,7 @@
   "Cancelled scaling {{ itemsLength }} items.": "{{ itemsLength }} öğeyi ölçeklendirme işlemi iptal edildi.",
   "Cancelled suspending CronJob {{ newItemName }}.": "{{ newItemName }} CronJob hizmetini askıya alma işlemi iptal edildi.",
   "Cancelled suspending Job {{ newItemName }}.": "",
+  "Cannot restart a paused deployment. Resume it first.": "",
   "Capacity Requests": "",
   "Categories": "Kategoriler",
   "Certificate {{ index }}": "",
