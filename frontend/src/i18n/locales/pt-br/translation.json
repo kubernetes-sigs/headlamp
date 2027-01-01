@@ -381,6 +381,7 @@
   "Enter a valid IPv4 or IPv6 address.": "",
   "Enter a valid IPv6 address.": "",
   "Enter a value between {{ minRows }} and {{ maxRows }}.": "Introduza um valor entre {{ minRows }} e {{ maxRows }}.",
+  "Entries with the same name but different settings were renamed, so each context keeps its own cluster and user": "",
   "Ephemeral Storage Usage": "",
   "Ephemeral container": "",
   "Ephemeral debug containers cannot be removed via Kubernetes API. They will remain in the pod specification even after the terminal closes. To remove them, the pod must be recreated.": "Contêineres efêmeros de depuração não podem ser removidos por meio da API do Kubernetes. Eles permanecerão na especificação do pod mesmo após o fechamento do terminal. Para removê-los, o pod deverá ser recriado.",
