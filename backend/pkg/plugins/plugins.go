@@ -33,6 +33,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 )
 
@@ -41,6 +42,9 @@ const (
 	PluginListKey           = "PLUGIN_LIST"
 	PluginCanSendRefreshKey = "PLUGIN_CAN_SEND_REFRESH"
 	subFolderWatchInterval  = 5 * time.Second
+	// maxPluginPackageJSONSize bounds package.json reads during plugin
+	// discovery so malformed or special files cannot block or exhaust memory.
+	maxPluginPackageJSONSize int64 = 1 << 20
 )
 
 // Errors returned by Delete. Callers can use errors.Is to tell a missing plugin and
@@ -366,8 +370,11 @@ func isCatalogInstalledPlugin(pluginDir, pluginName string) bool {
 
 	packageJSONPath := filepath.Join(pluginPath, "package.json")
 
-	//nolint:gosec // Plugin path is validated to stay within plugins directory
-	content, err := os.ReadFile(packageJSONPath)
+	content, err := kubeconfig.ReadBoundedRegularFile(
+		packageJSONPath,
+		maxPluginPackageJSONSize,
+		"plugin package.json",
+	)
 	if err != nil {
 		return false
 	}
@@ -388,7 +395,11 @@ func isCatalogInstalledPlugin(pluginDir, pluginName string) bool {
 func getPluginName(pluginDir string) string {
 	packageJSONPath := filepath.Join(pluginDir, "package.json")
 
-	content, err := os.ReadFile(filepath.Clean(packageJSONPath))
+	content, err := kubeconfig.ReadBoundedRegularFile(
+		filepath.Clean(packageJSONPath),
+		maxPluginPackageJSONSize,
+		"plugin package.json",
+	)
 	if err != nil {
 		return filepath.Base(pluginDir)
 	}
