@@ -43,6 +43,7 @@ interface ShortcutEditorProps {
   shortcut: ShortcutConfig;
   isEditing: boolean;
   checkConflict?: (key: string) => string | undefined;
+  resetConflict?: string;
   onStartEdit: () => void;
   onSave: (key: string) => void;
   onCancel: () => void;
@@ -53,6 +54,7 @@ function ShortcutEditor({
   shortcut,
   isEditing,
   checkConflict,
+  resetConflict,
   onStartEdit,
   onSave,
   onCancel,
@@ -171,7 +173,7 @@ function ShortcutEditor({
     );
   }
 
-  return (
+  const shortcutRow = (
     <Box sx={{ display: 'flex', alignItems: 'center', width: '100%', gap: 1 }}>
       <Button
         onClick={onStartEdit}
@@ -210,6 +212,19 @@ function ShortcutEditor({
       )}
     </Box>
   );
+
+  if (!resetConflict) {
+    return shortcutRow;
+  }
+
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', width: '100%', gap: 0.5 }}>
+      {shortcutRow}
+      <Typography variant="caption" color="error" role="alert">
+        {t('Conflicts with: {{name}}', { name: t(resetConflict) })}
+      </Typography>
+    </Box>
+  );
 }
 
 export function ShortcutsList() {
@@ -217,6 +232,14 @@ export function ShortcutsList() {
   const dispatch = useDispatch();
   const shortcuts = useTypedSelector(state => state.shortcuts.shortcuts);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [resetConflict, setResetConflict] = useState<{
+    id: string;
+    conflict: string;
+    shortcuts: Record<string, ShortcutConfig>;
+  } | null>(null);
+
+  const activeResetConflict =
+    resetConflict && resetConflict.shortcuts === shortcuts ? resetConflict : null;
 
   const handleSave = (id: string, key: string) => {
     dispatch(setShortcut({ id, key }));
@@ -224,6 +247,16 @@ export function ShortcutsList() {
   };
 
   const handleReset = (id: string) => {
+    const shortcut = shortcuts[id];
+    if (!shortcut) return;
+
+    const conflict = getConflict(id, shortcut.defaultKey);
+    if (conflict) {
+      setResetConflict({ id, conflict, shortcuts });
+      return;
+    }
+
+    setResetConflict(null);
     dispatch(resetShortcut(id));
   };
 
@@ -289,12 +322,18 @@ export function ShortcutsList() {
         <ShortcutEditor
           shortcut={shortcut}
           isEditing={editingId === shortcut.id}
-          onStartEdit={() => setEditingId(shortcut.id)}
+          onStartEdit={() => {
+            setEditingId(shortcut.id);
+            setResetConflict(null);
+          }}
           onSave={key => handleSave(shortcut.id, key)}
           onCancel={() => setEditingId(null)}
           onReset={() => handleReset(shortcut.id)}
           checkConflict={
             editingId === shortcut.id ? key => getConflict(shortcut.id, key) : undefined
+          }
+          resetConflict={
+            activeResetConflict?.id === shortcut.id ? activeResetConflict.conflict : undefined
           }
         />
       ),
