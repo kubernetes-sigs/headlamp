@@ -21,13 +21,14 @@ import ListItem, { type ListItemProps } from '@mui/material/ListItem';
 import ListSubheader from '@mui/material/ListSubheader';
 import type { SxProps, Theme } from '@mui/material/styles';
 import { alpha } from '@mui/material/styles';
-import React, { memo } from 'react';
+import React, { memo, useEffect } from 'react';
 import { formatClusterPathParam, getClusterPrefixedPath } from '../../lib/cluster';
 import { useSelectedClusters } from '../../lib/k8s';
 import { createRouteURL, generateClusterPath } from '../../lib/router/createRouteURL';
 import { getRoute } from '../../lib/router/getRoute';
+import { useAppDispatch, useTypedSelector } from '../../redux/hooks';
 import ListItemLink from './ListItemLink';
-import { SidebarEntry } from './sidebarSlice';
+import { SidebarEntry, toggleSidebarItemExpanded } from './sidebarSlice';
 
 export function getFullURLOnRoute(
   name: string,
@@ -41,8 +42,8 @@ export function getFullURLOnRoute(
     }
     return createRouteURL('customresources', { crd: routeName });
   } else {
-    if (!getRoute(name)) {
-      routeName = subList.length > 0 ? subList[0].name : '';
+    if (!getRoute(name) && subList.length > 0) {
+      routeName = subList[0].name;
     }
     return createRouteURL(routeName);
   }
@@ -88,8 +89,23 @@ const SidebarItemBase = memo((props: SidebarItemProps & { clusters?: string[] })
     entryType = 'link',
     sx,
     clusters = [],
+    onClick,
+    onKeyDown,
     ...other
   } = props;
+
+  const dispatch = useAppDispatch();
+  const visibleChildren = subList.filter(item => !item.hide);
+  const hasChildren = visibleChildren.length > 0;
+  const isDisclosure = fullWidth && hasChildren;
+  const manuallyExpanded = useTypedSelector(state => state.sidebar?.expandedItems?.[name]);
+  const isExpanded = manuallyExpanded ?? isSelected;
+
+  useEffect(() => {
+    if (isSelected && hasChildren && manuallyExpanded === undefined) {
+      dispatch(toggleSidebarItemExpanded({ name, expanded: true }));
+    }
+  }, [isSelected, hasChildren, manuallyExpanded, name, dispatch]);
 
   if (hide) {
     return null;
@@ -136,7 +152,7 @@ const SidebarItemBase = memo((props: SidebarItemProps & { clusters?: string[] })
         <ListSubheader disableSticky sx={subheaderSx}>
           {label}
         </ListSubheader>
-        {subList.length > 0 && (
+        {hasChildren && (
           <ListItem
             sx={{
               display: 'block',
@@ -157,7 +173,7 @@ const SidebarItemBase = memo((props: SidebarItemProps & { clusters?: string[] })
                 },
               }}
             >
-              {subList.map((item: SidebarItemProps) => (
+              {visibleChildren.map((item: SidebarItemProps) => (
                 <SidebarItem
                   key={item.name}
                   isSelected={item.isSelected}
@@ -183,8 +199,30 @@ const SidebarItemBase = memo((props: SidebarItemProps & { clusters?: string[] })
   }
 
   if (!fullURL) {
-    fullURL = getFullURLOnRoute(name, isCR, subList);
+    fullURL = getFullURLOnRoute(name, isCR, visibleChildren);
   }
+
+  const handleItemClick = (event: React.MouseEvent) => {
+    if (isDisclosure) {
+      event.preventDefault();
+      event.stopPropagation();
+      dispatch(toggleSidebarItemExpanded({ name, expanded: !isExpanded }));
+    }
+    onClick?.(event as any);
+  };
+
+  const handleItemKeyDown = (event: React.KeyboardEvent) => {
+    if (isDisclosure && (event.key === 'Enter' || event.key === ' ')) {
+      event.stopPropagation();
+      if (event.key === ' ') {
+        event.preventDefault();
+        if (!event.repeat) {
+          (event.currentTarget as HTMLElement).click();
+        }
+      }
+    }
+    onKeyDown?.(event as any);
+  };
 
   return (
     <React.Fragment>
@@ -201,10 +239,14 @@ const SidebarItemBase = memo((props: SidebarItemProps & { clusters?: string[] })
         hasParent={hasParent}
         level={level}
         fullWidth={fullWidth}
+        isExpandable={hasChildren}
+        isExpanded={Boolean(fullWidth && isExpanded)}
+        onClick={handleItemClick}
+        onKeyDown={handleItemKeyDown}
         {...other}
       />
-      {subList.length > 0 && (
-        <Collapse component="li" in={fullWidth && isSelected} sx={{ width: '100%' }} unmountOnExit>
+      {hasChildren && (
+        <Collapse component="li" in={fullWidth && isExpanded} sx={{ width: '100%' }} unmountOnExit>
           <List
             component="ul"
             disablePadding
@@ -216,7 +258,7 @@ const SidebarItemBase = memo((props: SidebarItemProps & { clusters?: string[] })
               },
             }}
           >
-            {subList.map((item: SidebarItemProps) => (
+            {visibleChildren.map((item: SidebarItemProps) => (
               <SidebarItem
                 key={item.name}
                 isSelected={item.isSelected}
