@@ -42,7 +42,13 @@ export default {
             HttpResponse.json({
               kind: 'IngressClassList',
               metadata: {},
-              items: [PORT_INGRESS, RESOURCE_INGRESS],
+              items: [
+                {
+                  ...PORT_INGRESS,
+                  status: { loadBalancer: { ingress: [{ ip: '203.0.113.10' }] } },
+                },
+                RESOURCE_INGRESS,
+              ],
             })
           ),
           http.get(`${API_BASE}/apis/extensions/v1beta1/ingresses`, () => HttpResponse.error()),

@@ -97,6 +97,11 @@ export default function IngressList() {
           render: ingress => <LabelListItem labels={getIngressHosts(ingress)} />,
         },
         {
+          id: 'address',
+          label: t('translation|Address'),
+          getValue: ingress => ingress.getAddresses(),
+        },
+        {
           id: 'paths',
           label: t('translation|Path'),
           getValue: (ingress: Ingress) => getIngressPaths(ingress).join(', '),
