@@ -47,7 +47,26 @@ export default function RoleBindingDetails(props: {
           },
           {
             name: t('Reference Name'),
-            value: item.roleRef.name,
+            value:
+              item.roleRef.kind === 'Role' && item.getNamespace() ? (
+                <Link
+                  routeName="role"
+                  params={{ name: item.roleRef.name, namespace: item.getNamespace() }}
+                  activeCluster={item.cluster}
+                >
+                  {item.roleRef.name}
+                </Link>
+              ) : item.roleRef.kind === 'ClusterRole' ? (
+                <Link
+                  routeName="clusterrole"
+                  params={{ name: item.roleRef.name }}
+                  activeCluster={item.cluster}
+                >
+                  {item.roleRef.name}
+                </Link>
+              ) : (
+                item.roleRef.name
+              ),
           },
           {
             name: t('Ref. API Group'),
