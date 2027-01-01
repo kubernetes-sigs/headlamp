@@ -815,7 +815,7 @@ describe('metadata and filesystem validation', () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
-        name: 'example',
+        name: 'plugin',
         version: '1.0.0',
         data: {
           'headlamp/plugin/archive-url':
@@ -843,7 +843,7 @@ describe('metadata and filesystem validation', () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
-        name: 'example',
+        name: 'plugin',
         version: '1.0.0',
         repository: { name: 'example' },
         data: {
