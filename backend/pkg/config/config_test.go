@@ -1925,6 +1925,28 @@ func TestKubeConfigDirParsing(t *testing.T) {
 	})
 }
 
+func TestHideKubeconfigPathParsing(t *testing.T) {
+	t.Run("defaults to false", func(t *testing.T) {
+		conf, err := config.Parse([]string{"go run ./cmd"})
+		require.NoError(t, err)
+		assert.False(t, conf.HideKubeconfigPath)
+	})
+
+	t.Run("flag", func(t *testing.T) {
+		conf, err := config.Parse([]string{"go run ./cmd", "--hide-kubeconfig-path"})
+		require.NoError(t, err)
+		assert.True(t, conf.HideKubeconfigPath)
+	})
+
+	t.Run("environment", func(t *testing.T) {
+		t.Setenv("HEADLAMP_CONFIG_HIDE_KUBECONFIG_PATH", "true")
+
+		conf, err := config.Parse([]string{"go run ./cmd"})
+		require.NoError(t, err)
+		assert.True(t, conf.HideKubeconfigPath)
+	})
+}
+
 func TestProxyAuthFlagOverridesEnv(t *testing.T) {
 	// Single header override.
 	t.Run("flag_overrides_env_username_header", func(t *testing.T) {

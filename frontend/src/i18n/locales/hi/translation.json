@@ -1207,6 +1207,7 @@
   "This action cannot be undone! Do you want to proceed?": "यह कार्रवाई वापस नहीं ली जा सकती! क्या आप आगे बढ़ना चाहते हैं?",
   "This action will remove cluster \"{{ clusterName }}\".": "यह कार्रवाई क्लस्टर \"{{ clusterName }}\" को हटा देगी।",
   "This action will remove context \"{{ clusterName }}\" from \"{{ source }}\". It will not delete the cluster.": "",
+  "This action will remove context \"{{ clusterName }}\" from its kubeconfig file. It will not delete the cluster.": "",
   "This bundle carries no certificates.": "",
   "This claim requests no devices.": "",
   "This class has no selectors, so it matches every device.": "",

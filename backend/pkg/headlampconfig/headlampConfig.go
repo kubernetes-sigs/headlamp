@@ -96,6 +96,7 @@ type HeadlampCFG struct {
 	DynamicClusterAllowedNetworks string // Non-public CIDRs/IPs to allow.
 	DynamicClusterAllowedPorts    string // Ports allowed beyond 443/6443.
 	AllowKubeconfigChanges        bool
+	HideKubeconfigPath            bool
 	WatchPluginsChanges           bool
 	Port                          uint
 	KubeConfigPath                string

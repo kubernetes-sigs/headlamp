@@ -3102,7 +3102,7 @@ func (c *HeadlampConfig) getClustersForOwner(ownerID string) []Cluster {
 		if context.Error != "" {
 			clusters = append(clusters, Cluster{
 				Name:  publicStatelessClusterName(context),
-				Error: context.Error,
+				Error: c.publicContextError(context),
 			})
 
 			continue
@@ -3123,6 +3123,8 @@ func (c *HeadlampConfig) getClustersForOwner(ownerID string) []Cluster {
 		}
 
 		metadata := clusterMetadata(context, managementClusters)
+		c.hideKubeconfigPath(context, metadata)
+
 		if c.UseInCluster && context.Internal &&
 			context.Source == kubeconfig.DynamicCluster {
 			metadata["isStateless"] = true
@@ -3231,6 +3233,56 @@ func parseClusterFromKubeConfig(kubeConfigs []string) ([]Cluster, []error) {
 	return clusters, setupErrors
 }
 
+// hideKubeconfigPath removes the kubeconfig file path from the metadata fields
+// the frontend displays when HideKubeconfigPath is set. clusterID keeps it:
+// clients send that ID back to identify the connection.
+func (c *HeadlampConfig) hideKubeconfigPath(context *kubeconfig.Context, metadata map[string]interface{}) {
+	if !c.HideKubeconfigPath || context.Source != kubeconfig.KubeConfig {
+		return
+	}
+
+	metadata["origin"] = map[string]interface{}{kubeConfigSource: ""}
+
+	// PublicPresentation returns a copy, so the stored context is not changed.
+	if presentation, ok := metadata["presentation"].(*kubeconfig.ConnectionPresentation); ok && presentation != nil {
+		delete(presentation.Fields, "file")
+	}
+}
+
+// publicContextError returns the load error of a context. With
+// HideKubeconfigPath it is a generic message, as load errors can name the
+// file, its directory or files it references. The server logs the details.
+func (c *HeadlampConfig) publicContextError(context *kubeconfig.Context) string {
+	if !c.HideKubeconfigPath || context.Source != kubeconfig.KubeConfig {
+		return context.Error
+	}
+
+	return "could not load this context from its kubeconfig file, see the server logs"
+}
+
+// clientSourceViews returns the cluster source descriptions for the frontend,
+// without the kubeconfig file column when HideKubeconfigPath is set.
+func (c *HeadlampConfig) clientSourceViews() []clusterdiscovery.SourceView {
+	views := clusterdiscovery.ClientSourceViews(clusterdiscovery.BuiltinSources(), c.DiscoverySources)
+	if !c.HideKubeconfigPath {
+		return views
+	}
+
+	for i := range views {
+		if views[i].ID != kubeConfigSource {
+			continue
+		}
+
+		// Clone first: the views may share their slices with the registry.
+		views[i].Columns = slices.DeleteFunc(slices.Clone(views[i].Columns),
+			func(column clusterdiscovery.SourceColumn) bool { return column.Key == "file" })
+		views[i].SummaryFields = slices.DeleteFunc(slices.Clone(views[i].SummaryFields),
+			func(field string) bool { return field == "file" })
+	}
+
+	return views
+}
+
 // getConfig writes the client configuration. Shared dynamic clusters are
 // listed only for the owner identified by a validated login or owner session;
 // unauthenticated callers still receive the rest of the configuration.
@@ -3243,7 +3295,7 @@ func (c *HeadlampConfig) getConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cc := clientConfig{
-		ClusterSources:            clusterdiscovery.ClientSourceViews(clusterdiscovery.BuiltinSources(), c.DiscoverySources),
+		ClusterSources:            c.clientSourceViews(),
 		Clusters:                  c.getClustersForOwner(ownerID),
 		IsDynamicClusterEnabled:   c.EnableDynamicClusters,
 		NamespaceDiscoveryEnabled: c.EnableNamespaceDiscovery,

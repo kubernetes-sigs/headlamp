@@ -294,3 +294,10 @@ func TestCreateHeadlampHandler_DefaultsNilClientsetCache(t *testing.T) {
 
 	assert.NotNil(t, cfg.ClientsetCache, "createHeadlampHandler must initialize nil ClientsetCache")
 }
+
+func TestBuildHeadlampCFGHideKubeconfigPath(t *testing.T) {
+	for _, hide := range []bool{false, true} {
+		cfg := buildHeadlampCFG(&config.Config{HideKubeconfigPath: hide}, kubeconfig.NewContextStore())
+		assert.Equal(t, hide, cfg.HideKubeconfigPath)
+	}
+}

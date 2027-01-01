@@ -1200,6 +1200,7 @@
   "This action cannot be undone! Do you want to proceed?": "此操作无法撤销！是否继续？",
   "This action will remove cluster \"{{ clusterName }}\".": "此操作将移除集群 \"{{ clusterName }}\"。",
   "This action will remove context \"{{ clusterName }}\" from \"{{ source }}\". It will not delete the cluster.": "",
+  "This action will remove context \"{{ clusterName }}\" from its kubeconfig file. It will not delete the cluster.": "",
   "This bundle carries no certificates.": "",
   "This claim requests no devices.": "",
   "This class has no selectors, so it matches every device.": "",

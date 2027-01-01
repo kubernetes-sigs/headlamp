@@ -141,17 +141,24 @@ export default function ClusterContextMenu({
   }
 
   function removeClusterDescription(cluster: Cluster) {
-    const description = deleteFromKubeconfig
-      ? t(
-          'translation|This action will remove context "{{ clusterName }}" from "{{ source }}". It will not delete the cluster.',
-          {
+    // The origin is empty when the server hides kubeconfig paths.
+    const description =
+      deleteFromKubeconfig && kubeconfigOrigin
+        ? t(
+            'translation|This action will remove context "{{ clusterName }}" from "{{ source }}". It will not delete the cluster.',
+            {
+              clusterName: cluster.name,
+              source: kubeconfigOrigin,
+            }
+          )
+        : deleteFromKubeconfig
+        ? t(
+            'translation|This action will remove context "{{ clusterName }}" from its kubeconfig file. It will not delete the cluster.',
+            { clusterName: cluster.name }
+          )
+        : t('translation|This action will remove cluster "{{ clusterName }}".', {
             clusterName: cluster.name,
-            source: kubeconfigOrigin,
-          }
-        )
-      : t('translation|This action will remove cluster "{{ clusterName }}".', {
-          clusterName: cluster.name,
-        });
+          });
 
     const removeFromKubeconfigDes = deleteFromKubeconfig
       ? t('translation|This action cannot be undone! Do you want to proceed?')

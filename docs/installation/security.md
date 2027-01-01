@@ -55,6 +55,14 @@ Headlamp has two primary deployment models with different trust boundaries:
   Kubernetes-accepted user token via `-proxy-auth-token-header` (default
   `X-Forwarded-Id-Token`), rather than relying on the pod's shared
   ServiceAccount.
+- **Kubeconfig paths:** The UI shows the path of the kubeconfig file each cluster
+  comes from. On a hosted instance that is a path inside the container, so
+  `-hide-kubeconfig-path` (or `HEADLAMP_CONFIG_HIDE_KUBECONFIG_PATH=true`) leaves
+  it out of the fields the UI displays for files given with `-kubeconfig` or
+  `KUBECONFIG`, not for the Headlamp-managed `-kubeconfig-dir` file. This is a
+  display option, not a security boundary: the cluster IDs in `/config` still
+  contain the path, and so can errors from renaming or removing a cluster in a
+  kubeconfig file.
 - **Dynamic cluster separation:** In shared mode, `/config` lists the clusters
   the operator configured, plus only the calling user's own stateless
   clusters. Each stateless connection belongs to the user who created it, and
