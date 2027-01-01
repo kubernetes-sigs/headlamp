@@ -71,7 +71,7 @@ import {
 import MCPClient from './mcp/MCPClient';
 import { AppMenu, menusToTemplate } from './menu';
 import { filterUserOwnedPids } from './ownedProcesses';
-import { PluginManagerEventListeners } from './pluginManagerIpc';
+import { PluginManagerEventListeners, resolveShippedPluginsDir } from './pluginManagerIpc';
 import { readProtocolScheme } from './protocol';
 import { createProtocolHandler } from './protocolHandler';
 import { killAllProxies } from './proxies';
@@ -1505,7 +1505,7 @@ function startElectron() {
 
     new PluginManagerEventListeners(mainWindow, {
       isAuthorizedEvent: event => isFromMainWindowFrame(event, mainWindow),
-      shippedDir: path.join(__dirname, '.plugins'),
+      shippedDir: resolveShippedPluginsDir(isDev, __dirname, process.resourcesPath),
       ensureCertificatesFn: ensureCertificates,
     }).setupEventHandlers();
 

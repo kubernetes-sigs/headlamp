@@ -18,6 +18,7 @@ import type { ArtifactHubHeadlampPkg } from '@headlamp-k8s/pluginctl/plugin-mana
 import type { BrowserWindow, IpcMain, IpcMainEvent } from 'electron';
 import { EventEmitter } from 'node:events';
 import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
@@ -59,7 +60,11 @@ vi.mock('./runCmd', () => ({
   removeRunCmdConsent: defaultRemoveRunCmdConsent,
 }));
 
-import { PluginManagerEventListeners, type PluginManagerIpcDeps } from './pluginManagerIpc';
+import {
+  PluginManagerEventListeners,
+  type PluginManagerIpcDeps,
+  resolveShippedPluginsDir,
+} from './pluginManagerIpc';
 
 function deferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -903,6 +908,29 @@ describe('PluginManagerEventListeners', () => {
         type: 'error',
         message: 'userDir unavailable',
       });
+    });
+
+    it('uses resourcesPath for shipped plugins when packaged and buildDir in dev', () => {
+      const resourcesPath = path.join('fake', 'resources');
+      const buildDir = path.join('fake', 'build');
+
+      expect(resolveShippedPluginsDir(false, buildDir, resourcesPath)).toBe(
+        path.join(resourcesPath, '.plugins')
+      );
+      expect(resolveShippedPluginsDir(true, buildDir, resourcesPath)).toBe(
+        path.join(buildDir, '.plugins')
+      );
+
+      for (const isDev of [false, true]) {
+        const expectedShippedDir = path.join(isDev ? buildDir : resourcesPath, '.plugins');
+        const h = createHarness({
+          shippedDir: resolveShippedPluginsDir(isDev, buildDir, resourcesPath),
+        });
+        h.pluginManager.list.mockReturnValue([]);
+
+        h.dispatch({ action: 'LIST', identifier: `list-shipped-${isDev}` });
+        expect(h.pluginManager.list).toHaveBeenNthCalledWith(1, expectedShippedDir);
+      }
     });
   });
 
