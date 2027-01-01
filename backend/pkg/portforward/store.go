@@ -67,8 +67,37 @@ func portforwardKeyGenerator(p portForward) string {
 	return key
 }
 
+// beforeStoreWrite runs between the stop request check and the cache write
+// of portforwardstore. Tests set it to pause a store at that point.
+var beforeStoreWrite func()
+
 // portforwardstore stores a port forward in the cache.
 func portforwardstore(cache cache.Cache[interface{}], p portForward) {
+	// After a stop or delete request, a port forward that is still shutting
+	// down or reconnecting must not bring its entry back or show it as running.
+	// The check and the write hold the request's lock, so a stop or delete
+	// can not happen in between and be undone by this write.
+	if p.userStop != nil {
+		p.userStop.mu.Lock()
+		defer p.userStop.mu.Unlock()
+
+		switch p.userStop.Load() {
+		case userStopDeleted:
+			return
+		case userStopStopped:
+			p.Status = STOPPED
+		}
+	}
+
+	if beforeStoreWrite != nil {
+		beforeStoreWrite()
+	}
+
+	writePortForward(cache, p)
+}
+
+// writePortForward writes a port forward to the cache.
+func writePortForward(cache cache.Cache[interface{}], p portForward) {
 	key := portforwardKeyGenerator(p)
 
 	err := cache.Set(context.Background(), key, p)
@@ -91,13 +120,35 @@ func stopOrDeletePortForward(cache cache.Cache[interface{}], cluster string, id 
 		return err
 	}
 
+	// Record the request first, then close the channel of the entry as stored
+	// after that. A reconnect checks the request after storing a new channel,
+	// so it either sees the request or has that channel closed here.
+	// Holding the request's lock until the entry is stored or removed keeps
+	// a store that checked the request earlier from writing a stale snapshot
+	// over the result.
+	if stopState := portforward.userStop; stopState != nil {
+		stopState.mu.Lock()
+		defer stopState.mu.Unlock()
+
+		state := userStopDeleted
+		if isStopRequest {
+			state = userStopStopped
+		}
+
+		stopState.Store(state)
+
+		if latest, err := getPortForwardByID(cache, cluster, id); err == nil {
+			portforward = latest
+		}
+	}
+
 	// Always signal the portforward to stop, whether it's a stop or delete request.
 	// This prevents orphaned goroutines and leaked ports.
 	safeCloseChan(portforward.closeChan)
 
 	if isStopRequest {
 		portforward.Status = STOPPED
-		portforwardstore(cache, portforward)
+		writePortForward(cache, portforward)
 	} else {
 		err := cache.Delete(context.Background(), portforwardKeyGenerator(portforward))
 		if err != nil {
