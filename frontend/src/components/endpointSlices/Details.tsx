@@ -76,29 +76,21 @@ export default function EndpointSliceDetails(props: {
                     {
                       label: t('Conditions'),
                       getter: endpoint => (
-                        <>
-                          <Box display="inline-block">
-                            <StatusLabel
-                              status={endpoint.conditions?.ready !== false ? 'success' : 'error'}
-                            >
-                              {t('Ready')}
-                            </StatusLabel>
-                          </Box>
-                          <Box display="inline-block">
-                            <StatusLabel
-                              status={endpoint.conditions?.serving !== false ? 'success' : 'error'}
-                            >
-                              {t('Serving')}
-                            </StatusLabel>
-                          </Box>
-                          <Box display="inline-block">
-                            <StatusLabel
-                              status={endpoint.conditions?.terminating ? 'success' : 'error'}
-                            >
-                              {t('Terminating')}
-                            </StatusLabel>
-                          </Box>
-                        </>
+                        <Box display="flex" gap={0.5} flexWrap="wrap">
+                          <StatusLabel
+                            status={endpoint.conditions?.ready !== false ? 'success' : 'error'}
+                          >
+                            {t('Ready')}
+                          </StatusLabel>
+                          <StatusLabel
+                            status={endpoint.conditions?.serving !== false ? 'success' : 'error'}
+                          >
+                            {t('Serving')}
+                          </StatusLabel>
+                          {endpoint.conditions?.terminating && (
+                            <StatusLabel status="warning">{t('Terminating')}</StatusLabel>
+                          )}
+                        </Box>
                       ),
                     },
                   ]}
