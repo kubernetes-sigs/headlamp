@@ -406,6 +406,7 @@ async function startServer(
   let serverArgs: string[] = [
     `--listen-addr=${INTERNAL_BACKEND_HOST}`,
     `--port=${actualPort}`,
+    '--shutdown-on-stdin-close',
     '--app-name',
     productMetadata?.backendAppName ?? app.getName(),
   ];
@@ -523,7 +524,7 @@ let serverProcessQuit: boolean;
 const readyServerProcesses = new WeakSet<ChildProcessWithoutNullStreams>();
 
 function quitServerProcess() {
-  if ((!serverProcess || serverProcessQuit) && process.platform !== 'win32') {
+  if (!serverProcess || serverProcessQuit) {
     console.error('server process already not running');
     return;
   }
@@ -531,7 +532,11 @@ function quitServerProcess() {
   intentionalQuit = true;
   console.info('stopping server process...');
 
-  if (!serverProcess) {
+  if (process.platform === 'win32') {
+    // Windows cannot deliver SIGTERM to a child process. Closing stdin lets the
+    // bundled backend shut down gracefully and remove its temporary static copy.
+    serverProcess.stdin.end();
+    serverProcess = null;
     return;
   }
 

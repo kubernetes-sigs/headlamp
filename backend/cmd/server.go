@@ -102,6 +102,7 @@ func buildHeadlampCFG(conf *config.Config, kubeConfigStore kubeconfig.ContextSto
 		Port:                          conf.Port,
 		DevMode:                       conf.DevMode,
 		StaticDir:                     conf.StaticDir,
+		ShutdownOnStdinClose:          conf.ShutdownOnStdinClose,
 		Insecure:                      conf.InsecureSsl,
 		PluginDir:                     conf.PluginsDir,
 		UserPluginDir:                 conf.UserPluginsDir,
