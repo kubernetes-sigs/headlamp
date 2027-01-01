@@ -110,7 +110,7 @@ export class Notification implements NotificationIface {
           this.date = date;
         }
       }
-      if (cluster) {
+      if (cluster !== undefined) {
         this.cluster = cluster;
       }
     }

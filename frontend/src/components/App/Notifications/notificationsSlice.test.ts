@@ -230,3 +230,49 @@ describe('notificationsSlice', () => {
     });
   });
 });
+
+describe('notification cluster', () => {
+  const clusterless = {
+    id: 'clusterless',
+    message: 'Plugin updated',
+    date: 1,
+    seen: false,
+    deleted: false,
+    cluster: null,
+  };
+
+  beforeEach(() => {
+    localStorage = {
+      getItem: vi.fn(() => JSON.stringify([clusterless])),
+      setItem: vi.fn(),
+      clear: vi.fn(),
+    } as any;
+    window.history.pushState({}, '', '/c/minikube');
+  });
+
+  afterEach(() => {
+    window.history.pushState({}, '', '/');
+  });
+
+  it('should default to the cluster being viewed', () => {
+    expect(new Notification({ message: 'Hello' }).cluster).toBe('minikube');
+  });
+
+  it('should keep an explicit null cluster', () => {
+    expect(new Notification({ message: 'Hello', cluster: null }).cluster).toBeNull();
+  });
+
+  it('should stay without a cluster when loaded from localStorage', () => {
+    expect(loadNotifications()[0].cluster).toBeNull();
+  });
+
+  it('should stay without a cluster when marked as read', () => {
+    const store = configureStore({ reducer: { notifications: notificationsReducer } });
+    store.dispatch(setNotifications([clusterless]));
+    store.dispatch(updateNotifications(clusterless));
+
+    const [notification] = store.getState().notifications.notifications;
+    expect(notification.seen).toBe(true);
+    expect(notification.cluster).toBeNull();
+  });
+});
