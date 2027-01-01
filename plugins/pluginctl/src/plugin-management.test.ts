@@ -1325,7 +1325,7 @@ describe('installation receipts', () => {
         .createHash('sha256')
         .update(
           JSON.stringify({
-            inventoryPath: fs.realpathSync(destination),
+            inventoryPath: fs.realpathSync.native(destination),
             bundleName: 'plugin',
             operation,
             token: 'interrupted',
@@ -2653,6 +2653,944 @@ describe('installation receipts', () => {
     expect(fs.existsSync(removed)).toBe(false);
     expect(fs.existsSync(keeper)).toBe(true);
   }, 15000);
+
+  test('uninstall recovers and removes an interrupted update with missing live directory while preserving unrelated plugins', async () => {
+    const targetDir = path.join(destination, 'target-plugin');
+    const keeperDir = path.join(destination, 'keeper-plugin');
+    for (const [bundle, pkgName] of [
+      [targetDir, 'target-plugin'],
+      [keeperDir, 'keeper-plugin'],
+    ]) {
+      fs.mkdirSync(bundle, { recursive: true });
+      fs.writeFileSync(path.join(bundle, 'main.js'), `// ${pkgName} 1.0.0`);
+      fs.writeFileSync(
+        path.join(bundle, 'package.json'),
+        JSON.stringify({ name: pkgName, version: '1.0.0', isManagedByHeadlampPlugin: true })
+      );
+    }
+    pluginManagement.setPluginDataPath(path.dirname(receiptFile));
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(targetDir, {
+        repository: 'example',
+        package: 'target-plugin',
+        packageId,
+        repositoryId,
+      });
+      await pluginManagement.recordPluginInstallationIntegrity(keeperDir, {
+        repository: 'example',
+        package: 'keeper-plugin',
+        packageId: '33333333-3333-4333-8333-333333333333',
+        repositoryId,
+      });
+
+      const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+      fs.mkdirSync(updateRoot, { recursive: true });
+      fs.renameSync(targetDir, path.join(updateRoot, 'target-plugin.update-backup-tok1'));
+      const readyDir = path.join(updateRoot, 'target-plugin.update-ready-tok1');
+      fs.mkdirSync(readyDir, { recursive: true });
+      fs.writeFileSync(path.join(readyDir, 'main.js'), '// target-plugin 2.0.0');
+      fs.writeFileSync(
+        path.join(readyDir, 'package.json'),
+        JSON.stringify({ name: 'target-plugin', version: '2.0.0', isManagedByHeadlampPlugin: true })
+      );
+      const keeperBackup = path.join(updateRoot, 'keeper-plugin.update-backup-tok2');
+      fs.mkdirSync(keeperBackup, { recursive: true });
+      fs.writeFileSync(path.join(keeperBackup, 'main.js'), '// keeper-plugin 0.9.0');
+
+      const removedBundles: string[] = [];
+      PluginManager.uninstall('target-plugin', destination, null, folderName => {
+        removedBundles.push(folderName);
+        expect(fs.existsSync(path.join(targetDir, 'main.js'))).toBe(true);
+      });
+
+      expect(removedBundles).toEqual(['target-plugin']);
+      expect(fs.existsSync(targetDir)).toBe(false);
+      expect(
+        fs.readdirSync(updateRoot).some(entry => entry.startsWith('target-plugin.'))
+      ).toBe(false);
+      expect(fs.existsSync(keeperDir)).toBe(true);
+      expect(fs.existsSync(keeperBackup)).toBe(true);
+      expect(
+        pluginManagement.readPluginInstallationReceipt(keeperDir, {
+          repository: 'example',
+          package: 'keeper-plugin',
+          packageId: '33333333-3333-4333-8333-333333333333',
+          repositoryId,
+        })
+      ).toBeDefined();
+      const receipts = JSON.parse(
+        fs.readFileSync(pluginManagement.pluginInstallationReceiptsPath(), 'utf8')
+      ).receipts;
+      expect(receipts.some(r => r.bundleName === 'target-plugin')).toBe(false);
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+    }
+  });
+
+  test('uninstall recovers and removes an interrupted update with a partial live directory', async () => {
+    const targetDir = path.join(destination, 'partial-plugin');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'partial.tmp'), 'incomplete');
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    const backupDir = path.join(updateRoot, 'partial-plugin.update-backup-tok1');
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.writeFileSync(path.join(backupDir, 'main.js'), '// 1.0.0');
+    fs.writeFileSync(
+      path.join(backupDir, 'package.json'),
+      JSON.stringify({ name: 'partial-plugin', version: '1.0.0', isManagedByHeadlampPlugin: true })
+    );
+
+    PluginManager.uninstall('partial-plugin', destination);
+
+    expect(fs.existsSync(targetDir)).toBe(false);
+    expect(fs.existsSync(updateRoot)).toBe(false);
+  });
+
+  test('uninstall preserves restored backup and receipt when beforeRemove throws after recovery', async () => {
+    const targetDir = path.join(destination, 'retry-plugin');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'main.js'), '// 1.0.0');
+    fs.writeFileSync(
+      path.join(targetDir, 'package.json'),
+      JSON.stringify({ name: 'retry-plugin', version: '1.0.0', isManagedByHeadlampPlugin: true })
+    );
+    pluginManagement.setPluginDataPath(path.dirname(receiptFile));
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(targetDir, {
+        repository: 'example',
+        package: 'retry-plugin',
+        packageId,
+        repositoryId,
+      });
+
+      const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+      fs.mkdirSync(updateRoot, { recursive: true });
+      fs.renameSync(targetDir, path.join(updateRoot, 'retry-plugin.update-backup-tok1'));
+
+      expect(() =>
+        PluginManager.uninstall('retry-plugin', destination, null, () => {
+          throw new Error('consent removal failed');
+        })
+      ).toThrow('consent removal failed');
+
+      expect(fs.existsSync(path.join(targetDir, 'main.js'))).toBe(true);
+      expect(
+        pluginManagement.readPluginInstallationReceipt(targetDir, {
+          repository: 'example',
+          package: 'retry-plugin',
+          packageId,
+          repositoryId,
+        })
+      ).toBeDefined();
+
+      PluginManager.uninstall('retry-plugin', destination);
+      expect(fs.existsSync(targetDir)).toBe(false);
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+    }
+  });
+
+  test('uninstall resolves scoped package names from staged update backups', () => {
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    const backupDir = path.join(updateRoot, 'my-plugin.update-backup-tok1');
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.writeFileSync(path.join(backupDir, 'main.js'), '// scoped 1.0.0');
+    fs.writeFileSync(
+      path.join(backupDir, 'package.json'),
+      JSON.stringify({ name: '@example/my-plugin', version: '1.0.0', isManagedByHeadlampPlugin: true })
+    );
+
+    const removedBundles: string[] = [];
+    PluginManager.uninstall('@example/my-plugin', destination, null, folderName => {
+      removedBundles.push(folderName);
+    });
+
+    expect(removedBundles).toEqual(['my-plugin']);
+    expect(fs.existsSync(path.join(destination, 'my-plugin'))).toBe(false);
+    expect(fs.existsSync(updateRoot)).toBe(false);
+  });
+
+  test('uninstall cleans up an interrupted first-time install cleanly', () => {
+    const targetDir = path.join(destination, 'first-install');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'partial.tmp'), 'incomplete');
+    const installRoot = path.join(destination, '.headlamp-plugin-installs');
+    fs.mkdirSync(installRoot, { recursive: true });
+    fs.writeFileSync(
+      path.join(installRoot, 'first-install.install-begin-tok1'),
+      JSON.stringify({ pid: process.pid })
+    );
+
+    const beforeRemoveCalls: string[] = [];
+    const progressEvents: unknown[] = [];
+    PluginManager.uninstall(
+      'first-install',
+      destination,
+      event => progressEvents.push(event),
+      folderName => beforeRemoveCalls.push(folderName)
+    );
+
+    expect(beforeRemoveCalls).toEqual([]);
+    expect(progressEvents).toContainEqual({
+      type: 'success',
+      message: 'Plugin Uninstalled',
+    });
+    expect(fs.existsSync(targetDir)).toBe(false);
+    expect(fs.existsSync(installRoot)).toBe(false);
+  });
+
+  test('uninstall fails safely when multiple staged bundles match the same package name', () => {
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    for (const folder of ['bundle-a', 'bundle-b']) {
+      const backupDir = path.join(updateRoot, `${folder}.update-backup-tok1`);
+      fs.mkdirSync(backupDir, { recursive: true });
+      fs.writeFileSync(path.join(backupDir, 'main.js'), '// 1.0.0');
+      fs.writeFileSync(
+        path.join(backupDir, 'package.json'),
+        JSON.stringify({ name: '@example/shared-name', version: '1.0.0', isManagedByHeadlampPlugin: true })
+      );
+    }
+
+    expect(() => PluginManager.uninstall('@example/shared-name', destination)).toThrow(
+      'Multiple staged plugins match @example/shared-name'
+    );
+    expect(fs.existsSync(path.join(updateRoot, 'bundle-a.update-backup-tok1'))).toBe(true);
+    expect(fs.existsSync(path.join(updateRoot, 'bundle-b.update-backup-tok1'))).toBe(true);
+  });
+
+  test('uninstall rejects staged recovery when another process holds the target lifecycle lock', async () => {
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    const backupDir = path.join(updateRoot, 'locked-plugin.update-backup-tok1');
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.writeFileSync(path.join(backupDir, 'main.js'), '// 1.0.0');
+    fs.writeFileSync(
+      path.join(backupDir, 'package.json'),
+      JSON.stringify({ name: 'locked-plugin', version: '1.0.0', isManagedByHeadlampPlugin: true })
+    );
+
+    const canonicalLockedDir = path.join(fs.realpathSync.native(destination), 'locked-plugin');
+    const lockKey = nodeCrypto.createHash('sha256').update(canonicalLockedDir).digest('hex');
+    const lockDir = path.join(
+      path.dirname(canonicalLockedDir),
+      '.headlamp-plugin-locks',
+      `${lockKey}.lock`
+    );
+    const child = spawn(
+      process.execPath,
+      [
+        '-e',
+        `const fs=require('fs'),path=require('path');fs.mkdirSync(process.argv[1],{recursive:true});fs.writeFileSync(path.join(process.argv[1],'owner-deadbeefcafebabe.json'),JSON.stringify({pid:process.pid}));console.log('locked');setInterval(()=>{},1000);`,
+        lockDir,
+      ],
+      { stdio: ['ignore', 'pipe', 'inherit'] }
+    );
+    await new Promise((resolve, reject) => {
+      child.stdout.once('data', () => resolve(undefined));
+      child.once('error', reject);
+    });
+    try {
+      expect(() => PluginManager.uninstall('locked-plugin', destination)).toThrow(
+        'Plugin lifecycle operation in progress'
+      );
+      expect(fs.existsSync(backupDir)).toBe(true);
+    } finally {
+      child.kill('SIGTERM');
+      await new Promise(resolve => child.once('exit', resolve));
+      fs.rmSync(path.dirname(lockDir), { recursive: true, force: true });
+    }
+  });
+
+  test('uninstall recovers and removes a plugin with simultaneous update and install staging entries', async () => {
+    const targetDir = path.join(destination, 'dual-plugin');
+    const keeperDir = path.join(destination, 'keeper-plugin');
+    for (const [bundle, pkgName] of [
+      [targetDir, 'dual-plugin'],
+      [keeperDir, 'keeper-plugin'],
+    ]) {
+      fs.mkdirSync(bundle, { recursive: true });
+      fs.writeFileSync(path.join(bundle, 'main.js'), `// ${pkgName} 1.0.0`);
+      fs.writeFileSync(
+        path.join(bundle, 'package.json'),
+        JSON.stringify({ name: pkgName, version: '1.0.0', isManagedByHeadlampPlugin: true })
+      );
+    }
+    pluginManagement.setPluginDataPath(path.dirname(receiptFile));
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(targetDir, {
+        repository: 'example',
+        package: 'dual-plugin',
+        packageId,
+        repositoryId,
+      });
+      await pluginManagement.recordPluginInstallationIntegrity(keeperDir, {
+        repository: 'example',
+        package: 'keeper-plugin',
+        packageId: '33333333-3333-4333-8333-333333333333',
+        repositoryId,
+      });
+
+      const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+      const installRoot = path.join(destination, '.headlamp-plugin-installs');
+      fs.mkdirSync(updateRoot, { recursive: true });
+      fs.mkdirSync(installRoot, { recursive: true });
+      fs.renameSync(targetDir, path.join(updateRoot, 'dual-plugin.update-backup-tok1'));
+      fs.mkdirSync(path.join(installRoot, 'dual-plugin.install-ready-tok2'), { recursive: true });
+      fs.writeFileSync(
+        path.join(installRoot, 'dual-plugin.install-ready-tok2', 'main.js'),
+        '// stale ready'
+      );
+      const keeperInstallReady = path.join(installRoot, 'keeper-plugin.install-ready-tok3');
+      fs.mkdirSync(keeperInstallReady, { recursive: true });
+
+      const removedBundles: string[] = [];
+      PluginManager.uninstall('dual-plugin', destination, null, folderName => {
+        removedBundles.push(folderName);
+        expect(fs.existsSync(path.join(targetDir, 'main.js'))).toBe(true);
+      });
+
+      expect(removedBundles).toEqual(['dual-plugin']);
+      expect(fs.existsSync(targetDir)).toBe(false);
+      expect(fs.existsSync(updateRoot)).toBe(false);
+      expect(
+        fs.readdirSync(installRoot).some(entry => entry.startsWith('dual-plugin.'))
+      ).toBe(false);
+      expect(fs.existsSync(keeperDir)).toBe(true);
+      expect(fs.existsSync(keeperInstallReady)).toBe(true);
+      expect(
+        pluginManagement.readPluginInstallationReceipt(keeperDir, {
+          repository: 'example',
+          package: 'keeper-plugin',
+          packageId: '33333333-3333-4333-8333-333333333333',
+          repositoryId,
+        })
+      ).toBeDefined();
+      const receipts = JSON.parse(
+        fs.readFileSync(pluginManagement.pluginInstallationReceiptsPath(), 'utf8')
+      ).receipts;
+      expect(receipts.some(r => r.bundleName === 'dual-plugin')).toBe(false);
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+    }
+  });
+
+  test('does not delete an unrelated live plugin when a staged backup matches the requested package name', async () => {
+    const liveDir = path.join(destination, 'my-plugin');
+    fs.mkdirSync(liveDir, { recursive: true });
+    fs.writeFileSync(path.join(liveDir, 'main.js'), '// @other/my-plugin');
+    fs.writeFileSync(
+      path.join(liveDir, 'package.json'),
+      JSON.stringify({ name: '@other/my-plugin', version: '1.0.0', isManagedByHeadlampPlugin: true })
+    );
+
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    const staleBackup = path.join(updateRoot, 'my-plugin.update-backup-tok1');
+    fs.mkdirSync(staleBackup, { recursive: true });
+    fs.writeFileSync(path.join(staleBackup, 'main.js'), '// @example/my-plugin');
+    fs.writeFileSync(
+      path.join(staleBackup, 'package.json'),
+      JSON.stringify({
+        name: '@example/my-plugin',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    pluginManagement.setPluginDataPath(path.dirname(receiptFile));
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(liveDir, {
+        repository: 'other',
+        package: 'my-plugin',
+        packageId,
+        repositoryId,
+      });
+
+      expect(() => PluginManager.uninstall('@example/my-plugin', destination)).toThrow(
+        'Plugin not found'
+      );
+      expect(fs.existsSync(path.join(liveDir, 'main.js'))).toBe(true);
+      expect(JSON.parse(fs.readFileSync(path.join(liveDir, 'package.json'), 'utf8')).name).toBe(
+        '@other/my-plugin'
+      );
+      expect(
+        pluginManagement.readPluginInstallationReceipt(liveDir, {
+          repository: 'other',
+          package: 'my-plugin',
+          packageId,
+          repositoryId,
+        })
+      ).toBeDefined();
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+    }
+  });
+
+  test('recovers and uninstalls when live package.json is malformed and a valid staged backup exists', () => {
+    const targetDir = path.join(destination, 'malformed-plugin');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'main.js'), '// partial');
+    fs.writeFileSync(path.join(targetDir, 'package.json'), '{"name":');
+
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    const backupDir = path.join(updateRoot, 'malformed-plugin.update-backup-tok1');
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.writeFileSync(path.join(backupDir, 'main.js'), '// restored');
+    fs.writeFileSync(
+      path.join(backupDir, 'package.json'),
+      JSON.stringify({
+        name: 'malformed-plugin',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    const beforeRemoveCalls: string[] = [];
+    PluginManager.uninstall('malformed-plugin', destination, null, folderName => {
+      beforeRemoveCalls.push(folderName);
+      expect(fs.readFileSync(path.join(targetDir, 'main.js'), 'utf8')).toBe('// restored');
+    });
+
+    expect(beforeRemoveCalls).toEqual(['malformed-plugin']);
+    expect(fs.existsSync(targetDir)).toBe(false);
+    expect(fs.existsSync(updateRoot)).toBe(false);
+  });
+
+  test('does not delete a partial live bundle belonging to a different plugin before recovery', async () => {
+    const liveDir = path.join(destination, 'shared-folder');
+    fs.mkdirSync(liveDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(liveDir, 'package.json'),
+      JSON.stringify({ name: '@other/my-plugin', version: '1.0.0', isManagedByHeadlampPlugin: true })
+    );
+
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    const backupDir = path.join(updateRoot, 'shared-folder.update-backup-tok1');
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.writeFileSync(path.join(backupDir, 'main.js'), '// @example/my-plugin');
+    fs.writeFileSync(
+      path.join(backupDir, 'package.json'),
+      JSON.stringify({
+        name: '@example/my-plugin',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    pluginManagement.setPluginDataPath(path.dirname(receiptFile));
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(liveDir, {
+        repository: 'other',
+        package: 'my-plugin',
+        packageId,
+        repositoryId,
+      });
+
+      const beforeRemoveCalls: string[] = [];
+      expect(() =>
+        PluginManager.uninstall('@example/my-plugin', destination, null, folderName =>
+          beforeRemoveCalls.push(folderName)
+        )
+      ).toThrow('Plugin not found');
+
+      expect(beforeRemoveCalls).toEqual([]);
+      expect(fs.existsSync(path.join(liveDir, 'package.json'))).toBe(true);
+      expect(JSON.parse(fs.readFileSync(path.join(liveDir, 'package.json'), 'utf8')).name).toBe(
+        '@other/my-plugin'
+      );
+      expect(fs.existsSync(backupDir)).toBe(true);
+      expect(
+        pluginManagement.readPluginInstallationReceipt(liveDir, {
+          repository: 'other',
+          package: 'my-plugin',
+          packageId,
+          repositoryId,
+        })
+      ).toBeDefined();
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+    }
+  });
+
+  test('does not delete an update-restored bundle when a leftover install-begin marker exists', async () => {
+    const targetDir = path.join(destination, 'mixed-recovery');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'main.js'), '// restored 1.0.0');
+    fs.writeFileSync(
+      path.join(targetDir, 'package.json'),
+      JSON.stringify({
+        name: 'mixed-recovery',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    const backupDir = path.join(updateRoot, 'mixed-recovery.update-backup-u1');
+    fs.mkdirSync(updateRoot, { recursive: true });
+
+    const installRoot = path.join(destination, '.headlamp-plugin-installs');
+    fs.mkdirSync(installRoot, { recursive: true });
+    fs.writeFileSync(
+      path.join(installRoot, 'mixed-recovery.install-begin-i1'),
+      JSON.stringify({ pid: process.pid })
+    );
+
+    pluginManagement.setPluginDataPath(path.dirname(receiptFile));
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(targetDir, {
+        repository: 'example',
+        package: 'mixed-recovery',
+        packageId,
+        repositoryId,
+      });
+      fs.renameSync(targetDir, backupDir);
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.writeFileSync(path.join(targetDir, 'partial.tmp'), 'broken');
+
+      const beforeRemoveCalls: string[] = [];
+      const progressEvents: unknown[] = [];
+      PluginManager.uninstall(
+        'mixed-recovery',
+        destination,
+        event => progressEvents.push(event),
+        folderName => {
+          beforeRemoveCalls.push(folderName);
+          expect(fs.readFileSync(path.join(targetDir, 'main.js'), 'utf8')).toBe('// restored 1.0.0');
+        }
+      );
+
+      expect(beforeRemoveCalls).toEqual(['mixed-recovery']);
+      expect(progressEvents).toContainEqual({
+        type: 'success',
+        message: 'Plugin Uninstalled',
+      });
+      expect(fs.existsSync(targetDir)).toBe(false);
+      expect(fs.existsSync(updateRoot)).toBe(false);
+      expect(fs.existsSync(installRoot)).toBe(false);
+      const receipts = JSON.parse(
+        fs.readFileSync(pluginManagement.pluginInstallationReceiptsPath(), 'utf8')
+      ).receipts;
+      expect(receipts.some(r => r.bundleName === 'mixed-recovery')).toBe(false);
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+    }
+  });
+
+  test('preserves update-restored bundle and receipts for retry when beforeRemove throws alongside install-begin', async () => {
+    const targetDir = path.join(destination, 'mixed-retry');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'main.js'), '// restored 1.0.0');
+    fs.writeFileSync(
+      path.join(targetDir, 'package.json'),
+      JSON.stringify({
+        name: 'mixed-retry',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    const backupDir = path.join(updateRoot, 'mixed-retry.update-backup-u1');
+    fs.mkdirSync(updateRoot, { recursive: true });
+
+    const installRoot = path.join(destination, '.headlamp-plugin-installs');
+    fs.mkdirSync(installRoot, { recursive: true });
+    fs.writeFileSync(
+      path.join(installRoot, 'mixed-retry.install-begin-i1'),
+      JSON.stringify({ pid: process.pid })
+    );
+
+    pluginManagement.setPluginDataPath(path.dirname(receiptFile));
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(targetDir, {
+        repository: 'example',
+        package: 'mixed-retry',
+        packageId,
+        repositoryId,
+      });
+      fs.renameSync(targetDir, backupDir);
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.writeFileSync(path.join(targetDir, 'partial.tmp'), 'broken');
+
+      expect(() =>
+        PluginManager.uninstall('mixed-retry', destination, null, () => {
+          throw new Error('cleanup failed');
+        })
+      ).toThrow('cleanup failed');
+
+      expect(fs.readFileSync(path.join(targetDir, 'main.js'), 'utf8')).toBe('// restored 1.0.0');
+      expect(
+        pluginManagement.readPluginInstallationReceipt(targetDir, {
+          repository: 'example',
+          package: 'mixed-retry',
+          packageId,
+          repositoryId,
+        })
+      ).toBeDefined();
+
+      const retryCalls: string[] = [];
+      PluginManager.uninstall('mixed-retry', destination, null, folderName =>
+        retryCalls.push(folderName)
+      );
+      expect(retryCalls).toEqual(['mixed-retry']);
+      expect(fs.existsSync(targetDir)).toBe(false);
+      const receipts = JSON.parse(
+        fs.readFileSync(pluginManagement.pluginInstallationReceiptsPath(), 'utf8')
+      ).receipts;
+      expect(receipts.some(r => r.bundleName === 'mixed-retry')).toBe(false);
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+    }
+  });
+
+  test('restores a valid committed update backup when the live bundle has core files but lacks isManagedByHeadlampPlugin', async () => {
+    const targetDir = path.join(destination, 'committed-unmanaged');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'main.js'), '// restored 1.0.0');
+    fs.writeFileSync(
+      path.join(targetDir, 'package.json'),
+      JSON.stringify({
+        name: 'committed-unmanaged',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    const backupDir = path.join(updateRoot, 'committed-unmanaged.update-backup-u1');
+    fs.mkdirSync(updateRoot, { recursive: true });
+
+    pluginManagement.setPluginDataPath(path.dirname(receiptFile));
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(targetDir, {
+        repository: 'example',
+        package: 'committed-unmanaged',
+        packageId,
+        repositoryId,
+      });
+      fs.renameSync(targetDir, backupDir);
+      fs.writeFileSync(
+        path.join(updateRoot, 'committed-unmanaged.update-commit-u1'),
+        JSON.stringify({ pid: process.pid })
+      );
+
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.writeFileSync(path.join(targetDir, 'main.js'), '// invalid live 2.0.0');
+      fs.writeFileSync(
+        path.join(targetDir, 'package.json'),
+        JSON.stringify({
+          name: 'committed-unmanaged',
+          version: '2.0.0',
+        })
+      );
+
+      const beforeRemoveCalls: string[] = [];
+      const progressEvents: unknown[] = [];
+      PluginManager.uninstall(
+        'committed-unmanaged',
+        destination,
+        event => progressEvents.push(event),
+        folderName => {
+          beforeRemoveCalls.push(folderName);
+          expect(fs.readFileSync(path.join(targetDir, 'main.js'), 'utf8')).toBe('// restored 1.0.0');
+          expect(
+            JSON.parse(fs.readFileSync(path.join(targetDir, 'package.json'), 'utf8'))
+              .isManagedByHeadlampPlugin
+          ).toBe(true);
+        }
+      );
+
+      expect(beforeRemoveCalls).toEqual(['committed-unmanaged']);
+      expect(progressEvents).toContainEqual({
+        type: 'success',
+        message: 'Plugin Uninstalled',
+      });
+      expect(fs.existsSync(targetDir)).toBe(false);
+      expect(fs.existsSync(updateRoot)).toBe(false);
+      const receipts = JSON.parse(
+        fs.readFileSync(pluginManagement.pluginInstallationReceiptsPath(), 'utf8')
+      ).receipts;
+      expect(receipts.some(r => r.bundleName === 'committed-unmanaged')).toBe(false);
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+    }
+  });
+
+  test('restores a valid install backup when update staging has an incomplete backup', async () => {
+    const targetDir = path.join(destination, 'fallback-install');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'main.js'), '// restored install 1.0.0');
+    fs.writeFileSync(
+      path.join(targetDir, 'package.json'),
+      JSON.stringify({
+        name: 'fallback-install',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    const keeperDir = path.join(destination, 'keeper-plugin');
+    fs.mkdirSync(keeperDir, { recursive: true });
+    fs.writeFileSync(path.join(keeperDir, 'main.js'), '// keeper 1.0.0');
+    fs.writeFileSync(
+      path.join(keeperDir, 'package.json'),
+      JSON.stringify({
+        name: 'keeper-plugin',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+    const incompleteUpdateBackup = path.join(updateRoot, 'fallback-install.update-backup-u1');
+    fs.mkdirSync(incompleteUpdateBackup, { recursive: true });
+    fs.writeFileSync(
+      path.join(incompleteUpdateBackup, 'package.json'),
+      JSON.stringify({
+        name: 'fallback-install',
+        version: '2.0.0',
+      })
+    );
+
+    const installRoot = path.join(destination, '.headlamp-plugin-installs');
+    const validInstallBackup = path.join(installRoot, 'fallback-install.install-backup-i1');
+    fs.mkdirSync(installRoot, { recursive: true });
+    const keeperInstallReady = path.join(installRoot, 'keeper-plugin.install-ready-k1');
+    fs.mkdirSync(keeperInstallReady, { recursive: true });
+
+    pluginManagement.setPluginDataPath(path.dirname(receiptFile));
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(targetDir, {
+        repository: 'example',
+        package: 'fallback-install',
+        packageId,
+        repositoryId,
+      });
+      await pluginManagement.recordPluginInstallationIntegrity(keeperDir, {
+        repository: 'example',
+        package: 'keeper-plugin',
+        packageId: '33333333-3333-4333-8333-333333333333',
+        repositoryId,
+      });
+      fs.renameSync(targetDir, validInstallBackup);
+
+      const beforeRemoveCalls: string[] = [];
+      const progressEvents: unknown[] = [];
+      PluginManager.uninstall(
+        'fallback-install',
+        destination,
+        event => progressEvents.push(event),
+        folderName => {
+          beforeRemoveCalls.push(folderName);
+          expect(fs.readFileSync(path.join(targetDir, 'main.js'), 'utf8')).toBe(
+            '// restored install 1.0.0'
+          );
+          expect(
+            JSON.parse(fs.readFileSync(path.join(targetDir, 'package.json'), 'utf8'))
+              .isManagedByHeadlampPlugin
+          ).toBe(true);
+        }
+      );
+
+      expect(beforeRemoveCalls).toEqual(['fallback-install']);
+      expect(progressEvents).toContainEqual({
+        type: 'success',
+        message: 'Plugin Uninstalled',
+      });
+      expect(fs.existsSync(targetDir)).toBe(false);
+      expect(fs.existsSync(updateRoot)).toBe(false);
+      expect(
+        fs.readdirSync(installRoot).some(entry => entry.startsWith('fallback-install.'))
+      ).toBe(false);
+      expect(fs.existsSync(keeperDir)).toBe(true);
+      expect(fs.existsSync(keeperInstallReady)).toBe(true);
+      expect(
+        pluginManagement.readPluginInstallationReceipt(keeperDir, {
+          repository: 'example',
+          package: 'keeper-plugin',
+          packageId: '33333333-3333-4333-8333-333333333333',
+          repositoryId,
+        })
+      ).toBeDefined();
+      const receipts = JSON.parse(
+        fs.readFileSync(pluginManagement.pluginInstallationReceiptsPath(), 'utf8')
+      ).receipts;
+      expect(receipts.some(r => r.bundleName === 'fallback-install')).toBe(false);
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+    }
+  });
+
+  test('propagates unrelated filesystem errors when listing or uninstalling', () => {
+    const brokenDir = path.join(destination, 'eisdir-plugin');
+    fs.mkdirSync(brokenDir, { recursive: true });
+    fs.writeFileSync(path.join(brokenDir, 'main.js'), '// broken');
+    fs.mkdirSync(path.join(brokenDir, 'package.json'));
+
+    expect(() => PluginManager.list(destination)).toThrow(/EISDIR/);
+  });
+
+  test('removes restored receipts from both Desktop and CLI stores after staged recovery uninstall', async () => {
+    const desktopUserData = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-desktop-store-'))
+    );
+    const cliUserData = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-cli-store-'))
+    );
+    const desktopReceiptFile = path.join(desktopUserData, 'plugin-installation-receipts.json');
+    const cliReceiptFile = path.join(cliUserData, 'plugin-installation-receipts.json');
+    const targetDir = path.join(destination, 'cross-store-plugin');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'main.js'), '// v1');
+    fs.writeFileSync(
+      path.join(targetDir, 'package.json'),
+      JSON.stringify({
+        name: 'cross-store-plugin',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(
+        targetDir,
+        { repository: 'example', package: 'cross-store-plugin', packageId, repositoryId },
+        desktopReceiptFile
+      );
+      const savedReceipt = JSON.parse(fs.readFileSync(desktopReceiptFile, 'utf8')).receipts[0];
+      await pluginManagement.recordPluginInstallationIntegrity(
+        targetDir,
+        { repository: 'example', package: 'cross-store-plugin', packageId, repositoryId },
+        cliReceiptFile
+      );
+      // Corrupt Desktop receipt as if an interrupted update overwrote it, keeping snapshot in Desktop store.
+      fs.writeFileSync(desktopReceiptFile, JSON.stringify({ version: 1, receipts: [] }));
+
+      const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+      fs.mkdirSync(updateRoot, { recursive: true });
+      fs.renameSync(targetDir, path.join(updateRoot, 'cross-store-plugin.update-backup-tok1'));
+
+      const token = nodeCrypto
+        .createHash('sha256')
+        .update(
+          JSON.stringify({
+            inventoryPath: fs.realpathSync.native(destination),
+            bundleName: 'cross-store-plugin',
+            operation: 'update',
+            token: 'tok1',
+          })
+        )
+        .digest('hex');
+      fs.writeFileSync(
+        `${desktopReceiptFile}.${token}.snapshot`,
+        `${JSON.stringify(savedReceipt)}\n`
+      );
+      fs.writeFileSync(
+        path.join(updateRoot, 'cross-store-plugin.update-receipt-tok1'),
+        `${JSON.stringify({ version: 1, receiptFile: desktopReceiptFile })}\n`
+      );
+
+      pluginManagement.setPluginDataPath(cliUserData);
+      PluginManager.uninstall('cross-store-plugin', destination);
+
+      expect(fs.existsSync(targetDir)).toBe(false);
+      expect(fs.existsSync(updateRoot)).toBe(false);
+      expect(JSON.parse(fs.readFileSync(desktopReceiptFile, 'utf8')).receipts).toEqual([]);
+      expect(JSON.parse(fs.readFileSync(cliReceiptFile, 'utf8')).receipts).toEqual([]);
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+      fs.rmSync(desktopUserData, { recursive: true, force: true });
+      fs.rmSync(cliUserData, { recursive: true, force: true });
+    }
+  });
+
+  test('preserves Desktop receipt-store information across failed beforeRemove so retry cleans both stores', async () => {
+    const desktopUserData = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-desktop-retry-'))
+    );
+    const cliUserData = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'headlamp-cli-retry-'))
+    );
+    const desktopReceiptFile = path.join(desktopUserData, 'plugin-installation-receipts.json');
+    const cliReceiptFile = path.join(cliUserData, 'plugin-installation-receipts.json');
+    const targetDir = path.join(destination, 'retry-cross-store');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, 'main.js'), '// v1');
+    fs.writeFileSync(
+      path.join(targetDir, 'package.json'),
+      JSON.stringify({
+        name: 'retry-cross-store',
+        version: '1.0.0',
+        isManagedByHeadlampPlugin: true,
+      })
+    );
+
+    pluginManagement.setInstallationIntegrityEnabled(true);
+    try {
+      await pluginManagement.recordPluginInstallationIntegrity(
+        targetDir,
+        { repository: 'example', package: 'retry-cross-store', packageId, repositoryId },
+        desktopReceiptFile
+      );
+      const savedReceipt = JSON.parse(fs.readFileSync(desktopReceiptFile, 'utf8')).receipts[0];
+      fs.writeFileSync(desktopReceiptFile, JSON.stringify({ version: 1, receipts: [] }));
+
+      const updateRoot = path.join(destination, '.headlamp-plugin-updates');
+      fs.mkdirSync(updateRoot, { recursive: true });
+      fs.renameSync(targetDir, path.join(updateRoot, 'retry-cross-store.update-backup-tok1'));
+
+      const token = nodeCrypto
+        .createHash('sha256')
+        .update(
+          JSON.stringify({
+            inventoryPath: fs.realpathSync.native(destination),
+            bundleName: 'retry-cross-store',
+            operation: 'update',
+            token: 'tok1',
+          })
+        )
+        .digest('hex');
+      fs.writeFileSync(
+        `${desktopReceiptFile}.${token}.snapshot`,
+        `${JSON.stringify(savedReceipt)}\n`
+      );
+      fs.writeFileSync(
+        path.join(updateRoot, 'retry-cross-store.update-receipt-tok1'),
+        `${JSON.stringify({ version: 1, receiptFile: desktopReceiptFile })}\n`
+      );
+
+      pluginManagement.setPluginDataPath(cliUserData);
+      expect(() =>
+        PluginManager.uninstall('retry-cross-store', destination, null, () => {
+          throw new Error('plugin busy');
+        })
+      ).toThrow('plugin busy');
+
+      // Restored bundle and Desktop receipt must remain intact after failed callback.
+      expect(fs.existsSync(path.join(targetDir, 'main.js'))).toBe(true);
+      expect(JSON.parse(fs.readFileSync(desktopReceiptFile, 'utf8')).receipts).toHaveLength(1);
+
+      // Retry succeeds and cleans receipts from both stores.
+      PluginManager.uninstall('retry-cross-store', destination, null, () => {});
+
+      expect(fs.existsSync(targetDir)).toBe(false);
+      expect(fs.existsSync(updateRoot)).toBe(false);
+      expect(JSON.parse(fs.readFileSync(desktopReceiptFile, 'utf8')).receipts).toEqual([]);
+    } finally {
+      pluginManagement.setInstallationIntegrityEnabled(false);
+      fs.rmSync(desktopUserData, { recursive: true, force: true });
+      fs.rmSync(cliUserData, { recursive: true, force: true });
+    }
+  });
 
   test('rejects uninstall while another process owns the lifecycle lock', async () => {
     const pluginDir = path.join(destination, 'plugin');
