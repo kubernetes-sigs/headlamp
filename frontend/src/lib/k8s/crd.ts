@@ -244,6 +244,8 @@ export function makeCustomResourceClass(
   }
 
   const crClassArgs = args as CRClassArgs;
+  // The deprecated tuple arguments carry the plural name in each tuple instead.
+  const pluralName = Array.isArray(args) ? args[0]?.[2] : args.pluralName;
   const objArgs = {
     isNamespaced: !!isNamespaced || crClassArgs.isNamespaced,
     singleName: crClassArgs.singularName || 'crd',
@@ -252,7 +254,7 @@ export function makeCustomResourceClass(
   const apiFunc = !!objArgs.isNamespaced ? apiFactoryWithNamespace : apiFactory;
   return class CRClass extends KubeObject<any> {
     static kind = crClassArgs.kind;
-    static apiName = crClassArgs.pluralName;
+    static apiName = pluralName;
     static apiVersion = apiInfoArgs.map(([group, version]) =>
       group ? `${group}/${version}` : version
     );
