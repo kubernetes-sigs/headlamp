@@ -34,6 +34,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/auth"
+	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/logger"
 	"k8s.io/client-go/rest"
@@ -113,6 +114,11 @@ type Connection struct {
 	OwnerID string
 	// watchContextKey pins upstream watch reconnects to the initially selected store entry.
 	watchContextKey string
+	// contextKey and isStateless record the store entry selected for this connection so
+	// removed stored contexts can be closed without affecting stateless subscriptions.
+	// Guarded by mu.
+	contextKey  string
+	isStateless bool
 	// Path is the path of the connection.
 	Path string
 	// Query is the query of the connection.
@@ -613,13 +619,24 @@ func (c *Connection) closeTransport() bool {
 // establishClusterConnectionContext dials the subscription using the validated
 // owner for context selection and the client routing ID for message delivery.
 // A client path containing a ".." segment is rejected before any dial.
-//
-//nolint:funlen // Context revalidation and transport setup share one dial boundary.
 func (m *Multiplexer) establishClusterConnectionContext(
+	ctx context.Context,
+	key connectionKey,
+	ownerID, query, dialQuery string,
+	token *string,
+) (*Connection, error) {
+	return m.establishClusterConnectionForReservation(
+		ctx, key, ownerID, query, dialQuery, "", token, nil,
+	)
+}
+
+//nolint:funlen // Context revalidation and transport setup share one dial boundary.
+func (m *Multiplexer) establishClusterConnectionForReservation(
 	ctx context.Context,
 	key connectionKey,
 	ownerID, query, dialQuery, watchContextKey string,
 	token *string,
+	previous *Connection,
 ) (*Connection, error) {
 	if _, ok := prepareClientPath(key.path); !ok {
 		return nil, errInvalidSubscriptionPath
@@ -632,6 +649,21 @@ func (m *Multiplexer) establishClusterConnectionContext(
 	}
 
 	selectedContextKey := clusterContext.Name
+	isStateless := clusterContext.Internal || strings.Contains(selectedContextKey, statelessContextKeySep)
+
+	if previous != nil {
+		previous.mu.Lock()
+		previous.contextKey = selectedContextKey
+		previous.isStateless = isStateless
+		previous.mu.Unlock()
+
+		// Re-check after publishing contextKey so a concurrent removal cannot
+		// slip between resolving the context and making the dial visible to cleanup.
+		if _, err := m.kubeConfigStore.GetContext(selectedContextKey); err != nil {
+			return nil, fmt.Errorf("getting context: %w", err)
+		}
+	}
+
 	clusterContext = revalidateMultiplexerDynamicBinding(
 		m.kubeConfigStore, clusterContext, key.clusterID)
 
@@ -655,6 +687,8 @@ func (m *Multiplexer) establishClusterConnectionContext(
 	connection := m.createConnection(key.clusterID, key.userID, key.path, query, key.client, authToken)
 	connection.OwnerID = ownerID
 	connection.RequestToken = token
+	connection.contextKey = selectedContextKey
+	connection.isStateless = isStateless
 
 	if isWatchQuery(query) {
 		connection.watchContextKey = selectedContextKey
@@ -1099,13 +1133,7 @@ func isWatchQuery(query string) bool {
 	return err == nil && watch
 }
 
-// handleHeartbeatTick processes a single heartbeat tick and reconnects if disconnected.
-// Returns the newly reconnected Connection (if any) and a boolean indicating if the monitorConnection loop should stop.
-func (m *Multiplexer) handleHeartbeatTick(
-	conn *Connection,
-	consecutiveFailures *int,
-	ticker *time.Ticker,
-) (*Connection, bool) {
+func (m *Multiplexer) pingConnectedUpstream(conn *Connection) (keepWaiting, stop bool) {
 	conn.mu.RLock()
 	closed := conn.closed || conn.Status.State == StateClosed
 	isConnected := !closed && conn.Status.State == StateConnected && conn.WSConn != nil
@@ -1113,24 +1141,36 @@ func (m *Multiplexer) handleHeartbeatTick(
 	conn.mu.RUnlock()
 
 	if closed {
-		return nil, true
+		return false, true
 	}
 
 	if reconnecting {
-		return nil, false
+		return true, false
 	}
 
-	if isConnected {
-		err := conn.WSConn.WriteControl(websocket.PingMessage, nil, time.Now().Add(m.heartbeatInterval))
-		if err == nil {
-			return nil, false
-		}
+	if !isConnected {
+		return false, false
+	}
 
-		if errors.Is(err, websocket.ErrCloseSent) {
-			// The close handler has replied, but the reader still classifies the
-			// close. Its result decides watch resumption versus finite completion.
-			return nil, false
-		}
+	err := conn.WSConn.WriteControl(websocket.PingMessage, nil, time.Now().Add(m.heartbeatInterval))
+	if err == nil || errors.Is(err, websocket.ErrCloseSent) {
+		// On ErrCloseSent, the reader still classifies the close to decide watch
+		// resumption versus finite completion.
+		return true, false
+	}
+
+	return false, false
+}
+
+// handleHeartbeatTick processes a single heartbeat tick and reconnects if disconnected.
+// Returns the newly reconnected Connection (if any) and a boolean indicating if the monitorConnection loop should stop.
+func (m *Multiplexer) handleHeartbeatTick(
+	conn *Connection,
+	consecutiveFailures *int,
+	ticker *time.Ticker,
+) (*Connection, bool) {
+	if keepWaiting, stop := m.pingConnectedUpstream(conn); keepWaiting || stop {
+		return nil, stop
 	}
 
 	if !isWatchQuery(conn.Query) {
@@ -1154,6 +1194,13 @@ func (m *Multiplexer) handleHeartbeatTick(
 	if errors.Is(err, errSubscriptionInactive) ||
 		(err != nil && conn.IsClosed()) {
 		// The connection was closed or replaced while reconnecting.
+		return nil, true
+	}
+
+	if errors.Is(err, cache.ErrNotFound) && storedContextKey(conn) != "" {
+		// The stored context was removed before the watcher debounce ran.
+		m.removeRegisteredConnection(conn)
+
 		return nil, true
 	}
 
@@ -1227,8 +1274,8 @@ func (m *Multiplexer) reconnectContext(
 	token := conn.RequestToken
 	conn.mu.RUnlock()
 
-	newConn, err := m.establishClusterConnectionContext(
-		ctx, key, conn.OwnerID, query, dialQuery, conn.watchContextKey, token,
+	newConn, err := m.establishClusterConnectionForReservation(
+		ctx, key, conn.OwnerID, query, dialQuery, conn.watchContextKey, token, conn,
 	)
 	if err != nil {
 		m.mutex.RLock()
@@ -2151,8 +2198,8 @@ func (m *Multiplexer) dialInitialConnection(
 		close(call.done)
 	}()
 
-	conn, err := m.establishClusterConnectionContext(
-		ctx, connKey, previous.OwnerID, previous.Query, previous.Query, "", previous.Token)
+	conn, err := m.establishClusterConnectionForReservation(
+		ctx, connKey, previous.OwnerID, previous.Query, previous.Query, "", previous.Token, previous)
 	if err != nil {
 		call.err = err
 
@@ -2768,6 +2815,100 @@ func (m *Multiplexer) cleanupConnections() {
 	for _, conn := range notifications {
 		_ = conn.writeStatus()
 	}
+}
+
+// cleanupRemovedContexts closes active and completed subscriptions whose stored
+// context key is absent from activeContexts. Stateless subscriptions are left alone.
+func (m *Multiplexer) cleanupRemovedContexts(activeContexts map[string]struct{}) {
+	var connsToClose []*Connection
+
+	m.mutex.Lock()
+	for key, conn := range m.connections {
+		if !m.shouldCleanupRemovedContext(conn, activeContexts) {
+			continue
+		}
+
+		delete(m.connections, key)
+		m.forgetCompletedConnectionLocked(key)
+
+		conn.mu.Lock()
+		if conn.dialCancel != nil {
+			conn.dialCancel()
+		}
+		conn.mu.Unlock()
+
+		connsToClose = append(connsToClose, conn)
+	}
+
+	for client, entries := range m.completed {
+		for key, entry := range entries {
+			if m.shouldCleanupRemovedContext(entry.conn, activeContexts) {
+				delete(entries, key)
+			}
+		}
+
+		if len(entries) == 0 {
+			delete(m.completed, client)
+		}
+	}
+	m.mutex.Unlock()
+
+	notifications := make([]*Connection, 0, len(connsToClose))
+	for _, conn := range connsToClose {
+		if conn.closeTransport() {
+			notifications = append(notifications, conn)
+		}
+	}
+
+	for _, conn := range notifications {
+		_ = conn.writeStatus()
+	}
+}
+
+func (m *Multiplexer) shouldCleanupRemovedContext(
+	conn *Connection,
+	activeContexts map[string]struct{},
+) bool {
+	contextKey := storedContextKey(conn)
+	if contextKey == "" {
+		return false
+	}
+
+	if _, stillActive := activeContexts[contextKey]; stillActive {
+		return false
+	}
+
+	// Revalidate against the live store so contexts added after the watcher's
+	// snapshot are not torn down.
+	if m.kubeConfigStore != nil {
+		if _, err := m.kubeConfigStore.GetContext(contextKey); err == nil {
+			return false
+		}
+	}
+
+	return true
+}
+
+func storedContextKey(conn *Connection) string {
+	if conn == nil {
+		return ""
+	}
+
+	conn.mu.RLock()
+
+	contextKey := conn.contextKey
+	if contextKey == "" {
+		contextKey = conn.watchContextKey
+	}
+
+	isStateless := conn.isStateless
+	conn.mu.RUnlock()
+
+	if contextKey == "" || isStateless || strings.Contains(contextKey, statelessContextKeySep) {
+		return ""
+	}
+
+	return contextKey
 }
 
 // getClusterConfig retrieves the REST config for a given cluster.
