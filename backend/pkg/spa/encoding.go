@@ -72,7 +72,9 @@ func pickEncoding(acceptEncoding string) string {
 
 		switch strings.ToLower(name) {
 		case "br":
-			return "br"
+			if !disabled["br"] {
+				return "br"
+			}
 		case "*":
 			// Wildcard matches br only if br wasn't explicitly disabled
 			// elsewhere in this same header.
@@ -83,6 +85,11 @@ func pickEncoding(acceptEncoding string) string {
 	}
 
 	return ""
+}
+
+// pickRequestEncoding evaluates all Accept-Encoding header lines on r.
+func pickRequestEncoding(r *http.Request) string {
+	return pickEncoding(strings.Join(r.Header.Values("Accept-Encoding"), ","))
 }
 
 // splitEncoding splits an Accept-Encoding token like "br;q=0.5" into its
@@ -230,7 +237,7 @@ func tryBrotliSidecar(w http.ResponseWriter, r *http.Request, absDir string) boo
 		return true
 	}
 
-	encoding := pickEncoding(r.Header.Get("Accept-Encoding"))
+	encoding := pickRequestEncoding(r)
 	if encoding == "" {
 		return false
 	}
