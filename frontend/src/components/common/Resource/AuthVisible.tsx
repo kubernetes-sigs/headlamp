@@ -45,6 +45,10 @@ export interface AuthVisibleProps extends React.PropsWithChildren<{}> {
   namespace?: string;
   /** The cluster to check the permission in. Defaults to the item's cluster, or the current one. This is mostly useful when checking "creation" using a resource class, which belongs to no cluster. */
   cluster?: string;
+  /** A nonce to force a new authorization request after a caller-managed retry. */
+  queryNonce?: string | number;
+  /** How often to refresh an authorization decision while the observer is mounted. */
+  refetchInterval?: number;
   /** Callback for when an error occurs.
    * @param err The error that occurred.
    */
@@ -59,7 +63,17 @@ export interface AuthVisibleProps extends React.PropsWithChildren<{}> {
  * @param props The props for the component.
  */
 export default function AuthVisible(props: AuthVisibleProps) {
-  const { item, authVerb, subresource, namespace, onError, onAuthResult, children } = props;
+  const {
+    item,
+    authVerb,
+    subresource,
+    namespace,
+    queryNonce,
+    refetchInterval,
+    onError,
+    onAuthResult,
+    children,
+  } = props;
   const { cluster: clusterProp } = props;
   const queryClient = useQueryClient();
 
@@ -79,6 +93,10 @@ export default function AuthVisible(props: AuthVisibleProps) {
 
   const { data } = useQuery<any>({
     enabled: !!item && isAuthVerbValid,
+    refetchInterval,
+    // Report every settled check, even when the response is unchanged, so a caller that
+    // recorded a failure in between gets the restored decision.
+    structuralSharing: false,
     queryKey: [
       'authVisible',
       itemName,
@@ -89,6 +107,7 @@ export default function AuthVisible(props: AuthVisibleProps) {
       namespace,
       itemNamespace,
       cluster,
+      queryNonce,
     ],
     queryFn: async ({ signal }) => {
       const identityGeneration = getClusterIdentityGeneration(cluster ?? '');
