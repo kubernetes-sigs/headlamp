@@ -335,7 +335,9 @@ origin. The cluster proxy (`/clusters/<cluster>/...`) applies the same
 `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`
 headers to every response it forwards, replaces any upstream
 `Content-Security-Policy` (and removes `Content-Security-Policy-Report-Only`),
-and drops upstream `Set-Cookie` and `Clear-Site-Data` headers. This isolates
+and drops upstream `Set-Cookie` and `Clear-Site-Data` headers. It also drops
+upstream `NEL`, `Report-To`, `Strict-Transport-Security` and `Alt-Svc` headers
+because they change browser state for Headlamp's whole origin. This isolates
 pages returned by service, pod, and node proxy subresources across all cluster
 contexts. JSON, streaming, and WebSocket responses are unchanged; interactive
 applications need a separate origin, such as a port-forward or an Ingress.
