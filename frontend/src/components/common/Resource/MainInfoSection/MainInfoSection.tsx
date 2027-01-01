@@ -21,10 +21,12 @@ import { useLocation } from 'react-router-dom';
 import { KubeObject } from '../../../../lib/k8s/KubeObject';
 import { createRouteURL } from '../../../../lib/router/createRouteURL';
 import { HeaderAction } from '../../../../redux/actionButtonsSlice';
+import { useBackToPreviousActivity } from '../../../activity/Activity';
 import Loader from '../../../common/Loader';
 import { HeaderStyle } from '../../../common/SectionHeader';
 import { NameValueTableRow } from '../../../common/SimpleTable';
 import { DetailsGridContext } from '../../../DetailsViewSection/detailsViewSectionSlice';
+import BackLink from '../../BackLink';
 import Empty from '../../EmptyContent';
 import SectionBox from '../../SectionBox';
 import A8RInfo from '../A8RInfo';
@@ -62,6 +64,7 @@ export function MainInfoSection<T extends KubeObject>(props: MainInfoSectionProp
   } = props;
   const { t } = useTranslation();
   const { isInPanel } = React.useContext(DetailsGridContext);
+  const backToPreviousPanel = useBackToPreviousActivity();
   const header = typeof headerSection === 'function' ? headerSection(resource) : headerSection;
 
   function getBackLink() {
@@ -87,6 +90,8 @@ export function MainInfoSection<T extends KubeObject>(props: MainInfoSectionProp
 
   return (
     <>
+      {/* In a panel opened from another panel, Back returns to that panel. */}
+      {isInPanel && backToPreviousPanel && <BackLink onClick={backToPreviousPanel} />}
       <SectionBox
         aria-busy={resource === null}
         aria-live="polite"

@@ -21,7 +21,8 @@ import { createMuiTheme } from '../../lib/themes';
 import { setDetailDrawerEnabled, setSelectedResource } from '../../redux/drawerModeSlice';
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
-import { ActivitiesRenderer, Activity, useActivity } from './Activity';
+import { DetailsGridContext } from '../DetailsViewSection/detailsViewSectionSlice';
+import { ActivitiesRenderer, Activity, useActivity, useBackToPreviousActivity } from './Activity';
 import { activitySlice, ActivityState } from './activitySlice';
 
 const { reducer, actions } = activitySlice;
@@ -122,6 +123,127 @@ describe('activitySlice', () => {
       expect(nextState.activities['1']).toBeDefined();
     });
 
+    it('remembers the panel the launch site opened it from', () => {
+      const first: Activity = { ...newActivity, id: 'first', kind: 'details' };
+      const second: Activity = {
+        ...newActivity,
+        id: 'second',
+        kind: 'details',
+        previousId: 'first',
+      };
+
+      let state = reducer(initialState, launchActivity(first));
+      state = reducer(state, launchActivity(second));
+
+      expect(state.activities['first'].previousId).toBeUndefined();
+      expect(state.activities['second'].previousId).toBe('first');
+    });
+
+    it('leaves a panel opened from the page without a previous panel', () => {
+      const first: Activity = { ...newActivity, id: 'first', kind: 'details' };
+      const second: Activity = { ...newActivity, id: 'second', kind: 'details' };
+
+      let state = reducer(initialState, launchActivity(first));
+      state = reducer(state, launchActivity(second));
+
+      expect(state.activities['second'].previousId).toBeUndefined();
+    });
+
+    it('refreshes the previous panel when a panel is reopened from another one', () => {
+      const pod: Activity = { ...newActivity, id: 'pod', kind: 'details', previousId: 'list' };
+      const job: Activity = { ...newActivity, id: 'job', kind: 'details' };
+
+      let state = reducer(initialState, launchActivity({ ...newActivity, id: 'list' }));
+      state = reducer(state, launchActivity(pod));
+      state = reducer(state, update({ id: 'pod', minimized: true }));
+      state = reducer(state, launchActivity(job));
+      state = reducer(state, launchActivity({ ...pod, previousId: 'job' }));
+
+      expect(state.activities['pod'].previousId).toBe('job');
+      expect(state.activities['pod'].minimized).toBe(false);
+    });
+
+    it('clears the previous panel when a panel is reopened from the page', () => {
+      const first: Activity = { ...newActivity, id: 'first', kind: 'details' };
+      const second: Activity = {
+        ...newActivity,
+        id: 'second',
+        kind: 'details',
+        previousId: 'first',
+      };
+
+      let state = reducer(initialState, launchActivity(first));
+      state = reducer(state, launchActivity(second));
+      state = reducer(state, launchActivity({ ...second, previousId: undefined }));
+
+      expect(state.activities['second'].previousId).toBeUndefined();
+    });
+
+    it('never makes a panel its own previous panel', () => {
+      const first: Activity = { ...newActivity, id: 'first', kind: 'details' };
+
+      let state = reducer(initialState, launchActivity(first));
+      state = reducer(state, launchActivity({ ...first, previousId: 'first' }));
+
+      expect(state.activities['first'].previousId).toBeUndefined();
+    });
+
+    it('breaks the loop when a panel is reopened from one it opened', () => {
+      const first: Activity = { ...newActivity, id: 'first', kind: 'details' };
+      const second: Activity = {
+        ...newActivity,
+        id: 'second',
+        kind: 'details',
+        previousId: 'first',
+      };
+
+      let state = reducer(initialState, launchActivity(first));
+      state = reducer(state, launchActivity(second));
+      state = reducer(state, launchActivity({ ...first, previousId: 'second' }));
+
+      expect(state.activities['first'].previousId).toBe('second');
+      expect(state.activities['second'].previousId).toBeUndefined();
+    });
+
+    it('does not remember a temporary panel the launch closes', () => {
+      const first: Activity = { ...newActivity, id: 'first', kind: 'details', temporary: true };
+      const second: Activity = {
+        ...newActivity,
+        id: 'second',
+        kind: 'details',
+        previousId: 'first',
+      };
+
+      let state = reducer(initialState, launchActivity(first));
+      state = reducer(state, launchActivity(second));
+
+      expect(state.activities['first']).toBeUndefined();
+      expect(state.activities['second'].previousId).toBeUndefined();
+    });
+
+    it('does not change the launched object when it drops a previous panel', () => {
+      const second: Activity = {
+        ...newActivity,
+        id: 'second',
+        kind: 'details',
+        previousId: 'gone',
+      };
+
+      const state = reducer(initialState, launchActivity(second));
+
+      expect(state.activities['second'].previousId).toBeUndefined();
+      expect(second.previousId).toBe('gone');
+    });
+
+    it('does not remember a panel for activities that are not details', () => {
+      const first: Activity = { ...newActivity, id: 'first', kind: 'details' };
+
+      let state = reducer(initialState, launchActivity(first));
+      state = reducer(state, launchActivity({ ...newActivity, id: 'other' }));
+
+      expect(state.activities['other'].previousId).toBeUndefined();
+    });
+
     it('should preserve a centered window on medium screens', () => {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: 900 });
       const mediumActivity = { ...newActivity, location: 'window-medium' as const };
@@ -169,6 +291,18 @@ describe('activitySlice', () => {
       const nextState = reducer(stateWithActivity, close('1'));
       expect(nextState.activities['1']).toBeUndefined();
       expect(nextState.history).toEqual([]);
+    });
+
+    it('forgets a closed activity as the previous panel of others', () => {
+      const first: Activity = { id: 'first', content: 'First', location: 'full', kind: 'details' };
+      const second: Activity = { ...first, id: 'second', previousId: 'first' };
+
+      let state = reducer(initialState, launchActivity(first));
+      state = reducer(state, launchActivity(second));
+      state = reducer(state, close('first'));
+      state = reducer(state, launchActivity(first));
+
+      expect(state.activities['second'].previousId).toBeUndefined();
     });
   });
 
@@ -401,6 +535,21 @@ describe('Activity pointer-down capture', () => {
 
     expect(store.getState().activity.history).toEqual(['other', 'target']);
     expect(store.getState().activity.activities['target'].minimized).toBeFalsy();
+  });
+
+  it('keeps a temporary activity when Enter opens another one from it', () => {
+    launchTwoAndRender();
+    act(() => {
+      Activity.update('target', { temporary: true });
+    });
+
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Inside target' }), { key: 'Enter' });
+    act(() => {
+      Activity.launch({ id: 'child', kind: 'details', location: 'full', content: 'Child' });
+    });
+
+    expect(store.getState().activity.activities['target']).toBeDefined();
+    expect(store.getState().activity.activities['target'].temporary).toBe(false);
   });
 
   it('keeps a minimized activity minimized and out of history on pointer-down', () => {
@@ -1623,5 +1772,117 @@ describe('Activity theme', () => {
       view.unmount();
       Activity.reset();
     }
+  });
+});
+
+describe('Back in a details panel', () => {
+  afterEach(() => {
+    Activity.reset();
+  });
+
+  function PanelBack() {
+    const back = useBackToPreviousActivity();
+    const { isInPanel } = React.useContext(DetailsGridContext);
+    return (
+      <>
+        {isInPanel && <span>in panel</span>}
+        {back && <button onClick={back}>Panel back</button>}
+      </>
+    );
+  }
+
+  it('closes the panel and shows the one it was opened from', () => {
+    Activity.launch({ id: 'first', kind: 'details', location: 'split-right', content: 'First' });
+    Activity.launch({
+      id: 'second',
+      kind: 'details',
+      location: 'split-right',
+      previousId: 'first',
+      content: <PanelBack />,
+    });
+    Activity.update('first', { minimized: true });
+    render(
+      <TestContext>
+        <ActivitiesRenderer />
+      </TestContext>
+    );
+
+    expect(screen.getByText('in panel')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Panel back' }));
+
+    const { activities, history } = store.getState().activity;
+    expect(activities['second']).toBeUndefined();
+    expect(activities['first'].minimized).toBe(false);
+    expect(history[history.length - 1]).toBe('first');
+  });
+
+  function renderGuardedBack(onCloseRequest: () => void) {
+    Activity.launch({ id: 'first', kind: 'details', location: 'split-right', content: 'First' });
+    Activity.launch({
+      id: 'second',
+      kind: 'details',
+      location: 'split-right',
+      previousId: 'first',
+      content: <PanelBack />,
+      onCloseRequest,
+    });
+    Activity.update('first', { minimized: true });
+    render(
+      <TestContext>
+        <ActivitiesRenderer />
+      </TestContext>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Panel back' }));
+  }
+
+  it('keeps both panels as they are when the close guard declines Back', () => {
+    const onCloseRequest = vi.fn();
+    renderGuardedBack(onCloseRequest);
+
+    const { activities } = store.getState().activity;
+    expect(onCloseRequest).toHaveBeenCalledTimes(1);
+    expect(activities['second']).toBeDefined();
+    expect(activities['first'].minimized).toBe(true);
+  });
+
+  it('shows the previous panel once the close guard confirms Back', () => {
+    renderGuardedBack(() => {});
+
+    // The guard confirms later, e.g. from its unsaved-changes dialog.
+    act(() => Activity.close('second'));
+
+    const { activities } = store.getState().activity;
+    expect(activities['second']).toBeUndefined();
+    expect(activities['first'].minimized).toBe(false);
+  });
+
+  it('does not show the previous panel when a declined Back is followed by a plain close', () => {
+    renderGuardedBack(() => {});
+
+    act(() => {
+      Activity.requestClose('second');
+      Activity.close('second');
+    });
+
+    expect(store.getState().activity.activities['first'].minimized).toBe(true);
+  });
+
+  it('offers no panel Back once the earlier panel is closed', () => {
+    Activity.launch({ id: 'first', kind: 'details', location: 'split-right', content: 'First' });
+    Activity.launch({
+      id: 'second',
+      kind: 'details',
+      location: 'split-right',
+      previousId: 'first',
+      content: <PanelBack />,
+    });
+    Activity.close('first');
+    render(
+      <TestContext>
+        <ActivitiesRenderer />
+      </TestContext>
+    );
+
+    expect(screen.queryByRole('button', { name: 'Panel back' })).not.toBeInTheDocument();
   });
 });

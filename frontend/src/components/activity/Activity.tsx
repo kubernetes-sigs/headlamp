@@ -41,6 +41,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -50,6 +51,7 @@ import { Trans, useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 import { useTypedSelector } from '../../redux/hooks';
 import store from '../../redux/stores/store';
+import { DetailsGridContext } from '../DetailsViewSection/detailsViewSectionSlice';
 import { activitySlice } from './activitySlice';
 
 const areWindowsEnabled = false;
@@ -96,6 +98,12 @@ export interface Activity {
    */
   kind?: 'details';
   /**
+   * ID of the activity this one was opened from. Back in this panel closes it and
+   * shows that activity again. Links inside a details panel set it when they open
+   * another one; launches from the page leave it unset.
+   */
+  previousId?: string;
+  /**
    * Optional close interceptor. When set, user-initiated close actions
    * (the title-bar X, the taskbar close buttons, Close All and clicking
    * outside a temporary activity) call this
@@ -108,6 +116,12 @@ export interface Activity {
   onCloseRequest?: () => void;
 }
 
+/**
+ * Activities whose Back is waiting for the close guard, mapped to the activity to show
+ * once they actually close.
+ */
+const pendingBack = new Map<string, string>();
+
 export const Activity = {
   /** Launches new Activity */
   launch(activity: Activity) {
@@ -115,13 +129,20 @@ export const Activity = {
   },
   /** Closes activity */
   close(id: string) {
+    const backTo = pendingBack.get(id);
+    pendingBack.delete(id);
     store.dispatch(activitySlice.actions.close(id));
+    if (backTo && store.getState().activity.activities[backTo]) {
+      Activity.update(backTo, { minimized: false });
+    }
   },
   /**
    * Closes the activity unless it has an onCloseRequest handler, in which
    * case the handler is called and decides whether/when to close.
    */
   requestClose(id: string) {
+    // A plain close request replaces a Back whose confirmation was declined.
+    pendingBack.delete(id);
     const activity = store.getState().activity.activities[id];
     if (activity?.onCloseRequest) {
       activity.onCloseRequest();
@@ -129,11 +150,27 @@ export const Activity = {
       Activity.close(id);
     }
   },
+  /**
+   * Closes the activity through its close guard, like requestClose, and shows the
+   * activity it was opened from once it has actually closed. Nothing happens when
+   * the guard declines.
+   */
+  back(id: string) {
+    const previousId = store.getState().activity.activities[id]?.previousId;
+    Activity.requestClose(id);
+    if (previousId && store.getState().activity.activities[id]) {
+      // Still open: the guard is asking for confirmation, so return on its close.
+      pendingBack.set(id, previousId);
+    } else if (previousId && store.getState().activity.activities[previousId]) {
+      Activity.update(previousId, { minimized: false });
+    }
+  },
   /** Update existing activity with a partial changes */
   update(id: string, diff: Partial<Activity>) {
     store.dispatch(activitySlice.actions.update({ ...diff, id }));
   },
   reset() {
+    pendingBack.clear();
     store.dispatch(activitySlice.actions.reset());
   },
 };
@@ -151,6 +188,25 @@ export const useActivity = () => {
 
   return [activity, update] as const;
 };
+
+/**
+ * Returns a function that closes the current details panel and shows the one it
+ * was opened from, or undefined when there is no such panel, for example when it
+ * was opened from the page or the earlier panel has been closed since.
+ */
+export function useBackToPreviousActivity() {
+  const [activity] = useActivity();
+  const previousId = useTypedSelector(state =>
+    activity.previousId && state.activity.activities[activity.previousId]
+      ? activity.previousId
+      : undefined
+  );
+
+  return useMemo(
+    () => (previousId ? () => Activity.back(activity.id) : undefined),
+    [activity.id, previousId]
+  );
+}
 
 /** Renders a single activity */
 export function SingleActivityRenderer({
@@ -407,6 +463,13 @@ export function SingleActivityRenderer({
             // content (e.g. a confirmation dialog) must not refocus a hidden activity.
             Activity.update(id, { temporary: false, minimized });
             onClick(e);
+          }}
+          onKeyDownCapture={e => {
+            // Keyboard activation (e.g. Enter on a link) fires no pointer event, but
+            // must also keep this panel when it opens another one.
+            if (activity.temporary && (e.key === 'Enter' || e.key === ' ')) {
+              Activity.update(id, { temporary: false, minimized });
+            }
           }}
           sx={theme => ({
             display: 'flex',
@@ -791,7 +854,15 @@ export function SingleActivityRenderer({
                   flexDirection: 'column',
                 }}
               >
-                {content}
+                {activity.kind === 'details' ? (
+                  // Tell details views they are in a panel, including ones from
+                  // plugins, so they do not show a Back that navigates the page.
+                  <DetailsGridContext.Provider value={{ isInPanel: true }}>
+                    {content}
+                  </DetailsGridContext.Provider>
+                ) : (
+                  content
+                )}
               </Box>
             </Suspense>
             {location === 'window' && <ActivityResizer activityElementRef={activityElementRef} />}
