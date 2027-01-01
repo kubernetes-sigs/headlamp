@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -244,13 +245,33 @@ func storeName(headlampContext *Context) (string, error) {
 			return "", err
 		}
 
-		// If the custom name is set, use it as the context name
-		if customObj.CustomName != "" {
+		// If the custom name is set, use it as the context name. A name that
+		// is not a single path segment cannot be addressed by the cluster
+		// routes, so fall back to the context name.
+		if customObj.CustomName != "" && ValidateCustomClusterName(customObj.CustomName) == nil {
 			name = customObj.CustomName
 		}
 	}
 
 	return name, nil
+}
+
+// ErrInvalidClusterName marks custom cluster names that are not a single
+// path segment.
+var ErrInvalidClusterName = errors.New("invalid cluster name")
+
+// ValidateCustomClusterName rejects custom cluster names that are not a
+// single URL path segment. Cluster API routes address clusters by name in
+// one path segment, so a name containing a separator (or "." / "..") would
+// make the cluster unreachable through those routes.
+func ValidateCustomClusterName(name string) error {
+	if name == "" {
+		return nil
+	}
+	if name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
+		return fmt.Errorf("%w: %q: must not contain path separators", ErrInvalidClusterName, name)
+	}
+	return nil
 }
 
 // EffectiveContextName returns the public store name, including a configured

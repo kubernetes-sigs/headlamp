@@ -4591,6 +4591,11 @@ func (c *HeadlampConfig) renameCluster(w http.ResponseWriter, r *http.Request) {
 	}, nil, "Completed renameCluster request")
 }
 
+// isInvalidClusterNameError reports whether err is a rejected custom cluster name.
+func isInvalidClusterNameError(err error) bool {
+	return errors.Is(err, kubeconfig.ErrInvalidClusterName)
+}
+
 // handleClusterRename renames the stored kubeconfig context for clusterName as
 // requested in reqBody, setting the Headlamp custom name in the file that
 // defines it. On success it writes 201 with the updated client configuration.
@@ -4620,6 +4625,10 @@ func (c *HeadlampConfig) handleClusterRename(w http.ResponseWriter, r *http.Requ
 	}
 
 	err = policy.ModifyConfigFile(path, stored.Source, func(config *api.Config, _ int) error {
+		if err := kubeconfig.ValidateCustomClusterName(reqBody.NewClusterName); err != nil {
+			return err
+		}
+
 		if !CheckUniqueName(config.Contexts, clusterName, reqBody.NewClusterName, contextName) {
 			return duplicateName
 		}
@@ -4646,7 +4655,7 @@ func (c *HeadlampConfig) handleClusterRename(w http.ResponseWriter, r *http.Requ
 		switch {
 		case errors.Is(err, kubeconfig.ErrKubeconfigRollbackFailed):
 			status = http.StatusInternalServerError
-		case errors.Is(err, duplicateName):
+		case errors.Is(err, duplicateName), isInvalidClusterNameError(err):
 			status = http.StatusBadRequest
 		case errors.Is(err, kubeconfig.ErrContextExists):
 			status = http.StatusConflict

@@ -24,6 +24,7 @@ import (
 
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/cache"
 	"github.com/kubernetes-sigs/headlamp/backend/pkg/kubeconfig"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/clientcmd/api"
@@ -459,6 +460,38 @@ func TestAddContextWithHeadlampInfo(t *testing.T) {
 	_, err = store.GetContext("original-name")
 	require.Error(t, err)
 	require.Equal(t, cache.ErrNotFound, err)
+}
+
+func TestAddContextWithInvalidCustomNameFallsBackToContextName(t *testing.T) {
+	store := kubeconfig.NewContextStore()
+
+	customInfo := kubeconfig.CustomObject{
+		CustomName: "team/prod",
+	}
+
+	ctx := &kubeconfig.Context{
+		Name: "original-name",
+		KubeContext: &api.Context{
+			Extensions: map[string]runtime.Object{
+				"headlamp_info": &customInfo,
+			},
+		},
+	}
+
+	require.NoError(t, store.AddContext(ctx))
+
+	savedCtx, err := store.GetContext("original-name")
+	require.NoError(t, err)
+	assert.Equal(t, "original-name", savedCtx.Name)
+}
+
+func TestValidateCustomClusterName(t *testing.T) {
+	for _, name := range []string{"", "my-cluster", "my cluster", "v1.2"} {
+		assert.NoError(t, kubeconfig.ValidateCustomClusterName(name), name)
+	}
+	for _, name := range []string{"team/prod", "team\\prod", ".", ".."} {
+		assert.Error(t, kubeconfig.ValidateCustomClusterName(name), name)
+	}
 }
 
 func TestContextStoreAddContextsIfAbsentRejectsDuplicateBatchNames(t *testing.T) {
