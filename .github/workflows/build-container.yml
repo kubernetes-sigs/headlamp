@@ -12,6 +12,7 @@ on:
     - '.github/**'
     - Dockerfile
     - Dockerfile.plugins
+    - 'container/**'
     - 'e2e-tests/**'
     - 'charts/**'
   push:
@@ -40,6 +41,8 @@ jobs:
           plugins/examples/pod-counter/package-lock.json
           plugins/headlamp-plugin/package-lock.json
           e2e-tests/package-lock.json
+    - name: Verify container plugin archive checksums
+      run: make test-fetch-plugins
     - name: Free disk space in the background
       # Deleting these preinstalled toolchains takes minutes, so it runs while the clusters
       # start and the plugin is built. "Wait for disk space cleanup" joins it before the

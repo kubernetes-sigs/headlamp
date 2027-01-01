@@ -488,6 +488,11 @@ image-verify-digests:
 	@echo "Verifying Docker image digests..."
 	@npm run image:verify-image-digests
 
+.PHONY: test-fetch-plugins
+test-fetch-plugins:
+	@echo "Checking container plugin archive checksums..."
+	@container/fetch-plugins.test.sh
+
 .PHONY: build-plugins-container
 # Set INSTALL_JOBS to limit how many example plugins install their dependencies in parallel.
 build-plugins-container:
