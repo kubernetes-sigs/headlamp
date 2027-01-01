@@ -318,6 +318,48 @@ describe('ActionsNotifier', () => {
       expect(mockCloseSnackbar).toHaveBeenCalledWith(firstKey);
     });
 
+    describe('when another action updates', () => {
+      const restart: ClusterAction = {
+        id: 'restart',
+        message: 'Restarting deployment...',
+        url: '/deployments',
+      };
+      const save: ClusterAction = { id: 'save', message: 'Applying changes...' };
+
+      function renderThenUpdate(updated: { [id: string]: ClusterAction }) {
+        const { rerender } = renderPure({ restart });
+        expect(history.location.pathname).toBe('/deployments');
+        act(() => history.push('/configmaps'));
+        rerender(
+          <Router history={history}>
+            <PureActionsNotifier clusterActions={updated} dispatch={vi.fn()} />
+          </Router>
+        );
+      }
+
+      it('does not navigate again for an action that did not change', () => {
+        renderThenUpdate({ restart, save });
+
+        expect(history.location.pathname).toBe('/configmaps');
+      });
+
+      it('keeps the snackbar of an action that did not change', () => {
+        renderThenUpdate({ restart, save });
+
+        expect(mockEnqueueSnackbar).toHaveBeenCalledTimes(2);
+        expect(mockCloseSnackbar).not.toHaveBeenCalled();
+      });
+
+      it('still navigates when the action itself changes', () => {
+        renderThenUpdate({
+          restart: { ...restart, state: 'error', message: 'Failed', url: '/error-path' },
+          save,
+        });
+
+        expect(history.location.pathname).toBe('/error-path');
+      });
+    });
+
     it('dismisses all open snackbars upon unmount', () => {
       const { unmount } = renderPure({
         actionA: {
