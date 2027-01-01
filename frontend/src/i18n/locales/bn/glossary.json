@@ -337,6 +337,8 @@
   "Upper Bound": "উচ্চ সীমা",
   "Uptime": "আপটাইম",
   "VPAs": "VPAs",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "Validating Webhook Configurations": "Validating Webhook কনফিগারেশন",
   "Verbs": "Verbs",
   "Vertical Pod Autoscaler is not enabled. <1>Learn More</1>": "Vertical Pod Autoscaler সক্রিয় নয়। <1>আরও জানুন</1>",

@@ -337,6 +337,8 @@
   "Upper Bound": "상한",
   "Uptime": "업타임",
   "VPAs": "수직 자동 확장(VPA)",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "Validating Webhook Configurations": "검증 웹훅 구성",
   "Verbs": "동작",
   "Vertical Pod Autoscaler is not enabled. <1>Learn More</1>": "수직 파드 자동 확장기가 활성화되지 않았습니다. <1>자세히 알아보기</1>",

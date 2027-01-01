@@ -337,6 +337,8 @@
   "Upper Bound": "अपर बाउंड",
   "Uptime": "अपटाइम",
   "VPAs": "VPAs",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "Validating Webhook Configurations": "वैलिडेटिंग वेबहुक कॉन्फिगरेशन्स",
   "Verbs": "वर्ब्स",
   "Vertical Pod Autoscaler is not enabled. <1>Learn More</1>": "वर्टिकल Pod ऑटोस्केलर सक्षम नहीं है। <1>अधिक जानें</1>",

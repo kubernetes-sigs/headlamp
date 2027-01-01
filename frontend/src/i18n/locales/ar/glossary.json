@@ -337,6 +337,8 @@
   "Upper Bound": "الحد الأعلى",
   "Uptime": "مدة التشغيل",
   "VPAs": "المقاييس العمودية للـ Pods",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "Validating Webhook Configurations": "إعدادات Webhook التحققية",
   "Verbs": "الأفعال",
   "Vertical Pod Autoscaler is not enabled. <1>Learn More</1>": "لم يتم تفعيل VPA. <1>اعرف المزيد</1>",

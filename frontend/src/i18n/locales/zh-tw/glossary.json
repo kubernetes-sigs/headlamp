@@ -337,6 +337,8 @@
   "Upper Bound": "上限",
   "Uptime": "執行時間",
   "VPAs": "垂直 Pod 自動擴縮",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "Validating Webhook Configurations": "驗證 Webhook 設定",
   "Verbs": "動詞",
   "Vertical Pod Autoscaler is not enabled. <1>Learn More</1>": "垂直 Pod 自動擴縮並未啟用 <1>Learn More</1>",

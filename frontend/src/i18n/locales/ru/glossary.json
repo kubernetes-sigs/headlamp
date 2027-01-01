@@ -337,6 +337,8 @@
   "Upper Bound": "Верхняя граница",
   "Uptime": "Время работы",
   "VPAs": "VPA",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "Validating Webhook Configurations": "Конфигурации проверяющих веб-хуков",
   "Verbs": "Глаголы",
   "Vertical Pod Autoscaler is not enabled. <1>Learn More</1>": "Vertical Pod Autoscaler не включён. <1>Подробнее</1>",

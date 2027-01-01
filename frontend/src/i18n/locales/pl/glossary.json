@@ -337,6 +337,8 @@
   "Upper Bound": "Górna granica",
   "Uptime": "Czas pracy",
   "VPAs": "Umowy VPA",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "Validating Webhook Configurations": "Sprawdzanie poprawności konfiguracji elementu webhook",
   "Verbs": "Czasowniki",
   "Vertical Pod Autoscaler is not enabled. <1>Learn More</1>": "Pionowy autoskaler podów nie jest włączony. <1>Dowiedz się więcej</1>",

@@ -337,6 +337,8 @@
   "Upper Bound": "Bovengrens",
   "Uptime": "Uptime",
   "VPAs": "VPA's",
+  "Validating Admission Policies": "",
+  "Validating Admission Policy Bindings": "",
   "Validating Webhook Configurations": "Webhookconfiguraties valideren",
   "Verbs": "Werkwoorden",
   "Vertical Pod Autoscaler is not enabled. <1>Learn More</1>": "Verticale automatische schaalaanpassing van pods is niet ingeschakeld. <1>Meer informatie</1>",
