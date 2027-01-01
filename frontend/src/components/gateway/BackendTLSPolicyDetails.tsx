@@ -57,14 +57,30 @@ export default function BackendTLSPolicyDetails(props: { name?: string; namespac
             id: 'backendtlspolicy.validation',
             section: (
               <SectionBox title={t('TLS Validation')}>
-                {item.validation ? (
+                {item.validation?.hostname ||
+                item.validation?.caCertificateRefs?.length ||
+                item.validation?.wellKnownCACertificates ? (
                   <>
-                    <LabelListItem labels={[`${t('Hostname')}: ${item.validation.hostname}`]} />
-                    <LabelListItem
-                      labels={item.validation.caCertificateRefs.map(ref =>
-                        ref.name ? `${ref.kind} (${ref.name})` : `${ref.kind}`
+                    {item.validation.hostname && (
+                      <LabelListItem labels={[`${t('Hostname')}: ${item.validation.hostname}`]} />
+                    )}
+                    {item.validation.wellKnownCACertificates && (
+                      <LabelListItem
+                        labels={[
+                          `${t('Well-known CA Certificates')}: ${
+                            item.validation.wellKnownCACertificates
+                          }`,
+                        ]}
+                      />
+                    )}
+                    {item.validation.caCertificateRefs &&
+                      item.validation.caCertificateRefs.length > 0 && (
+                        <LabelListItem
+                          labels={item.validation.caCertificateRefs.map(ref =>
+                            ref.name ? `${ref.kind} (${ref.name})` : `${ref.kind}`
+                          )}
+                        />
                       )}
-                    />
                   </>
                 ) : (
                   <EmptyContent>{t('No validation settings')}</EmptyContent>

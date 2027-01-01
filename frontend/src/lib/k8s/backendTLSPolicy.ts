@@ -34,11 +34,12 @@ export interface BackendTLSPolicyTargetRef {
  * @see {@link https://gateway-api.sigs.k8s.io/reference/api-spec/main/spec/#backendtlspolicyvalidation}
  */
 export interface BackendTLSPolicyValidation {
-  caCertificateRefs: {
+  caCertificateRefs?: {
     group: string;
     kind: string;
     name: string;
   }[];
+  wellKnownCACertificates?: string;
   hostname: string;
 }
 
