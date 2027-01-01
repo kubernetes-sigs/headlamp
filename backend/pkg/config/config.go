@@ -316,6 +316,28 @@ func (c *Config) Validate() error {
 	return nil
 }
 
+func (c *Config) validateBaseURL() error {
+	if c.BaseURL == "" {
+		return nil
+	}
+
+	if !strings.HasPrefix(c.BaseURL, "/") {
+		return errors.New("base-url needs to start with a '/' or be empty")
+	}
+
+	if strings.HasPrefix(c.BaseURL, "//") || strings.ContainsAny(c.BaseURL, "?# \t\r\n") {
+		return errors.New("base-url must be a path without a query, fragment or whitespace")
+	}
+
+	for _, segment := range strings.Split(c.BaseURL, "/") {
+		if segment == "." || segment == ".." {
+			return errors.New("base-url must not contain dot segments")
+		}
+	}
+
+	return nil
+}
+
 // validateTTLAndCache ensures session-ttl and cache-max-clientsets are within valid bounds.
 func (c *Config) validateTTLAndCache() error {
 	if c.SessionTTL <= 0 {
