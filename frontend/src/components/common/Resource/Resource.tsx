@@ -80,7 +80,7 @@ import { useObjectEvents } from '../ObjectEventList';
 import PasswordForm from '../PasswordForm';
 import { LightTooltip } from '../Tooltip';
 import { metadataStyles } from '.';
-import A8RInfo from './A8RInfo';
+import A8RInfo, { getA8RMetadata } from './A8RInfo';
 import { MainInfoSection, MainInfoSectionProps } from './MainInfoSection/MainInfoSection';
 import { MainInfoHeader } from './MainInfoSection/MainInfoSectionHeader';
 import { MetadataDictGrid, MetadataDisplay } from './MetadataDisplay';
@@ -317,11 +317,10 @@ export function DetailsGrid<T extends KubeObjectClass>(props: DetailsGridProps<T
     });
   }
 
-  // a8r.io Metadata section — rendered for any resource that carries a8r.io/* annotations
+  // a8r.io Metadata section — rendered for any resource with a8r.io/* annotations A8RInfo can show
   if (item) {
     const annotations = item.metadata?.annotations ?? {};
-    const hasA8r = Object.keys(annotations).some(key => key.startsWith('a8r.io/'));
-    if (hasA8r) {
+    if (getA8RMetadata(annotations).length > 0) {
       sections.push({
         id: 'headlamp.a8r-info',
         section: (
