@@ -567,6 +567,30 @@ describe('PodDetails resources', () => {
       expect.arrayContaining([expect.objectContaining({ id: 'headlamp.pod-resources' })])
     );
   });
+
+  it('renders safely when spec and status are absent on a partial event object', () => {
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-pod' }} urlPrefix="/c/main/pods">
+        <PodDetails name="test-pod" namespace="default" />
+      </TestContext>
+    );
+
+    const partialPod = {
+      kind: 'Pod',
+      metadata: {
+        name: 'test-pod',
+        namespace: 'default',
+      },
+      cluster: 'main',
+      resourceClaims: [],
+    };
+
+    expect(() => capturedExtraInfo!(partialPod)).not.toThrow();
+    const sections = capturedExtraSections!(partialPod, { events: [] });
+    expect(sections).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'headlamp.pod-resources' })])
+    );
+  });
 });
 
 describe('PodLogViewer prettifyLogs persistence', () => {
