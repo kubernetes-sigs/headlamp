@@ -58,8 +58,8 @@ export const categoriesConfig: ResourceCategory[] = [
     label: 'Network',
     icon: 'mdi:folder-network-outline',
     description: 'Network connectivity and exposure',
-    apiGroups: ['networking.k8s.io'],
-    coreKinds: ['Service', 'Endpoints', 'EndpointSlice'],
+    apiGroups: ['networking.k8s.io', 'discovery.k8s.io'],
+    coreKinds: ['Service', 'Endpoints'],
   },
   {
     label: 'Security',
