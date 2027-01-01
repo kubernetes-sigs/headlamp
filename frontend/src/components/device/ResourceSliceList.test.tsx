@@ -31,6 +31,7 @@ const { mockListView, mockPoolStatusClusters } = vi.hoisted(() => ({
 vi.mock('../../lib/k8s/resourceAvailability', () => ({
   useClustersServing: (resourceClass: { kind: string }) =>
     resourceClass.kind === 'ResourcePoolStatusRequest' ? mockPoolStatusClusters() : undefined,
+  useClustersServingStatus: () => ({ clusters: undefined, isChecking: true }),
 }));
 
 vi.mock('../common/Resource/ResourceListView', () => ({

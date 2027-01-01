@@ -34,6 +34,7 @@
   "Certificate Signing Requests": "طلبات توقيع الشهادات",
   "Checking if JobSet is enabled…": "جارٍ التحقق من تفعيل مجموعة الوظائف…",
   "Checking if Vertical Pod Autoscaler is enabled…": "جارٍ التحقق من تفعيل VPA…",
+  "Checking the other clusters for Vertical Pod Autoscaler…": "",
   "Claim": "المطالبة",
   "Class Name": "اسم الفئة",
   "Client Config: Ca Bundle": "إعداد العميل: حزمة CA",

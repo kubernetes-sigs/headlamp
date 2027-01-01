@@ -34,6 +34,7 @@
   "Certificate Signing Requests": "인증서 서명 요청",
   "Checking if JobSet is enabled…": "잡셋 활성화 여부 확인 중…",
   "Checking if Vertical Pod Autoscaler is enabled…": "수직 파드 자동 확장기 활성화 여부 확인 중…",
+  "Checking the other clusters for Vertical Pod Autoscaler…": "",
   "Claim": "클레임",
   "Class Name": "클래스 이름",
   "Client Config: Ca Bundle": "클라이언트 구성: CA Bundle",

@@ -34,6 +34,7 @@
   "Certificate Signing Requests": "",
   "Checking if JobSet is enabled…": "",
   "Checking if Vertical Pod Autoscaler is enabled…": "Kontroluje se, zda je povoleno automatické vertikální škálování podů...",
+  "Checking the other clusters for Vertical Pod Autoscaler…": "",
   "Claim": "Deklarace identity",
   "Class Name": "Název třídy",
   "Client Config: Ca Bundle": "Konfigurace klienta: svazek certifikátů certifikační autority (CA)",

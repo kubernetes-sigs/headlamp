@@ -14,35 +14,43 @@
  * limitations under the License.
  */
 
-import { render, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getCluster } from '../../lib/cluster';
+import VPA from '../../lib/k8s/vpa';
 import { TestContext } from '../../test';
 import VpaList from './List';
 
-const { mockListView } = vi.hoisted(() => ({
-  mockListView: vi.fn(),
-}));
-
-vi.mock('../../lib/k8s/vpa', () => ({
-  default: { kind: 'VerticalPodAutoscaler', isEnabled: () => Promise.resolve(true) },
-}));
-
-// Only the list view is under test, not the "checking if enabled" placeholder.
-vi.mock('../common/SectionBox', () => ({ default: () => null }));
+const { mockListView } = vi.hoisted(() => ({ mockListView: vi.fn() }));
 
 vi.mock('../common/Resource/ResourceListView', () => ({
   default: (props: any) => {
     mockListView(props);
-    return null;
+    return <div data-testid="vpa-list" />;
   },
 }));
 
-async function renderColumns() {
+// SectionBox needs the app theme, which is not relevant here.
+vi.mock('../common/SectionBox', () => ({
+  default: ({ children }: any) => <div>{children}</div>,
+}));
+
+function renderList(clusterParam: string) {
+  // getCluster() reads window.location rather than the router, so keep them in sync.
+  window.history.pushState({}, '', `/c/${clusterParam}`);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <TestContext>
-      <VpaList />
-    </TestContext>
+    <QueryClientProvider client={queryClient}>
+      <TestContext urlPrefix="/c" routerMap={{ cluster: clusterParam }}>
+        <VpaList />
+      </TestContext>
+    </QueryClientProvider>
   );
+}
+
+async function renderColumns() {
+  renderList('cluster-b');
   await waitFor(() => expect(mockListView).toHaveBeenCalled());
   return mockListView.mock.calls[0][0].columns;
 }
@@ -57,8 +65,74 @@ function sortedNames(columns: any[], id: string, items: ReturnType<typeof vpa>[]
 }
 
 describe('VpaList', () => {
+  let clustersWithVpa: string[];
+
   beforeEach(() => {
     mockListView.mockReset();
+    clustersWithVpa = ['cluster-b'];
+    // Like the real isEnabled(), fall back to the cluster in the URL when none is passed.
+    vi.spyOn(VPA, 'isEnabled').mockImplementation(async cluster =>
+      clustersWithVpa.includes(cluster ?? getCluster() ?? '')
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.history.pushState({}, '', '/');
+  });
+
+  it('lists VPAs when only a later selected cluster has VPA installed', async () => {
+    renderList('cluster-a+cluster-b');
+
+    expect(await screen.findByTestId('vpa-list')).toBeInTheDocument();
+    expect(screen.queryByText(/not enabled/)).not.toBeInTheDocument();
+  });
+
+  it('lists only from the clusters that have VPA installed', async () => {
+    renderList('cluster-a+cluster-b');
+
+    await screen.findByTestId('vpa-list');
+    expect(mockListView.mock.calls.at(-1)![0].clusters).toEqual(['cluster-b']);
+  });
+
+  it('lists VPAs for a single cluster that has VPA installed', async () => {
+    renderList('cluster-b');
+
+    expect(await screen.findByTestId('vpa-list')).toBeInTheDocument();
+  });
+
+  it('shows the not enabled message when no selected cluster has VPA installed', async () => {
+    clustersWithVpa = [];
+    renderList('cluster-a+cluster-b');
+
+    await waitFor(() => expect(screen.getByText(/not enabled/)).toBeInTheDocument());
+    expect(screen.queryByTestId('vpa-list')).not.toBeInTheDocument();
+  });
+
+  it('shows progress and leaves out Create until every selected cluster has answered', async () => {
+    let answerA: (served: boolean) => void = () => {};
+    vi.spyOn(VPA, 'isEnabled').mockImplementation(cluster =>
+      cluster === 'cluster-a'
+        ? new Promise<boolean>(resolve => {
+            answerA = resolve;
+          })
+        : Promise.resolve(true)
+    );
+    renderList('cluster-a+cluster-b');
+
+    expect(await screen.findByTestId('vpa-list')).toBeInTheDocument();
+    expect(screen.getByTestId('vpa-checking-clusters')).toBeInTheDocument();
+    // An empty list of side actions leaves out the Create button.
+    expect(mockListView.mock.calls.at(-1)![0].headerProps).toEqual({ titleSideActions: [] });
+
+    act(() => answerA(true));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('vpa-checking-clusters')).not.toBeInTheDocument()
+    );
+    const props = mockListView.mock.calls.at(-1)![0];
+    expect(props.headerProps).toBeUndefined();
+    expect(props.clusters).toEqual(['cluster-a', 'cluster-b']);
   });
 
   it('sorts the CPU column by the recommended amount, not as text', async () => {

@@ -34,6 +34,7 @@
   "Certificate Signing Requests": "",
   "Checking if JobSet is enabled…": "",
   "Checking if Vertical Pod Autoscaler is enabled…": "正在确认垂直 Pod 自动扩缩启动中...",
+  "Checking the other clusters for Vertical Pod Autoscaler…": "",
   "Claim": "宣告",
   "Class Name": "类别名称",
   "Client Config: Ca Bundle": "客户端设置: Ca Bundle",

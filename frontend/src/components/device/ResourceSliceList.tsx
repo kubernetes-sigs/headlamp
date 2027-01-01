@@ -15,7 +15,7 @@
  */
 
 import { useTranslation } from 'react-i18next';
-import { useClustersServing } from '../../lib/k8s/resourceAvailability';
+import { useClustersServing, useClustersServingStatus } from '../../lib/k8s/resourceAvailability';
 import ResourcePoolStatusRequest from '../../lib/k8s/resourcePoolStatusRequest';
 import ResourceSlice from '../../lib/k8s/resourceSlice';
 import Link from '../common/Link';
@@ -24,7 +24,9 @@ import ResourceSliceNode from './ResourceSliceNode';
 
 export default function ResourceSliceList() {
   const { t } = useTranslation(['glossary', 'translation']);
-  const servingClusters = useClustersServing(ResourceSlice);
+  // No create action until every selected cluster has answered, since it could only
+  // target the first cluster known so far.
+  const { clusters: servingClusters, isChecking } = useClustersServingStatus(ResourceSlice);
   const poolStatusClusters = useClustersServing(ResourcePoolStatusRequest);
 
   return (
@@ -32,7 +34,9 @@ export default function ResourceSliceList() {
       title={t('glossary|Resource Slices')}
       resourceClass={ResourceSlice}
       clusters={servingClusters}
-      headerProps={servingClusters === undefined ? { titleSideActions: [] } : undefined}
+      headerProps={
+        servingClusters === undefined || isChecking ? { titleSideActions: [] } : undefined
+      }
       columns={[
         'name',
         'cluster',

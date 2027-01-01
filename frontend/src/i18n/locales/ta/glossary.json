@@ -34,6 +34,7 @@
   "Certificate Signing Requests": "",
   "Checking if JobSet is enabled…": "",
   "Checking if Vertical Pod Autoscaler is enabled…": "வெர்டிக்கல் பாட் ஆட்டோஸ்கேலர் இயக்கப்பட்டிருக்கிறதா என்று சரிபார்க்கிறது...",
+  "Checking the other clusters for Vertical Pod Autoscaler…": "",
   "Claim": "கிளெயிம்",
   "Class Name": "கிளாஸ் பெயர்",
   "Client Config: Ca Bundle": "கிளையன்ட் கான்ஃபிக்: சிஏ பண்டில்",
