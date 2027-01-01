@@ -555,9 +555,23 @@ function CreateNewForm() {
                             size="small"
                             value={yamlUrl}
                             onChange={e => setYamlUrl(e.target.value)}
+                            onKeyDown={e => {
+                              // Enter also confirms text in an input method editor (IME).
+                              // Some browsers only mark that key press with keyCode 229.
+                              if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                                return;
+                              }
+                              // Enter would otherwise submit the whole form instead of loading.
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                if (!isLoadingFromUrl && yamlUrl.trim()) {
+                                  loadFromUrl();
+                                }
+                              }
+                            }}
                             error={!!errors.url}
                             helperText={errors.url}
-                            disabled={isLoadingFromUrl}
+                            InputProps={{ readOnly: isLoadingFromUrl }}
                           />
                           <Button
                             variant="contained"
