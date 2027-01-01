@@ -27,6 +27,7 @@ import { getMainNode } from '../graph/graphGrouping';
 import { useGraphView, useNode } from '../graphViewContext';
 import { KubeIcon } from '../kubeIcon/KubeIcon';
 import { NodeGlance } from '../KubeObjectGlance/NodeGlance';
+import { ClusterLabel } from './ClusterLabel';
 import { GroupNodeComponent } from './GroupNode';
 import { getGraphNodeStatus } from './KubeObjectStatus';
 
@@ -152,14 +153,14 @@ const Subtitle = styled('div')({
   fontSize: 14,
 });
 
-const Title = styled('div')({
+const Title = styled('div')<{ maxLines: number }>(({ maxLines }) => ({
   whiteSpace: 'normal',
   wordBreak: 'break-word',
   display: '-webkit-box',
-  WebkitLineClamp: 2,
+  WebkitLineClamp: maxLines,
   WebkitBoxOrient: 'vertical',
   overflow: 'hidden',
-});
+}));
 
 const EXPAND_DELAY = 450;
 
@@ -303,7 +304,11 @@ export const KubeObjectNodeComponent = memo(({ id }: NodeProps) => {
         {icon}
         <LabelContainer className="label-container" isCollapsed={isCollapsed}>
           <Subtitle>{subtitle}</Subtitle>
-          <Title className="node-title">{label}</Title>
+          {/* The cluster takes the second line of the name, so that both fit in the card. */}
+          <Title className="node-title" maxLines={node.cluster ? 1 : 2}>
+            {label}
+          </Title>
+          {node.cluster && <ClusterLabel cluster={node.cluster} />}
         </LabelContainer>
       </TextContainer>
       {isExpanded && <NodeGlance node={node} />}

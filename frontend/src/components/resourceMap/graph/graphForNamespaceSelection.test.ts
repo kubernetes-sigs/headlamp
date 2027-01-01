@@ -24,6 +24,7 @@ vi.mock('./graphSimplification', () => ({
 
 describe('getGraphForNamespaceSelection', () => {
   const namespace = {
+    cluster: 'cluster-a',
     metadata: { name: 'selected', uid: 'selected-namespace-uid' },
   } as Namespace;
 
@@ -32,7 +33,7 @@ describe('getGraphForNamespaceSelection', () => {
 
   beforeEach(() => vi.clearAllMocks());
 
-  it('passes the namespace name for a selected Namespace UID', () => {
+  it('passes the namespace name and cluster for a selected Namespace UID', () => {
     getGraphForNamespaceSelection(
       filteredGraph,
       simplifiedGraph,
@@ -43,7 +44,8 @@ describe('getGraphForNamespaceSelection', () => {
     expect(getGraphForSelectedNamespace).toHaveBeenCalledWith(
       filteredGraph,
       simplifiedGraph,
-      namespace.metadata.name
+      namespace.metadata.name,
+      'cluster-a'
     );
   });
 
@@ -53,24 +55,32 @@ describe('getGraphForNamespaceSelection', () => {
     expect(getGraphForSelectedNamespace).toHaveBeenCalledWith(
       filteredGraph,
       simplifiedGraph,
+      undefined,
       undefined
     );
   });
 
   it('does not scope to a namespace placeholder without a uid when nothing is selected', () => {
-    const placeholder = { metadata: { name: 'forbidden' } } as Namespace;
+    const placeholder = {
+      cluster: 'cluster-a',
+      metadata: { name: 'forbidden' },
+    } as Namespace;
 
     getGraphForNamespaceSelection(filteredGraph, simplifiedGraph, [placeholder], undefined);
 
     expect(getGraphForSelectedNamespace).toHaveBeenCalledWith(
       filteredGraph,
       simplifiedGraph,
+      undefined,
       undefined
     );
   });
 
-  it('drills into a selected namespace placeholder by its group id', () => {
-    const placeholder = { metadata: { name: 'forbidden' } } as Namespace;
+  it('drills into a selected namespace placeholder by its group id in one cluster', () => {
+    const placeholder = {
+      cluster: 'cluster-a',
+      metadata: { name: 'forbidden' },
+    } as Namespace;
 
     getGraphForNamespaceSelection(
       filteredGraph,
@@ -82,7 +92,30 @@ describe('getGraphForNamespaceSelection', () => {
     expect(getGraphForSelectedNamespace).toHaveBeenCalledWith(
       filteredGraph,
       simplifiedGraph,
-      'forbidden'
+      'forbidden',
+      'cluster-a'
+    );
+  });
+
+  it('drills into a selected namespace placeholder by its group id in several clusters', () => {
+    const placeholder = {
+      cluster: 'cluster-a',
+      metadata: { name: 'forbidden' },
+    } as Namespace;
+
+    getGraphForNamespaceSelection(
+      filteredGraph,
+      simplifiedGraph,
+      [namespace, placeholder],
+      'Namespace-forbidden/cluster-a',
+      true
+    );
+
+    expect(getGraphForSelectedNamespace).toHaveBeenCalledWith(
+      filteredGraph,
+      simplifiedGraph,
+      'forbidden',
+      'cluster-a'
     );
   });
 
@@ -91,12 +124,14 @@ describe('getGraphForNamespaceSelection', () => {
       filteredGraph,
       simplifiedGraph,
       [namespace],
-      'Namespace-selected'
+      'Namespace-selected/cluster-a',
+      true
     );
 
     expect(getGraphForSelectedNamespace).toHaveBeenCalledWith(
       filteredGraph,
       simplifiedGraph,
+      undefined,
       undefined
     );
   });

@@ -195,6 +195,23 @@ describe('applyGraphLayout', () => {
     ]);
   });
 
+  it('leaves room for the cluster name above connected nodes', async () => {
+    const group = (id: string, cluster?: string): GraphNode => ({
+      id,
+      cluster,
+      nodes: [{ id: `${id}-a` }, { id: `${id}-b` }],
+      edges: [{ id: `${id}-edge`, source: `${id}-a`, target: `${id}-b` }],
+    });
+    mocks.layout.mockImplementation(async elkGraph => elkGraph);
+    const { applyGraphLayout } = await import('./graphLayout');
+
+    await applyGraphLayout({ id: 'root', nodes: [group('with', 'cluster-b'), group('no')] }, 1.5);
+
+    const [withCluster, withoutCluster] = mocks.layout.mock.calls[0][0].children;
+    expect(withCluster.layoutOptions['elk.padding']).toContain('top=48');
+    expect(withoutCluster.layoutOptions['elk.padding']).toContain('top=16');
+  });
+
   it('converts collapsed groups to fixed leaf nodes without children or edges', async () => {
     const graph: GraphNode = {
       id: 'root',
@@ -391,6 +408,12 @@ describe('getGraphCacheKey', () => {
   it('should produce different keys when aspect ratio changes', () => {
     const graph = makeGraph([{ id: 'a' }]);
     expect(getGraphCacheKey(graph, 1.5)).not.toBe(getGraphCacheKey(graph, 1.6));
+  });
+
+  it('should produce different keys when a cluster name appears', () => {
+    const graph1: GraphNode = { id: 'root', nodes: [{ id: 'a' }] };
+    const graph2: GraphNode = { id: 'root', nodes: [{ id: 'a', cluster: 'cluster-b' }] };
+    expect(getGraphCacheKey(graph1, 1.5)).not.toBe(getGraphCacheKey(graph2, 1.5));
   });
 
   it('should produce different keys when node beyond position 100 changes', () => {

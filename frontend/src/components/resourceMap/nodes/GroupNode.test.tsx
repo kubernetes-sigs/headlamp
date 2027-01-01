@@ -28,6 +28,13 @@ vi.mock('../graphViewContext', () => ({
   useNode: () => mocks.node,
 }));
 
+vi.mock('../../../helpers/useClusterPresentation', () => ({
+  useClusterPresentation: () => ({
+    clusters: [],
+    getLabel: (key: string) => ({ name: key === 'cluster-b' ? 'Production' : key }),
+  }),
+}));
+
 vi.mock('../kubeIcon/KubeIcon', () => ({
   KubeIcon: ({ apiGroup, height, kind, width }: any) => (
     <span
@@ -74,6 +81,18 @@ describe('GroupNodeComponent', () => {
     expect(screen.getByTestId('kube-icon')).toHaveAttribute('data-kind', 'Deployment');
     expect(screen.getByTestId('kube-icon')).toHaveAttribute('data-width', '24px');
     expect(screen.getByTestId('kube-icon')).toHaveAttribute('data-height', '24px');
+  });
+
+  it("shows the display name of the group's cluster", () => {
+    mocks.node = { id: 'ns', label: 'default', subtitle: 'Namespace', cluster: 'cluster-b' };
+
+    render(<GroupNodeComponent id="ns" />);
+
+    expect(screen.getByText('Production')).toBeInTheDocument();
+    expect(screen.getByTestId('tooltip')).toHaveAttribute(
+      'data-title',
+      'Namespace default Production'
+    );
   });
 
   it('uses the core API group and supports a label without a subtitle', () => {

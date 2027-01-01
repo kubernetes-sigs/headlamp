@@ -22,6 +22,13 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key.split('|').at(-1) }),
 }));
 
+vi.mock('../../helpers/useClusterPresentation', () => ({
+  useClusterPresentation: () => ({
+    clusters: [],
+    getLabel: (key: string) => ({ name: key === 'cluster-b' ? 'Production' : key }),
+  }),
+}));
+
 vi.mock('./kubeIcon/KubeIcon', () => ({
   KubeIcon: ({ kind, apiGroup }: { kind: string; apiGroup: string }) => (
     <span data-testid="kube-icon">{`${kind}:${apiGroup}`}</span>
@@ -29,6 +36,18 @@ vi.mock('./kubeIcon/KubeIcon', () => ({
 }));
 
 describe('SelectionBreadcrumbs', () => {
+  it('shows the cluster of the selected group', () => {
+    const graph: GraphNode = {
+      id: 'root',
+      nodes: [{ id: 'ns', label: 'default', subtitle: 'Namespace', cluster: 'cluster-b' }],
+    };
+
+    render(<SelectionBreadcrumbs graph={graph} selectedNodeId="ns" onNodeClick={vi.fn()} />);
+
+    expect(screen.getByText('Production')).toBeInTheDocument();
+    expect(screen.getByLabelText('Namespace default Production')).toBeInTheDocument();
+  });
+
   it('renders the path to the selection and invokes clicks for ancestor nodes', () => {
     const onNodeClick = vi.fn();
     const graph: GraphNode = {
