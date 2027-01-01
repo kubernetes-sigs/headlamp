@@ -204,6 +204,24 @@ describe('CustomResourceDetails', () => {
     expect(screen.queryByText('Invalid Date')).not.toBeInTheDocument();
   });
 
+  it('shows an object printer column as JSON instead of "[object Object]"', async () => {
+    const mockCrd = setupMocks('v1');
+    mockCrd.jsonData.spec.versions[0].additionalPrinterColumns.push({
+      name: 'Details',
+      jsonPath: '.status',
+      type: 'string',
+    });
+
+    render(
+      <TestContext routerMap={{ crd: 'my-crd', namespace: 'default', crName: 'my-resource' }}>
+        <CustomResourceDetails crd="my-crd" crName="my-resource" namespace="default" />
+      </TestContext>
+    );
+
+    const detailsRow = await screen.findByTestId('extra-info-Details');
+    expect(detailsRow.querySelector('.info-value')).toHaveTextContent('{"phase":"Running"}');
+  });
+
   it('renders an empty state when makeCRClassOrNull() returns null (incomplete CRD spec, #4824)', async () => {
     const mockCrd = {
       metadata: { name: 'my-crd' },

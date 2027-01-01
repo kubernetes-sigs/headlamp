@@ -17,8 +17,22 @@
 import { JSONPath } from 'jsonpath-plus';
 import { localeDate } from '../../lib/util';
 
+/**
+ * Returns the text to show for a JSONPath result. Lists are joined with commas, and
+ * objects are shown as JSON, since toString() would give "[object Object]".
+ */
+export function printerValueToString(value: unknown): string {
+  if (Array.isArray(value)) {
+    return value.map(printerValueToString).join(',');
+  }
+  if (value !== null && typeof value === 'object') {
+    return JSON.stringify(value);
+  }
+  return String(value ?? '');
+}
+
 function getValueWithJSONPath(item: { jsonData: object }, jsonPath: string): string {
-  let value: string | undefined;
+  let value: unknown;
   try {
     // Extract the value from the json item
     value = JSONPath({ path: '$' + jsonPath, json: item.jsonData });
@@ -28,7 +42,7 @@ function getValueWithJSONPath(item: { jsonData: object }, jsonPath: string): str
 
   // Make sure the value will be represented in string form (to account for
   // e.g. cases where we may get an array).
-  return value?.toString() || '';
+  return printerValueToString(value);
 }
 
 /**
