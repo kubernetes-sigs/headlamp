@@ -651,4 +651,96 @@ describe('PodLogViewer prettifyLogs persistence', () => {
     );
     expect(anyWithPrettify).toBe(false);
   });
+
+  it('colorizes before unescaping when both Prettify and Format are enabled', async () => {
+    localStorage.setItem('headlamp.logs.prettifyLogs', JSON.stringify(true));
+
+    const write = vi.fn();
+    const clear = vi.fn();
+    let capturedOnLogs: ((payload: { logs: string[]; hasJsonLogs: boolean }) => void) | undefined;
+    let capturedDownloadLogs: string[] = [];
+
+    vi.resetModules();
+    vi.doMock('../globalSearch/useLocalStorageState', () => ({
+      useLocalStorageState: (key: string, defaultValue: any) => {
+        const stored = localStorage.getItem(key);
+        const value = stored !== null ? JSON.parse(stored) : defaultValue;
+        return [value, vi.fn()];
+      },
+    }));
+    vi.doMock('../common/LogViewer', () => ({
+      LogViewer: ({ xtermRef, topActions, logs }: any) => {
+        capturedDownloadLogs = logs ?? [];
+        if (xtermRef) {
+          xtermRef.current = { write, clear };
+        }
+        return (
+          <div data-testid="mock-log-viewer">
+            {topActions?.map((action: any, idx: number) => (
+              <div key={idx}>{action}</div>
+            ))}
+          </div>
+        );
+      },
+    }));
+
+    const { PodLogViewer } = await import('./Details');
+    const { ANSI_BLUE, ANSI_GREEN, ANSI_RESET } = await import('./jsonHandling');
+
+    const mockItem = {
+      getName: () => 'test-pod',
+      spec: {
+        containers: [{ name: 'nginx' }],
+        initContainers: [],
+        ephemeralContainers: [],
+      },
+      status: { containerStatuses: [] },
+      getLogs: vi.fn((...args: any[]) => {
+        capturedOnLogs = args[1];
+        return () => {};
+      }),
+    };
+
+    const { container } = render(
+      <TestContext routerMap={{}} urlPrefix="">
+        <PodLogViewer open item={mockItem as any} onClose={() => {}} />
+      </TestContext>
+    );
+
+    const prettyJson = `${JSON.stringify({ path: 'C:\\Users\\', next: 'ok' }, null, 2)}\n`;
+    const plainLine = 'C:\\temp\\new\n';
+    await act(async () => {
+      capturedOnLogs?.({ logs: [prettyJson, plainLine], hasJsonLogs: true });
+    });
+
+    const formatCheckbox = container.querySelector(
+      'input[name="formatJsonValues"]'
+    ) as HTMLInputElement;
+    expect(formatCheckbox).not.toBeNull();
+
+    write.mockClear();
+    await act(async () => {
+      formatCheckbox.click();
+    });
+
+    // Latest getLogs call must request formatJsonValues: false so colorization runs before unescaping
+    const lastCallOptions = mockItem.getLogs.mock.calls.at(-1)?.[2];
+    expect(lastCallOptions?.prettifyLogs).toBe(true);
+    expect(lastCallOptions?.formatJsonValues).toBe(false);
+
+    await act(async () => {
+      capturedOnLogs?.({ logs: [prettyJson, plainLine], hasJsonLogs: true });
+    });
+
+    const written = write.mock.calls.map(call => call[0]).join('');
+    expect(written).toContain(
+      `${ANSI_BLUE}"path"${ANSI_RESET}: ${ANSI_GREEN}"C:\\Users\\"${ANSI_RESET}`
+    );
+    expect(written).toContain(`${ANSI_BLUE}"next"${ANSI_RESET}: ${ANSI_GREEN}"ok"${ANSI_RESET}`);
+    expect(written).toContain('C:\\temp\\new\r\n');
+    expect(capturedDownloadLogs).toEqual([
+      '{\n  "path": "C:\\Users\\",\n  "next": "ok"\n}\n',
+      plainLine,
+    ]);
+  });
 });
