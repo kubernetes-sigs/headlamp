@@ -106,23 +106,33 @@ export function PureNamespacesAutocomplete({
         const joiner = ', ';
         const joinerLength = joiner.length;
         let joinnedNamespaces = 1;
-        const hiddenTags: string[] = [];
 
-        tags.slice(1).forEach(tag => {
+        for (const tag of tags.slice(1)) {
           if (namespacesToShow.length + tag.length + joinerLength <= maxNamespacesChars) {
             namespacesToShow += joiner + tag;
             joinnedNamespaces++;
           } else {
-            hiddenTags.push(tag);
+            // Stop at the first tag that does not fit so hidden tags stay in selection order.
+            break;
           }
-        });
+        }
+
+        const hiddenTags = tags.slice(joinnedNamespaces);
+        const isFirstTagTruncated = namespacesToShow.length > maxNamespacesChars;
+        const displayedNamespaces = isFirstTagTruncated
+          ? namespacesToShow.slice(0, maxNamespacesChars) + '…'
+          : namespacesToShow;
 
         return (
           <Typography style={{ overflowWrap: 'anywhere' }} ml={1}>
-            {namespacesToShow.length > maxNamespacesChars
-              ? namespacesToShow.slice(0, maxNamespacesChars) + '…'
-              : namespacesToShow}
-            {tags.length > joinnedNamespaces && (
+            {isFirstTagTruncated ? (
+              <Tooltip title={tags[0]} arrow placement="top">
+                <span>{displayedNamespaces}</span>
+              </Tooltip>
+            ) : (
+              displayedNamespaces
+            )}
+            {hiddenTags.length > 0 && (
               <>
                 <span>,&nbsp;</span>
                 <Tooltip
@@ -136,7 +146,7 @@ export function PureNamespacesAutocomplete({
                   arrow
                   placement="top"
                 >
-                  <b style={{ cursor: 'pointer' }}>{`+${tags.length - joinnedNamespaces}`}</b>
+                  <b style={{ cursor: 'pointer' }}>{`+${hiddenTags.length}`}</b>
                 </Tooltip>
               </>
             )}
