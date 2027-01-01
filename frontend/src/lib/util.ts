@@ -545,11 +545,8 @@ export function compareUnits(quantity1: string, quantity2: string) {
 }
 
 export function normalizeUnit(resourceType: string, quantity: string) {
-  let type = resourceType;
-
-  if (type.includes('.')) {
-    type = type.split('.')[1];
-  }
+  // Keep the full domain of extended resources such as requests.cpu.example.com/devices.
+  const type = resourceType.replace(/^(requests|limits)\./, '');
 
   let normalizedQuantity = '';
   let bytes = 0;

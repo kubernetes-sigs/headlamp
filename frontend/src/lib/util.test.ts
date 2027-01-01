@@ -291,6 +291,16 @@ describe('timeAgo', () => {
 });
 
 describe('normalizeUnit', () => {
+  it('keeps extended resource counts when a domain starts with cpu or memory', () => {
+    expect(normalizeUnit('requests.cpu.example.com/devices', '2')).toBe('2');
+    expect(normalizeUnit('requests.memory.example.com/devices', '4')).toBe('4');
+  });
+
+  it('formats native request and limit quantities', () => {
+    expect(normalizeUnit('requests.cpu', '500m')).toBe('0.5 cores');
+    expect(normalizeUnit('limits.memory', '1Gi')).toBe('1.07 GB');
+  });
+
   describe('memory — binary units', () => {
     it('converts Ki (kibibytes)', () => {
       expect(normalizeUnit('memory', '1Ki')).toBe('1.02 KB');
