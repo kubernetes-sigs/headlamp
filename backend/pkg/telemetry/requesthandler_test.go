@@ -197,6 +197,27 @@ func TestRecordError(t *testing.T) {
 	})
 }
 
+func TestRecordErrorWithoutMetrics(t *testing.T) {
+	sr, tp := setupTracingProvider(t)
+	originalTP := otel.GetTracerProvider()
+
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(originalTP)
+	})
+
+	handler := tel.NewRequestHandler(&tel.Telemetry{}, nil)
+	_, span := testSpan()
+	handler.RecordError(span, errors.New("test error"), "metrics unavailable")
+	span.End()
+
+	spans := sr.Ended()
+	require.Len(t, spans, 1)
+	require.NotEmpty(t, spans[0].Events(), "error should be recorded on the span without metrics")
+	assert.Equal(t, codes.Error, spans[0].Status().Code)
+	assert.Equal(t, "metrics unavailable", spans[0].Status().Description)
+}
+
 func TestRecordDuration(t *testing.T) {
 	t.Run("records duration without attributes", func(t *testing.T) {
 		metrics := setupMetrics(t)

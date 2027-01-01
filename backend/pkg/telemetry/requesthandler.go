@@ -62,7 +62,7 @@ func (h *RequestHandler) RecordError(span trace.Span, err error, msg string) {
 		return
 	}
 
-	if h.metrics != nil && span != nil {
+	if h.telemetry != nil && span != nil {
 		span.AddEvent(msg)
 		span.RecordError(err)
 		span.SetStatus(codes.Error, msg)
