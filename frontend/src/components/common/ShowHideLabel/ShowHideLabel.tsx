@@ -41,11 +41,11 @@ export default function ShowHideLabel(props: ShowHideLabelProps) {
       return ['', false];
     }
 
-    if (expanded) {
-      return [children, true];
-    }
+    const effectiveMaxChars = Math.max(0, maxChars);
+    const isLong = children.length > effectiveMaxChars;
+    const text = expanded || !isLong ? children : children.slice(0, effectiveMaxChars);
 
-    return [children.slice(0, Math.max(0, maxChars)), children.length > maxChars];
+    return [text, isLong];
   }, [children, expanded, maxChars]);
 
   if (!children) {
