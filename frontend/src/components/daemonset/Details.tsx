@@ -17,6 +17,7 @@
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import DaemonSet from '../../lib/k8s/daemonSet';
+import { matchExpressionSimplifier, matchLabelsSimplifier } from '../../lib/k8s/labelSelector';
 import {
   ContainersSection,
   DetailsGrid,
@@ -123,7 +124,17 @@ export default function DaemonSetDetails(props: {
           },
           {
             name: t('Selector'),
-            value: <MetadataDictGrid dict={item.spec?.selector?.matchLabels || {}} />,
+            value: (
+              <MetadataDictGrid
+                dict={
+                  [
+                    ...matchLabelsSimplifier(item.spec?.selector?.matchLabels),
+                    ...matchExpressionSimplifier(item.spec?.selector?.matchExpressions),
+                  ] as { [index: number]: string }
+                }
+                showKeys={false}
+              />
+            ),
           },
           {
             name: t('Node Selector'),

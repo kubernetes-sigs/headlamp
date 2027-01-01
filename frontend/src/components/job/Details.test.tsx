@@ -36,7 +36,7 @@ vi.mock('../common/Resource', () => ({
   LogsButton: () => null,
   ConditionsSection: () => null,
   ContainersSection: () => null,
-  MetadataDictGrid: () => null,
+  MetadataDictGrid: ({ dict }: any) => <div>{Object.values<string>(dict).join(' | ')}</div>,
   OwnedPodsSection: () => null,
 }));
 
@@ -108,6 +108,32 @@ describe('JobDetails', () => {
     expect(fieldNames.some((n: string) => n.includes('Duration'))).toBe(true);
     expect(fieldNames.some((n: string) => n.includes('Suspend'))).toBe(true);
     expect(fieldNames.some((n: string) => n.includes('Selector'))).toBe(true);
+  });
+
+  it('shows matchExpressions in the Selector row', () => {
+    const jobWithExpressions: any = {
+      ...fakeJob,
+      spec: {
+        ...fakeJob.spec,
+        selector: {
+          matchExpressions: [{ key: 'tier', operator: 'In', values: ['web', 'api'] }],
+        },
+      },
+    };
+
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'test-job' }}>
+        <JobDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const selectorField = props
+      .extraInfo(jobWithExpressions)
+      .find((f: any) => f.name.includes('Selector'));
+    const { getByText } = render(<>{selectorField.value}</>);
+
+    expect(getByText('tier in (api,web)')).toBeInTheDocument();
   });
 
   it('hides Status row when no conditions exist', () => {

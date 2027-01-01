@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import StatefulSet from '../../lib/k8s/statefulSet';
 import { TestContext } from '../../test';
@@ -31,7 +31,7 @@ vi.mock('../common/Resource', () => ({
   },
   ContainersSection: () => null,
   LogsButton: () => null,
-  MetadataDictGrid: () => null,
+  MetadataDictGrid: ({ dict }: any) => <div>{Object.values<string>(dict).join(' | ')}</div>,
   OwnedPodsSection: () => null,
   RevisionHistorySection: () => null,
   RollbackButton: () => null,
@@ -100,5 +100,29 @@ describe('StatefulSetDetails extraInfo and sections', () => {
     const selector = extraInfo.find((item: any) => item.name === 'Selector');
     expect(selector.value).toBeDefined();
     expect(selector.hide).toBeFalsy();
+  });
+
+  it('shows the selector row when the selector has only matchExpressions', () => {
+    render(
+      <TestContext>
+        <StatefulSetDetails name="test-ss" namespace="default" />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    const statefulSet = new StatefulSet({
+      apiVersion: 'apps/v1',
+      kind: 'StatefulSet',
+      metadata: { name: 'test-ss', namespace: 'default' },
+      spec: {
+        selector: { matchExpressions: [{ key: 'tier', operator: 'In', values: ['web'] }] },
+      },
+    } as any);
+
+    const selector = props.extraInfo(statefulSet).find((item: any) => item.name === 'Selector');
+    expect(selector.hide).toBeFalsy();
+
+    render(<>{selector.value}</>);
+    expect(screen.getByText('tier in (web)')).toBeInTheDocument();
   });
 });
