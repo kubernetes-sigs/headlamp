@@ -1628,6 +1628,31 @@ func TestValidateDynamicClusterAllowedPorts(t *testing.T) {
 	require.ErrorContains(t, err, "dynamic-cluster-allowed-ports")
 }
 
+func TestValidateAuthRateLimit(t *testing.T) {
+	conf, err := config.Parse([]string{"go run ./cmd"})
+	require.NoError(t, err)
+	assert.Equal(t, 300, conf.AuthRateLimit)
+	assert.Equal(t, 30, conf.AuthRateLimitBurst)
+	assert.Empty(t, conf.TrustedProxyCIDRs)
+
+	conf, err = config.Parse([]string{
+		"go run ./cmd", "--auth-rate-limit=0", "--trusted-proxy-cidrs=10.0.0.0/8, 192.168.0.1",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, conf.AuthRateLimit)
+
+	for _, args := range [][]string{
+		{"--auth-rate-limit=-1"},
+		{"--auth-rate-limit-burst=0"},
+		{"--trusted-proxy-cidrs=10.0.0.0/99"},
+		{"--trusted-proxy-cidrs=,"},
+		{"--trusted-proxy-cidrs=10.0.0.0/8,"},
+	} {
+		_, err := config.Parse(append([]string{"go run ./cmd"}, args...))
+		require.Error(t, err, args)
+	}
+}
+
 func TestValidateTLSPaths(t *testing.T) {
 	tlsTestDataPath := filepath.Join("..", "..", "cmd", "headlamp_testdata")
 	validCertPath := filepath.Join(tlsTestDataPath, "headlamp.crt")
