@@ -29,6 +29,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -83,6 +85,16 @@ const (
 // Watch watches the given path for changes and sends the events to the notify channel.
 // It runs until the provided context is cancelled.
 func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ...chan<- struct{}) {
+	var r chan<- struct{}
+	if len(ready) > 0 {
+		r = ready[0]
+	}
+
+	watch(ctx, watchPath, notify, subFolderWatchInterval, r)
+}
+
+// watch is Watch with the interval at which the path is walked again for new folders.
+func watch(ctx context.Context, watchPath string, notify chan<- string, interval time.Duration, ready chan<- struct{}) {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		logger.Log(logger.LevelError, nil, err, "creating watcher")
@@ -96,6 +108,8 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 	// One slot is enough: a request made during a scan stays queued for the next one.
 	rescan := make(chan struct{}, 1)
 
+	watched := newWatchedDirs()
+
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -105,12 +119,7 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 			}
 		}()
 
-		var r chan<- struct{}
-		if len(ready) > 0 {
-			r = ready[0]
-		}
-
-		periodicallyWatchSubfolders(ctx, watcher, notify, watchPath, subFolderWatchInterval, rescan, r)
+		watchSubfolders(ctx, watcher, watched, notify, watchPath, interval, rescan, ready)
 	}()
 
 	for {
@@ -129,7 +138,7 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 			}
 
 			select {
-			case notify <- event.Name + ":" + event.Op.String():
+			case notify <- watched.displayPath(event.Name) + ":" + event.Op.String():
 			case <-ctx.Done():
 				logger.Log(logger.LevelInfo, nil, nil, "watcher: shutting down plugin watcher during event notify")
 				return
@@ -141,13 +150,13 @@ func Watch(ctx context.Context, watchPath string, notify chan<- string, ready ..
 }
 
 // isNewFolder reports whether the event is for a folder that was just created.
-// It doesn't follow symlinks, because the scan for new folders doesn't either.
+// It follows symlinks, as the scan for new folders watches symlinked folders too.
 func isNewFolder(event fsnotify.Event) bool {
 	if !event.Has(fsnotify.Create) {
 		return false
 	}
 
-	info, err := os.Lstat(event.Name)
+	info, err := os.Stat(event.Name)
 
 	return err == nil && info.IsDir()
 }
@@ -164,47 +173,210 @@ func periodicallyWatchSubfolders(
 	rescan <-chan struct{},
 	ready chan<- struct{},
 ) {
-	walk := func() {
-		// Walk the path and add any new directories to the watcher.
-		_ = filepath.WalkDir(dirPath, func(entryPath string, d fs.DirEntry, err error) error {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			default:
-			}
+	watchSubfolders(ctx, watcher, newWatchedDirs(), notify, dirPath, interval, rescan, ready)
+}
 
-			if d != nil && d.IsDir() && !slices.Contains(watcher.WatchList(), entryPath) {
-				err := watcher.Add(entryPath)
-				if err != nil {
-					logger.Log(logger.LevelError, map[string]string{logFieldPath: entryPath},
-						err, "adding path to watcher")
+// watchedDir is a folder the watcher watches, under one or more of the paths
+// the walk finds it at, for example a folder and a symlink to it.
+type watchedDir struct {
+	// registered is the path the watch was added for. A symlinked folder is
+	// watched at its resolved path: Linux keeps a watch on the folder it was
+	// added for, and kqueue on macOS and BSD does not watch the files of a
+	// folder added through a symlink it already knows as a file.
+	registered string
+	// display is the path events for the folder are reported under, the path
+	// the walk found it at first.
+	display string
+	// aliases counts the walked paths that resolve to this folder.
+	aliases int
+}
 
-					return err
-				}
-				// when a folder is added, send events for all the files in the folder
-				entries, err := os.ReadDir(entryPath)
-				if err != nil {
-					logger.Log(logger.LevelError, map[string]string{logFieldPath: entryPath},
-						err, "reading dir")
+// watchedDirs tracks the watched folders by their resolved path, so a folder
+// found at several paths is watched once, and a symlink that is pointed at
+// another folder has its watch moved there.
+type watchedDirs struct {
+	// mu guards byAlias and byTarget. It is held across watcher calls, so the
+	// event loop must not take it: on Windows those calls wait for the
+	// goroutine that sends the events.
+	mu sync.Mutex
+	// byAlias maps each walked path to the resolved path of its folder.
+	byAlias map[string]string
+	// byTarget maps a resolved path to the folder's watch.
+	byTarget map[string]*watchedDir
+	// displays maps the registered paths that differ from their display path
+	// to it. It is replaced, never changed, so the event loop reads it without mu.
+	displays atomic.Pointer[map[string]string]
+}
 
-					return err
-				}
+func newWatchedDirs() *watchedDirs {
+	return &watchedDirs{byAlias: map[string]string{}, byTarget: map[string]*watchedDir{}}
+}
 
-				for _, entry := range entries {
-					select {
-					case notify <- filepath.Join(entryPath, entry.Name()) + ":" + fsnotify.Create.String():
-					case <-ctx.Done():
-						return ctx.Err()
-					}
-				}
-			}
-
-			return nil
-		})
+// displayPath reports an event path under the path the walk found its folder
+// at, as watches on a symlink's resolved folder report events under that folder.
+func (w *watchedDirs) displayPath(eventPath string) string {
+	displays := w.displays.Load()
+	if displays == nil {
+		return eventPath
 	}
 
+	if display, ok := (*displays)[eventPath]; ok {
+		return display
+	}
+
+	// The event is for a file: use its folder's watch.
+	if display, ok := (*displays)[filepath.Dir(eventPath)]; ok {
+		return filepath.Join(display, filepath.Base(eventPath))
+	}
+
+	return eventPath
+}
+
+// publish makes the current display paths visible to displayPath. Call it
+// with mu held after changing the watches.
+func (w *watchedDirs) publish() {
+	displays := map[string]string{}
+
+	for _, dir := range w.byTarget {
+		if dir.registered != dir.display {
+			displays[dir.registered] = dir.display
+		}
+	}
+
+	w.displays.Store(&displays)
+}
+
+// dropAlias forgets that alias leads to its folder, and removes the folder's
+// watch when no walked path leads to it anymore.
+func (w *watchedDirs) dropAlias(watcher *fsnotify.Watcher, alias string) {
+	target, ok := w.byAlias[alias]
+	if !ok {
+		return
+	}
+
+	delete(w.byAlias, alias)
+
+	dir := w.byTarget[target]
+	if dir == nil {
+		return
+	}
+
+	dir.aliases--
+	if dir.aliases > 0 {
+		if dir.display == alias {
+			// Report events under a path that still leads to the folder.
+			for other, otherTarget := range w.byAlias {
+				if otherTarget == target {
+					dir.display = other
+					break
+				}
+			}
+		}
+
+		return
+	}
+
+	delete(w.byTarget, target)
+	// The folder may be gone already, which removed its watch.
+	_ = watcher.Remove(dir.registered)
+}
+
+// resolveDir returns the absolute path of a folder with symlinks resolved, so
+// that every path leading to the folder gives the same key.
+func resolveDir(entryPath string) (string, error) {
+	target, err := filepath.EvalSymlinks(entryPath)
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Abs(target)
+}
+
+// add watches the folder found at entryPath, whose resolved path is target,
+// unless it is watched already. viaLink tells that entryPath is or goes
+// through a symlink. It reports whether a new watch was added, so the files in
+// it are announced.
+func (w *watchedDirs) add(watcher *fsnotify.Watcher, entryPath, target string, viaLink bool) (bool, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if known, ok := w.byAlias[entryPath]; ok {
+		dir := w.byTarget[known]
+		if known == target && dir != nil && slices.Contains(watcher.WatchList(), dir.registered) {
+			return false, nil
+		}
+	}
+
+	defer w.publish()
+
+	if known, ok := w.byAlias[entryPath]; ok {
+		dir := w.byTarget[known]
+
+		// The symlink points at another folder now, or the folder was
+		// removed and created again, which ended its watch.
+		w.dropAlias(watcher, entryPath)
+
+		if dir != nil && dir.aliases > 0 && !slices.Contains(watcher.WatchList(), dir.registered) {
+			delete(w.byTarget, known)
+		}
+	}
+
+	if dir, ok := w.byTarget[target]; ok && slices.Contains(watcher.WatchList(), dir.registered) {
+		// Another walked path already leads to this folder. Prefer reporting
+		// events under the folder's own path to a symlink's.
+		w.byAlias[entryPath] = target
+		dir.aliases++
+
+		if !viaLink {
+			dir.display = entryPath
+		}
+
+		return false, nil
+	}
+
+	registered := entryPath
+	if viaLink {
+		registered = target
+	}
+
+	if err := watcher.Add(registered); err != nil {
+		return false, err
+	}
+
+	w.byAlias[entryPath] = target
+	w.byTarget[target] = &watchedDir{registered: registered, display: entryPath, aliases: 1}
+
+	return true, nil
+}
+
+// prune drops the walked paths that the last complete walk did not find.
+func (w *watchedDirs) prune(watcher *fsnotify.Watcher, seen map[string]bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	for alias := range w.byAlias {
+		if !seen[alias] {
+			w.dropAlias(watcher, alias)
+		}
+	}
+
+	w.publish()
+}
+
+// watchSubfolders periodically walks the path and adds any new directories to
+// the watcher, tracking them in watched. It runs until ctx is cancelled.
+func watchSubfolders(
+	ctx context.Context,
+	watcher *fsnotify.Watcher,
+	watched *watchedDirs,
+	notify chan<- string,
+	dirPath string,
+	interval time.Duration,
+	rescan <-chan struct{},
+	ready chan<- struct{},
+) {
 	// Initial walk
-	walk()
+	watchNewFolders(ctx, watcher, watched, notify, dirPath)
 
 	notifyReady(ready)
 
@@ -212,7 +384,7 @@ func periodicallyWatchSubfolders(
 	defer ticker.Stop()
 
 	for waitForNextScan(ctx, ticker.C, rescan) {
-		walk()
+		watchNewFolders(ctx, watcher, watched, notify, dirPath)
 	}
 }
 
@@ -227,6 +399,147 @@ func waitForNextScan(ctx context.Context, tick <-chan time.Time, rescan <-chan s
 	case <-rescan:
 		return true
 	}
+}
+
+// watchNewFolders walks the path once, adds any new directories to the watcher
+// and announces the files in them.
+func watchNewFolders(
+	ctx context.Context,
+	watcher *fsnotify.Watcher,
+	watched *watchedDirs,
+	notify chan<- string,
+	dirPath string,
+) {
+	walk := &folderWalk{
+		ctx:     ctx,
+		watcher: watcher,
+		watched: watched,
+		notify:  notify,
+		seen:    map[string]bool{},
+		walked:  map[string]bool{},
+	}
+
+	// Only a complete walk shows which paths are gone.
+	if walk.walk(dirPath, dirPath, false) {
+		watched.prune(watcher, walk.seen)
+	}
+}
+
+// folderWalk is one walk of the watched path.
+type folderWalk struct {
+	ctx     context.Context
+	watcher *fsnotify.Watcher
+	watched *watchedDirs
+	notify  chan<- string
+	// seen holds the paths the walk found folders at.
+	seen map[string]bool
+	// walked holds the resolved paths of the folders walked, so a symlink to
+	// one of them is not walked again, which also stops symlink loops.
+	walked map[string]bool
+}
+
+// walk walks the folder at walkPath, reporting the paths in it under
+// displayPath, and the folders that symlinks in it lead to. viaLink tells that
+// displayPath goes through a symlink. It reports whether the walk was complete.
+func (f *folderWalk) walk(walkPath, displayPath string, viaLink bool) bool {
+	complete := true
+
+	err := filepath.WalkDir(walkPath, func(entryPath string, d fs.DirEntry, err error) error {
+		select {
+		case <-f.ctx.Done():
+			return f.ctx.Err()
+		default:
+		}
+
+		if err != nil {
+			// A folder that cannot be read hides the paths in it.
+			complete = false
+
+			return nil
+		}
+
+		if !isWatchableDir(walkPath, entryPath, d) {
+			return nil
+		}
+
+		shownPath := displayPath
+		if rel, _ := filepath.Rel(walkPath, entryPath); rel != "." {
+			shownPath = filepath.Join(displayPath, rel)
+		}
+
+		if !f.visit(entryPath, shownPath, viaLink, !d.IsDir()) {
+			complete = false
+		}
+
+		return nil
+	})
+
+	return err == nil && complete
+}
+
+// visit watches the folder found at entryPath, reported under shownPath, and
+// walks it when it is a symlink. It reports whether that went without errors.
+func (f *folderWalk) visit(entryPath, shownPath string, viaLink, isSymlink bool) bool {
+	target, err := resolveDir(entryPath)
+	if err == nil {
+		var added bool
+
+		added, err = f.watched.add(f.watcher, shownPath, target, viaLink || isSymlink)
+		if err == nil && added {
+			err = announceFiles(f.ctx, f.notify, shownPath)
+		}
+	}
+
+	if err != nil {
+		logger.Log(logger.LevelError, map[string]string{logFieldPath: shownPath},
+			err, "adding path to watcher")
+
+		return false
+	}
+
+	f.seen[shownPath] = true
+
+	alreadyWalked := f.walked[target]
+	f.walked[target] = true
+
+	// WalkDir does not follow symlinks, so walk the folder a symlink leads to
+	// here, unless the walk has been there already.
+	if !isSymlink || alreadyWalked {
+		return true
+	}
+
+	return f.walk(target, shownPath, true)
+}
+
+// announceFiles sends a create event for every entry of a newly watched folder.
+func announceFiles(ctx context.Context, notify chan<- string, dirPath string) error {
+	entries, err := os.ReadDir(dirPath)
+	if err != nil {
+		logger.Log(logger.LevelError, map[string]string{logFieldPath: dirPath},
+			err, "reading dir")
+
+		return err
+	}
+
+	for _, entry := range entries {
+		select {
+		case notify <- filepath.Join(dirPath, entry.Name()) + ":" + fsnotify.Create.String():
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	return nil
+}
+
+// isWatchableDir reports whether a walked entry is a folder to watch. WalkDir
+// does not follow symlinks, so a symlink to a folder is watched as well.
+func isWatchableDir(root, entryPath string, d fs.DirEntry) bool {
+	if d == nil {
+		return false
+	}
+
+	return d.IsDir() || (entryPath != root && isDirOrLinkToDir(filepath.Dir(entryPath), d))
 }
 
 func notifyReady(ready chan<- struct{}) {
@@ -445,7 +758,7 @@ func pluginBasePathListForDir(pluginDir string, baseURL string) ([]string, error
 	pluginListURLs := make([]string, 0, len(files))
 
 	for _, f := range files {
-		if !f.IsDir() {
+		if !isDirOrLinkToDir(pluginDir, f) {
 			pluginPath := filepath.Join(pluginDir, f.Name())
 			logger.Log(logger.LevelInfo, map[string]string{"pluginPath": pluginPath},
 				nil, "Not including plugin path, it is not a folder")
@@ -483,6 +796,23 @@ func pluginBasePathListForDir(pluginDir string, baseURL string) ([]string, error
 	}
 
 	return pluginListURLs, nil
+}
+
+// isDirOrLinkToDir reports whether the entry is a folder, or a symbolic link
+// to one. Plugin folders are often links, for example when they come from a
+// mounted ConfigMap or a developer links a plugin build into the folder.
+func isDirOrLinkToDir(pluginDir string, entry fs.DirEntry) bool {
+	if entry.IsDir() {
+		return true
+	}
+
+	if entry.Type()&fs.ModeSymlink == 0 {
+		return false
+	}
+
+	info, err := os.Stat(filepath.Join(pluginDir, entry.Name()))
+
+	return err == nil && info.IsDir()
 }
 
 func pluginDirEntries(pluginDir string) ([]fs.DirEntry, error) {
