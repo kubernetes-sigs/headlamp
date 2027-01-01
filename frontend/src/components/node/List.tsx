@@ -189,7 +189,19 @@ export default function NodeList() {
             id: 'software',
             label: t('translation|Software'),
             gridTemplate: 'minmax(200px, 1.5fr)',
-            getValue: node => node.status.nodeInfo?.operatingSystem,
+            getValue: node => {
+              const info = node.status.nodeInfo;
+              if (!info) return '';
+
+              return [
+                info.operatingSystem,
+                info.osImage,
+                info.kernelVersion,
+                info.containerRuntimeVersion,
+              ]
+                .filter(Boolean)
+                .join(', ');
+            },
             render: node => {
               if (node.status.nodeInfo === undefined) {
                 return <></>;
