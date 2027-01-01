@@ -15,6 +15,7 @@
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { TestContext } from '../../test';
 import AuthToken, { PureAuthToken, PureAuthTokenProps } from './Auth';
 
@@ -191,6 +192,14 @@ describe('PureAuthToken', () => {
     expect(props.onAuthClicked).toHaveBeenCalledTimes(1);
   });
 
+  it('calls onAuthClicked once when Enter is pressed in the token field', async () => {
+    const { props } = renderPure();
+
+    await userEvent.type(screen.getByLabelText('ID token'), 'my-token{Enter}');
+
+    expect(props.onAuthClicked).toHaveBeenCalledTimes(1);
+  });
+
   it('calls onCancel when Cancel button is clicked', () => {
     const { props } = renderPure({ showActions: true });
 
@@ -245,5 +254,24 @@ describe('AuthToken (stateful)', () => {
     await waitFor(() => {
       expect(tokenField).toHaveValue('');
     });
+  });
+
+  it('authenticates with the typed token when Enter is pressed', async () => {
+    mockSetToken.mockResolvedValue(undefined);
+    mockTestAuth.mockResolvedValue(undefined);
+
+    render(
+      <TestContext>
+        <AuthToken />
+      </TestContext>
+    );
+
+    await userEvent.type(screen.getByLabelText('ID token'), 'my-token{Enter}');
+
+    await waitFor(() => {
+      expect(mockTestAuth).toHaveBeenCalledTimes(1);
+    });
+    expect(mockSetToken).toHaveBeenCalledTimes(1);
+    expect(mockSetToken).toHaveBeenCalledWith('test-cluster', 'my-token');
   });
 });
