@@ -222,13 +222,13 @@ describe('WorkloadDetails owned-pods diagnostics wiring', () => {
   });
 });
 
-describe('WorkloadDetails Deployment replicas', () => {
+describe('WorkloadDetails replicas', () => {
   beforeEach(() => {
     mockDetailsGrid.mockReset();
   });
 
   // The API omits replica counts that are 0, so they must be shown as 0, not dropped.
-  function replicasDict(spec: any, status: any) {
+  function replicasRow(kind: string, spec: any, status: any) {
     render(
       <TestContext>
         <WorkloadDetails workloadKind={fakeWorkloadKind} name="web" namespace="default" />
@@ -236,12 +236,16 @@ describe('WorkloadDetails Deployment replicas', () => {
     );
 
     const rows = mockDetailsGrid.mock.calls[0][0].extraInfo({
-      kind: 'Deployment',
+      kind,
       metadata: { name: 'web', namespace: 'default' },
       spec,
       status,
     });
-    return rows.find((row: any) => row?.name === 'Replicas').value.props.dict;
+    return rows.find((row: any) => row?.name === 'Replicas');
+  }
+
+  function replicasDict(spec: any, status: any, kind = 'Deployment') {
+    return replicasRow(kind, spec, status).value.props.dict;
   }
 
   it('shows 0 ready and available replicas when no pod is available', () => {
@@ -258,5 +262,26 @@ describe('WorkloadDetails Deployment replicas', () => {
       Available: 0,
       Total: 0,
     });
+  });
+
+  it('shows the counts of a StatefulSet', () => {
+    expect(
+      replicasDict({ replicas: 3 }, { replicas: 1, updatedReplicas: 1 }, 'StatefulSet')
+    ).toEqual({ Desired: 3, Ready: 0, 'Up to date': 1, Available: 0, Total: 1 });
+  });
+
+  it('shows the counts of a ReplicaSet, which has no up to date count', () => {
+    expect(
+      replicasDict(
+        { replicas: 3 },
+        { replicas: 3, readyReplicas: 2, availableReplicas: 1 },
+        'ReplicaSet'
+      )
+    ).toEqual({ Desired: 3, Ready: 2, Available: 1, Total: 3 });
+  });
+
+  it('hides the row for kinds without these counts', () => {
+    expect(replicasRow('DaemonSet', {}, {}).hide).toBe(true);
+    expect(replicasRow('LeaderWorkerSet', { replicas: 2 }, { replicas: 2 }).hide).toBe(true);
   });
 });

@@ -38,7 +38,7 @@ import {
   RollbackButton,
 } from '../common/Resource';
 import { WorkloadDiagnosticsSection } from '../diagnostics/Diagnostics';
-import { KIND_EXTRA_INFO } from './extraInfo';
+import { KIND_EXTRA_INFO, replicasRow } from './extraInfo';
 
 interface WorkloadDetailsProps<T extends WorkloadClass> {
   workloadKind: T;
@@ -144,48 +144,6 @@ export default function WorkloadDetails<T extends WorkloadClass>(props: Workload
     return item.spec.strategy.type;
   }
 
-  function showReplicas(item: Workload) {
-    return (
-      item.kind === 'Deployment' &&
-      (item.spec?.status?.replicas !== undefined || item.spec?.replicas !== undefined)
-    );
-  }
-
-  function renderReplicas(item: Workload) {
-    if (!showReplicas(item)) {
-      return null;
-    }
-
-    // The API omits status counts that are 0, so read a missing count as 0.
-    let values: { [key: string]: string } = {
-      [t('translation|Desired', { context: 'replicas' })]: item.spec.replicas,
-      [t('translation|Ready', { context: 'replicas' })]: item.status.readyReplicas ?? 0,
-      [t('translation|Up to date', { context: 'replicas' })]: item.status.updatedReplicas ?? 0,
-      [t('translation|Available', { context: 'replicas' })]: item.status.availableReplicas ?? 0,
-      [t('translation|Total')]: item.status.replicas ?? 0,
-    };
-
-    const validEntries = Object.entries(values).filter(
-      ([key]: string[]) => values[key] !== undefined
-    );
-    values = Object.fromEntries(validEntries);
-
-    if (Object.values(values).length === 0) {
-      return null;
-    }
-
-    return (
-      <MetadataDictGrid
-        dict={values}
-        gridProps={{
-          direction: 'column',
-          justifyContent: 'flex-start',
-          alignItems: 'flex-start',
-        }}
-      />
-    );
-  }
-
   return (
     <DetailsGrid
       resourceType={workloadKind}
@@ -276,11 +234,7 @@ export default function WorkloadDetails<T extends WorkloadClass>(props: Workload
               </Link>
             ),
           },
-          {
-            name: t('Replicas'),
-            value: renderReplicas(item),
-            hide: !showReplicas(item),
-          },
+          replicasRow(item, t),
           ...extraRows,
         ];
       }}
