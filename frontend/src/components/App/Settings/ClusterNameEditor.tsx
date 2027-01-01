@@ -53,6 +53,7 @@ export function ClusterNameEditor({
   setClusterSettings,
 }: ClusterNameEditorProps) {
   const { t } = useTranslation(['translation']);
+  const [previousCluster, setPreviousCluster] = React.useState(cluster);
   const [customNameInUse, setCustomNameInUse] = React.useState(false);
   const [clusterErrorDialogOpen, setClusterErrorDialogOpen] = React.useState(false);
   const [clusterErrorDialogMessage, setClusterErrorDialogMessage] = React.useState('');
@@ -60,6 +61,11 @@ export function ClusterNameEditor({
 
   const dispatch = useDispatch();
   const history = useHistory();
+
+  if (previousCluster !== cluster) {
+    setPreviousCluster(cluster);
+    setCustomNameInUse(false);
+  }
 
   React.useEffect(() => {
     if (clusterSettings?.currentName !== cluster) {
