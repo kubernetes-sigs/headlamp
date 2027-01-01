@@ -88,6 +88,13 @@ class LeaderWorkerSet extends KubeObject<KubeLeaderWorkerSet> {
   getHealth(): WorkloadHealthCategory {
     const conditions = this.status?.conditions;
 
+    // An explicit Degraded condition (e.g. a replica exhausted its restart
+    // budget) takes precedence even while other groups are still progressing or
+    // rolling out.
+    if (isConditionTrue(conditions, 'Degraded')) {
+      return 'degraded';
+    }
+
     // An in-progress rollout is transitional regardless of the replica counts,
     // which briefly match while pods are being replaced.
     if (isConditionTrue(conditions, 'UpdateInProgress')) {

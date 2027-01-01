@@ -240,4 +240,22 @@ describe('getStatus for workloads that classify their own health', () => {
 
     expect(getStatus(leaderWorkerSet)).toBe(status);
   });
+
+  it('maps a degraded LeaderWorkerSet during progression to warning', () => {
+    const leaderWorkerSet = new LeaderWorkerSet({
+      apiVersion: 'leaderworkerset.x-k8s.io/v1',
+      kind: 'LeaderWorkerSet',
+      metadata: { uid: 'lws-degraded', name: 'lws-degraded', namespace: 'namespace-a' },
+      spec: { replicas: 3 },
+      status: {
+        readyReplicas: 0,
+        conditions: [
+          { type: 'Progressing', status: 'True' },
+          { type: 'Degraded', status: 'True' },
+        ],
+      },
+    } as any);
+
+    expect(getStatus(leaderWorkerSet)).toBe('warning');
+  });
 });
