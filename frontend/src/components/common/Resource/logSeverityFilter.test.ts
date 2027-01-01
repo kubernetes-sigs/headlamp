@@ -57,6 +57,23 @@ describe('logSeverityFilter', () => {
       // Actually \binformation\b does not match \binfo\b.
       expect(detectSeverity('ErrorLog is a class')).toBeNull(); // ErrorLog -> errorlog, "error" is not word boundary.
     });
+    it('detects severity in ANSI-colored log lines', () => {
+      expect(detectSeverity('\x1b[32mINFO\x1b[0m: Application started\n')).toBe('info');
+      expect(detectSeverity('\x1b[33mWARN\x1b[0m: High memory usage detected\n')).toBe('warn');
+      expect(detectSeverity('\x1b[31mERROR\x1b[0m: Failed to connect to database\n')).toBe('error');
+      expect(detectSeverity('\x1b[36mDEBUG\x1b[0m: Connection attempt details...\n')).toBe('debug');
+      expect(detectSeverity('\x1b[1;31mFATAL\x1b[0m: Unrecoverable crash')).toBe('error');
+      expect(detectSeverity('\x1b[31m[ERROR]\x1b[0m failed to start')).toBe('error');
+      expect(detectSeverity('\x1b[33mlevel\x1b[0m=\x1b[31merror\x1b[0m msg="failed"')).toBe(
+        'error'
+      );
+      expect(
+        detectSeverity(
+          '{\x1b[34m"msg"\x1b[0m: \x1b[32m"no error"\x1b[0m, \x1b[34m"level"\x1b[0m: \x1b[32m"info"\x1b[0m}'
+        )
+      ).toBe('info');
+      expect(detectSeverity('\x1b[32mStarting up...\x1b[0m')).toBeNull();
+    });
   });
 
   describe('filterLogsBySeverity', () => {
@@ -155,6 +172,30 @@ describe('logSeverityFilter', () => {
       const timestamped = '2025-01-01T00:00:00Z\n' + prettify('error', 'boom');
       expect(filterLogsBySeverity([timestamped], ['error'])).toEqual([timestamped]);
       expect(filterLogsBySeverity([timestamped], ['info'])).toEqual([]);
+    });
+    describe('filterLogsBySeverity with ANSI-colored entries', () => {
+      const coloredLogs = [
+        '\x1b[32mINFO\x1b[0m: Application started\n',
+        '\x1b[33mWARN\x1b[0m: High memory usage detected\n',
+        '\x1b[31mERROR\x1b[0m: Failed to connect to database\n',
+        '\x1b[36mDEBUG\x1b[0m: Connection attempt details...\n',
+        '\x1b[32mPlain colored output\x1b[0m\n',
+      ];
+
+      it('filters ANSI-colored logs by severity while preserving ANSI escape codes', () => {
+        expect(filterLogsBySeverity(coloredLogs, ['error'])).toEqual([
+          '\x1b[31mERROR\x1b[0m: Failed to connect to database\n',
+          '\x1b[32mPlain colored output\x1b[0m\n',
+        ]);
+      });
+
+      it('filters out non-matching ANSI-colored severities', () => {
+        expect(filterLogsBySeverity(coloredLogs, ['warn', 'debug'])).toEqual([
+          '\x1b[33mWARN\x1b[0m: High memory usage detected\n',
+          '\x1b[36mDEBUG\x1b[0m: Connection attempt details...\n',
+          '\x1b[32mPlain colored output\x1b[0m\n',
+        ]);
+      });
     });
   });
 });
