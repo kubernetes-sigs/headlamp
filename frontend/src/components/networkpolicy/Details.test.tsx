@@ -21,7 +21,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import type { NetworkPolicyPeer } from '../../lib/k8s/networkpolicy';
+import type { NetworkPolicyPeer, NetworkPolicyPort } from '../../lib/k8s/networkpolicy';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import { lightTheme } from '../App/defaultAppThemes';
@@ -43,8 +43,11 @@ afterEach(async () => {
   server.resetHandlers();
 });
 
-function renderPolicy(direction: 'ingress' | 'egress', peers?: NetworkPolicyPeer[]) {
-  const ports = [{ protocol: 'TCP', port: 443 }];
+function renderPolicy(
+  direction: 'ingress' | 'egress',
+  peers?: NetworkPolicyPeer[],
+  ports: NetworkPolicyPort[] = [{ protocol: 'TCP', port: 443 }]
+) {
   const policy = {
     ...NETWORK_POLICY_DETAIL,
     spec: {
@@ -81,7 +84,7 @@ describe.each(['ingress', 'egress'] as const)('%s peer grouping', direction => {
     expect(within(second).queryByText('environment: production')).not.toBeInTheDocument();
     expect(screen.getByText('OR')).toBeInTheDocument();
     expect(screen.queryByText('Both selectors must match (AND).')).not.toBeInTheDocument();
-    expect(screen.getByText('TCP:443')).toBeInTheDocument();
+    expect(screen.getByText('443/TCP')).toBeInTheDocument();
   });
 
   it('keeps combined selectors in one peer and explains their intersection', async () => {
@@ -128,6 +131,29 @@ describe.each(['ingress', 'egress'] as const)('%s peer grouping', direction => {
     ).toBeInTheDocument();
     expect(screen.queryAllByRole('group', { name: /Peer/ })).toHaveLength(peerCount);
     expect(screen.queryByText('OR')).not.toBeInTheDocument();
+  });
+});
+
+describe.each(['ingress', 'egress'] as const)('%s port format', direction => {
+  it.each([
+    { name: 'a numeric port', port: { protocol: 'TCP', port: 80 }, text: '80/TCP' },
+    { name: 'a named port', port: { protocol: 'UDP', port: 'dns' }, text: 'dns/UDP' },
+    { name: 'a port without a protocol', port: { port: 80 }, text: '80/TCP' },
+    {
+      name: 'a port range',
+      port: { protocol: 'TCP', port: 8000, endPort: 9000 },
+      text: '8000-9000/TCP',
+    },
+    {
+      name: 'a range of one port',
+      port: { protocol: 'TCP', port: 80, endPort: 80 },
+      text: '80-80/TCP',
+    },
+    { name: 'a protocol without a port', port: { protocol: 'UDP' }, text: 'UDP' },
+  ])('shows $text for $name', async ({ port, text }) => {
+    renderPolicy(direction, undefined, [port]);
+
+    expect(await screen.findByText(text)).toBeInTheDocument();
   });
 });
 

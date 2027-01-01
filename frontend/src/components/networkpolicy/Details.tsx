@@ -81,21 +81,16 @@ export function NetworkPolicyDetails(props: {
   function Port(props: { port: NetworkPolicyPort }) {
     const { port } = props;
     const { port: portValue, endPort, protocol } = port;
-    const hasRange =
-      typeof portValue === 'number' && typeof endPort === 'number' && endPort !== portValue;
+    const hasRange = typeof portValue === 'number' && typeof endPort === 'number';
     const basePort = portValue ?? endPort;
 
-    if (basePort === undefined && !protocol) {
-      return null;
+    if (basePort === undefined) {
+      return protocol ? <Box>{protocol}</Box> : null;
     }
 
-    return (
-      <Box>
-        {protocol ? `${protocol}:` : ''}
-        {basePort}
-        {hasRange ? `:${endPort}` : ''}
-      </Box>
-    );
+    // Same format as kubectl describe. The API defaults an unset protocol to TCP.
+    const portText = hasRange ? `${portValue}-${endPort}` : basePort;
+    return <Box>{`${portText}/${protocol || 'TCP'}`}</Box>;
   }
 
   function Peers(props: { peers?: NetworkPolicyPeer[]; direction: 'from' | 'to' }) {

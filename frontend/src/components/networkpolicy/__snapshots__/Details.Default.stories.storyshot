@@ -251,14 +251,12 @@
                   <div
                     class="MuiBox-root css-0"
                   >
-                    TCP:
-                    80
+                    80/TCP
                   </div>
                   <div
                     class="MuiBox-root css-0"
                   >
-                    TCP:
-                    443
+                    443/TCP
                   </div>
                 </dd>
               </dl>
@@ -374,15 +372,12 @@
                   <div
                     class="MuiBox-root css-0"
                   >
-                    TCP:
-                    53
+                    53/TCP
                   </div>
                   <div
                     class="MuiBox-root css-0"
                   >
-                    UDP:
-                    53
-                    :54
+                    53-54/UDP
                   </div>
                 </dd>
               </dl>
