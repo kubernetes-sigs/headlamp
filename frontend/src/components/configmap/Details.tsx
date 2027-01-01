@@ -31,6 +31,8 @@ import { NameValueTable, NameValueTableRow } from '../common/SimpleTable';
 function ConfigMapDataSection({ item }: { item: ConfigMap }) {
   const { t } = useTranslation(['translation']);
   const dispatch: AppDispatch = useDispatch();
+  // The API server rejects any change to the data of an immutable ConfigMap.
+  const isImmutable = item.immutable;
 
   const [data, setData] = React.useState(() => _.cloneDeep(item.data || {}));
   const [binaryData, setBinaryData] = React.useState(() => _.cloneDeep(item.binaryData || {}));
@@ -101,6 +103,7 @@ function ConfigMapDataSection({ item }: { item: ConfigMap }) {
         label={key}
         disableLabel
         value={value}
+        readOnly={isImmutable}
         onChange={(newValue: string) => handleDataFieldChange(key, newValue)}
       />
     ),
@@ -113,6 +116,7 @@ function ConfigMapDataSection({ item }: { item: ConfigMap }) {
         label={key}
         disableLabel
         value={value}
+        readOnly={isImmutable}
         onChange={(newValue: string) => handleBinaryDataFieldChange(key, newValue)}
       />
     ),
@@ -134,7 +138,7 @@ function ConfigMapDataSection({ item }: { item: ConfigMap }) {
           <NameValueTable rows={binaryDataRows} />
         )}
       </SectionBox>
-      {binaryDataRows.length + dataRows.length > 0 && (
+      {!isImmutable && binaryDataRows.length + dataRows.length > 0 && (
         <SectionBox display="flex" justifyContent="flex-end">
           <Button variant="contained" color="primary" onClick={handleSave}>
             {t('translation|Save')}
@@ -152,6 +156,7 @@ export default function ConfigDetails(props: {
 }) {
   const params = useParams<{ namespace: string; name: string }>();
   const { name = params.name, namespace = params.namespace, cluster } = props;
+  const { t } = useTranslation(['translation']);
 
   return (
     <DetailsGrid
@@ -160,6 +165,15 @@ export default function ConfigDetails(props: {
       namespace={namespace}
       cluster={cluster}
       withEvents
+      extraInfo={item =>
+        item && [
+          {
+            name: t('translation|Immutable'),
+            value: t('translation|Yes'),
+            hide: !item.immutable,
+          },
+        ]
+      }
       extraSections={item =>
         item && [
           {

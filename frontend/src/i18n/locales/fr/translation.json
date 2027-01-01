@@ -546,6 +546,7 @@
   "Image": "Image",
   "Image pull policy": "Politique d'extraction de l'image",
   "Images": "Images",
+  "Immutable": "",
   "In use by {{count}}_many": "Utilisé par {{count}}",
   "In use by {{count}}_one": "Utilisé par {{count}}",
   "In use by {{count}}_other": "Utilisé par {{count}}",
