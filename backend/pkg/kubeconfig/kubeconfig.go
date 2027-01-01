@@ -1243,9 +1243,10 @@ func (c *Context) ProxyRequest(writer http.ResponseWriter, request *http.Request
 		proxyMu.Unlock()
 	}
 
-	// Clear any pre-set X-Content-Type-Options so ReverseProxy's copyHeader does
-	// not duplicate the nosniff value enforced by ModifyResponse and ErrorHandler.
+	// Clear any pre-set X-Content-Type-Options and Referrer-Policy so ReverseProxy's
+	// copyHeader does not duplicate values enforced by ModifyResponse and ErrorHandler.
 	writer.Header().Del("X-Content-Type-Options")
+	writer.Header().Del("Referrer-Policy")
 
 	proxy.ServeHTTP(writer, request)
 
@@ -1328,13 +1329,14 @@ func (c *Context) SourceStr() string {
 // already points at the API proxy when one is configured, so the same
 // transport serves both cases.
 func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
-	// For OIDC clusters, log a hint upon receiving a 401 from the API server (StatusUnauthorized),
-	// as it can indicate the API server does not trust the same OIDC provider as Headlamp.
-	if c.AuthType() == "oidc" {
-		// Log at most once per proxy to avoid flooding the logs on repeated 401s.
-		var warnOnce sync.Once
+	var warnOnce sync.Once
 
-		proxy.ModifyResponse = func(resp *http.Response) error {
+	isOIDC := c.AuthType() == "oidc"
+
+	proxy.ModifyResponse = func(resp *http.Response) error {
+		// For OIDC clusters, log a hint upon receiving a 401 from the API server (StatusUnauthorized),
+		// as it can indicate the API server does not trust the same OIDC provider as Headlamp.
+		if isOIDC {
 			authHeader := ""
 			if resp.Request != nil {
 				authHeader = resp.Request.Header.Get("Authorization")
@@ -1348,9 +1350,9 @@ func (c *Context) setupProxyTransport(proxy *httputil.ReverseProxy) error {
 							"and client-id as Headlamp")
 				})
 			}
-
-			return nil
 		}
+
+		return nil
 	}
 
 	restConf, err := c.RESTConfig()
@@ -1404,6 +1406,7 @@ func sandboxProxyResponses(proxy *httputil.ReverseProxy) {
 		resp.Header.Set("Content-Security-Policy", "sandbox")
 		resp.Header.Del("Content-Security-Policy-Report-Only")
 		resp.Header.Set("X-Content-Type-Options", "nosniff")
+		resp.Header.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		resp.Header.Del("Set-Cookie")
 		resp.Header.Del("Clear-Site-Data")
 
@@ -1483,6 +1486,7 @@ func proxyErrorHandler(contextName string) func(http.ResponseWriter, *http.Reque
 	return func(w http.ResponseWriter, _ *http.Request, err error) {
 		w.Header().Set("Content-Security-Policy", "sandbox")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 
 		if !errors.Is(err, context.Canceled) {
 			logger.Log(logger.LevelError, map[string]string{logFieldContext: contextName}, err,
@@ -1501,6 +1505,7 @@ func sharedDynamicProxyErrorHandler(contextName string) func(http.ResponseWriter
 	return func(w http.ResponseWriter, _ *http.Request, err error) {
 		w.Header().Set("Content-Security-Policy", "sandbox")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 
 		if errors.Is(err, networkpolicy.ErrDestinationDenied) {
 			http.Error(w, "dynamic cluster destination is not allowed", http.StatusForbidden)

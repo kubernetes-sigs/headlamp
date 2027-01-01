@@ -224,6 +224,7 @@ func TestProxyRequestSandboxesResponses(t *testing.T) {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; report-uri https://attacker.invalid/csp")
 		w.Header().Set("Content-Security-Policy-Report-Only", "default-src 'none'; report-uri https://attacker.invalid/ro")
 		w.Header().Set("X-Content-Type-Options", "upstream-value")
+		w.Header().Set("Referrer-Policy", "unsafe-url")
 		w.Header().Add("Set-Cookie", "workload=1; Path=/")
 		w.Header().Add("Set-Cookie", "headlamp-auth-test=forged; Path=/clusters/test")
 		w.Header().Set("Clear-Site-Data", `"cookies", "storage"`)
@@ -246,6 +247,7 @@ func TestProxyRequestSandboxesResponses(t *testing.T) {
 
 			rec := httptest.NewRecorder()
 			rec.Header().Set("X-Content-Type-Options", "nosniff")
+			rec.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 			rec.Header().Add("Set-Cookie", "headlamp-auth-test.0=refreshed; Path=/clusters/test; HttpOnly")
 
 			require.NoError(t, kContext.ProxyRequest(rec, req))
@@ -255,6 +257,7 @@ func TestProxyRequestSandboxesResponses(t *testing.T) {
 			assert.Equal(t, []string{"sandbox"}, rec.Header().Values("Content-Security-Policy"))
 			assert.Empty(t, rec.Header().Values("Content-Security-Policy-Report-Only"))
 			assert.Equal(t, []string{"nosniff"}, rec.Header().Values("X-Content-Type-Options"))
+			assert.Equal(t, []string{"strict-origin-when-cross-origin"}, rec.Header().Values("Referrer-Policy"))
 			assert.Equal(t, []string{"headlamp-auth-test.0=refreshed; Path=/clusters/test; HttpOnly"},
 				rec.Header().Values("Set-Cookie"))
 			assert.Empty(t, rec.Header().Values("Clear-Site-Data"))
@@ -488,4 +491,47 @@ func TestProxyRequestSetsSecurityHeadersOnBadGateway(t *testing.T) {
 	assert.Empty(t, rec.Body.String())
 	assert.Equal(t, []string{"sandbox"}, rec.Header().Values("Content-Security-Policy"))
 	assert.Equal(t, []string{"nosniff"}, rec.Header().Values("X-Content-Type-Options"))
+	assert.Equal(t, []string{"strict-origin-when-cross-origin"}, rec.Header().Values("Referrer-Policy"))
+}
+
+func TestProxyRequestPreservesReferrerPolicyAfterEarlyHints(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Link", "</app.css>; rel=preload; as=style")
+		w.WriteHeader(http.StatusEarlyHints)
+
+		w.Header().Set("Referrer-Policy", "unsafe-url")
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer upstream.Close()
+
+	kContext := &Context{
+		Name:     "early-hints",
+		Cluster:  &api.Cluster{Server: upstream.URL},
+		AuthInfo: &api.AuthInfo{Token: "token"},
+	}
+
+	frontend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		require.NoError(t, kContext.ProxyRequest(w, r))
+	}))
+	defer frontend.Close()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, frontend.URL+"/version", nil)
+	require.NoError(t, err)
+
+	resp, err := frontend.Client().Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "ok", string(body))
+	assert.Equal(t, []string{"sandbox"}, resp.Header.Values("Content-Security-Policy"))
+	assert.Equal(t, []string{"nosniff"}, resp.Header.Values("X-Content-Type-Options"))
+	assert.Equal(t, []string{"strict-origin-when-cross-origin"}, resp.Header.Values("Referrer-Policy"))
 }
