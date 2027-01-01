@@ -16,6 +16,7 @@
 
 import { Icon } from '@iconify/react';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import { DialogProps } from '@mui/material/Dialog';
 import DialogContent from '@mui/material/DialogContent';
 import FormControl from '@mui/material/FormControl';
@@ -42,6 +43,7 @@ import {
   useXtermLoadErrorHandler,
   XtermCoreModules,
 } from './loadXterm';
+import AuthVisible from './Resource/AuthVisible';
 import { getXtermTheme } from './xtermTheme';
 
 const encoder = new TextEncoder();
@@ -92,6 +94,57 @@ export default function Terminal(props: TerminalProps) {
     available: getAvailableShells(),
     currentIdx: 0,
   });
+  const [reconnectCount, setReconnectCount] = useState(0);
+  const attemptKey = `${container ?? ''}:${shells.currentIdx}:${reconnectCount}:${Boolean(
+    props.open
+  )}`;
+  const [disconnectedAttempt, setDisconnectedAttempt] = useState<string | null>(null);
+  const isDisconnected = Boolean(props.open) && disconnectedAttempt === attemptKey;
+  const activeAttemptKeyRef = React.useRef(attemptKey);
+  const hasConnectedEverRef = React.useRef(false);
+  const hasSeenOutputRef = React.useRef(false);
+  const lastSuccessfulShellIdxRef = React.useRef<number | null>(null);
+  const shouldClearOnConnectRef = React.useRef(true);
+  const pendingShellIdxRef = React.useRef(shells.currentIdx);
+  const streamCleanupRef = React.useRef<(() => void) | null>(null);
+
+  function handleReconnect() {
+    setDisconnectedAttempt(null);
+    hasSeenOutputRef.current = false;
+    if (xtermRef.current) {
+      xtermRef.current.reconnectOnEnter = false;
+      xtermRef.current.xterm.focus();
+      if (!isAttach) {
+        // Restore normal buffer only if currently in alternate buffer, and ensure cursor
+        // is visible, mouse-tracking modes are disabled, text attributes are reset (e.g. \x1b[0m
+        // to prevent concealed text from persisting), and soft reset (\x1b[!p) is applied
+        // to restore the default scrolling region in case a previous program exited abruptly.
+        xtermRef.current.xterm.write(
+          (xtermRef.current.xterm.buffer.active.type === 'alternate' ? '\x1b[?1049l' : '') +
+            '\x1b[?25h\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[0m\x1b[!p'
+        );
+      }
+    }
+    // When reconnecting after a mid-session disconnect, restore the shell
+    // that was successfully negotiated. Only reset the shell index to 0 when
+    // initial negotiation exhausted all shells without ever connecting.
+    shouldClearOnConnectRef.current =
+      shouldClearOnConnectRef.current && !hasConnectedEverRef.current;
+    if (
+      lastSuccessfulShellIdxRef.current !== null &&
+      lastSuccessfulShellIdxRef.current < shells.available.length
+    ) {
+      setShells(shells => ({
+        ...shells,
+        currentIdx: lastSuccessfulShellIdxRef.current!,
+      }));
+    } else if (!hasConnectedEverRef.current && !xtermRef.current?.connected) {
+      setShells(shells =>
+        shells.currentIdx === shells.available.length - 1 ? { ...shells, currentIdx: 0 } : shells
+      );
+    }
+    setReconnectCount(count => count + 1);
+  }
   const [contextMenu, setContextMenu] = React.useState<{
     mouseX: number;
     mouseY: number;
@@ -161,11 +214,8 @@ export default function Terminal(props: TerminalProps) {
 
       if (!isAttach && arg.type === 'keydown' && arg.code === 'Enter') {
         if (xtermRef.current?.reconnectOnEnter) {
-          setShells(shells => ({
-            ...shells,
-            currentIdx: 0,
-          }));
-          xtermRef.current!.reconnectOnEnter = false;
+          xtermRef.current.reconnectOnEnter = false;
+          handleReconnect();
           return false;
         }
       }
@@ -198,8 +248,14 @@ export default function Terminal(props: TerminalProps) {
     send(Channel.Resize, `{"Width":${cols},"Height":${rows}}`);
   }
 
-  function onData(xtermc: XTerminalConnected, bytes: ArrayBuffer) {
-    if (!execOrAttachRef.current) return;
+  function onData(
+    xtermc: XTerminalConnected | null,
+    bytes: ArrayBuffer,
+    shellIdx: number | null = null,
+    onFail?: (isShellNotFound?: boolean) => void,
+    onExit?: () => void
+  ) {
+    if (!xtermc || !execOrAttachRef.current) return;
     const xterm = xtermc.xterm;
     // Only show data from stdout, stderr and server error channel.
     const channel: Channel = new Int8Array(bytes.slice(0, 1))[0];
@@ -218,20 +274,45 @@ export default function Terminal(props: TerminalProps) {
     let firstConnect = false;
     // Send resize command to server once connection is established.
     if (!xtermc.connected) {
-      xterm.clear();
+      if (shouldClearOnConnectRef.current && !hasConnectedEverRef.current) {
+        xterm.clear();
+      }
       (async function () {
         sendResize(xterm.cols, xterm.rows);
       })();
+
+      // Check for shell-not-found before marking as connected.
+      // Windows shell-not-found errors arrive on StdOut (channel 1), not ServerError,
+      // so they must be handled before setting connected = true.
+      if (isShellNotFoundError(channel, text)) {
+        const isMissingShell =
+          lastSuccessfulShellIdxRef.current === null ||
+          hasMissingExecutableDiagnostic(channel, text);
+        if (onFail) {
+          onFail(isMissingShell);
+        } else {
+          shellConnectFailed(xtermc, isMissingShell);
+        }
+        return;
+      }
+
       // On server error, don't set it as connected
       if (channel !== Channel.ServerError) {
         xtermc.connected = true;
         firstConnect = true;
+        hasConnectedEverRef.current = true;
+        if (!isAttach && shellIdx !== null) {
+          lastSuccessfulShellIdxRef.current = shellIdx;
+        }
+        setDisconnectedAttempt(null);
         console.debug('Terminal is now connected');
       }
     }
 
     if (isSuccessfulExitError(channel, text)) {
       flushOutput(xtermc);
+      setDisconnectedAttempt(activeAttemptKeyRef.current);
+      onExit?.();
       if (!!onClose) {
         onClose();
       }
@@ -243,9 +324,35 @@ export default function Terminal(props: TerminalProps) {
       return;
     }
 
-    if (isShellNotFoundError(channel, text)) {
-      shellConnectFailed(xtermc);
+    if (
+      isShellNotFoundError(channel, text) &&
+      (channel === Channel.ServerError || !hasSeenOutputRef.current)
+    ) {
+      // If the session was already established, only treat as a shell negotiation failure
+      // if there is a genuine missing-executable diagnostic from the container runtime.
+      // Generic 500/InternalError server errors on an established session are transport/runtime
+      // drops and must preserve the established shell selection.
+      if (xtermc.connected && !hasMissingExecutableDiagnostic(channel, text)) {
+        if (onFail) {
+          onFail(false);
+        } else {
+          shellConnectFailed(xtermc, false);
+        }
+        return;
+      }
+
+      const isInitialNotFound = !hasSeenOutputRef.current;
+      if (onFail) {
+        onFail(isInitialNotFound);
+      } else {
+        shellConnectFailed(xtermc, isInitialNotFound);
+      }
       return;
+    }
+    if (channel === Channel.StdOut || channel === Channel.StdErr) {
+      if (text.length > 0) {
+        hasSeenOutputRef.current = true;
+      }
     }
     if (isAttach) {
       // in case of attach if we didn't receive any data from the process we should notify the user that if any data comes
@@ -290,21 +397,50 @@ export default function Terminal(props: TerminalProps) {
     decodersRef.current = {};
   }
 
-  function shellConnectFailed(xtermc: XTerminalConnected) {
+  function shellConnectFailed(xtermc: XTerminalConnected | null, isShellNotFound = false) {
+    if (!xtermc) {
+      return;
+    }
     flushOutput(xtermc);
     const xterm = xtermc.xterm;
     const command = getCurrentShellCommand();
-    if (isLastShell()) {
-      if (xtermc.connected) {
-        xterm.write(t('Failed to run "{{command}}"…', { command }) + '\r\n');
-      } else {
-        xterm.clear();
-        xterm.write(t('Failed to connect…') + '\r\n');
-      }
 
-      xterm.write('\r\n' + t('Press the enter key to reconnect.') + '\r\n');
-      if (xtermRef.current) {
-        xtermRef.current.reconnectOnEnter = true;
+    if (isShellNotFound) {
+      hasConnectedEverRef.current = false;
+      hasSeenOutputRef.current = false;
+      lastSuccessfulShellIdxRef.current = null;
+    }
+
+    if (xtermc.connected && !isShellNotFound) {
+      xtermc.connected = false;
+      setDisconnectedAttempt(activeAttemptKeyRef.current);
+      xterm.write('\r\n' + t('translation|Connection closed.') + '\r\n');
+      if (!isAttach) {
+        xterm.write(t('translation|Press the enter key to reconnect.') + '\r\n');
+        if (xtermRef.current) {
+          xtermRef.current.reconnectOnEnter = true;
+        }
+      }
+      return;
+    }
+
+    xtermc.connected = false;
+
+    if (
+      isAttach ||
+      isLastShell() ||
+      (!isShellNotFound && lastSuccessfulShellIdxRef.current !== null)
+    ) {
+      setDisconnectedAttempt(activeAttemptKeyRef.current);
+      if (shouldClearOnConnectRef.current && !hasConnectedEverRef.current) {
+        xterm.clear();
+      }
+      xterm.write(t('Failed to connect…') + '\r\n');
+      if (!isAttach) {
+        xterm.write('\r\n' + t('Press the enter key to reconnect.') + '\r\n');
+        if (xtermRef.current) {
+          xtermRef.current.reconnectOnEnter = true;
+        }
       }
     } else {
       xterm.write(t('Failed to run "{{ command }}"', { command }) + '\r\n');
@@ -318,28 +454,110 @@ export default function Terminal(props: TerminalProps) {
     }
   }, [xtermTheme]);
 
+  function startConnection(
+    xtermc: XTerminalConnected,
+    targetContainer: string,
+    currentShellIdx: number
+  ) {
+    let isCancelled = false;
+    let hasFailed = false;
+    decodersRef.current = {};
+    xtermc.connected = false;
+    xtermc.reconnectOnEnter = false;
+    hasSeenOutputRef.current = false;
+
+    const handleStreamFail = (isShellNotFound = false) => {
+      if (isCancelled) {
+        return;
+      }
+      if (hasFailed) {
+        flushOutput(xtermc);
+        return;
+      }
+      hasFailed = true;
+      shellConnectFailed(xtermc, isShellNotFound);
+    };
+
+    const handleStreamExit = () => {
+      hasFailed = true;
+    };
+
+    execOrAttachRef.current?.cancel();
+
+    (async function () {
+      if (isAttach) {
+        xtermc.xterm.writeln(
+          t('Trying to attach to the container {{ container }}…', { container: targetContainer }) +
+            '\n'
+        );
+
+        const result = await item.attach(
+          targetContainer,
+          items => {
+            if (!isCancelled) {
+              onData(xtermc, items, null, handleStreamFail, handleStreamExit);
+            }
+          },
+          {
+            failCb: handleStreamFail,
+          }
+        );
+
+        if (isCancelled) {
+          result?.cancel();
+        } else {
+          execOrAttachRef.current = result;
+        }
+      } else {
+        const command = shells.available[currentShellIdx];
+
+        xtermc.xterm.writeln(t('Trying to run "{{command}}"…', { command }) + '\n');
+
+        const result = await item.exec(
+          targetContainer,
+          items => {
+            if (!isCancelled) {
+              onData(xtermc, items, currentShellIdx, handleStreamFail, handleStreamExit);
+            }
+          },
+          {
+            command: [command],
+            failCb: handleStreamFail,
+          }
+        );
+
+        if (isCancelled) {
+          result?.cancel();
+        } else {
+          execOrAttachRef.current = result;
+        }
+      }
+    })();
+
+    return function cleanupStream() {
+      isCancelled = true;
+      execOrAttachRef.current?.cancel();
+      execOrAttachRef.current = null;
+    };
+  }
+
+  // Effect 1: Terminal lifecycle — creates and disposes the xterm instance.
+  // Runs when the container, DOM element, or dialog state changes, but NOT on reconnect,
+  // so scrollback history is preserved across reconnections.
   React.useEffect(
     () => {
-      // We need a valid container ref for the terminal to add itself to it.
-      if (terminalContainerRef === null) {
-        return;
-      }
-
-      // Don't do anything until the pod's container is assigned. We used the pod's late
-      // assignment to prevent calling exec before the dialog is opened.
-      if (container === null) {
-        return;
-      }
-
-      // Don't do anything if the dialog is not open.
-      if (!props.open) {
+      if (terminalContainerRef === null || container === null || !props.open) {
         return;
       }
 
       if (xtermRef.current) {
         xtermRef.current.xterm.dispose();
-        execOrAttachRef.current?.cancel();
       }
+
+      hasConnectedEverRef.current = false;
+      hasSeenOutputRef.current = false;
+      lastSuccessfulShellIdxRef.current = null;
+      shouldClearOnConnectRef.current = true;
 
       // cancel() can't stop a connection that is still being set up, so once this connection is
       // replaced or closed, ignore whatever it still sends.
@@ -351,7 +569,10 @@ export default function Terminal(props: TerminalProps) {
         fitAddonRef.current?.fit();
       };
 
-      const startTerminal = ({ Terminal: XTerminal, FitAddon }: XtermCoreModules) => {
+      const startTerminal = (
+        { Terminal: XTerminal, FitAddon }: XtermCoreModules,
+        isAsync: boolean
+      ) => {
         if (isReplaced) {
           return;
         }
@@ -374,6 +595,7 @@ export default function Terminal(props: TerminalProps) {
 
         fitAddonRef.current = new FitAddon();
         xtermRef.current.xterm.loadAddon(fitAddonRef.current);
+        setupTerminal(terminalContainerRef, xtermRef.current.xterm, fitAddonRef.current);
 
         window.addEventListener('resize', handler);
         resizeAttached = true;
@@ -389,55 +611,28 @@ export default function Terminal(props: TerminalProps) {
           }
         }, KEEPALIVE_INTERVAL);
 
-        const onOutput = (items: ArrayBuffer) => {
-          if (!isReplaced) {
-            onData(xtermRef.current!, items);
-          }
-        };
-        const onFail = () => {
-          if (!isReplaced) {
-            shellConnectFailed(xtermRef.current!);
-          }
-        };
-
-        (async function () {
-          let stream: execReturn;
-          if (isAttach) {
-            xtermRef?.current?.xterm.writeln(
-              t('Trying to attach to the container {{ container }}…', { container }) + '\n'
-            );
-
-            stream = await item.attach(container, onOutput, { failCb: onFail });
-          } else {
-            const command = getCurrentShellCommand();
-
-            xtermRef?.current?.xterm.writeln(t('Trying to run "{{command}}"…', { command }) + '\n');
-
-            stream = await item.exec(container, onOutput, {
-              command: [command],
-              failCb: onFail,
-            });
-          }
-
-          if (isReplaced) {
-            stream?.cancel();
-            return;
-          }
-
-          execOrAttachRef.current = stream;
-          setupTerminal(terminalContainerRef, xtermRef.current!.xterm, fitAddonRef.current!);
-        })();
+        if (isAsync) {
+          streamCleanupRef.current?.();
+          streamCleanupRef.current = startConnection(
+            xtermRef.current,
+            container,
+            pendingShellIdxRef.current
+          );
+        }
       };
 
       const loaded = getLoadedXtermCore();
       if (loaded) {
-        startTerminal(loaded);
+        startTerminal(loaded, false);
       } else {
-        loadXtermCore().then(startTerminal, error => {
-          if (!isReplaced) {
-            onXtermLoadError(error);
+        loadXtermCore().then(
+          mods => startTerminal(mods, true),
+          error => {
+            if (!isReplaced) {
+              onXtermLoadError(error);
+            }
           }
-        });
+        );
       }
 
       return function cleanup() {
@@ -445,7 +640,10 @@ export default function Terminal(props: TerminalProps) {
           clearInterval(keepAlive);
         }
         isReplaced = true;
+        streamCleanupRef.current?.();
+        streamCleanupRef.current = null;
         xtermRef.current?.xterm.dispose();
+        xtermRef.current = null;
         execOrAttachRef.current?.cancel();
         execOrAttachRef.current = null;
         if (resizeAttached) {
@@ -454,7 +652,30 @@ export default function Terminal(props: TerminalProps) {
       };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [container, terminalContainerRef, shells, props.open]
+    [container, terminalContainerRef, props.open]
+  );
+
+  // Effect 2: Connection lifecycle — creates and cancels the exec/attach stream.
+  // Runs on shell changes and reconnect, reusing the existing terminal to preserve scrollback.
+  React.useEffect(
+    () => {
+      pendingShellIdxRef.current = shells.currentIdx;
+      activeAttemptKeyRef.current = attemptKey;
+
+      if (!xtermRef.current || container === null || !props.open) {
+        return;
+      }
+
+      streamCleanupRef.current?.();
+      streamCleanupRef.current = startConnection(xtermRef.current, container, shells.currentIdx);
+
+      return function cleanup() {
+        streamCleanupRef.current?.();
+        streamCleanupRef.current = null;
+      };
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [container, terminalContainerRef, shells, reconnectCount, props.open]
   );
 
   React.useEffect(
@@ -489,6 +710,7 @@ export default function Terminal(props: TerminalProps) {
   }
 
   function handleContainerChange(event: any) {
+    setDisconnectedAttempt(null);
     setContainer(event.target.value);
   }
 
@@ -558,6 +780,27 @@ export default function Terminal(props: TerminalProps) {
     return false;
   }
 
+  function hasMissingExecutableDiagnostic(channel: number, text: string): boolean {
+    if (channel === Channel.ServerError) {
+      try {
+        const error = JSON.parse(text);
+        const message = (error.message || '').toLowerCase();
+        // Specifically match missing executable diagnostics, not generic path or working directory failures (e.g. chdir to cwd failed)
+        return (
+          message.includes('executable file not found') ||
+          (message.includes('exec:') && message.includes('not found')) ||
+          /exec: "[^"]+": stat [^:]+: no such file or directory/.test(message)
+        );
+      } catch {
+        return false;
+      }
+    }
+    if (channel === Channel.StdOut) {
+      return text.includes('The system cannot find the file specified');
+    }
+    return false;
+  }
+
   function isShellNotFoundError(channel: number, text: string): boolean {
     // Linux container Error
     if (channel === 3) {
@@ -607,7 +850,16 @@ export default function Terminal(props: TerminalProps) {
         },
       })}
     >
-      <Box sx={isMobile ? { px: 1, pt: 1 } : undefined}>
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 1,
+          ...(isMobile && { px: 1, pt: 1 }),
+        }}
+      >
         <FormControl sx={{ minWidth: '11rem' }}>
           <InputLabel shrink id="container-name-chooser-label">
             {t('glossary|Container')}
@@ -650,6 +902,22 @@ export default function Terminal(props: TerminalProps) {
             ))}
           </Select>
         </FormControl>
+        <AuthVisible
+          item={item}
+          authVerb={isAttach ? 'get' : 'create'}
+          subresource={isAttach ? 'attach' : 'exec'}
+        >
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<Icon icon="mdi:refresh" />}
+            onClick={handleReconnect}
+            disabled={!isDisconnected}
+            aria-label={t('translation|Reconnect')}
+          >
+            {t('translation|Reconnect')}
+          </Button>
+        </AuthVisible>
       </Box>
       <Box
         sx={theme => ({
