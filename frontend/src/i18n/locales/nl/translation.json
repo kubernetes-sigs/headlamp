@@ -152,6 +152,7 @@
   "Change Color": "Kleur wijzigen",
   "Change Icon": "Pictogram Wijzigen",
   "Change name": "Naam wijzigen",
+  "Changed elsewhere while you were editing: {{ keys }}. Saving will overwrite the new values.": "",
   "Chat": "",
   "Check cluster settings": "",
   "Check out how to generate a<1>service account token</1>.": "Bekijk hoe je een<1>serviceaccounttoken genereert</1>.",

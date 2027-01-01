@@ -152,6 +152,7 @@
   "Change Color": "رنگ تبدیل کریں",
   "Change Icon": "آئیکن تبدیل کریں",
   "Change name": "نام تبدیل کریں",
+  "Changed elsewhere while you were editing: {{ keys }}. Saving will overwrite the new values.": "",
   "Chat": "",
   "Check cluster settings": "",
   "Check out how to generate a<1>service account token</1>.": "<1>سروس اکاؤنٹ ٹوکن</1> بنانے کا طریقہ دیکھیں",

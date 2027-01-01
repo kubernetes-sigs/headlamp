@@ -152,6 +152,7 @@
   "Change Color": "",
   "Change Icon": "",
   "Change name": "更改名稱",
+  "Changed elsewhere while you were editing: {{ keys }}. Saving will overwrite the new values.": "",
   "Chat": "",
   "Check cluster settings": "",
   "Check out how to generate a<1>service account token</1>.": "檢視如何產生<1>服務使用者令牌</1>。",

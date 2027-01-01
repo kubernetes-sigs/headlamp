@@ -152,6 +152,7 @@
   "Change Color": "Ändra färg",
   "Change Icon": "Ändra ikon",
   "Change name": "Ändra namn",
+  "Changed elsewhere while you were editing: {{ keys }}. Saving will overwrite the new values.": "",
   "Chat": "",
   "Check cluster settings": "",
   "Check out how to generate a<1>service account token</1>.": "Se hur du genererar en <1>tjänstkonto-token</1>.",
