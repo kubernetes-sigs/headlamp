@@ -71,9 +71,13 @@ function RetryConstraintTable(props: { retry: RetryConstraint }) {
   return <NameValueTable rows={mainRows} />;
 }
 
-export default function BackendTrafficPolicyDetails(props: { name?: string; namespace?: string }) {
+export default function BackendTrafficPolicyDetails(props: {
+  name?: string;
+  namespace?: string;
+  cluster?: string;
+}) {
   const params = useParams<{ namespace: string; name: string }>();
-  const { name = params.name, namespace = params.namespace } = props;
+  const { name = params.name, namespace = params.namespace, cluster } = props;
   const { t } = useTranslation(['glossary', 'translation']);
 
   return (
@@ -81,6 +85,7 @@ export default function BackendTrafficPolicyDetails(props: { name?: string; name
       resourceType={BackendTrafficPolicy}
       name={name}
       namespace={namespace}
+      cluster={cluster}
       withEvents
       extraSections={(item: BackendTrafficPolicy) =>
         item && [
