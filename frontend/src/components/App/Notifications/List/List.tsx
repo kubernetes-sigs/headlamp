@@ -49,9 +49,11 @@ export default function NotificationList() {
   const theme = useTheme();
   const history = useHistory();
 
-  const allNotificationsAreDeleted = useMemo(() => {
-    return !notifications.find(notification => !notification.deleted);
+  const visibleNotifications = useMemo(() => {
+    return notifications.filter(notification => !notification.deleted);
   }, [notifications]);
+
+  const allNotificationsAreDeleted = visibleNotifications.length === 0;
 
   const hasUnseenNotifications = useMemo(() => {
     return !!notifications.find(notification => !notification.deleted && !notification.seen);
@@ -84,7 +86,6 @@ export default function NotificationList() {
 
   function notificationItemClickHandler(notification: NotificationIface) {
     notification.url && history.push(notification.url);
-    notification.seen = true;
     dispatch(updateNotifications(notification));
   }
 
@@ -238,7 +239,7 @@ export default function NotificationList() {
                   ),
               },
             ]}
-            data={notifications}
+            data={visibleNotifications}
           />
         </Box>
       )}
