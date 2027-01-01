@@ -664,6 +664,14 @@ export function SecretField(props: SecretFieldProps) {
   );
 }
 
+const NEGATIVE_CONDITIONS = new Set([
+  'replicafailure',
+  'memorypressure',
+  'diskpressure',
+  'pidpressure',
+  'networkunavailable',
+]);
+
 export interface ConditionsTableProps {
   resource: KubeObjectInterface | KubeEvent | null;
   showLastUpdate?: boolean;
@@ -675,8 +683,12 @@ export function ConditionsTable(props: ConditionsTableProps) {
 
   function makeStatusLabel(condition: KubeCondition) {
     let status: StatusLabelProps['status'] = '';
+    const type = condition.type?.toLowerCase();
     if (condition.type === 'Available') {
       status = condition.status === 'True' ? 'success' : 'error';
+    } else if (type && NEGATIVE_CONDITIONS.has(type)) {
+      status =
+        condition.status === 'False' ? 'success' : condition.status === 'True' ? 'error' : '';
     }
 
     return <StatusLabel status={status}>{condition.type}</StatusLabel>;
