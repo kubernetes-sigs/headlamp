@@ -80,6 +80,7 @@
   "Desired": "Souhaité",
   "Device Classes": "Classes de périphériques",
   "Devices (alpha)": "Périphériques (alpha)",
+  "Disaggregated Sets": "",
   "Drain": "Vider",
   "Drain Node": "Vider le nœud",
   "Drain conditions are best-effort observations and may be stale. Drained means the reporting tool’s criteria were met, not that the node is empty or safe to terminate.": "",

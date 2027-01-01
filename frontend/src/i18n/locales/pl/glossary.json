@@ -80,6 +80,7 @@
   "Desired": "Pożądane",
   "Device Classes": "",
   "Devices (alpha)": "",
+  "Disaggregated Sets": "",
   "Drain": "Opróżnianie",
   "Drain Node": "Opróżnij węzeł",
   "Drain conditions are best-effort observations and may be stale. Drained means the reporting tool’s criteria were met, not that the node is empty or safe to terminate.": "",

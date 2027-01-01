@@ -80,6 +80,7 @@
   "Desired": "المطلوب",
   "Device Classes": "فئات الأجهزة",
   "Devices (alpha)": "الأجهزة (ألفا)",
+  "Disaggregated Sets": "",
   "Drain": "تفريغ",
   "Drain Node": "تفريغ العقدة",
   "Drain conditions are best-effort observations and may be stale. Drained means the reporting tool’s criteria were met, not that the node is empty or safe to terminate.": "تستند شروط التفريغ إلى ملاحظات تُجمع قدر الإمكان، وقد تكون قديمة. يعني الشرط Drained أن معايير الأداة المُبلِّغة قد استُوفيت، ولا يعني أن العقدة فارغة أو أن إنهاءها آمن.",
