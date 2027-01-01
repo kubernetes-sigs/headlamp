@@ -20,6 +20,32 @@ import NetworkPolicy from '../../lib/k8s/networkpolicy';
 import { MatchExpressions } from '../common/Resource/MatchExpressions';
 import ResourceListView from '../common/Resource/ResourceListView';
 
+export function getNetworkPolicyType(networkpolicy: NetworkPolicy): string {
+  const spec = networkpolicy.jsonData.spec;
+  const policyTypes = spec?.policyTypes;
+  const hasExplicitPolicyTypes = Boolean(policyTypes && policyTypes.length > 0);
+
+  // Explicit policyTypes takes precedence over ingress/egress rule arrays.
+  // The API server (SetDefaults_NetworkPolicy) always populates policyTypes on
+  // stored objects, so this fallback only applies to hand-constructed objects
+  // such as test fixtures.
+  const isIngress = hasExplicitPolicyTypes ? policyTypes!.includes('Ingress') : true;
+  const isEgress = hasExplicitPolicyTypes
+    ? policyTypes!.includes('Egress')
+    : (spec?.egress?.length ?? 0) > 0;
+
+  if (isIngress && isEgress) {
+    return 'Ingress and Egress';
+  }
+  if (isIngress) {
+    return 'Ingress';
+  }
+  if (isEgress) {
+    return 'Egress';
+  }
+  return 'None';
+}
+
 export function NetworkPolicyList() {
   const { t } = useTranslation(['glossary']);
   return (
@@ -34,19 +60,7 @@ export function NetworkPolicyList() {
           id: 'type',
           gridTemplate: 'auto',
           label: t('translation|Type'),
-          getValue: networkpolicy => {
-            const isIngressAvailable =
-              networkpolicy.jsonData.spec.ingress && networkpolicy.jsonData.spec.ingress.length > 0;
-            const isEgressAvailable =
-              networkpolicy.jsonData.spec.egress && networkpolicy.jsonData.spec.egress.length > 0;
-            return isIngressAvailable && isEgressAvailable
-              ? 'Ingress and Egress'
-              : isIngressAvailable
-              ? 'Ingress'
-              : isEgressAvailable
-              ? 'Egress'
-              : 'None';
-          },
+          getValue: getNetworkPolicyType,
         },
         {
           id: 'podSelector',
