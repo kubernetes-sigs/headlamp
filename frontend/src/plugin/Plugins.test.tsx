@@ -31,6 +31,8 @@ vi.mock('./index', () => ({
   getPluginInitializationFailure: vi.fn(() => 'broken-plugin'),
 }));
 
+vi.mock('./usePluginReloadSocket', () => ({ usePluginReloadSocket: vi.fn() }));
+
 vi.mock('notistack', () => ({
   useSnackbar: () => ({
     enqueueSnackbar: mockEnqueueSnackbar,

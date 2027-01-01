@@ -120,6 +120,8 @@ type HeadlampConfig struct {
 	// staticFilesCopyDir is the temporary copy of the static files made by
 	// copyStaticFiles. It is removed when the server stops.
 	staticFilesCopyDir string
+	// pluginReload tells pages about plugin changes. It is nil when plugins are not watched.
+	pluginReload *plugins.ReloadNotifier
 }
 
 const DrainNodeCacheTTL = 20 // seconds
@@ -663,6 +665,11 @@ func addPluginRoutes(config *HeadlampConfig, r *mux.Router) {
 	}
 
 	addPluginListRoute(config, r)
+
+	if config.pluginReload != nil {
+		r.Handle("/wsPluginReload", config.authenticatedHandler(
+			config.pluginReload.Handler(checkWebSocketOrigin)))
+	}
 
 	// Plugin discovery, code, package metadata, and package assets are part of the
 	// frontend bootstrap path. Browser development servers and desktop headless
@@ -1229,12 +1236,15 @@ func createHeadlampHandler(ctx context.Context, config *HeadlampConfig) http.Han
 			}()
 		}
 
+		config.pluginReload = plugins.NewReloadNotifier(config.Cache, plugins.ReloadDelay)
+
 		go plugins.HandlePluginEvents(
 			config.StaticPluginDir,
 			config.UserPluginDir,
 			config.PluginDir,
 			pluginEventChan,
 			config.Cache,
+			config.pluginReload.Notify,
 		)
 	}
 
@@ -2896,7 +2906,9 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 		r.URL.Path = mux.Vars(r)["api"]
 		r.URL.Scheme = clusterURL.Scheme
 
-		plugins.HandlePluginReload(c.Cache, w)
+		if c.pluginReload != nil {
+			c.pluginReload.HandleReload(w)
+		}
 
 		if err = kContext.ProxyRequest(w, r); err != nil {
 			c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error.type", "proxy_error"),

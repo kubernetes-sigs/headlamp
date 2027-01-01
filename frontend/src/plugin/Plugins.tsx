@@ -24,6 +24,7 @@ import { isElectron } from '../helpers/isElectron';
 import { useTypedSelector } from '../redux/hooks';
 import { fetchAndExecutePlugins, getPluginInitializationFailure } from './index';
 import { pluginsLoaded, pluginsLoadFailed, setPluginSettings } from './pluginsSlice';
+import { usePluginReloadSocket } from './usePluginReloadSocket';
 
 /**
  * For discovering and executing plugins.
@@ -42,6 +43,8 @@ export default function Plugins() {
   const { t } = useTranslation();
 
   const settingsPlugins = useTypedSelector(state => state.plugins.pluginSettings);
+
+  usePluginReloadSocket();
 
   // only run on first load
   useEffect(() => {
