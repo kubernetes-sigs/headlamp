@@ -142,7 +142,9 @@ export function MetadataDisplay<T extends KubeObject>(props: MetadataDisplayProp
       },
       {
         name: t('Creation'),
-        value: localeDate(resource.metadata.creationTimestamp),
+        value: resource.metadata.creationTimestamp
+          ? localeDate(resource.metadata.creationTimestamp)
+          : '-',
       },
       {
         name: t('Labels'),

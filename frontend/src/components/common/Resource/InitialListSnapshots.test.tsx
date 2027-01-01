@@ -119,6 +119,12 @@ describe.each(cases)('$name real LIST snapshots', ({ name, View, model, resource
       if (path.endsWith('/selfsubjectaccessreviews')) {
         return Response.json({ status: { allowed: false } });
       }
+      if (
+        resource === 'customresourcedefinitions' &&
+        (path.endsWith('/api') || path.endsWith('/apis'))
+      ) {
+        throw failure;
+      }
       throw new Error(`Unexpected cluster request: ${url}`);
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
