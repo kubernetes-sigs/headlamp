@@ -23,7 +23,8 @@ export interface KubeRoleBinding extends KubeObjectInterface {
     kind: string;
     name: string;
   };
-  subjects: {
+  /** Left out by the API when the binding has no subjects. */
+  subjects?: {
     // apiGroup is optional on RBAC Subjects and is commonly omitted (or set to an
     // empty string for the core API group) for ServiceAccount subjects.
     apiGroup?: string;

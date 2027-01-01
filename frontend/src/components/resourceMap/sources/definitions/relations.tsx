@@ -407,7 +407,7 @@ const roleBindingToServiceAccount = makeRelation(
   RoleBinding,
   ServiceAccount,
   (binding, sa) =>
-    binding.subjects.find(
+    binding.subjects?.find(
       subject => subject.kind === 'ServiceAccount' && sa.metadata.name === subject.name
     )
 );
