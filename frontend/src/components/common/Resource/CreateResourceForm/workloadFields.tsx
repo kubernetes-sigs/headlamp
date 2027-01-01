@@ -227,7 +227,7 @@ export function ContainerTextField(props: ContainerTextFieldProps) {
               : {};
           const remainingPorts = existingPorts.slice(1);
 
-          if (!isNaN(portNum) && portNum > 0) {
+          if (!isNaN(portNum)) {
             const updatedFirstPort = { ...firstPort, containerPort: portNum };
             return { ...rest, ports: [updatedFirstPort, ...remainingPorts] };
           }
