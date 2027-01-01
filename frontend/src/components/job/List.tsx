@@ -143,15 +143,26 @@ export function JobsListRenderer(props: JobsListRendererProps) {
   const { t } = useTranslation(['glossary', 'translation']);
 
   function getCompletions(job: Job) {
-    return `${job.spec.completions}/${job.spec.parallelism}`;
+    if (!job.spec && !job.status) {
+      return '-';
+    }
+    const succeeded = job.status?.succeeded ?? 0;
+    if (job.spec?.completions === undefined && job.spec?.parallelism !== undefined) {
+      return `${succeeded}`;
+    }
+    const completions = job.spec?.completions ?? 1;
+    return `${succeeded}/${completions}`;
   }
 
   function sortByCompletions(job1: Job, job2: Job) {
-    const parallelismSorted = (job1.spec.parallelism ?? 0) - (job2.spec.parallelism ?? 0);
-    if (parallelismSorted === 0) {
-      return (job1.spec.completions ?? 0) - (job2.spec.completions ?? 0);
+    const succeeded1 = job1.status?.succeeded ?? 0;
+    const succeeded2 = job2.status?.succeeded ?? 0;
+    if (succeeded1 !== succeeded2) {
+      return succeeded1 - succeeded2;
     }
-    return parallelismSorted;
+    const completions1 = job1.spec?.completions ?? 1;
+    const completions2 = job2.spec?.completions ?? 1;
+    return completions1 - completions2;
   }
 
   return (

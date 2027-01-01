@@ -255,4 +255,33 @@ describe('JobDetails', () => {
     expect(suspendAction.action.type).toBe(JobSuspendButton);
     expect(suspendAction.action.props.item).toBe(suspendedJob);
   });
+
+  it('renders extraInfo without throwing when spec is undefined', () => {
+    const bareJob = {
+      kind: 'Job',
+      metadata: { name: 'bare-job', namespace: 'default' },
+      getDuration: () => -1,
+    };
+
+    render(
+      <TestContext routerMap={{ namespace: 'default', name: 'bare-job' }}>
+        <JobDetails />
+      </TestContext>
+    );
+
+    const props = mockDetailsGrid.mock.calls[0][0];
+    expect(() => props.extraInfo(bareJob)).not.toThrow();
+    const rows = props.extraInfo(bareJob);
+    expect(Array.isArray(rows)).toBe(true);
+
+    const activeDeadlineRow = rows.find(
+      (r: any) => r.name === 'translation|Active Deadline' || r.name === 'Active Deadline'
+    );
+    expect(activeDeadlineRow.hide).toBe(true);
+
+    const ttlRow = rows.find(
+      (r: any) => r.name === 'translation|TTL After Finished' || r.name === 'TTL After Finished'
+    );
+    expect(ttlRow.hide).toBe(true);
+  });
 });
