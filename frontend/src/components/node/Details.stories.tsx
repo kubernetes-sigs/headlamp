@@ -50,6 +50,13 @@ const commonHandlers = [
           usedBytes: 10000000000,
         },
       },
+      pods: [
+        {
+          'ephemeral-storage': {
+            usedBytes: 5000000000,
+          },
+        },
+      ],
     })
   ),
 ];
