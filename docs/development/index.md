@@ -192,13 +192,10 @@ get the `app` running for development is the following:
 npm run app:start:client
 ```
 
-or else you can simply do
+Alternatively:
 
-```bash
-npm run start:app
-```
-
-which runs everything including the `backend`, `frontend` and `app` in parallel.
+- `npm run start:app` runs `app:start` (prepares plugins, spawns backend and frontend servers, and launches the Electron app).
+- `npm run start:with-app` runs `backend:start`, `frontend:start`, and `app:start:client` in parallel.
 
 ### Running the app on Ubuntu WSL
 
