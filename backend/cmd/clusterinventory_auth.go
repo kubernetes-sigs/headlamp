@@ -408,6 +408,10 @@ func (c *HeadlampConfig) normalizeClusterCredentials(r *http.Request, cluster st
 		// mode, scoped by an independently authenticated owner). Never attach
 		// the trusted Headlamp login credential to that untrusted authority.
 		clearRequestAuthorization(r)
+	case auth.IsSharedTokenRequest(r) && !auth.SharedTokenAllowedFor(r, k):
+		// The shared token was authorized for the context the OIDC middleware
+		// resolved; never send it to a different one resolved afterwards.
+		clearRequestAuthorization(r)
 	case c.shouldUseUnsafeServiceAccountTokenForContext(k):
 		clearRequestAuthorization(r)
 	default:
@@ -435,9 +439,12 @@ func (c *HeadlampConfig) setNormalizedRequestToken(
 		hasCookie = hasCookie || tokenFromCookie(r, k.Name) != ""
 	}
 
+	// The OIDC middleware hands the shared (broadcast) cookie token on in
+	// Authorization: it is a browser cookie credential like the cluster's own.
 	cookieCredential := !proxyCredential &&
-		hasCookie &&
-		(strings.TrimSpace(r.Header.Get("Authorization")) == "" || auth.IsOIDCRefreshedRequest(r))
+		(auth.IsSharedTokenRequest(r) ||
+			hasCookie &&
+				(strings.TrimSpace(r.Header.Get("Authorization")) == "" || auth.IsOIDCRefreshedRequest(r)))
 	headerCredential := proxyCredential ||
 		(!cookieCredential && strings.TrimSpace(r.Header.Get("Authorization")) != "")
 
