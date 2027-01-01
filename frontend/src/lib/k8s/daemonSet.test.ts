@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import App from '../../App';
 import { jsonPatch } from './api/v1/clusterRequests';
 import ControllerRevision from './controllerRevision';
@@ -98,6 +98,18 @@ describe('DaemonSet class', () => {
       observedGeneration: 3,
     },
   };
+
+  it('exposes scheduling counts and the observed generation as optional numbers', () => {
+    type Status = DaemonSet['status'];
+    expectTypeOf<Status['currentNumberScheduled']>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<Status['desiredNumberScheduled']>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<Status['numberMisscheduled']>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<Status['numberReady']>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<Status['updatedNumberScheduled']>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<Status['numberAvailable']>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<Status['numberUnavailable']>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<Status['observedGeneration']>().toEqualTypeOf<number | undefined>();
+  });
 
   describe('getBaseObject', () => {
     it('returns a DaemonSet with correct defaults', () => {
