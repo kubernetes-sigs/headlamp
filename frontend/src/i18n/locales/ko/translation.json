@@ -70,6 +70,7 @@
   "Allowed namespaces": "허용된 네임스페이스",
   "Allowed namespaces label selector": "",
   "Also delete the namespaces (this will remove all resources within them)": "",
+  "Alternatives": "",
   "An update is available": "업데이트가 가능합니다",
   "Annotations": "주석",
   "Any new output for this container's process should be shown below. In case it doesn't show up, press enter…": "이 컨테이너 프로세스의 새로운 출력은 아래에 표시되어야 합니다. 표시되지 않으면 엔터 키를 눌러 주세요…",

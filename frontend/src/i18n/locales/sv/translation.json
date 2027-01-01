@@ -70,6 +70,7 @@
   "Allowed namespaces": "Tillåtna namnrymder",
   "Allowed namespaces label selector": "",
   "Also delete the namespaces (this will remove all resources within them)": "Ta även bort namnrymderna (det här tar bort alla resurser inom dem)",
+  "Alternatives": "",
   "An update is available": "En uppdatering är tillgänglig",
   "Annotations": "Anteckningar",
   "Any new output for this container's process should be shown below. In case it doesn't show up, press enter…": "Alla nya utdata för den här containerprocessen bör visas nedan. Om de inte visas trycker du på Retur...",

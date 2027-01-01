@@ -70,6 +70,7 @@
   "Allowed namespaces": "Разрешённые пространства имен",
   "Allowed namespaces label selector": "",
   "Also delete the namespaces (this will remove all resources within them)": "Также удалить пространства имён (при этом будут удалены все ресурсы внутри них).",
+  "Alternatives": "",
   "An update is available": "Доступно обновление",
   "Annotations": "Аннотации",
   "Any new output for this container's process should be shown below. In case it doesn't show up, press enter…": "Любой новый результат процесса этого контейнера должен быть показан ниже. Если он не появился, нажмите Enter…",

@@ -70,6 +70,7 @@
   "Allowed namespaces": "Espaces de noms autorisés",
   "Allowed namespaces label selector": "Sélecteur de labels des espaces de noms autorisés",
   "Also delete the namespaces (this will remove all resources within them)": "Supprimer également les espaces de noms (cela supprimera toutes les ressources qu'ils contiennent)",
+  "Alternatives": "",
   "An update is available": "Une mise à jour est disponible",
   "Annotations": "Annotations",
   "Any new output for this container's process should be shown below. In case it doesn't show up, press enter…": "Toute nouvelle sortie pour le processus de ce conteneur devrait être affichée ci-dessous. Si elle n'apparaît pas, appuyez sur Entrée…",

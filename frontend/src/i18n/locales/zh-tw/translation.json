@@ -70,6 +70,7 @@
   "Allowed namespaces": "允許的命名空間",
   "Allowed namespaces label selector": "",
   "Also delete the namespaces (this will remove all resources within them)": "同時刪除命名空間（這將移除其中的所有資源）",
+  "Alternatives": "",
   "An update is available": "有可用更新",
   "Annotations": "註釋",
   "Any new output for this container's process should be shown below. In case it doesn't show up, press enter…": "此容器程序的任何新輸出應顯示在下方。如果未顯示，請按 Enter…",

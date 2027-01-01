@@ -70,6 +70,7 @@
   "Allowed namespaces": "Povolené obory názvů",
   "Allowed namespaces label selector": "",
   "Also delete the namespaces (this will remove all resources within them)": "Odstraňte také obory názvů (tím se odeberou všechny prostředky v nich)",
+  "Alternatives": "",
   "An update is available": "Je k dispozici aktualizace.",
   "Annotations": "Poznámky",
   "Any new output for this container's process should be shown below. In case it doesn't show up, press enter…": "Níže by se měl zobrazit jakýkoli nový výstup procesu tohoto kontejneru. Pokud se nezobrazí, stiskněte Enter...",

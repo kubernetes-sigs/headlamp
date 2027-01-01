@@ -70,6 +70,7 @@
   "Allowed namespaces": "अनुमत namespaces",
   "Allowed namespaces label selector": "",
   "Also delete the namespaces (this will remove all resources within them)": "",
+  "Alternatives": "",
   "An update is available": "",
   "Annotations": "एनोटेशन्स",
   "Any new output for this container's process should be shown below. In case it doesn't show up, press enter…": "",

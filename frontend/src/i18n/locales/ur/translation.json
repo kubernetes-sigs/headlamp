@@ -70,6 +70,7 @@
   "Allowed namespaces": "اجازت یافتہ نیم اسپیسز",
   "Allowed namespaces label selector": "",
   "Also delete the namespaces (this will remove all resources within them)": "نیم اسپیسز بھی حذف کریں",
+  "Alternatives": "",
   "An update is available": "ایک اپ ڈیٹ دستیاب ہے",
   "Annotations": "تشریحات",
   "Any new output for this container's process should be shown below. In case it doesn't show up, press enter…": "اس کنٹینر کے عمل کا کوئی بھی نیا آؤٹ پٹ نیچے دکھایا جائے گا، اگر ظاہر نہ ہو تو انٹر دبائیں…",
