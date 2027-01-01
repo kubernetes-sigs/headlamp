@@ -265,6 +265,9 @@
       "node-gyp": "^13.2.0"
     }
   },
+  "allowScripts": {
+    "electron": true
+  },
   "optionalDependencies": {
     "dmg-license": "^1.0.11"
   }
