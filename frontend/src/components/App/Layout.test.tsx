@@ -279,9 +279,9 @@ describe('Layout rendering, config merging, and theme handling', () => {
         clusters: null,
         clusterSources: [],
         isDynamicClusterEnabled: false,
-        defaultLightTheme: undefined,
-        defaultDarkTheme: undefined,
-        forceTheme: undefined,
+        defaultLightTheme: '',
+        defaultDarkTheme: '',
+        forceTheme: '',
         backstageOrigin: '',
       })
     );
@@ -299,9 +299,9 @@ describe('Layout rendering, config merging, and theme handling', () => {
         clusters: null,
         clusterSources: [],
         isDynamicClusterEnabled: false,
-        defaultLightTheme: undefined,
-        defaultDarkTheme: undefined,
-        forceTheme: undefined,
+        defaultLightTheme: '',
+        defaultDarkTheme: '',
+        forceTheme: '',
         backstageOrigin: '',
       })
     );

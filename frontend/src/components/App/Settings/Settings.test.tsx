@@ -267,7 +267,7 @@ describe(
     });
 
     afterEach(() => {
-      setConfiguredDefaults({});
+      setConfiguredDefaults({ defaultLightTheme: '', defaultDarkTheme: '' });
       localStorage.clear();
     });
 

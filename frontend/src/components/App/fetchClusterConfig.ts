@@ -58,8 +58,16 @@ export function fetchClusterConfig(dispatch: Dispatch<UnknownAction>) {
 async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
   const submittedIdentity = getClusterConfigIdentity(store.getState().config.clusters);
   const config = await request('/config', { timeout: 30 * 1000 }, false, false);
-  const { clusters, statelessClusters, clusterSources, backstageOrigin, isDynamicClusterEnabled } =
-    store.getState().config;
+  const {
+    clusters,
+    statelessClusters,
+    clusterSources,
+    backstageOrigin,
+    isDynamicClusterEnabled,
+    defaultLightTheme,
+    defaultDarkTheme,
+    forceTheme,
+  } = store.getState().config;
   if (getClusterConfigIdentity(clusters) !== submittedIdentity) {
     throw new Error('Cluster configuration changed while fetching cluster config');
   }
@@ -77,6 +85,9 @@ async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
   });
 
   const nextBackstageOrigin = config?.backstageOrigin ?? '';
+  const nextDefaultLightTheme = config?.defaultLightTheme ?? '';
+  const nextDefaultDarkTheme = config?.defaultDarkTheme ?? '';
+  const nextForceTheme = config?.forceTheme ?? '';
   setRuntimeBackstageOrigins(nextBackstageOrigin);
   const configToStore = {
     ...config,
@@ -84,6 +95,9 @@ async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
     clusters: clustersToConfig,
     oidcAutoLogin: config.oidcAutoLogin,
     backstageOrigin: nextBackstageOrigin,
+    defaultLightTheme: nextDefaultLightTheme,
+    defaultDarkTheme: nextDefaultDarkTheme,
+    forceTheme: nextForceTheme,
   };
   if (clusters === null) {
     dispatch(setConfig(configToStore));
@@ -91,6 +105,9 @@ async function fetchServerConfig(dispatch: Dispatch<UnknownAction>) {
     isEqualClusterConfigs(clusters, clustersToConfig) ||
     (config.isDynamicClusterEnabled ?? isDynamicClusterEnabled) !== isDynamicClusterEnabled ||
     (backstageOrigin ?? '') !== nextBackstageOrigin ||
+    (defaultLightTheme ?? '') !== nextDefaultLightTheme ||
+    (defaultDarkTheme ?? '') !== nextDefaultDarkTheme ||
+    (forceTheme ?? '') !== nextForceTheme ||
     !isEqual(clusterSources, configToStore.clusterSources)
   ) {
     const mergedClusters = { ...clustersToConfig };

@@ -114,6 +114,52 @@ it('updates dynamic cluster mode when a restarted backend returns the same clust
   expect(store.getState().config.clusters).toEqual({ hub });
 });
 
+it('clears omitted theme fields when a full /config refresh removes them', async () => {
+  const hub: Cluster = { name: 'hub', auth_type: '' };
+  store.dispatch(
+    setConfig({
+      clusters: { hub },
+      clusterSources: [],
+      defaultLightTheme: 'Monochrome Light',
+      defaultDarkTheme: 'Lights Out',
+      forceTheme: 'dark',
+    })
+  );
+
+  // /config omits empty theme fields via Go json omitempty.
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [hub] });
+  await fetchClusterConfig(store.dispatch);
+
+  expect(store.getState().config).toMatchObject({
+    defaultLightTheme: '',
+    defaultDarkTheme: '',
+    forceTheme: '',
+  });
+});
+
+it('clears omitted theme fields when a full /config refresh updates clusters', async () => {
+  const hub: Cluster = { name: 'hub', auth_type: '' };
+  const prod: Cluster = { name: 'prod', auth_type: '' };
+  store.dispatch(
+    setConfig({
+      clusters: { hub },
+      clusterSources: [],
+      defaultLightTheme: 'Monochrome Light',
+      defaultDarkTheme: 'Lights Out',
+      forceTheme: 'dark',
+    })
+  );
+
+  vi.mocked(request).mockResolvedValueOnce({ clusters: [hub, prod] });
+  await fetchClusterConfig(store.dispatch);
+
+  expect(store.getState().config).toMatchObject({
+    defaultLightTheme: '',
+    defaultDarkTheme: '',
+    forceTheme: '',
+  });
+});
+
 it('starts only one stored config load for a dynamic poll', async () => {
   const stored = vi.spyOn(stateless, 'fetchStatelessClusterKubeConfigs').mockResolvedValue();
   vi.mocked(request).mockResolvedValueOnce({ clusters: [], isDynamicClusterEnabled: true });

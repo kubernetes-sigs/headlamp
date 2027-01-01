@@ -61,9 +61,7 @@ describe('GlobalSearchContent theme actions', () => {
 
   afterEach(() => {
     localStorage.clear();
-    store.dispatch(
-      setConfig({ clusters: store.getState().config.clusters, forceTheme: undefined })
-    );
+    store.dispatch(setConfig({ clusters: store.getState().config.clusters, forceTheme: '' }));
   });
 
   it('remembers a theme picked from search as the quick swap preference', async () => {
