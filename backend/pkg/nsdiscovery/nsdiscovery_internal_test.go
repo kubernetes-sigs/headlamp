@@ -231,12 +231,80 @@ func TestDiscoverReviewErrorIsNotCached(t *testing.T) {
 
 	_, err := d.Discover(context.Background(), "k", namespaceLister("a"), user)
 	require.Error(t, err)
+	require.Len(t, user.Actions(), 1, "a failed review request must stop discovery")
 
 	fail.Store(false)
 
 	result, err := d.Discover(context.Background(), "k", namespaceLister("a"), user)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a"}, result.Namespaces)
+}
+
+// inconclusiveReview makes one probe inconclusive and leaves other reviews unchanged.
+func inconclusiveReview(user *fake.Clientset, namespace, resource string) {
+	user.PrependReactor("create", "selfsubjectaccessreviews",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			review := action.(k8stesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+
+			attrs := review.Spec.ResourceAttributes
+			if attrs.Namespace != namespace || attrs.Resource != resource || attrs.Verb != "list" {
+				return false, nil, nil
+			}
+
+			review.Status.EvaluationError = "authorizer unavailable"
+
+			return true, review, nil
+		})
+}
+
+func TestDiscoverEvaluationErrorAllowsLaterGrant(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		namespace  string
+		resource   string
+		grantScope string
+	}{
+		{"namespace list then scoped grant", "", "namespaces", "team-a"},
+		{"cluster probe then cluster grant", "", "pods", ""},
+		{"cluster probe then scoped grant", "", "pods", "team-a"},
+		{"scoped probe then scoped grant", "team-a", "pods", "team-a"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			user := userClient(func(a authorizationv1.ResourceAttributes) bool {
+				return a.Namespace == tt.grantScope && a.Resource == "deployments"
+			}, nil)
+			inconclusiveReview(user, tt.namespace, tt.resource)
+
+			result, err := New().Discover(context.Background(), "k", namespaceLister("team-a"), user)
+
+			require.NoError(t, err)
+			assert.Equal(t, StatusRestricted, result.Status)
+			assert.Equal(t, []string{"team-a"}, result.Namespaces)
+		})
+	}
+}
+
+func TestDiscoverEvaluationErrorIsNotCached(t *testing.T) {
+	for _, namespace := range []string{"", "team-b"} {
+		t.Run("scope="+namespace, func(t *testing.T) {
+			d := New()
+			lister := namespaceLister("team-a", "team-b")
+			user := userClient(func(a authorizationv1.ResourceAttributes) bool {
+				return a.Namespace == "team-a" && a.Resource == "pods"
+			}, nil)
+			inconclusiveReview(user, namespace, "pods")
+
+			_, err := d.Discover(context.Background(), "k", lister, user)
+			require.ErrorContains(t, err, "authorizer unavailable")
+
+			recovered := userClient(func(a authorizationv1.ResourceAttributes) bool {
+				return a.Namespace != "" && a.Resource == "pods"
+			}, nil)
+			result, err := d.Discover(context.Background(), "k", lister, recovered)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"team-a", "team-b"}, result.Namespaces)
+		})
+	}
 }
 
 func TestCacheKeyDoesNotContainToken(t *testing.T) {

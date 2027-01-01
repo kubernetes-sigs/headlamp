@@ -24,6 +24,7 @@
 package nsdiscovery
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -262,12 +263,12 @@ func (d *Discoverer) discover(
 	lister kubernetes.Interface,
 	userClient kubernetes.Interface,
 ) (Result, error) {
-	canListNamespaces, err := allowed(ctx, userClient, Probe{Resource: resourceNamespaces, Verb: verbList}, "")
+	listReview, err := reviewAccess(ctx, userClient, Probe{Resource: resourceNamespaces, Verb: verbList}, "")
 	if err != nil {
 		return Result{}, err
 	}
 
-	if canListNamespaces {
+	if listReview.Allowed {
 		return Result{Status: StatusAll, Namespaces: []string{}}, nil
 	}
 
@@ -278,20 +279,26 @@ func (d *Discoverer) discover(
 
 	// A user who may list a probe resource across the cluster can access every
 	// namespace, and could read the names from that list anyway.
-	for _, probe := range d.probes() {
-		clusterWide, err := allowed(ctx, userClient, probe, "")
-		if err != nil {
-			return Result{}, err
-		}
+	clusterWide, err := d.probeAccess(ctx, userClient, "")
+	if err != nil {
+		return Result{}, err
+	}
 
-		if clusterWide {
-			return Result{Status: StatusRestricted, Namespaces: names}, nil
-		}
+	if clusterWide.Allowed {
+		return Result{Status: StatusRestricted, Namespaces: names}, nil
 	}
 
 	accessible, err := d.filterAccessible(ctx, userClient, names)
 	if err != nil {
 		return Result{}, err
+	}
+
+	// A cluster-wide evaluation error can only affect names that were
+	// not already granted by a namespace-scoped review.
+	if len(accessible) < len(names) {
+		if msg := cmp.Or(listReview.EvaluationError, clusterWide.EvaluationError); msg != "" {
+			return Result{}, fmt.Errorf("authorization evaluation failed: %s", msg)
+		}
 	}
 
 	return Result{Status: StatusRestricted, Namespaces: accessible}, nil
@@ -309,17 +316,16 @@ func (d *Discoverer) filterAccessible(
 
 	for i, name := range names {
 		group.Go(func() error {
-			for _, probe := range d.probes() {
-				ok, err := allowed(groupCtx, userClient, probe, name)
-				if err != nil {
-					return err
-				}
-
-				if ok {
-					keep[i] = true
-					return nil
-				}
+			status, err := d.probeAccess(groupCtx, userClient, name)
+			if err != nil {
+				return err
 			}
+
+			if !status.Allowed && status.EvaluationError != "" {
+				return fmt.Errorf("authorization evaluation failed: %s", status.EvaluationError)
+			}
+
+			keep[i] = status.Allowed
 
 			return nil
 		})
@@ -366,9 +372,31 @@ func listNamespaceNames(ctx context.Context, lister kubernetes.Interface) ([]str
 	return names, nil
 }
 
-// allowed checks a probe in a namespace, or across the cluster when namespace
-// is empty.
-func allowed(ctx context.Context, client kubernetes.Interface, probe Probe, namespace string) (bool, error) {
+// probeAccess stops on a grant or a failed request. An inconclusive review
+// matters only if no other probe grants access at this scope.
+func (d *Discoverer) probeAccess(
+	ctx context.Context, client kubernetes.Interface, namespace string,
+) (authorizationv1.SubjectAccessReviewStatus, error) {
+	var unresolved authorizationv1.SubjectAccessReviewStatus
+
+	for _, probe := range d.probes() {
+		status, err := reviewAccess(ctx, client, probe, namespace)
+		if err != nil || status.Allowed {
+			return status, err
+		}
+
+		if status.EvaluationError != "" {
+			unresolved = status
+		}
+	}
+
+	return unresolved, nil
+}
+
+// reviewAccess checks a probe in a namespace, or across the cluster when namespace is empty.
+func reviewAccess(
+	ctx context.Context, client kubernetes.Interface, probe Probe, namespace string,
+) (authorizationv1.SubjectAccessReviewStatus, error) {
 	attrs := &authorizationv1.ResourceAttributes{
 		Namespace: namespace,
 		Group:     probe.Group,
@@ -389,8 +417,8 @@ func allowed(ctx context.Context, client kubernetes.Interface, probe Probe, name
 
 	result, err := client.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, review, metav1.CreateOptions{})
 	if err != nil {
-		return false, err
+		return authorizationv1.SubjectAccessReviewStatus{}, err
 	}
 
-	return result.Status.Allowed, nil
+	return result.Status, nil
 }
