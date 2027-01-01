@@ -35,6 +35,7 @@ import {
   resolveGatewayBackendReference,
   resolveGatewayParentReference,
 } from '../../../../lib/k8s/gatewayReferences';
+import GRPCRoute from '../../../../lib/k8s/grpcRoute';
 import HPA from '../../../../lib/k8s/hpa';
 import HTTPRoute from '../../../../lib/k8s/httpRoute';
 import Ingress from '../../../../lib/k8s/ingress';
@@ -560,10 +561,10 @@ const gatewayToGatewayClass = makeRelation(
   (gateway, gatewayClass) => gateway.spec?.gatewayClassName === gatewayClass.metadata.name
 );
 
-// HTTPRoute, TCPRoute and UDPRoute share the same parentRefs and backendRefs
+// HTTPRoute, GRPCRoute, TCPRoute and UDPRoute share the same parentRefs and backendRefs
 // semantics, including references to objects in other namespaces.
-type GatewayRoute = HTTPRoute | TCPRoute | UDPRoute;
-type GatewayRouteClass = typeof HTTPRoute | typeof TCPRoute | typeof UDPRoute;
+type GatewayRoute = HTTPRoute | GRPCRoute | TCPRoute | UDPRoute;
+type GatewayRouteClass = typeof HTTPRoute | typeof GRPCRoute | typeof TCPRoute | typeof UDPRoute;
 
 const makeRouteToGatewayRelation = (id: string, RouteClass: GatewayRouteClass): Relation => ({
   id,
@@ -619,6 +620,8 @@ const makeRouteToServiceRelation = (id: string, RouteClass: GatewayRouteClass): 
 
 const httpRouteToGateway = makeRouteToGatewayRelation('httproute-gateway', HTTPRoute);
 const httpRouteToService = makeRouteToServiceRelation('httproute-service', HTTPRoute);
+const grpcRouteToGateway = makeRouteToGatewayRelation('grpcroute-gateway', GRPCRoute);
+const grpcRouteToService = makeRouteToServiceRelation('grpcroute-service', GRPCRoute);
 const tcpRouteToGateway = makeRouteToGatewayRelation('tcproute-gateway', TCPRoute);
 const tcpRouteToService = makeRouteToServiceRelation('tcproute-service', TCPRoute);
 const udpRouteToGateway = makeRouteToGatewayRelation('udproute-gateway', UDPRoute);
@@ -720,6 +723,8 @@ const staticRelations = [
   gatewayToGatewayClass,
   httpRouteToGateway,
   httpRouteToService,
+  grpcRouteToGateway,
+  grpcRouteToService,
   tcpRouteToGateway,
   tcpRouteToService,
   udpRouteToGateway,
