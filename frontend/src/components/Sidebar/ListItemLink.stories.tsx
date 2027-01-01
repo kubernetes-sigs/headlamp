@@ -108,7 +108,7 @@ WithSubtitle.args = {
 
 export const IconOnly = Template.bind({});
 IconOnly.args = {
-  primary: 'Workloads',
+  primary: '',
   pathname: '/workloads',
   name: 'Workloads',
   icon: 'mdi:layers-triple-outline',
