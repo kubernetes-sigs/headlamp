@@ -23,6 +23,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { KubeObject } from '../../../lib/k8s/cluster';
@@ -245,8 +246,67 @@ export function GraphSourceManager({ sources, children, relations }: GraphSource
     return _selectedSources;
   });
 
+  // Sources the user has turned off themselves. A source that arrives after the
+  // manager has mounted, such as one gated on an availability probe, joins the default
+  // selection only while the user has not turned its group off, and a source inside a
+  // group the user has turned off stays off: turning a group off is a decision about
+  // everything in it, including what is discovered later. Turning the group back on
+  // records the opposite decision, so a source discovered afterwards is selected again.
+  const touchedSources = useRef(new Set<string>());
+
+  useEffect(() => {
+    const arrived: string[] = [];
+
+    const step = (source: GraphSource, ancestorTouched: boolean) => {
+      if (!(source.isEnabledByDefault ?? true)) {
+        return;
+      }
+      const touched = ancestorTouched || touchedSources.current.has(source.id);
+      if (!touched) {
+        arrived.push(source.id);
+      }
+      if ('sources' in source) {
+        source.sources.forEach(child => step(child, touched));
+      }
+    };
+    sources.forEach(source => step(source, false));
+
+    setSelectedSources(selection => {
+      const missing = arrived.filter(id => !selection.has(id));
+      if (missing.length === 0) {
+        return selection;
+      }
+      const next = new Set(selection);
+      missing.forEach(id => next.add(id));
+      return next;
+    });
+  }, [sources]);
+
   const toggleSelection = useCallback(
     (source: GraphSource) => {
+      const isCurrentlySelected = (target: GraphSource): boolean =>
+        'sources' in target
+          ? target.sources.every(child => isCurrentlySelected(child))
+          : selectedSources.has(target.id);
+      // Record the decision this toggle makes, not just that the user touched the source:
+      // turning a group off covers what is discovered later, and turning it back on must
+      // lift that, or a late source would stay out for good.
+      const turnedOff =
+        'sources' in source
+          ? source.sources.every(isCurrentlySelected)
+          : isCurrentlySelected(source);
+      const markTouched = (target: GraphSource) => {
+        if (turnedOff) {
+          touchedSources.current.add(target.id);
+        } else {
+          touchedSources.current.delete(target.id);
+        }
+        if ('sources' in target) {
+          target.sources.forEach(markTouched);
+        }
+      };
+      markTouched(source);
+
       setSelectedSources(selection => {
         const isSelected = (source: GraphSource): boolean =>
           'sources' in source ? source.sources.every(s => isSelected(s)) : selection.has(source.id);
@@ -286,7 +346,7 @@ export function GraphSourceManager({ sources, children, relations }: GraphSource
         return new Set(selection);
       });
     },
-    [setSelectedSources]
+    [selectedSources, setSelectedSources]
   );
 
   const onData = useCallback(

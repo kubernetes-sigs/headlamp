@@ -14,13 +14,20 @@
  * limitations under the License.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
+import { request } from './api/v1/clusterRequests';
 import LeaderWorkerSet from './leaderWorkerSet';
 
 // cyclic imports fix
 // eslint-disable-next-line no-unused-vars
 const _dont_delete_me = App;
+
+vi.mock('./api/v1/clusterRequests', () => ({
+  request: vi.fn(),
+}));
+
+const mockedRequest = vi.mocked(request);
 
 const makeLeaderWorkerSet = (spec: any, status: any) =>
   new LeaderWorkerSet({
@@ -32,6 +39,38 @@ const makeLeaderWorkerSet = (spec: any, status: any) =>
   } as any);
 
 describe('LeaderWorkerSet class', () => {
+  describe('isEnabled', () => {
+    beforeEach(() => {
+      mockedRequest.mockReset();
+    });
+
+    it('returns true when the leaderworkersets resource is listed on the API group', async () => {
+      mockedRequest.mockResolvedValue({
+        resources: [{ name: 'leaderworkersets' }, { name: 'leaderworkersets/status' }],
+      });
+      await expect(LeaderWorkerSet.isEnabled()).resolves.toBe(true);
+      expect(mockedRequest).toHaveBeenCalledWith('/apis/leaderworkerset.x-k8s.io/v1', {});
+    });
+
+    it('asks the given cluster', async () => {
+      mockedRequest.mockResolvedValue({ resources: [{ name: 'leaderworkersets' }] });
+      await expect(LeaderWorkerSet.isEnabled('cluster-b')).resolves.toBe(true);
+      expect(mockedRequest).toHaveBeenCalledWith('/apis/leaderworkerset.x-k8s.io/v1', {
+        cluster: 'cluster-b',
+      });
+    });
+
+    it('returns false when the leaderworkersets resource is missing', async () => {
+      mockedRequest.mockResolvedValue({ resources: [] });
+      await expect(LeaderWorkerSet.isEnabled()).resolves.toBe(false);
+    });
+
+    it('returns false when the API group request fails', async () => {
+      mockedRequest.mockRejectedValue(new Error('not found'));
+      await expect(LeaderWorkerSet.isEnabled()).resolves.toBe(false);
+    });
+  });
+
   describe('getDesiredReplicas', () => {
     it('returns the requested number of groups', () => {
       expect(makeLeaderWorkerSet({ replicas: 3 }, {}).getDesiredReplicas()).toBe(3);

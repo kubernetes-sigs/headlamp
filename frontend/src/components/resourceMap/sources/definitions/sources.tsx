@@ -217,6 +217,10 @@ export function useGetAllSources(): GraphSource[] {
   const udpRouteEnabled = gatewayKinds.has('UDPRoute');
   const devicesClusters = useClustersServing(DeviceClass);
   const trustBundleClusters = useClustersServing(ClusterTrustBundle);
+  // JobSet and LeaderWorkerSet are optional CRDs, so each source is listed for,
+  // and asked only for, the selected clusters that serve it.
+  const jobSetClusters = useClustersServing(JobSet);
+  const leaderWorkerSetClusters = useClustersServing(LeaderWorkerSet);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -252,8 +256,10 @@ export function useGetAllSources(): GraphSource[] {
           makeKubeSource(ReplicaSet),
           makeKubeSource(Job),
           makeKubeSource(CronJob),
-          makeKubeSource(JobSet),
-          makeKubeSource(LeaderWorkerSet),
+          ...(jobSetClusters?.length ? [makeKubeSource(JobSet, jobSetClusters)] : []),
+          ...(leaderWorkerSetClusters?.length
+            ? [makeKubeSource(LeaderWorkerSet, leaderWorkerSetClusters)]
+            : []),
         ],
       },
       {
@@ -457,6 +463,8 @@ export function useGetAllSources(): GraphSource[] {
   }, [
     CustomResourceDefinition,
     vpaEnabled,
+    jobSetClusters,
+    leaderWorkerSetClusters,
     gatewayEnabled,
     tcpRouteEnabled,
     udpRouteEnabled,

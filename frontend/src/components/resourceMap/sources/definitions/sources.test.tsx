@@ -24,6 +24,8 @@ import CompositePodGroup from '../../../../lib/k8s/compositePodGroup';
 import ConfigMap from '../../../../lib/k8s/configMap';
 import CRD from '../../../../lib/k8s/crd';
 import { useGatewayL4RouteAvailability } from '../../../../lib/k8s/gatewayL4RouteAvailability';
+import JobSet from '../../../../lib/k8s/jobSet';
+import LeaderWorkerSet from '../../../../lib/k8s/leaderWorkerSet';
 import Pod from '../../../../lib/k8s/pod';
 import PodGroup from '../../../../lib/k8s/podGroup';
 import ResourceClaim from '../../../../lib/k8s/resourceClaim';
@@ -357,6 +359,67 @@ describe('useGetAllSources', () => {
     await waitFor(() =>
       expect(findLeaf(result.current, 'autoscaling.k8s.io/VerticalPodAutoscaler')).toBeDefined()
     );
+  });
+
+  it('leaves JobSet and LeaderWorkerSet out when no cluster serves them', () => {
+    const { result } = renderHook(() => useGetAllSources());
+
+    expect(findLeaf(result.current, 'jobset.x-k8s.io/JobSet')).toBeUndefined();
+    expect(findLeaf(result.current, 'leaderworkerset.x-k8s.io/LeaderWorkerSet')).toBeUndefined();
+    expect(findLeaf(result.current, 'Pod')).toBeDefined();
+  });
+
+  it('adds JobSet and LeaderWorkerSet when the selected clusters serve them', () => {
+    const served = new Set([JobSet.apiName, LeaderWorkerSet.apiName]);
+    vi.mocked(useQuery).mockImplementation(
+      ({ queryKey }) =>
+        ({
+          data:
+            queryKey[0] === 'clustersServing' && served.has(queryKey[2] as string)
+              ? ['cluster-a']
+              : [],
+        } as ReturnType<typeof useQuery>)
+    );
+    const { result } = renderHook(() => useGetAllSources());
+
+    expect(findLeaf(result.current, 'jobset.x-k8s.io/JobSet')).toBeDefined();
+    expect(findLeaf(result.current, 'leaderworkerset.x-k8s.io/LeaderWorkerSet')).toBeDefined();
+  });
+
+  it('adds an optional workload that only a secondary cluster serves', () => {
+    vi.mocked(useSelectedClusters).mockReturnValue(['cluster-a', 'cluster-b']);
+    vi.mocked(useQuery).mockImplementation(
+      ({ queryKey }) =>
+        ({
+          data:
+            queryKey[0] === 'clustersServing' && queryKey[2] === JobSet.apiName
+              ? ['cluster-b']
+              : [],
+        } as ReturnType<typeof useQuery>)
+    );
+    const { result } = renderHook(() => useGetAllSources());
+
+    expect(findLeaf(result.current, 'jobset.x-k8s.io/JobSet')).toBeDefined();
+    expect(findLeaf(result.current, 'leaderworkerset.x-k8s.io/LeaderWorkerSet')).toBeUndefined();
+  });
+
+  it('asks the optional workloads only for the clusters that serve them', () => {
+    vi.mocked(useSelectedClusters).mockReturnValue(['cluster-a', 'cluster-b']);
+    vi.mocked(useQuery).mockImplementation(
+      ({ queryKey }) =>
+        ({
+          data:
+            queryKey[0] === 'clustersServing' && queryKey[2] === JobSet.apiName
+              ? ['cluster-b']
+              : [],
+        } as ReturnType<typeof useQuery>)
+    );
+    const useList = vi.spyOn(JobSet, 'useList').mockReturnValue([null] as any);
+
+    const { result } = renderHook(() => useGetAllSources());
+    renderHook(() => findLeaf(result.current, 'jobset.x-k8s.io/JobSet')!.useData());
+
+    expect(askedVersions(useList)).toEqual([['jobset.x-k8s.io/v1alpha2', ['cluster-b']]]);
   });
 
   it('ignores a stale VPA availability result after the cluster changes', async () => {
