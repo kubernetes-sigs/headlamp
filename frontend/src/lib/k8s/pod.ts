@@ -15,6 +15,7 @@
  */
 
 import { Base64 } from 'js-base64';
+import { unescapeStringLiterals } from '../../components/pod/jsonHandling';
 import { patch, post } from './api/v1/clusterRequests';
 import type { StreamArgs, StreamResultsCb } from './api/v1/streamingApi';
 import { stream } from './api/v1/streamingApi';
@@ -309,21 +310,6 @@ class Pod extends KubeObject<KubePod> {
 
     if (sinceSeconds !== undefined && sinceSeconds > 0) {
       url += `&sinceSeconds=${sinceSeconds}`;
-    }
-
-    const unescapeMap: Record<string, string> = {
-      '\\r\\n': '\r\n',
-      '\\n': '\n',
-      '\\t': '\t',
-      '\\"': '"',
-      "\\'": "'",
-      '\\\\': '\\',
-    };
-
-    function unescapeStringLiterals(str: string): string {
-      // Single-pass replacement so an escaped backslash followed by n/t/etc. (e.g. \\n)
-      // is unescaped to \n rather than \<newline>.
-      return str.replace(/\\(?:r\\n|n|t|"|'|\\)/g, match => unescapeMap[match] ?? match);
     }
 
     function prettifyLogLine(logLine: string): string {

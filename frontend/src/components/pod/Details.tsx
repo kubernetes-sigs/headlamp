@@ -60,7 +60,7 @@ import Terminal from '../common/Terminal';
 import LightTooltip from '../common/Tooltip/TooltipLight';
 import { PodDiagnosticsSection } from '../diagnostics/Diagnostics';
 import { useLocalStorageState } from '../globalSearch/useLocalStorageState';
-import { colorizePrettifiedLog } from './jsonHandling';
+import { formatPrettifiedJsonEntry } from './jsonHandling';
 import { makePodStatusLabel } from './List';
 import { PodDebugAction } from './PodDebugAction';
 import PodResourceClaimsSection from './PodResourceClaimsSection';
@@ -207,7 +207,15 @@ export function PodLogViewer(props: PodLogViewerProps) {
 
     const filtered = filterLogsBySeverity(entries, selectedSeveritiesRef.current);
     if (filtered.length > 0) {
-      const display = prettifyLogs && hasJson ? filtered.map(colorizePrettifiedLog) : filtered;
+      const display =
+        prettifyLogs && hasJson
+          ? filtered.map(entry =>
+              formatPrettifiedJsonEntry(entry, {
+                colorize: true,
+                unescape: formatJsonValues,
+              })
+            )
+          : filtered;
       terminal.write(display.join('').replaceAll('\n', '\r\n'));
     }
   }
@@ -266,7 +274,9 @@ export function PodLogViewer(props: PodLogViewerProps) {
       showTimestamps,
       follow,
       prettifyLogs,
-      formatJsonValues,
+      // Keep JSON escaped until after colorizePrettifiedLog() so strings ending in a backslash
+      // do not turn into an escaped closing quote and corrupt coloring of subsequent keys.
+      formatJsonValues: false,
       /**
        * When the connection is lost, show the reconnect button.
        * This will stop the current log stream.
@@ -381,13 +391,22 @@ export function PodLogViewer(props: PodLogViewerProps) {
     setShowReconnectButton(false);
   }
 
+  const downloadLogs = React.useMemo(() => {
+    if (prettifyLogs && hasJsonLogs && formatJsonValues) {
+      return logs
+        .slice(0, logBatch.lineCount)
+        .map(entry => formatPrettifiedJsonEntry(entry, { unescape: true }));
+    }
+    return logs;
+  }, [logs, logBatch.lineCount, prettifyLogs, hasJsonLogs, formatJsonValues]);
+
   return (
     <LogViewer
       title={t('glossary|Logs: {{ itemName }}', { itemName: item.getName() })}
       downloadName={`${item.getName()}_${container}`}
       open={open}
       onClose={onClose}
-      logs={logs}
+      logs={downloadLogs}
       xtermRef={xtermRef}
       handleReconnect={handleReconnect}
       showReconnectButton={showReconnectButton}

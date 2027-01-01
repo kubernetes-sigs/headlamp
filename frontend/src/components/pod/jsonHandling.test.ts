@@ -14,7 +14,14 @@
  * limitations under the License.
  */
 
-import { ANSI_BLUE, ANSI_GREEN, ANSI_RESET, colorizePrettifiedLog } from './jsonHandling';
+import {
+  ANSI_BLUE,
+  ANSI_GREEN,
+  ANSI_RESET,
+  colorizePrettifiedLog,
+  formatPrettifiedJsonEntry,
+  unescapeStringLiterals,
+} from './jsonHandling';
 
 describe('colorizePrettifiedLog', () => {
   it('colors JSON keys and string values', () => {
@@ -44,5 +51,62 @@ describe('colorizePrettifiedLog', () => {
   it('returns original string on error', () => {
     const input = `invalid log entry`;
     expect(colorizePrettifiedLog(input)).toBe(input);
+  });
+  it('does not inject nested ANSI codes into string values containing colons', () => {
+    const input = `{\n  "msg": "status: 200 ok",\n  "detail": "ok: true, prev: null"\n}`;
+    const expected = `{\n  ${ANSI_BLUE}"msg"${ANSI_RESET}: ${ANSI_GREEN}"status: 200 ok"${ANSI_RESET},\n  ${ANSI_BLUE}"detail"${ANSI_RESET}: ${ANSI_GREEN}"ok: true, prev: null"${ANSI_RESET}\n}`;
+    expect(colorizePrettifiedLog(input)).toBe(expected);
+  });
+
+  it('handles escaped quotes inside string values', () => {
+    const input = `{\n  "msg": "say \\"hello\\"",\n  "err": "parse \\"foo\\": bar"\n}`;
+    const expected = `{\n  ${ANSI_BLUE}"msg"${ANSI_RESET}: ${ANSI_GREEN}"say \\"hello\\""${ANSI_RESET},\n  ${ANSI_BLUE}"err"${ANSI_RESET}: ${ANSI_GREEN}"parse \\"foo\\": bar"${ANSI_RESET}\n}`;
+    expect(colorizePrettifiedLog(input)).toBe(expected);
+  });
+
+  it('colors empty string values', () => {
+    const input = `{\n  "msg": ""\n}`;
+    const expected = `{\n  ${ANSI_BLUE}"msg"${ANSI_RESET}: ${ANSI_GREEN}""${ANSI_RESET}\n}`;
+    expect(colorizePrettifiedLog(input)).toBe(expected);
+  });
+
+  it('colors negative and scientific-notation numbers without altering timestamps', () => {
+    const input = `2026-01-01T12:00:00Z\n{\n  "delta": -12.5,\n  "rate": 1.5e-3\n}`;
+    const expected = `2026-01-01T12:00:00Z\n{\n  ${ANSI_BLUE}"delta"${ANSI_RESET}: ${ANSI_GREEN}-12.5${ANSI_RESET},\n  ${ANSI_BLUE}"rate"${ANSI_RESET}: ${ANSI_GREEN}1.5e-3${ANSI_RESET}\n}`;
+    expect(colorizePrettifiedLog(input)).toBe(expected);
+  });
+
+  it('does not inject ANSI codes into string elements inside arrays', () => {
+    const input = `{\n  "messages": [\n    "status: 200 ok",\n    "ok: true"\n  ]\n}`;
+    const expected = `{\n  ${ANSI_BLUE}"messages"${ANSI_RESET}: [\n    "status: 200 ok",\n    "ok: true"\n  ]\n}`;
+    expect(colorizePrettifiedLog(input)).toBe(expected);
+  });
+
+  it('preserves key/value colors when unescaping after colorization for strings ending in a backslash', () => {
+    const prettyJson = JSON.stringify({ path: 'C:\\Users\\', next: 'ok' }, null, 2);
+    const result = unescapeStringLiterals(colorizePrettifiedLog(prettyJson));
+    const expected = `{\n  ${ANSI_BLUE}"path"${ANSI_RESET}: ${ANSI_GREEN}"C:\\Users\\"${ANSI_RESET},\n  ${ANSI_BLUE}"next"${ANSI_RESET}: ${ANSI_GREEN}"ok"${ANSI_RESET}\n}`;
+    expect(result).toBe(expected);
+  });
+});
+
+describe('formatPrettifiedJsonEntry', () => {
+  it('leaves plain-text lines containing escape sequences untouched', () => {
+    const plain = '2026-01-01T00:00:00Z C:\\temp\\new\n';
+    expect(formatPrettifiedJsonEntry(plain, { colorize: true, unescape: true })).toBe(plain);
+    expect(formatPrettifiedJsonEntry(plain, { unescape: true })).toBe(plain);
+  });
+
+  it('preserves prefixes while colorizing and unescaping only the JSON body', () => {
+    const prefix = '2026-01-01T00:00:00Z C:\\temp\\new\n';
+    const prettyJson = JSON.stringify({ path: 'C:\\Users\\', next: 'ok' }, null, 2);
+    const entry = `${prefix}${prettyJson}\n`;
+
+    expect(formatPrettifiedJsonEntry(entry, { colorize: true, unescape: true })).toBe(
+      `${prefix}{\n  ${ANSI_BLUE}"path"${ANSI_RESET}: ${ANSI_GREEN}"C:\\Users\\"${ANSI_RESET},\n  ${ANSI_BLUE}"next"${ANSI_RESET}: ${ANSI_GREEN}"ok"${ANSI_RESET}\n}\n`
+    );
+    expect(formatPrettifiedJsonEntry(entry, { unescape: true })).toBe(
+      `${prefix}{\n  "path": "C:\\Users\\",\n  "next": "ok"\n}\n`
+    );
   });
 });
