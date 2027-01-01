@@ -130,7 +130,7 @@ class MutatingWebhookConfiguration extends KubeObject<KubeMutatingWebhookConfigu
     const baseObject = super.getBaseObject() as KubeMutatingWebhookConfiguration;
     baseObject.webhooks = [
       {
-        admissionReviewVersions: [],
+        admissionReviewVersions: ['v1'],
         clientConfig: {
           caBundle: '',
           service: {
