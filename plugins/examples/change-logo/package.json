@@ -24,9 +24,9 @@
     "lint": "headlamp-plugin lint",
     "lint-fix": "headlamp-plugin lint --fix",
     "tsc": "headlamp-plugin tsc",
-    "storybook": "headlamp-plugin storybook",
+    "storybook": "storybook dev -p 6007 -c .storybook",
     "test": "headlamp-plugin test",
-    "storybook-build": "headlamp-plugin storybook-build",
+    "storybook-build": "storybook build -c .storybook",
     "i18n": "headlamp-plugin i18n"
   },
   "keywords": [
@@ -48,6 +48,7 @@
   },
   "overrides": {
     "crypto-browserify": "npm:dry-uninstall",
+    "html-minifier-terser": "npm:dry-uninstall@^0.3.0",
     "typescript": "5.6.2",
     "vitest": "^5.0.4",
     "@vitest/coverage-istanbul": "^5.0.4",

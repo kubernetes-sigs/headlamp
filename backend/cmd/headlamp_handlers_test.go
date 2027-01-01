@@ -29,6 +29,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -1381,6 +1382,23 @@ contexts:
       extension:
         customName: 123
 `
+	case "null custom name":
+		config += `    extensions:
+    - name: headlamp_info
+      extension:
+        customName: null
+`
+	case "blank custom name":
+		config += `    extensions:
+    - name: headlamp_info
+      extension:
+        customName: "  "
+`
+	case "settings that are not an object":
+		config += `    extensions:
+    - name: headlamp_info
+      extension: text
+`
 	}
 
 	return config
@@ -1389,33 +1407,134 @@ contexts:
 func TestAddClusterPreflightsStoreAndBatchConflictsBeforeInstall(t *testing.T) {
 	t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
 
-	for _, scenario := range []string{
-		"store collision", "duplicate context", "duplicate custom name", "malformed custom name",
+	for _, tt := range []struct {
+		scenario string
+		status   int
+	}{
+		{"store collision", http.StatusConflict},
+		{"duplicate context", http.StatusConflict},
+		{"duplicate custom name", http.StatusConflict},
+		{"malformed custom name", http.StatusBadRequest},
+		{"null custom name", http.StatusBadRequest},
+		{"blank custom name", http.StatusBadRequest},
+		{"settings that are not an object", http.StatusBadRequest},
 	} {
-		t.Run(scenario, func(t *testing.T) {
+		t.Run(tt.scenario, func(t *testing.T) {
 			cfg := newCmdTestConfig(t)
 
 			cfg.KubeConfigDir = filepath.Join(t.TempDir(), "missing")
-			if scenario == "store collision" {
+			if tt.scenario == "store collision" {
 				require.NoError(t, cfg.KubeConfigStore.AddContext(&kubeconfig.Context{Name: "first"}))
 			}
 
-			encoded := base64.StdEncoding.EncodeToString([]byte(importPreflightFixture(scenario)))
+			encoded := base64.StdEncoding.EncodeToString([]byte(importPreflightFixture(tt.scenario)))
 			request, err := makeJSONReq(http.MethodPost, "/cluster", ClusterReq{KubeConfig: &encoded})
 			require.NoError(t, err)
 
 			response := httptest.NewRecorder()
 			cfg.addCluster(response, request)
-
-			if scenario == "malformed custom name" {
-				require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
-			} else {
-				require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
-			}
-
+			require.Equal(t, tt.status, response.Code, response.Body.String())
 			require.NoDirExists(t, cfg.KubeConfigDir)
 		})
 	}
+}
+
+// restrictDirectory sets the permissions of a directory until the test ends. It skips the
+// test for users that directory permissions do not apply to.
+func restrictDirectory(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a user that directory permissions apply to")
+	}
+
+	require.NoError(t, os.Chmod(path, mode))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(path, 0o700)) }) //nolint:gosec // Restores the test directory.
+}
+
+// TestAddClusterFailuresKeepClusterUnregistered checks that a cluster that cannot be used
+// or saved is not added, as it would be broken now or gone after a restart.
+func TestAddClusterFailuresKeepClusterUnregistered(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
+
+	for _, tt := range []struct {
+		name        string
+		body        map[string]interface{}
+		readOnlyDir bool
+		status      int
+		want        string
+	}{
+		{
+			name: "certificate authority that is not a certificate",
+			body: map[string]interface{}{
+				"name": "manual", "server": "https://manual.example.com",
+				"certificate-authority-data": []byte("not a certificate"),
+			},
+			status: http.StatusBadRequest, want: "getting contexts from kubeconfig",
+		},
+		{
+			name: "read-only directory", readOnlyDir: true,
+			body: map[string]interface{}{
+				"kubeconfig": base64.StdEncoding.EncodeToString([]byte(importPreflightFixture(""))),
+			},
+			status: http.StatusInternalServerError, want: "setting up contexts from kubeconfig",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			parent := t.TempDir()
+
+			if tt.readOnlyDir {
+				restrictDirectory(t, parent, 0o500)
+			}
+
+			cfg := newCmdTestConfig(t)
+			cfg.KubeConfigDir = filepath.Join(parent, "kubeconfigs")
+
+			request, err := makeJSONReq(http.MethodPost, "/cluster", tt.body)
+			require.NoError(t, err)
+
+			response := httptest.NewRecorder()
+			cfg.addCluster(response, request)
+			require.Equal(t, tt.status, response.Code, response.Body.String())
+			require.Contains(t, response.Body.String(), tt.want)
+
+			keys, err := cfg.KubeConfigStore.GetContextKeys()
+			require.NoError(t, err)
+			require.Empty(t, keys)
+		})
+	}
+}
+
+// TestAddClusterDoesNotSaveSkippedContexts checks that nothing of a context that the
+// administrator chose to skip is written to disk, in particular not its credentials.
+func TestAddClusterDoesNotSaveSkippedContexts(t *testing.T) {
+	t.Setenv("HEADLAMP_BACKEND_TOKEN", "")
+	cfg := newCmdTestConfig(t)
+	cfg.KubeConfigDir = t.TempDir()
+	cfg.SkippedKubeContexts = "skipped"
+
+	incoming := api.NewConfig()
+	for _, name := range []string{"skipped", "accepted"} {
+		incoming.Clusters[name] = &api.Cluster{Server: "https://" + name + ".example.com"}
+		incoming.AuthInfos[name] = &api.AuthInfo{Token: name + "-token"}
+		incoming.Contexts[name] = &api.Context{Cluster: name, AuthInfo: name}
+	}
+
+	incoming.CurrentContext = "skipped"
+	data, err := clientcmd.Write(*incoming)
+	require.NoError(t, err)
+
+	encoded := base64.StdEncoding.EncodeToString(data)
+	request, err := makeJSONReq(http.MethodPost, "/cluster", ClusterReq{KubeConfig: &encoded})
+	require.NoError(t, err)
+
+	response := httptest.NewRecorder()
+	cfg.addCluster(response, request)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+
+	saved := string(readClusterDeletionConfig(t, filepath.Join(cfg.KubeConfigDir, "config")))
+	require.Contains(t, saved, "accepted-token")
+	require.NotContains(t, saved, "skipped")
 }
 
 func TestHandleKubeconfigPersistenceErrorRejectsCommittedPublicationFailure(t *testing.T) {
@@ -1465,6 +1584,71 @@ func TestCommittedKubeconfigDurabilityErrorIsSuccessful(t *testing.T) {
 	require.Equal(t, []string{"kubeconfig rename committed before durability failure"}, loggedMessages)
 	require.Len(t, loggedErrors, 1)
 	require.ErrorIs(t, loggedErrors[0].(error), kubeconfig.ErrKubeconfigCommitted)
+}
+
+// TestKubeconfigChangesSucceedWithoutDirectorySync checks that a change that reached the
+// kubeconfig is not reported as failed when only syncing it to disk fails, because the
+// client would then repeat it.
+func TestKubeconfigChangesSucceedWithoutDirectorySync(t *testing.T) {
+	encoded := base64.StdEncoding.EncodeToString([]byte(importPreflightFixture("")))
+
+	for _, tt := range []struct {
+		name, method, path, body string
+		status                   int
+		wantClusters             []string
+		wantSaved                string
+	}{
+		{
+			"import", http.MethodPost, "/cluster", `{"kubeconfig":"` + encoded + `"}`,
+			http.StatusCreated,
+			[]string{"first", "kept", "selected"},
+			"https://cluster.example.test",
+		},
+		{
+			"rename", http.MethodPut, "/cluster/selected", `{"newClusterName":"renamed"}`,
+			http.StatusCreated,
+			[]string{"kept", "renamed"},
+			"customName: renamed",
+		},
+		{
+			"tags", http.MethodPut, "/cluster/selected/tags", `{"tags":{"env":"prod"}}`,
+			http.StatusOK,
+			[]string{"kept", "selected"},
+			"env: prod",
+		},
+		{"delete", http.MethodDelete, "/cluster/selected", "", http.StatusOK, []string{"kept"}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, path := newManagedDeletionTestConfig(t)
+			c.AllowKubeconfigChanges, c.EnableDynamicClusters = true, true
+			router := mux.NewRouter()
+			c.addClusterSetupRoute(router)
+
+			// Files in the directory can still be replaced, but it cannot be opened to sync it.
+			restrictDirectory(t, filepath.Dir(path), 0o300)
+
+			logs := captureLogs(t)
+			req := httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, strings.NewReader(tt.body))
+			req.Header.Set("X-HEADLAMP_BACKEND-TOKEN", "test-backend-token")
+
+			rr := httptest.NewRecorder()
+			router.ServeHTTP(rr, req)
+			require.Equal(t, tt.status, rr.Code, rr.Body.String())
+			assert.Contains(t, fmt.Sprint(logs()), "committed before", "the failed sync must be logged")
+
+			// The server must find the same clusters in the file after a restart.
+			restarted := kubeconfig.NewContextStore()
+			require.NoError(t, kubeconfig.LoadAndStoreKubeConfigs(restarted, path, kubeconfig.DynamicCluster, nil))
+
+			for _, store := range []kubeconfig.ContextStore{c.KubeConfigStore, restarted} {
+				clusters, err := store.GetContextKeys()
+				require.NoError(t, err)
+				assert.Equal(t, tt.wantClusters, clusters)
+			}
+
+			assert.Contains(t, string(readClusterDeletionConfig(t, path)), tt.wantSaved)
+		})
+	}
 }
 
 func TestProcessKubeConfigDoesNotCreatePersistenceDirectory(t *testing.T) {

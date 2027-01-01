@@ -42,9 +42,7 @@ rather than hand-editing only one side.
 ## Shipped agent guidance
 
 `plugins/headlamp-plugin/template/AGENTS.md` is copied into new plugins.
-`plugins/headlamp-plugin/template-agents/AGENTS.md` belongs to the opt-in agent harness. Keep both
-accurate, but do not duplicate changes between them when their workflows differ.
-Update the relevant template tests when changing scaffolded content.
+Keep it accurate. Update the relevant template tests when changing scaffolded content.
 
 At runtime, plugins must import runtime values from externalized
 `@kinvolk/headlamp-plugin/lib` entry points. A successful typecheck/build does

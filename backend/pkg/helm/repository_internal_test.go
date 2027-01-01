@@ -19,6 +19,7 @@ package helm
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -1008,6 +1009,32 @@ func TestDynamicRepositoryQuotaBoundsStoreEntriesAndIndexes(t *testing.T) {
 	assert.True(t, isScopedRepositoryPath("users/user/repositories.yaml"))
 }
 
+func TestAddRepositoryOverQuotaLeavesStoreUnchanged(t *testing.T) {
+	server := newUpdateIndexServer(t, "chart-a", false)
+	settings := newIsolatedEnvSettings(t)
+	settings.RepositoryConfig = filepath.Join(
+		filepath.Dir(settings.RepositoryConfig), "dynamic-users", "user", "repositories.yaml")
+	settings.RepositoryCache = filepath.Join(settings.RepositoryCache, "dynamic-users", "user")
+	require.NoError(t, os.MkdirAll(filepath.Dir(settings.RepositoryConfig), privateRepositoryFolderMode))
+
+	repositories := repo.NewFile()
+	for index := range maxDynamicRepositories {
+		repositories.Update(&repo.Entry{Name: fmt.Sprintf("repo-%d", index), URL: server.URL})
+	}
+
+	require.NoError(t, repositories.WriteFile(settings.RepositoryConfig, privateRepositoryFileMode))
+
+	err := addRepository(AddUpdateRepoRequest{Name: "one-too-many", URL: server.URL}, settings)
+	require.ErrorIs(t, err, errDynamicRepositoryLimit)
+
+	saved, err := repo.LoadFile(settings.RepositoryConfig)
+	require.NoError(t, err)
+	assert.Len(t, saved.Repositories, maxDynamicRepositories)
+	assert.False(t, saved.Has("one-too-many"))
+	assert.NoFileExists(t, filepath.Join(settings.RepositoryCache, helmpath.CacheIndexFile("one-too-many")))
+	assert.NoFileExists(t, filepath.Join(settings.RepositoryCache, helmpath.CacheChartsFile("one-too-many")))
+}
+
 func TestDynamicRepositoryQuotaCountsReplacementIndexInCache(t *testing.T) {
 	settings := newIsolatedEnvSettings(t)
 	settings.RepositoryConfig = filepath.Join(
@@ -1295,6 +1322,77 @@ func TestRepositoryDownloadCAFileReplacesSystemRoots(t *testing.T) {
 
 	_, err = trustedServer.Certificate().Verify(x509.VerifyOptions{Roots: tlsConfig.RootCAs})
 	require.NoError(t, err)
+}
+
+// writeTestKeyPair writes the test server's certificate and key as PEM files,
+// which also work as a client certificate.
+func writeTestKeyPair(t *testing.T, server *httptest.Server) (string, string) {
+	t.Helper()
+
+	certFile := filepath.Join(t.TempDir(), "client.crt")
+	keyFile := filepath.Join(t.TempDir(), "client.key")
+
+	key, err := x509.MarshalPKCS8PrivateKey(server.TLS.Certificates[0].PrivateKey)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{
+		Type: "CERTIFICATE", Bytes: server.Certificate().Raw,
+	}), privateRepositoryFileMode))
+	require.NoError(t, os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{
+		Type: "PRIVATE KEY", Bytes: key,
+	}), privateRepositoryFileMode))
+
+	return certFile, keyFile
+}
+
+func TestUpdateRepositoryPresentsSavedClientCertificate(t *testing.T) {
+	presented := make(chan int, 1)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		presented <- len(r.TLS.PeerCertificates)
+
+		_, _ = w.Write([]byte("apiVersion: v1\nentries: {}\n"))
+	}))
+	server.TLS = &tls.Config{ClientAuth: tls.RequestClientCert, MinVersion: tls.VersionTLS12}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	certFile, keyFile := writeTestKeyPair(t, server)
+	settings := newIsolatedEnvSettings(t)
+	repositories := repo.NewFile()
+	repositories.Update(&repo.Entry{
+		Name: "private", URL: server.URL, CAFile: certFile, CertFile: certFile, KeyFile: keyFile,
+	})
+	require.NoError(t, repositories.WriteFile(settings.RepositoryConfig, privateRepositoryFileMode))
+
+	require.NoError(t, UpdateRepository("private", server.URL, settings))
+	assert.Equal(t, 1, <-presented)
+}
+
+func TestRepositoryDownloadRejectsUnusableTLSFiles(t *testing.T) {
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+
+	certFile, _ := writeTestKeyPair(t, server)
+	missing := filepath.Join(t.TempDir(), "missing.pem")
+	notPEM := filepath.Join(t.TempDir(), "not-a-certificate.pem")
+	require.NoError(t, os.WriteFile(notPEM, []byte("not a certificate"), privateRepositoryFileMode))
+
+	tests := []struct {
+		name      string
+		entry     *repo.Entry
+		wantError string
+	}{
+		{"missing CA file", &repo.Entry{CAFile: missing}, "read repository CA file"},
+		{"CA file without certificates", &repo.Entry{CAFile: notPEM}, "contains no certificates"},
+		{"client certificate without its key", &repo.Entry{CertFile: certFile}, "load repository client certificate"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			tlsConfig, err := repositoryDownloadTLSConfig(test.entry, nil)
+			require.ErrorContains(t, err, test.wantError)
+			assert.Nil(t, tlsConfig)
+		})
+	}
 }
 
 func TestDependencyRepositoryRefreshBoundsEveryStoreMode(t *testing.T) {

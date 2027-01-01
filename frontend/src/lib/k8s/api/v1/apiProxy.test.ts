@@ -513,6 +513,45 @@ describe('apiProxy', () => {
         await Promise.all(connections);
         expect(cb).toHaveBeenCalledTimes(3 * mockMultipleResource.length);
       });
+
+      it('omits scale when includeScale is false for all versions', () => {
+        const client = apiProxy.apiFactoryWithNamespace(
+          ['example.com', 'v1', 'widgets', false],
+          ['example.com', 'v1beta1', 'widgets', false]
+        );
+        expect(client.scale).toBeUndefined();
+      });
+
+      it('exposes scale with 404 fallback across versions when includeScale is true', async () => {
+        const scaleScope = nock(baseApiUrl)
+          .patch(
+            `/clusters/${clusterName}/apis/example.com/v1/namespaces/${namespace}/widgets/demo/scale`,
+            {
+              spec: { replicas: 3 },
+            }
+          )
+          .reply(404, { status: 'Failure', code: 404 })
+          .patch(
+            `/clusters/${clusterName}/apis/example.com/v1beta1/namespaces/${namespace}/widgets/demo/scale`,
+            {
+              spec: { replicas: 3 },
+            }
+          )
+          .reply(200, { spec: { replicas: 3 } });
+
+        const client = apiProxy.apiFactoryWithNamespace(
+          ['example.com', 'v1', 'widgets', true],
+          ['example.com', 'v1beta1', 'widgets', true]
+        );
+        expect(client.scale).toBeDefined();
+        const res = await client.scale!.patch(
+          { spec: { replicas: 3 } },
+          { name: 'demo', namespace } as any,
+          clusterName
+        );
+        expect(res).toEqual({ spec: { replicas: 3 } });
+        expect(scaleScope.isDone()).toBe(true);
+      });
     });
   });
 

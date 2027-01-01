@@ -1,0 +1,25 @@
+<body>
+  <div>
+    <div
+      class="MuiBox-root css-z3d2gu"
+    >
+      <span
+        class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+      >
+        Pods
+        : 
+        1/3
+      </span>
+      <span
+        class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+      >
+        Available
+      </span>
+      <span
+        class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+      >
+        Progressing
+      </span>
+    </div>
+  </div>
+</body>

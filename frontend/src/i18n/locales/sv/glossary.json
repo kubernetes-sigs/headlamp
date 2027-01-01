@@ -330,7 +330,7 @@
   "Uncordon": "Avblockera",
   "Uncordon node {{name}} cancelled.": "Avblockering av noden {{name}} har avbrutits.",
   "Uncordoned node {{name}}.": "Avblockerad nod {{name}}.",
-  "Uncordoning node {{name}}…": "Blockerar noden {{name}}...",
+  "Uncordoning node {{name}}…": "Avblockerar noden {{name}}...",
   "Update Mode": "Uppdateringsläge",
   "Update Policy": "Uppdateringsprincip",
   "Update Strategy": "Uppdateringsstrategi",

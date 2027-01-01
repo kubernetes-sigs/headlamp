@@ -205,11 +205,9 @@ function GraphViewContent({
   // When filters change, incremental update would give wrong results
   const prevFiltersRef = useRef<string>('');
 
-  // Graph with applied layout, has sizes and positions for all elements
-  const [layoutedGraph, setLayoutedGraph] = useState<{ nodes: Node[]; edges: Edge[] }>({
-    nodes: [],
-    edges: [],
-  });
+  // Graph with applied layout, has sizes and positions for all elements.
+  // Undefined from when sources start loading until the loaded graph has its first layout.
+  const [layoutedGraph, setLayoutedGraph] = useState<{ nodes: Node[]; edges: Edge[] }>();
 
   // Build the merged filter array from defaultFilters + user-selected filters.
   // Shared between the useMemo (for filtering) and useLayoutEffect (for prevFiltersRef).
@@ -398,22 +396,34 @@ function GraphViewContent({
   const viewport = useGraphViewport();
 
   useEffect(() => {
-    let isCurrent = true;
-    applyGraphLayout(visibleGraph, viewport.aspectRatio).then(layout => {
-      if (!isCurrent) return;
+    // Drop the previous layout, or it would show again while the loaded graph is being laid out
+    if (isLoading) setLayoutedGraph(undefined);
 
-      setLayoutedGraph(layout);
+    // The layout of a graph that is still loading is never shown. It only warms up the layout
+    // worker, which gets the loaded graph on screen sooner.
+    let isCurrent = !isLoading;
+    applyGraphLayout(visibleGraph, viewport.aspectRatio).then(
+      layout => {
+        if (!isCurrent) return;
 
-      // Only fit bounds when user hasn't moved viewport manually
-      if (!viewportMovedRef.current) {
-        viewport.updateViewport({ nodes: layout.nodes });
+        setLayoutedGraph(layout);
+
+        // Only fit bounds when user hasn't moved viewport manually
+        if (!viewportMovedRef.current) {
+          viewport.updateViewport({ nodes: layout.nodes });
+        }
+      },
+      error => {
+        console.error('Failed to lay out the graph', error);
+        // Without a layout the loader would never go away
+        if (isCurrent) setLayoutedGraph(current => current ?? { nodes: [], edges: [] });
       }
-    });
+    );
 
     return () => {
       isCurrent = false;
     };
-  }, [visibleGraph, viewport]);
+  }, [isLoading, visibleGraph, viewport]);
 
   // Reset after view change
   useLayoutEffect(() => {
@@ -593,9 +603,9 @@ function GraphViewContent({
 
               <div style={{ flexGrow: 1 }}>
                 <GraphRenderer
-                  nodes={layoutedGraph.nodes}
-                  edges={layoutedGraph.edges}
-                  isLoading={isLoading}
+                  nodes={layoutedGraph?.nodes ?? []}
+                  edges={layoutedGraph?.edges ?? []}
+                  isLoading={isLoading || !layoutedGraph}
                   onMove={e => {
                     if (e === null) return;
                     viewportMovedRef.current = true;

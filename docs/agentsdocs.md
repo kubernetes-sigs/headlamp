@@ -69,8 +69,7 @@ Paths in the guides are repository-root-relative unless stated otherwise.
 Individual guides under
 [`plugins/examples/`](https://github.com/kubernetes-sigs/headlamp/tree/main/plugins/examples/)
 are copied by the [example bundler](https://github.com/kubernetes-sigs/headlamp/blob/main/plugins/headlamp-plugin/scripts/bundle-examples.js).
-The SDK also provides a [default plugin guide](https://github.com/kubernetes-sigs/headlamp/blob/main/plugins/headlamp-plugin/template/AGENTS.md)
-and a separate [opt-in harness guide](https://github.com/kubernetes-sigs/headlamp/blob/main/plugins/headlamp-plugin/template-agents/AGENTS.md).
+The SDK also provides a [default plugin guide](https://github.com/kubernetes-sigs/headlamp/blob/main/plugins/headlamp-plugin/template/AGENTS.md).
 These describe generated plugins rather than replacing repository guidance.
 Some retained example instructions are stale: the [activity guide](https://github.com/kubernetes-sigs/headlamp/blob/main/plugins/examples/activity/AGENTS.md)
 lists a `package` script absent from its [package scripts](https://github.com/kubernetes-sigs/headlamp/blob/main/plugins/examples/activity/package.json).
