@@ -82,6 +82,29 @@ describe('CopyButton', () => {
     expect(statusRegion).toHaveTextContent('');
   });
 
+  it('keeps the copied message for 1500ms after the second overlapping write succeeds', async () => {
+    vi.useFakeTimers();
+    writeTextMock
+      .mockImplementationOnce(() => new Promise<void>(resolve => setTimeout(resolve, 100)))
+      .mockImplementationOnce(() => new Promise<void>(resolve => setTimeout(resolve, 200)));
+
+    render(
+      <TestContext>
+        <CopyButton text="kubectl get pods" />
+      </TestContext>
+    );
+
+    const button = screen.getByRole('button', { name: 'Copy to clipboard' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    await act(() => vi.advanceTimersByTimeAsync(1600));
+    expect(screen.getByRole('status')).toHaveTextContent('Copied!');
+
+    act(() => vi.advanceTimersByTime(100));
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
+
   it('renders as a menuitem when buttonStyle is menu and copies on click', async () => {
     render(
       <TestContext>
