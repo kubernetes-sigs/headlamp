@@ -158,7 +158,7 @@ describe('The locales are not empty translations', () => {
     { locale: 'ta', about: 'பற்றி', delete: 'நீக்கு', cpu: 'சிபியு' },
     { locale: 'ar', about: 'حول', delete: 'حذف', cpu: 'المعالج' },
     { locale: 'ur', about: 'متعلق', delete: 'حذف کریں', cpu: 'CPU' },
-    { locale: 'he', about: 'About', delete: 'Delete', cpu: 'CPU' },
+    { locale: 'he', about: 'אודות', delete: 'מחיקה', cpu: 'CPU' },
     { locale: 'cs', about: 'O produktu', delete: 'Odstranit', cpu: 'CPU' },
     { locale: 'hu', about: 'Névjegy', delete: 'Törlés', cpu: 'CPU' },
     { locale: 'id', about: 'Tentang', delete: 'Hapus', cpu: 'CPU' },
