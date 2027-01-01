@@ -349,6 +349,11 @@ function addAzKubeloginToKubeconfig(
   // Add exec configuration to each user
   for (const user of users) {
     if (user.user) {
+      const tenant = getKubeloginTenant(user.user.exec);
+      const args = [azKubeloginPath, '--server-id', serverId];
+      if (tenant !== undefined) {
+        args.push('--tenant', tenant);
+      }
       console.log('[AKS] Configuring authentication for user:', user.name);
 
       // IMPORTANT: Remove ALL old Azure authentication methods
@@ -374,7 +379,7 @@ function addAzKubeloginToKubeconfig(
       user.user.exec = {
         apiVersion: 'client.authentication.k8s.io/v1beta1',
         command: pythonCmd,
-        args: [azKubeloginPath, '--server-id', serverId],
+        args,
         env: [
           {
             name: 'PATH',
@@ -411,18 +416,64 @@ function addAzKubeloginToKubeconfig(
 export function kubeconfigUsesKubelogin(kubeconfigYaml: string): boolean {
   const kubeconfig = parseKubeconfig(kubeconfigYaml, 'generated');
   const users = getNamedEntries<KubeUser>(kubeconfig, 'users');
-  return users.some(user => {
-    const exec = user.user?.exec;
-    if (typeof exec !== 'object' || exec === null || Array.isArray(exec)) {
-      return false;
+  return users.some(user => isKubeloginExec(user.user?.exec));
+}
+
+/**
+ * Recognizes the external kubelogin command, including Windows paths on any host.
+ *
+ * @param exec - Untrusted kubeconfig exec configuration.
+ * @returns Whether the configuration launches kubelogin.
+ */
+function isKubeloginExec(exec: unknown): exec is Record<string, unknown> {
+  if (typeof exec !== 'object' || exec === null || Array.isArray(exec)) {
+    return false;
+  }
+  const command = (exec as Record<string, unknown>).command;
+  if (!isNonEmptyString(command)) {
+    return false;
+  }
+  const executable = path.posix.basename(command.replaceAll('\\', '/')).toLowerCase();
+  return executable === 'kubelogin' || executable === 'kubelogin.exe';
+}
+
+/**
+ * Reads the Entra tenant ID from a generated kubelogin exec before replacing it.
+ *
+ * @param exec - Untrusted kubeconfig exec configuration.
+ * @returns The tenant GUID, or undefined when no kubelogin tenant flag is present.
+ * @throws When a tenant flag has an invalid value or appears more than once.
+ */
+function getKubeloginTenant(exec: unknown): string | undefined {
+  if (!isKubeloginExec(exec) || !Array.isArray(exec.args)) {
+    return undefined;
+  }
+  const args: unknown[] = exec.args;
+  const tenantPrefix = '--tenant-id=';
+  let tenant: string | undefined;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (arg === '--') {
+      break;
     }
-    const command = (exec as Record<string, unknown>).command;
-    if (!isNonEmptyString(command)) {
-      return false;
+    let value: unknown;
+    if (arg === '--tenant-id' || arg === '-t') {
+      value = args[++index];
+    } else if (typeof arg === 'string' && arg.startsWith(tenantPrefix)) {
+      value = arg.slice(tenantPrefix.length);
+    } else {
+      continue;
     }
-    const executable = path.posix.basename(command.replaceAll('\\', '/')).toLowerCase();
-    return executable === 'kubelogin' || executable === 'kubelogin.exe';
-  });
+    if (
+      tenant !== undefined ||
+      typeof value !== 'string' ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
+    ) {
+      throw new Error('Invalid kubelogin tenant flag');
+    }
+    tenant = value;
+  }
+  return tenant;
 }
 
 function parseKubeconfig(config: string, source: string): KubeConfig {

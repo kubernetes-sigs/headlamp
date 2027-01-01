@@ -60,6 +60,13 @@ const azureRuntime: ClusterRegistrationRuntime = {
   },
 };
 
+const syntheticTenant = '00000000-0000-4000-8000-000000000002';
+const helperArgs = [
+  azureRuntime.tools.kubelogin,
+  '--server-id',
+  '6dae42f8-4368-4678-94ff-3960e28e3630',
+];
+
 function kubeconfig(server: string, token = 'token'): string {
   return yaml.stringify({
     apiVersion: 'v1',
@@ -845,9 +852,11 @@ describe('cluster registration providers', () => {
 
   it.each([
     {
-      name: 'managed AKS',
+      name: 'managed AKS (split tenant flag)',
       managedNamespace: undefined,
-      clusterType: 'aks' as const,
+      clusterType: undefined,
+      command: 'kubelogin',
+      tenantArgs: ['--tenant-id', syntheticTenant],
       expectedArgs: [
         'aks',
         'get-credentials',
@@ -860,9 +869,11 @@ describe('cluster registration providers', () => {
       ],
     },
     {
-      name: 'Arc-connected',
+      name: 'Arc-connected (equals tenant flag, Windows executable)',
       managedNamespace: undefined,
       clusterType: 'aksarc' as const,
+      command: 'C:\\Program Files\\kubelogin\\kubelogin.EXE',
+      tenantArgs: [`--tenant-id=${syntheticTenant}`],
       expectedArgs: [
         'aksarc',
         'get-credentials',
@@ -875,9 +886,11 @@ describe('cluster registration providers', () => {
       ],
     },
     {
-      name: 'managed namespace',
+      name: 'managed namespace (short tenant flag)',
       managedNamespace: 'namespace',
       clusterType: 'aks' as const,
+      command: 'kubelogin',
+      tenantArgs: ['-t', syntheticTenant],
       expectedArgs: [
         'aks',
         'namespace',
@@ -894,14 +907,23 @@ describe('cluster registration providers', () => {
     },
   ])('registers $name credentials successfully', async testCase => {
     let observedArgs: string[] = [];
-    const generated = yaml
-      .stringify({
-        clusters: [{ name: 'cluster', cluster: { server: 'https://cluster.example' } }],
-        contexts: [{ name: 'cluster', context: { cluster: 'cluster', user: 'cluster' } }],
-        users: [{ name: 'cluster', user: { exec: { command: 'kubelogin' } } }],
-        'current-context': 'cluster',
-      })
-      .replace('command: kubelogin', 'command: "kubelogin"');
+    const generated = yaml.stringify({
+      clusters: [{ name: 'cluster', cluster: { server: 'https://cluster.example' } }],
+      contexts: [{ name: 'cluster', context: { cluster: 'cluster', user: 'cluster' } }],
+      users: [
+        {
+          name: 'cluster',
+          user: {
+            exec: {
+              command: testCase.command,
+              args: ['get-token', '--login', 'devicecode', ...testCase.tenantArgs],
+              env: [{ name: 'AZURE_TENANT_ID', value: 'ignored-env-value' }],
+            },
+          },
+        },
+      ],
+      'current-context': 'cluster',
+    });
     mockCommand(0, {
       observeArgs(args) {
         observedArgs = args;
@@ -937,9 +959,96 @@ describe('cluster registration providers', () => {
     const destination = process.env.KUBECONFIG as string;
     const result = yaml.parse(fs.readFileSync(destination, 'utf8'));
     expect(result['current-context']).toBe('cluster');
-    expect(result.users[0].user.exec.command).toBe(getExecutablePaths(azureRuntime).pythonCmd);
+    expect(result.users[0].user.exec.command).toBe(azureRuntime.tools.python);
+    expect(result.users[0].user.exec.args).toEqual([...helperArgs, '--tenant', syntheticTenant]);
+    expect(result.users[0].user.exec.env.map(({ name }: { name: string }) => name)).toEqual([
+      'PATH',
+      'AZ_CLI_PATH',
+    ]);
     if (process.platform !== 'win32') {
       expect(fs.statSync(destination).mode & 0o777).toBe(0o600);
+    }
+  });
+
+  it.each([
+    { name: 'missing', args: ['--tenant-id'] },
+    { name: 'empty', args: ['--tenant-id='] },
+    { name: 'option-like', args: ['-t', '--login', 'devicecode'] },
+    { name: 'malformed', args: ['--tenant-id', 'not-a-tenant'] },
+    { name: 'non-string', args: ['--tenant-id', 123] },
+    { name: 'duplicate', args: ['--tenant-id', syntheticTenant, `--tenant-id=${syntheticTenant}`] },
+  ])('rejects a $name kubelogin tenant without writing credentials', async ({ args }) => {
+    const config = yaml.parse(kubeconfig('https://shared.example'));
+    config.users[0].user = { exec: { command: 'kubelogin', args: ['get-token', ...args] } };
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mockCommand(0, {
+      writeConfig(filename) {
+        fs.writeFileSync(filename, yaml.stringify(config));
+      },
+    });
+
+    await expect(
+      registerCluster(
+        'azure',
+        {
+          subscriptionId: 'subscription',
+          resourceGroup: 'resource-group',
+          clusterName: 'shared',
+          isAzureRBACEnabled: false,
+        },
+        azureRuntime
+      )
+    ).resolves.toEqual({ success: false, message: 'Invalid kubelogin tenant flag' });
+    expect(consoleError).toHaveBeenCalledWith(
+      '[AKS] Error registering cluster:',
+      'Invalid kubelogin tenant flag'
+    );
+    expect(fs.existsSync(process.env.KUBECONFIG as string)).toBe(false);
+  });
+
+  it.each([
+    { name: 'no tenant flag', command: 'kubelogin', args: ['get-token'], rbac: false },
+    {
+      name: 'non-kubelogin exec with RBAC enabled',
+      command: 'other-kubelogin',
+      args: ['--tenant-id', syntheticTenant],
+      rbac: true,
+    },
+    {
+      name: 'non-kubelogin exec with RBAC disabled',
+      command: 'other-kubelogin',
+      args: ['--tenant-id', syntheticTenant],
+      rbac: false,
+    },
+  ])('keeps the existing behavior for $name', async ({ command, args, rbac }) => {
+    const config = yaml.parse(kubeconfig('https://shared.example'));
+    const exec = { command, args };
+    config.users[0].user = { exec };
+    mockCommand(0, {
+      writeConfig(filename) {
+        fs.writeFileSync(filename, yaml.stringify(config));
+      },
+    });
+
+    await expect(
+      registerCluster(
+        'azure',
+        {
+          subscriptionId: 'subscription',
+          resourceGroup: 'resource-group',
+          clusterName: 'shared',
+          isAzureRBACEnabled: rbac,
+        },
+        azureRuntime
+      )
+    ).resolves.toMatchObject({ success: true });
+    const result = yaml.parse(fs.readFileSync(process.env.KUBECONFIG as string, 'utf8'));
+    const savedExec = result.users[0].user.exec;
+    if (rbac || command === 'kubelogin') {
+      expect(savedExec.command).toBe(azureRuntime.tools.python);
+      expect(savedExec.args).toEqual(helperArgs);
+    } else {
+      expect(savedExec).toEqual(exec);
     }
   });
 
