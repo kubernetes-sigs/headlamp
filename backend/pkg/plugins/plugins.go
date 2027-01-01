@@ -545,14 +545,6 @@ func HandlePluginEvents(staticPluginDir, userPluginDir, pluginDir string,
 			continue
 		}
 
-		// Set the refresh signal only if we cannot send it. We prevent it here
-		// because we only want to send refresh signals that *happen after* we are
-		// allowed to send them.
-		err := cache.Set(context.Background(), PluginRefreshKey, canSendRefresh(cache))
-		if err != nil {
-			logger.Log(logger.LevelError, nil, err, "setting plugin refresh key")
-		}
-
 		// generate the plugin list
 		pluginList, err := GeneratePluginPaths(staticPluginDir, userPluginDir, pluginDir)
 		if err != nil && !os.IsNotExist(err) {
@@ -562,6 +554,17 @@ func HandlePluginEvents(staticPluginDir, userPluginDir, pluginDir string,
 		err = cache.Set(context.Background(), PluginListKey, pluginList)
 		if err != nil {
 			logger.Log(logger.LevelError, nil, err, "setting plugin list key")
+		}
+
+		// Publish the reload signal only after the updated inventory is stored.
+		// Otherwise a client that handles the signal in between can read the
+		// previous plugin list, and the signal is cleared without a follow-up.
+		// Set the refresh signal only if we cannot send it. We prevent it here
+		// because we only want to send refresh signals that *happen after* we are
+		// allowed to send them.
+		err = cache.Set(context.Background(), PluginRefreshKey, canSendRefresh(cache))
+		if err != nil {
+			logger.Log(logger.LevelError, nil, err, "setting plugin refresh key")
 		}
 	}
 }
