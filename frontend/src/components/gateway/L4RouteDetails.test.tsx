@@ -15,7 +15,7 @@
  */
 
 import { ThemeProvider } from '@mui/material/styles';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import TCPRoute from '../../lib/k8s/tcpRoute';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
@@ -179,6 +179,35 @@ describe('L4RouteDetails', () => {
     expect(screen.getByText('Accepted', { selector: 'span' })).toBeInTheDocument();
     expect(screen.getByText('True')).toBeInTheDocument();
     expect(screen.getByLabelText('Route accepted by the Gateway')).toBeInTheDocument();
+    expect(screen.queryByText('Section Name')).not.toBeInTheDocument();
+    expect(screen.queryByText('Port')).not.toBeInTheDocument();
+  });
+
+  it('identifies each listener in the parent status for a shared Gateway', () => {
+    renderSections({
+      rules: [],
+      parentRefs: [],
+      parents: [
+        {
+          parentRef: { name: 'edge', sectionName: 'database', port: 5432 },
+          controllerName: 'example.net/gateway-controller',
+          conditions: [{ type: 'Accepted', status: 'True', reason: 'Accepted' }],
+        },
+        {
+          parentRef: { name: 'edge', sectionName: 'database-admin', port: 6432 },
+          controllerName: 'example.net/gateway-controller',
+          conditions: [{ type: 'Accepted', status: 'False', reason: 'NotAllowedByListeners' }],
+        },
+      ],
+    });
+
+    const accepted = within(screen.getByText('True').closest('dl')!);
+    const rejected = within(screen.getByText('False').closest('dl')!);
+
+    expect(accepted.getByText('database')).toBeInTheDocument();
+    expect(accepted.getByText('5432')).toBeInTheDocument();
+    expect(rejected.getByText('database-admin')).toBeInTheDocument();
+    expect(rejected.getByText('6432')).toBeInTheDocument();
   });
 
   it('prefers the fetched Route cluster for reference links', () => {
