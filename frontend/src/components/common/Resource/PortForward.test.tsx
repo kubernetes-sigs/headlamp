@@ -533,6 +533,71 @@ describe('PortForward stop handler', () => {
     }
   });
 
+  it('auto-assigns a port when Local Port is cleared while restarting a stopped forward', async () => {
+    const stoppedPortForward = { ...runningPortForward, status: PORT_FORWARD_STOP_STATUS };
+    mockListPortForward.mockResolvedValue([stoppedPortForward]);
+    mockStartPortForward.mockResolvedValue({ ...runningPortForward, port: '54321' });
+    renderPortForward();
+
+    await waitFor(() => expect(screen.getByLabelText(/Start port forward/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByLabelText(/Start port forward/i));
+    fireEvent.change(screen.getByLabelText('translation|Local Port'), {
+      target: { value: '' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'translation|Start' }));
+
+    await waitFor(() =>
+      expect(mockStartPortForward).toHaveBeenCalledWith(
+        'test-cluster',
+        'default',
+        'my-pod',
+        80,
+        '',
+        'default',
+        undefined,
+        'localhost',
+        'pf-1'
+      )
+    );
+  });
+
+  it('auto-assigns a new Docker Desktop port when Local Port is cleared while restarting', async () => {
+    mockIsDockerDesktop.mockReturnValue(true);
+    const stoppedPortForward = {
+      ...runningPortForward,
+      port: '30005',
+      status: PORT_FORWARD_STOP_STATUS,
+    };
+    mockListPortForward.mockResolvedValue([stoppedPortForward]);
+    mockStartPortForward.mockResolvedValue({ ...runningPortForward, port: '31000' });
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      renderPortForward();
+      await waitFor(() => expect(screen.getByLabelText(/Start port forward/i)).toBeInTheDocument());
+      fireEvent.click(screen.getByLabelText(/Start port forward/i));
+      fireEvent.change(screen.getByLabelText('translation|Local Port'), {
+        target: { value: '' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'translation|Start' }));
+
+      await waitFor(() =>
+        expect(mockStartPortForward).toHaveBeenCalledWith(
+          'test-cluster',
+          'default',
+          'my-pod',
+          80,
+          '',
+          'default',
+          '31000',
+          '0.0.0.0',
+          'pf-1'
+        )
+      );
+    } finally {
+      random.mockRestore();
+    }
+  });
+
   it('ignores a pending list response after unmounting', async () => {
     let finish: (value: (typeof runningPortForward)[]) => void = () => {};
     mockListPortForward.mockReturnValue(
