@@ -87,11 +87,12 @@ export function ResourceSearch({
     errors,
     isLoading,
   } = useKubeLists(resources, selectedClusters, maxItemsPerResource, refetchIntervalMs);
-  const jsonDataItems = useMemo(
+  const typeDefinitionItems = useMemo(
     () =>
       allItems.map(it => {
-        delete it.jsonData.metadata.managedFields;
-        return it.jsonData;
+        const metadata = { ...it.jsonData.metadata };
+        delete metadata.managedFields;
+        return { ...it.jsonData, metadata };
       }),
     [allItems]
   );
@@ -116,7 +117,7 @@ export function ResourceSearch({
 
   const deferredResults = useDeferredValue(results);
 
-  const fullTypeDefinition = useTypeDefinition(jsonDataItems, 1000);
+  const fullTypeDefinition = useTypeDefinition(typeDefinitionItems, 1000);
 
   useEffect(() => {
     if (monaco) {
