@@ -16,6 +16,7 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useHistory, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext, TestContextProps } from '../../test';
@@ -169,6 +170,31 @@ describe('SimpleTable', () => {
     await waitFor(() => expect(getBodyCellText()).toEqual(['x', 'long']));
   });
 
+  it.each([
+    { perPage: undefined, expectedRows: 10 },
+    { perPage: '5', expectedRows: 5 },
+  ])('updates only the default page size when perPage is $perPage', ({ perPage, expectedRows }) => {
+    const data = Array.from({ length: 20 }, (_, value) => ({ value }));
+    const urlSearchParams = perPage ? { 'values.perPage': perPage } : undefined;
+    const table = (rowsPerPage: number[]) => (
+      <TestContext urlSearchParams={urlSearchParams}>
+        <ThemeProvider theme={theme}>
+          <SimpleTable
+            columns={columns}
+            data={data}
+            reflectInURL="values"
+            rowsPerPage={rowsPerPage}
+          />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    const { rerender } = render(table([5, 10]));
+    expect(getBodyCellText()).toHaveLength(5);
+    rerender(table([10, 20]));
+    expect(getBodyCellText()).toHaveLength(expectedRows);
+  });
+
   it('changes pages and rows per page', async () => {
     renderTable({
       columns,
@@ -206,6 +232,29 @@ describe('SimpleTable', () => {
     );
 
     fireEvent.click(await screen.findByRole('button', { name: 'translation|Refresh' }));
+    await waitFor(() => expect(getBodyCellText()).toEqual(['new first']));
+    expect(screen.queryByRole('button', { name: 'translation|Refresh' })).not.toBeInTheDocument();
+  });
+
+  it('shows replacement data when filtering returns to the first page', async () => {
+    const props = { columns, page: 1, rowsPerPage: [1], showPagination: true };
+    const { rerender } = renderTable({
+      ...props,
+      data: [{ value: 'old first' }, { value: 'second' }],
+    });
+    expect(getBodyCellText()).toEqual(['second']);
+
+    rerender(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <SimpleTable
+            {...props}
+            data={[{ value: 'new first' }, { value: 'second' }]}
+            filterFunction={row => row.value !== 'second'}
+          />
+        </ThemeProvider>
+      </TestContext>
+    );
     await waitFor(() => expect(getBodyCellText()).toEqual(['new first']));
     expect(screen.queryByRole('button', { name: 'translation|Refresh' })).not.toBeInTheDocument();
   });
@@ -248,6 +297,147 @@ describe('SimpleTable', () => {
 
     const table = screen.getByRole('table');
     expect(within(table).getByRole('cell')).toHaveTextContent('second');
+  });
+
+  it('keeps URL-backed page state in sync with navigation', async () => {
+    function Navigation() {
+      const history = useHistory();
+      const location = useLocation();
+      return (
+        <>
+          <output data-testid="table-url">{location.search}</output>
+          <button onClick={() => history.push('?values.p=2')}>Visit page 2</button>
+          <button onClick={() => history.push('?values.p=2&values.perPage=2')}>Two rows</button>
+          <button onClick={() => history.goBack()}>Go back</button>
+        </>
+      );
+    }
+
+    render(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <Navigation />
+          <SimpleTable
+            columns={columns}
+            data={['first', 'second', 'third', 'fourth'].map(value => ({ value }))}
+            reflectInURL="values"
+            rowsPerPage={[1, 2]}
+            showPagination
+          />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(getBodyCellText()).toEqual(['first']);
+    fireEvent.click(screen.getByRole('button', { name: 'Visit page 2' }));
+    await waitFor(() => expect(getBodyCellText()).toEqual(['second']));
+    expect(screen.getByTestId('table-url')).toHaveTextContent('values.p=2');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Two rows' }));
+    await waitFor(() => expect(getBodyCellText()).toEqual(['third', 'fourth']));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go back' }));
+    await waitFor(() => expect(getBodyCellText()).toEqual(['second']));
+    expect(screen.getByTestId('table-url')).not.toHaveTextContent('values.perPage');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go back' }));
+    await waitFor(() => expect(getBodyCellText()).toEqual(['first']));
+  });
+
+  it.each([
+    { from: '5', perPage: '1', to: '2' },
+    { from: '3', perPage: '2', to: '3' },
+  ])('uses page $to when filtering from page $from', async ({ from, perPage, to }) => {
+    const data = [1, 2, 3, 4, 5].map(value => ({ value }));
+    const target = `?values.p=${to}&filter=active`;
+    function FilteredTable() {
+      const history = useHistory();
+      const { search } = useLocation();
+      const filtered = new URLSearchParams(search).has('filter');
+      return (
+        <>
+          <output data-testid="table-url">{search}</output>
+          <button onClick={() => history.push(target)}>Filter</button>
+          <SimpleTable
+            columns={columns}
+            data={data}
+            filterFunction={row => !filtered || row.value <= 3}
+            reflectInURL="values"
+            rowsPerPage={[1, 2]}
+            showPagination
+          />
+        </>
+      );
+    }
+
+    render(
+      <TestContext urlSearchParams={{ 'values.p': from, 'values.perPage': perPage }}>
+        <ThemeProvider theme={theme}>
+          <FilteredTable />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(getBodyCellText()).toEqual(['5']);
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+    await waitFor(() => expect(getBodyCellText()).toEqual([to]));
+    expect(screen.getByTestId('table-url')).toHaveTextContent(target);
+  });
+
+  it('resets the URL-backed page when rows per page changes', async () => {
+    function CurrentURL() {
+      return <output data-testid="table-url">{useLocation().search}</output>;
+    }
+
+    render(
+      <TestContext urlSearchParams={{ 'values.p': '2' }}>
+        <ThemeProvider theme={theme}>
+          <CurrentURL />
+          <SimpleTable
+            columns={columns}
+            data={[{ value: 'first' }, { value: 'second' }, { value: 'third' }]}
+            reflectInURL="values"
+            rowsPerPage={[1, 2]}
+            showPagination
+          />
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(getBodyCellText()).toEqual(['second']);
+    fireEvent.mouseDown(screen.getByRole('combobox'));
+    fireEvent.click(await screen.findByRole('option', { name: '2' }));
+    await waitFor(() => expect(getBodyCellText()).toEqual(['first', 'second']));
+    expect(screen.getByTestId('table-url')).toHaveTextContent('values.perPage=2');
+    expect(screen.getByTestId('table-url')).not.toHaveTextContent('values.p=');
+  });
+
+  it('moves to the last valid page when filtering shrinks the result', async () => {
+    const data = [{ value: 'first' }, { value: 'second' }, { value: 'third' }];
+    const { rerender } = renderTable({
+      columns,
+      data,
+      page: 2,
+      rowsPerPage: [1],
+      showPagination: true,
+    });
+    expect(getBodyCellText()).toEqual(['third']);
+
+    rerender(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          <SimpleTable
+            columns={columns}
+            data={data}
+            page={2}
+            rowsPerPage={[1]}
+            filterFunction={row => row.value !== 'third'}
+            showPagination
+          />
+        </ThemeProvider>
+      </TestContext>
+    );
+    await waitFor(() => expect(getBodyCellText()).toEqual(['second']));
   });
 
   describe('default sorting with nullish values (regression tests)', () => {
