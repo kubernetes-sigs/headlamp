@@ -19,6 +19,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KubeContainer } from '../../lib/k8s/cluster';
+import type { PodResourceRequirements } from '../../lib/k8s/pod';
 import { createMuiTheme } from '../../lib/themes';
 import store from '../../redux/stores/store';
 import { TestContext } from '../../test';
@@ -186,6 +187,7 @@ function container(resources: KubeContainer['resources']): KubeContainer {
 
 function pod({
   overhead,
+  resources,
   containers = [
     container({
       requests: { cpu: '500m', memory: '512Mi' },
@@ -195,6 +197,7 @@ function pod({
   initContainers,
 }: {
   overhead?: Record<string, string>;
+  resources?: PodResourceRequirements;
   containers?: KubeContainer[];
   initContainers?: KubeContainer[];
 } = {}) {
@@ -206,6 +209,7 @@ function pod({
     spec: {
       nodeName: 'worker',
       runtimeClassName: 'sandboxed-runtime',
+      resources,
       containers,
       initContainers,
       overhead,
@@ -232,11 +236,46 @@ function expectRow(name: string, value: string, percent: string) {
   expect(within(row!).getByText(percent)).toBeInTheDocument();
 }
 
-describe('Node resource allocation: pod overhead', () => {
+describe('Node resource allocation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     renderModeRef.full = false;
     useGet.mockReturnValue([node, null]);
+  });
+
+  it('counts Pod-level resources alongside other Pods on the node', () => {
+    renderAllocation([
+      pod({
+        containers: [
+          container({ requests: { cpu: '200m', memory: '140Mi' }, limits: { memory: '170Mi' } }),
+        ],
+      }),
+      pod({
+        containers: [container({})],
+        resources: {
+          requests: { cpu: '500m', memory: '512Mi' },
+          limits: { cpu: '1', memory: '1Gi' },
+        },
+      }),
+    ]);
+    expectRow('CPU Requests', '700 m', '35.0 %');
+    expectRow('CPU Limits', '1000 m', '50.0 %');
+    expectRow('Memory Requests', '652 Mi', '31.8 %');
+    expectRow('Memory Limits', '1.2 Gi', '58.3 %');
+  });
+
+  it('overrides only the specified Pod-level quantities before adding overhead', () => {
+    renderAllocation([
+      pod({
+        resources: { requests: { cpu: '750m' }, limits: { memory: '1536Mi' } },
+        initContainers: [container({ requests: { memory: '768Mi' } })],
+        overhead: { cpu: '250m', memory: '128Mi' },
+      }),
+    ]);
+    expectRow('CPU Requests', '1000 m', '50.0 %');
+    expectRow('CPU Limits', '1250 m', '62.5 %');
+    expectRow('Memory Requests', '896 Mi', '43.8 %');
+    expectRow('Memory Limits', '1.6 Gi', '81.3 %');
   });
 
   it('includes RuntimeClass overhead in requests, nonzero limits and percentages', () => {
