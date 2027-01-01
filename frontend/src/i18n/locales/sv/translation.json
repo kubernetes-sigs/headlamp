@@ -781,6 +781,7 @@
   "No valid kubeconfig contexts found in the selected files": "",
   "No {{category}} resources found for this project.": "Inga {{category}}-resurser hittades för det här projektet.",
   "Node": "Nod",
+  "Node Affinity": "",
   "Node Name": "Nodnamn",
   "Node Port": "",
   "Node Resources": "",

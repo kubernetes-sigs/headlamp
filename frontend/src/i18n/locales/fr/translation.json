@@ -783,6 +783,7 @@
   "No valid kubeconfig contexts found in the selected files": "",
   "No {{category}} resources found for this project.": "Aucune ressource {{category}} trouvée pour ce projet.",
   "Node": "Nœud",
+  "Node Affinity": "",
   "Node Name": "Nom du nœud",
   "Node Port": "Port de nœud",
   "Node Resources": "",

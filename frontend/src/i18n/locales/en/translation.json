@@ -781,6 +781,7 @@
   "No valid kubeconfig contexts found in the selected files": "No valid kubeconfig contexts found in the selected files",
   "No {{category}} resources found for this project.": "No {{category}} resources found for this project.",
   "Node": "Node",
+  "Node Affinity": "Node Affinity",
   "Node Name": "Node Name",
   "Node Port": "Node Port",
   "Node Resources": "Node Resources",
