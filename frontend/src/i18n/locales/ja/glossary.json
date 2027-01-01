@@ -321,6 +321,7 @@
   "Timeout Seconds": "タイムアウト秒数",
   "To": "",
   "Tolerations": "許容",
+  "Topology Spread Constraints": "",
   "Total limits may be over 100 percent, i.e., overcommitted.": "",
   "Traffic Distribution": "",
   "UDP Routes": "",

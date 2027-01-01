@@ -321,6 +321,7 @@
   "Timeout Seconds": "Secondes de délai d'expiration",
   "To": "À",
   "Tolerations": "Tolérances",
+  "Topology Spread Constraints": "",
   "Total limits may be over 100 percent, i.e., overcommitted.": "Le total des limites peut dépasser 100 %, ce qui correspond à une surallocation.",
   "Traffic Distribution": "Distribution du trafic",
   "UDP Routes": "Routes UDP",

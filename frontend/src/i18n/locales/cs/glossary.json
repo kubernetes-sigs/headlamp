@@ -321,6 +321,7 @@
   "Timeout Seconds": "Časový limit v sekundách",
   "To": "Do",
   "Tolerations": "Tolerance",
+  "Topology Spread Constraints": "",
   "Total limits may be over 100 percent, i.e., overcommitted.": "",
   "Traffic Distribution": "",
   "UDP Routes": "",

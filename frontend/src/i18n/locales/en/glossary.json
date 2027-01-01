@@ -321,6 +321,7 @@
   "Timeout Seconds": "Timeout Seconds",
   "To": "To",
   "Tolerations": "Tolerations",
+  "Topology Spread Constraints": "Topology Spread Constraints",
   "Total limits may be over 100 percent, i.e., overcommitted.": "Total limits may be over 100 percent, i.e., overcommitted.",
   "Traffic Distribution": "Traffic Distribution",
   "UDP Routes": "UDP Routes",

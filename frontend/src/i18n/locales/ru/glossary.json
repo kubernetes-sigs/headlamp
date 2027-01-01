@@ -321,6 +321,7 @@
   "Timeout Seconds": "Тайм-аут в секундах",
   "To": "К",
   "Tolerations": "Допуски",
+  "Topology Spread Constraints": "",
   "Total limits may be over 100 percent, i.e., overcommitted.": "Суммарные лимиты могут превышать 100%, т.е. ресурсы перераспределены.",
   "Traffic Distribution": "",
   "UDP Routes": "",

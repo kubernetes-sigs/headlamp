@@ -321,6 +321,7 @@
   "Timeout Seconds": "Limit czasu w sekundach",
   "To": "Do",
   "Tolerations": "Tolerancje",
+  "Topology Spread Constraints": "",
   "Total limits may be over 100 percent, i.e., overcommitted.": "",
   "Traffic Distribution": "",
   "UDP Routes": "",
