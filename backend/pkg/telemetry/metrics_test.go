@@ -18,6 +18,7 @@ package telemetry_test
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -213,6 +214,66 @@ func TestRequestCounterMiddleware(t *testing.T) { //nolint:funlen // long functi
 
 	assert.True(t, requestCountFound, "Expected to find http.server.request_count metric")
 	assert.True(t, activeRequestsFound, "Expected to find http.server.active_requests metric")
+}
+
+// HTTP/2 ignores 101, so the middleware must record the status that follows it.
+func TestRequestCounterMiddlewareHTTP2Status(t *testing.T) {
+	_, reader := setupTestMeter(t)
+
+	metrics, err := tel.NewMetrics()
+	require.NoError(t, err)
+
+	server := httptest.NewUnstartedServer(metrics.RequestCounterMiddleware(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusSwitchingProtocols)
+			_, _ = w.Write([]byte("O"))
+			_, _ = w.Write([]byte("K"))
+		}),
+	))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+
+	defer server.Close()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
+	require.NoError(t, err)
+
+	resp, err := server.Client().Do(req)
+	require.NoError(t, err)
+
+	// The body only ends after the middleware has recorded the request.
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "OK", string(body))
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, 2, resp.ProtoMajor)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var data metricdata.ResourceMetrics
+
+	require.NoError(t, reader.Collect(t.Context(), &data))
+	assert.Equal(t, []int64{http.StatusOK}, recordedStatuses(data))
+}
+
+// recordedStatuses returns the http.status_code label of each request count.
+func recordedStatuses(data metricdata.ResourceMetrics) []int64 {
+	var statuses []int64
+
+	for _, scopeMetric := range data.ScopeMetrics {
+		for _, m := range scopeMetric.Metrics {
+			sum, ok := m.Data.(metricdata.Sum[int64])
+			if !ok || m.Name != metricRequestCount {
+				continue
+			}
+
+			for _, dp := range sum.DataPoints {
+				status, _ := dp.Attributes.Value("http.status_code")
+				statuses = append(statuses, status.AsInt64())
+			}
+		}
+	}
+
+	return statuses
 }
 
 func TestRequestCounterMiddlewarePanic(t *testing.T) {
