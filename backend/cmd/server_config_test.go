@@ -37,6 +37,28 @@ import (
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
+func TestEmbeddedBrowserURL(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		conf config.Config
+		want string
+	}{
+		{"default root", config.Config{Port: 4466}, "http://localhost:4466/"},
+		{"explicit root", config.Config{Port: 4466, BaseURL: "/"}, "http://localhost:4466/"},
+		{"base URL", config.Config{Port: 4466, BaseURL: "/headlamp"}, "http://localhost:4466/headlamp/"},
+		{"trailing slash", config.Config{Port: 8080, BaseURL: "/team/ui/"}, "http://localhost:8080/team/ui/"},
+		{
+			"TLS",
+			config.Config{Port: 8443, BaseURL: "/headlamp", TLSCertPath: "cert.pem", TLSKeyPath: "key.pem"},
+			"https://localhost:8443/headlamp/",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, embeddedBrowserURL(&tc.conf))
+		})
+	}
+}
+
 func TestBuildHeadlampCFG(t *testing.T) {
 	store := kubeconfig.NewContextStore()
 

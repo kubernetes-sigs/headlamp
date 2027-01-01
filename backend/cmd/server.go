@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime"
 	"strings"
@@ -77,7 +78,7 @@ func main() {
 		go func() {
 			time.Sleep(500 * time.Millisecond) // give server time to start
 
-			if err := browser.OpenURL(fmt.Sprintf("http://localhost:%d", conf.Port)); err != nil {
+			if err := browser.OpenURL(embeddedBrowserURL(conf)); err != nil {
 				logger.Log(logger.LevelError, nil, err, "failed to open browser")
 			}
 		}()
@@ -85,6 +86,21 @@ func main() {
 
 	headlampConfig := createHeadlampConfig(conf)
 	StartHeadlampServer(headlampConfig)
+}
+
+func embeddedBrowserURL(conf *config.Config) string {
+	scheme := httpScheme
+	if conf.TLSCertPath != "" && conf.TLSKeyPath != "" {
+		scheme = httpsScheme
+	}
+
+	u := url.URL{
+		Scheme: scheme,
+		Host:   fmt.Sprintf("localhost:%d", conf.Port),
+		Path:   strings.TrimRight(conf.BaseURL, "/") + "/",
+	}
+
+	return u.String()
 }
 
 // buildHeadlampCFG maps the parsed config into the struct the backend uses.
