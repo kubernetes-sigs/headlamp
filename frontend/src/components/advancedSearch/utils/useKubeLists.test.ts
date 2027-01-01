@@ -77,7 +77,7 @@ function makeResource(overrides: Partial<ApiResource>): ApiResource {
 
 describe('useKubeLists', () => {
   beforeEach(() => {
-    mockBuiltinUseList.mockClear();
+    mockBuiltinUseList.mockReset();
     mockFallbackUseList.mockClear();
   });
 
@@ -102,5 +102,23 @@ describe('useKubeLists', () => {
     expect(mockFallbackUseList).toHaveBeenCalled();
     expect(mockBuiltinUseList).not.toHaveBeenCalled();
     expect(result.current.items).toEqual([{ marker: 'fallback' }]);
+  });
+
+  it('retains items when total items exactly equal maxItems', () => {
+    const items = [{ marker: 'first' }, { marker: 'second' }];
+    mockBuiltinUseList.mockReturnValue({ items, isError: false });
+
+    const { result } = renderHook(() => useKubeLists([makeResource({})], ['test-cluster'], 2));
+
+    expect(result.current.items).toEqual(items);
+  });
+
+  it('discards items when total items exceed maxItems', () => {
+    const items = [{ marker: 'first' }, { marker: 'second' }, { marker: 'third' }];
+    mockBuiltinUseList.mockReturnValue({ items, isError: false });
+
+    const { result } = renderHook(() => useKubeLists([makeResource({})], ['test-cluster'], 2));
+
+    expect(result.current.items).toEqual([]);
   });
 });
