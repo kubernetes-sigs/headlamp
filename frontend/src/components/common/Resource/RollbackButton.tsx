@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useCallback, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { useLocation } from 'react-router';
@@ -80,10 +80,29 @@ export function RollbackButton(props: RollbackButtonProps) {
   const dispatchRollbackEvent = useEventCallback(HeadlampEventType.ROLLBACK_RESOURCE);
 
   const resource = item && isRollbackableResource(item) ? item : null;
+  const resourceRef = useRef(resource);
 
-  const getRevisionHistory = useCallback((): Promise<RevisionInfo[]> => {
-    return resource ? resource.getRevisionHistory() : Promise.resolve([]);
+  useLayoutEffect(() => {
+    resourceRef.current = resource;
   }, [resource]);
+
+  const resourceIdentity = resource
+    ? JSON.stringify([
+        resource.metadata?.uid ?? '',
+        resource.cluster ?? '',
+        resource.kind ?? '',
+        resource.metadata?.namespace ?? '',
+        resource.metadata?.name ?? '',
+      ])
+    : '';
+
+  const getRevisionHistory = useMemo(() => {
+    if (!resourceIdentity) {
+      return (): Promise<RevisionInfo[]> => Promise.resolve([]);
+    }
+    return (): Promise<RevisionInfo[]> =>
+      resourceRef.current ? resourceRef.current.getRevisionHistory() : Promise.resolve([]);
+  }, [resourceIdentity]);
 
   if (!resource) {
     return null;
