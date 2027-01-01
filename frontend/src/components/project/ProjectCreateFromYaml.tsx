@@ -226,6 +226,8 @@ function CreateNewForm() {
 
   // YAML documents that were loaded but cannot be created, one message per document.
   const [rejectedDocuments, setRejectedDocuments] = useState<string[]>([]);
+  // Uploads add up, so these stay until the file is uploaded again or the list is cleared.
+  const [parseErrors, setParseErrors] = useState<{ fileName: string; reason: string }[]>([]);
 
   const describeRejected = (source: string, rejected: RejectedYamlDocument[]) =>
     rejected.map(({ index, missingFields }) => {
@@ -305,6 +307,7 @@ function CreateNewForm() {
       const { resources, rejected } = splitKubernetesResources(loadAll(content));
       setItems(resources);
       setRejectedDocuments(describeRejected(yamlUrl, rejected));
+      setParseErrors([]);
       setErrors(prev => ({ ...prev, items: '' }));
     } catch (error) {
       setErrors(prev => ({
@@ -323,7 +326,11 @@ function CreateNewForm() {
     setErrors(prev => ({ ...prev, items: '' }));
 
     const promises = acceptedFiles.map(file => {
-      return new Promise<{ docs: KubeObjectInterface[]; rejected: string[] }>((resolve, reject) => {
+      return new Promise<{
+        docs: KubeObjectInterface[];
+        rejected: string[];
+        parseError?: { fileName: string; reason: string };
+      }>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => {
           const content = reader.result as string;
@@ -332,8 +339,10 @@ function CreateNewForm() {
             resolve({ docs: resources, rejected: describeRejected(file.name, rejected) });
           } catch (err) {
             console.error('Error parsing YAML file:', file.name, err);
-            // Resolve with empty array for failed files
-            resolve({ docs: [], rejected: [] });
+            // Keep the other files, and report this one. Only the first line of the message is
+            // used: js-yaml adds a multi-line code excerpt after it.
+            const [reason] = (err as Error).message.split('\n');
+            resolve({ docs: [], rejected: [], parseError: { fileName: file.name, reason } });
           }
         };
         reader.onerror = err => {
@@ -349,6 +358,12 @@ function CreateNewForm() {
         const newDocs = results.flatMap(result => result.docs);
         setItems(prevItems => [...prevItems, ...newDocs]);
         setRejectedDocuments(prev => [...prev, ...results.flatMap(result => result.rejected)]);
+
+        const uploadedNames = acceptedFiles.map(file => file.name);
+        setParseErrors(prev => [
+          ...prev.filter(({ fileName }) => !uploadedNames.includes(fileName)),
+          ...results.flatMap(result => result.parseError ?? []),
+        ]);
       })
       .catch(err => {
         console.error('An error occurred while processing files.', err);
@@ -492,6 +507,15 @@ function CreateNewForm() {
                 </Grid>
                 <Grid item xs={9}>
                   {errors.items && <Typography color="error">{errors.items}</Typography>}
+                  {parseErrors.length > 0 && (
+                    <Typography color="error" role="alert">
+                      {t('Error processing files: {{error}}', {
+                        error: parseErrors
+                          .map(({ fileName, reason }) => `${fileName}: ${reason}`)
+                          .join('; '),
+                      })}
+                    </Typography>
+                  )}
                   {rejectedDocuments.length > 0 && (
                     <Box role="alert" sx={{ mb: 1 }}>
                       <Typography color="error">
@@ -584,7 +608,7 @@ function CreateNewForm() {
               </Grid>
 
               {/* Also shown for uploads with only rejected documents, so they can be cleared. */}
-              {(items.length > 0 || rejectedDocuments.length > 0) && (
+              {(items.length > 0 || rejectedDocuments.length > 0 || parseErrors.length > 0) && (
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, mt: 3 }}>
                   <Box
                     sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
@@ -598,6 +622,8 @@ function CreateNewForm() {
                       onClick={() => {
                         setItems([]);
                         setRejectedDocuments([]);
+                        setParseErrors([]);
+                        setErrors(prev => ({ ...prev, items: '' }));
                       }}
                       startIcon={<InlineIcon icon="mdi:delete" width={16} />}
                     >
