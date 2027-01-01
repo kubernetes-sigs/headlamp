@@ -82,6 +82,7 @@ export const IDENTITY_RESET_EVENT = 'headlamp-identity-reset';
 const identityQueryPrefixes = new Set([
   'accessibleNamespaces',
   'api-discovery',
+  'apiGroupAvailable',
   'auth',
   'authVisible',
   'clusterMe',
@@ -105,6 +106,7 @@ const identityQueryPrefixes = new Set([
 const clusterQueryFields = new Map<string, (queryKey: readonly unknown[]) => readonly unknown[]>([
   ['accessibleNamespaces', key => key.slice(1, 2)],
   ['api-discovery', key => key.slice(1)],
+  ['apiGroupAvailable', key => key.slice(1, 2)],
   ['auth', key => key.slice(1, 2)],
   ['authVisible', key => key.slice(8, 9)],
   ['clusterMe', key => key.slice(1, 2)],
