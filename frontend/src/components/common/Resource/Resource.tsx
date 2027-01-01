@@ -126,6 +126,8 @@ export interface DetailsGridProps<T extends KubeObjectClass>
   namespace?: string;
   /** Name of the cluster of the resource */
   cluster?: string;
+  /** How often to refetch the resource, in milliseconds. Disables watching when set. */
+  refetchInterval?: number;
   /** Sections to show in the details grid (besides the default ones). */
   extraSections?:
     | ((
@@ -152,6 +154,7 @@ export function DetailsGrid<T extends KubeObjectClass>(props: DetailsGridProps<T
     name,
     namespace,
     cluster,
+    refetchInterval,
     children,
     withEvents,
     extraSections,
@@ -176,6 +179,7 @@ export function DetailsGrid<T extends KubeObjectClass>(props: DetailsGridProps<T
 
   const [item, error] = resourceType.useGet(name, namespace, {
     cluster: cluster ?? selectedCluster ?? undefined,
+    refetchInterval,
   }) as [InstanceType<T> | null, ApiError | null];
   const events = useObjectEvents(withEvents ? item : null);
   const prevItemRef = React.useRef<{ uid?: string; version?: string; error?: ApiError | null }>({});

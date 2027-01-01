@@ -813,6 +813,8 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
        * will cause repeated re-renders.
        */
       initialData?: K;
+      /** How often to refetch the object, in milliseconds. Disables watching when set. */
+      refetchInterval?: number;
     }
   ) {
     // eslint-disable-next-line react-hooks/rules-of-hooks
@@ -823,6 +825,7 @@ export class KubeObject<T extends KubeObjectInterface | KubeEvent = any> {
       cluster: opts?.cluster,
       queryParams: opts?.queryParams,
       initialData: opts?.initialData,
+      refetchInterval: opts?.refetchInterval,
     });
   }
 

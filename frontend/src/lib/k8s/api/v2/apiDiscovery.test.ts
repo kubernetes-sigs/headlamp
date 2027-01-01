@@ -290,47 +290,80 @@ describe('apiDiscovery', () => {
       [
         {
           "apiVersion": "rbac.authorization.k8s.io/v1",
+          "clusters": [
+            "cluster1",
+          ],
           "groupName": "rbac.authorization.k8s.io",
           "isNamespaced": false,
           "kind": "ClusterRole",
           "pluralName": "clusterroles",
           "singularName": "clusterrole",
+          "verbs": [
+            "list",
+            "get",
+          ],
           "version": "v1",
         },
         {
           "apiVersion": "v1/v1",
+          "clusters": [
+            "cluster1",
+          ],
           "groupName": "v1",
           "isNamespaced": true,
           "kind": "ConfigMap",
           "pluralName": "configmaps",
           "singularName": "",
+          "verbs": [
+            "list",
+          ],
           "version": "v1",
         },
         {
           "apiVersion": "apps/v1",
+          "clusters": [
+            "cluster1",
+          ],
           "groupName": "apps",
           "isNamespaced": true,
           "kind": "Deployment",
           "pluralName": "deployments",
           "singularName": "deployment",
+          "verbs": [
+            "list",
+            "create",
+          ],
           "version": "v1",
         },
         {
           "apiVersion": "v1/v1",
+          "clusters": [
+            "cluster1",
+          ],
           "groupName": "v1",
           "isNamespaced": true,
           "kind": "Pod",
           "pluralName": "pods",
           "singularName": "pod",
+          "verbs": [
+            "list",
+            "get",
+          ],
           "version": "v1",
         },
         {
           "apiVersion": "apps/v1",
+          "clusters": [
+            "cluster1",
+          ],
           "groupName": "apps",
           "isNamespaced": true,
           "kind": "StatefulSet",
           "pluralName": "statefulsets",
           "singularName": "",
+          "verbs": [
+            "list",
+          ],
           "version": "v1",
         },
       ]
@@ -401,6 +434,8 @@ describe('apiDiscovery', () => {
           pluralName: 'allowlists',
           singularName: '',
           isNamespaced: true,
+          clusters: ['cluster1'],
+          verbs: expect.arrayContaining(['list']),
         },
       ]);
     }
@@ -431,38 +466,65 @@ describe('apiDiscovery', () => {
       [
         {
           "apiVersion": "apps/v1",
+          "clusters": [
+            "cluster1",
+          ],
           "groupName": "apps",
           "isNamespaced": true,
           "kind": "Deployment",
           "pluralName": "deployments",
           "singularName": "deployment",
+          "verbs": [
+            "list",
+            "create",
+          ],
           "version": "v1",
         },
         {
           "apiVersion": "batch/v1beta1",
+          "clusters": [
+            "cluster1",
+          ],
           "groupName": "batch",
           "isNamespaced": true,
           "kind": "CronJob",
           "pluralName": "cronjobs",
           "singularName": "",
+          "verbs": [
+            "list",
+          ],
           "version": "v1beta1",
         },
         {
           "apiVersion": "rbac.authorization.k8s.io/v1",
+          "clusters": [
+            "cluster1",
+          ],
           "groupName": "rbac.authorization.k8s.io",
           "isNamespaced": false,
           "kind": "ClusterRole",
           "pluralName": "clusterroles",
           "singularName": "clusterrole",
+          "verbs": [
+            "list",
+            "get",
+          ],
           "version": "v1",
         },
         {
           "apiVersion": "v1",
+          "clusters": [
+            "cluster1",
+          ],
           "groupName": undefined,
           "isNamespaced": true,
           "kind": "Pod",
           "pluralName": "pods",
           "singularName": "pod",
+          "verbs": [
+            "list",
+            "get",
+          ],
           "version": "v1",
         },
       ]
@@ -492,56 +554,96 @@ describe('apiDiscovery', () => {
       [
         {
           "apiVersion": "apps/v1",
+          "clusters": [
+            "cluster1",
+          ],
           "groupName": "apps",
           "isNamespaced": true,
           "kind": "Deployment",
           "pluralName": "deployments",
           "singularName": "deployment",
+          "verbs": [
+            "list",
+            "create",
+          ],
           "version": "v1",
         },
         {
           "apiVersion": "batch/v1beta1",
+          "clusters": [
+            "cluster1",
+          ],
           "groupName": "batch",
           "isNamespaced": true,
           "kind": "CronJob",
           "pluralName": "cronjobs",
           "singularName": "",
+          "verbs": [
+            "list",
+          ],
           "version": "v1beta1",
         },
         {
           "apiVersion": "rbac.authorization.k8s.io/v1",
+          "clusters": [
+            "cluster1",
+          ],
           "groupName": "rbac.authorization.k8s.io",
           "isNamespaced": false,
           "kind": "ClusterRole",
           "pluralName": "clusterroles",
           "singularName": "clusterrole",
+          "verbs": [
+            "list",
+            "get",
+          ],
           "version": "v1",
         },
         {
           "apiVersion": "v1/v1",
+          "clusters": [
+            "cluster1",
+          ],
           "groupName": "v1",
           "isNamespaced": true,
           "kind": "ConfigMap",
           "pluralName": "configmaps",
           "singularName": "",
+          "verbs": [
+            "list",
+          ],
           "version": "v1",
         },
         {
           "apiVersion": "v1/v1",
+          "clusters": [
+            "cluster1",
+          ],
           "groupName": "v1",
           "isNamespaced": true,
           "kind": "Pod",
           "pluralName": "pods",
           "singularName": "pod",
+          "verbs": [
+            "list",
+            "get",
+          ],
           "version": "v1",
         },
         {
           "apiVersion": "v1",
+          "clusters": [
+            "cluster1",
+          ],
           "groupName": undefined,
           "isNamespaced": true,
           "kind": "Pod",
           "pluralName": "pods",
           "singularName": "pod",
+          "verbs": [
+            "list",
+            "get",
+          ],
           "version": "v1",
         },
       ]
@@ -569,47 +671,85 @@ describe('apiDiscovery', () => {
       [
         {
           "apiVersion": "apps/v1",
+          "clusters": [
+            "cluster1",
+            "cluster2",
+          ],
           "groupName": "apps",
           "isNamespaced": true,
           "kind": "Deployment",
           "pluralName": "deployments",
           "singularName": "deployment",
+          "verbs": [
+            "list",
+            "create",
+          ],
           "version": "v1",
         },
         {
           "apiVersion": "apps/v1",
+          "clusters": [
+            "cluster1",
+            "cluster2",
+          ],
           "groupName": "apps",
           "isNamespaced": true,
           "kind": "StatefulSet",
           "pluralName": "statefulsets",
           "singularName": "",
+          "verbs": [
+            "list",
+          ],
           "version": "v1",
         },
         {
           "apiVersion": "rbac.authorization.k8s.io/v1",
+          "clusters": [
+            "cluster1",
+            "cluster2",
+          ],
           "groupName": "rbac.authorization.k8s.io",
           "isNamespaced": false,
           "kind": "ClusterRole",
           "pluralName": "clusterroles",
           "singularName": "clusterrole",
+          "verbs": [
+            "list",
+            "get",
+          ],
           "version": "v1",
         },
         {
           "apiVersion": "v1/v1",
+          "clusters": [
+            "cluster1",
+            "cluster2",
+          ],
           "groupName": "v1",
           "isNamespaced": true,
           "kind": "ConfigMap",
           "pluralName": "configmaps",
           "singularName": "",
+          "verbs": [
+            "list",
+          ],
           "version": "v1",
         },
         {
           "apiVersion": "v1/v1",
+          "clusters": [
+            "cluster1",
+            "cluster2",
+          ],
           "groupName": "v1",
           "isNamespaced": true,
           "kind": "Pod",
           "pluralName": "pods",
           "singularName": "pod",
+          "verbs": [
+            "list",
+            "get",
+          ],
           "version": "v1",
         },
       ]
@@ -685,20 +825,34 @@ describe('apiDiscovery', () => {
       [
         {
           "apiVersion": "rbac.authorization.k8s.io/v1",
+          "clusters": [
+            "cluster1",
+          ],
           "groupName": "rbac.authorization.k8s.io",
           "isNamespaced": false,
           "kind": "ClusterRole",
           "pluralName": "clusterroles",
           "singularName": "clusterrole",
+          "verbs": [
+            "list",
+            "get",
+          ],
           "version": "v1",
         },
         {
           "apiVersion": "v1",
+          "clusters": [
+            "cluster1",
+          ],
           "groupName": undefined,
           "isNamespaced": true,
           "kind": "Pod",
           "pluralName": "pods",
           "singularName": "pod",
+          "verbs": [
+            "list",
+            "get",
+          ],
           "version": "v1",
         },
       ]

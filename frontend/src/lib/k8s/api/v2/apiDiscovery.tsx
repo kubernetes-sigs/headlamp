@@ -195,6 +195,7 @@ function processAggregatedDiscoveryItems(items: any[], resultMap: Map<string, Ap
                 singularName,
                 kind,
                 isNamespaced,
+                verbs: resource.verbs,
               };
               resultMap.set(resourceObj.apiVersion + resourceObj.pluralName, resourceObj);
             }
@@ -240,10 +241,32 @@ function processLegacyApiResourceList(
         singularName,
         kind,
         isNamespaced,
+        verbs: resource.verbs,
       };
       resultMap.set(resourceObj.apiVersion + resourceObj.pluralName, resourceObj);
     }
   );
+}
+
+/**
+ * Merges the resources one cluster serves into the combined result, recording
+ * which clusters serve each resource. A verb is kept only if every serving
+ * cluster supports it.
+ */
+function mergeClusterResults(
+  resultMap: Map<string, ApiResource>,
+  clusterResults: Map<string, ApiResource>,
+  cluster: string
+): void {
+  clusterResults.forEach((resource, key) => {
+    const existing = resultMap.get(key);
+    if (!existing) {
+      resultMap.set(key, { ...resource, clusters: [cluster] });
+      return;
+    }
+    existing.clusters = [...(existing.clusters ?? []), cluster];
+    existing.verbs = existing.verbs?.filter(verb => resource.verbs?.includes(verb));
+  });
 }
 
 /**
@@ -258,6 +281,7 @@ export async function apiDiscovery(clusters: string[]): Promise<ApiResource[]> {
   const resultMap = new Map<string, ApiResource>();
 
   for (const cluster of clusters) {
+    const clusterResults = new Map<string, ApiResource>();
     let useFallback = false;
 
     try {
@@ -282,7 +306,7 @@ export async function apiDiscovery(clusters: string[]): Promise<ApiResource[]> {
         apiAggregatedResult.value &&
         Array.isArray(apiAggregatedResult.value.items)
       ) {
-        processAggregatedDiscoveryItems(apiAggregatedResult.value.items, resultMap);
+        processAggregatedDiscoveryItems(apiAggregatedResult.value.items, clusterResults);
         apiAggregatedOk = true;
       }
 
@@ -292,7 +316,7 @@ export async function apiDiscovery(clusters: string[]): Promise<ApiResource[]> {
         apisAggregatedResult.value &&
         Array.isArray(apisAggregatedResult.value.items)
       ) {
-        processAggregatedDiscoveryItems(apisAggregatedResult.value.items, resultMap);
+        processAggregatedDiscoveryItems(apisAggregatedResult.value.items, clusterResults);
         apisAggregatedOk = true;
       }
 
@@ -327,7 +351,12 @@ export async function apiDiscovery(clusters: string[]): Promise<ApiResource[]> {
                 const coreResourcesResponse = await clusterFetch(`/api/${v}`, { cluster });
                 const coreResources = await coreResourcesResponse.json();
                 if (coreResources && Array.isArray(coreResources.resources)) {
-                  processLegacyApiResourceList(coreResources.resources, undefined, v, resultMap);
+                  processLegacyApiResourceList(
+                    coreResources.resources,
+                    undefined,
+                    v,
+                    clusterResults
+                  );
                 }
               }
             } catch (e) {
@@ -371,7 +400,7 @@ export async function apiDiscovery(clusters: string[]): Promise<ApiResource[]> {
                     groupResources.resources,
                     groupName,
                     version,
-                    resultMap
+                    clusterResults
                   );
                 }
               }
@@ -389,6 +418,8 @@ export async function apiDiscovery(clusters: string[]): Promise<ApiResource[]> {
         console.debug(`Failed to fetch legacy API resources for cluster ${cluster}:`, legacyError);
       }
     }
+
+    mergeClusterResults(resultMap, clusterResults, cluster);
   }
 
   return Array.from(resultMap.values());

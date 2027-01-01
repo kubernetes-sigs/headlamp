@@ -222,6 +222,8 @@ export interface ResourceTableFromResourceClassProps<KubeClass extends KubeObjec
    * are not queried. An empty list queries no cluster and shows an empty table.
    */
   clusters?: string[];
+  /** How often to refetch the list, in milliseconds. Disables watching when set. */
+  refetchInterval?: number;
 }
 
 export default function ResourceTable<KubeClass extends KubeObjectClass>(
@@ -251,11 +253,19 @@ export default function ResourceTable<KubeClass extends KubeObjectClass>(
 function TableFromResourceClass<KubeClass extends KubeObjectClass>(
   props: ResourceTableFromResourceClassProps<KubeClass>
 ) {
-  const { resourceClass, id, clusters, watchErrors: providedWatchErrors, ...otherProps } = props;
+  const {
+    resourceClass,
+    id,
+    clusters,
+    refetchInterval,
+    watchErrors: providedWatchErrors,
+    ...otherProps
+  } = props;
   const selectedNamespaces = useNamespaces();
   const listed = resourceClass.useList({
     namespace: props.namespaces ?? selectedNamespaces,
     clusters,
+    refetchInterval,
   });
   const { items, errors, watchErrors } = clusters?.length === 0 ? NOTHING_LISTED : listed;
   const hasSnapshot = clusters?.length === 0 || hasCompleteListSnapshot(listed) || !!items?.length;
