@@ -16,7 +16,11 @@
 
 import { describe, expect, it } from 'vitest';
 import { localeDate } from '../../lib/util';
-import { getPrinterColumnTime, getPrinterColumnValue } from './printerColumnValue';
+import {
+  getPrinterColumnNumber,
+  getPrinterColumnTime,
+  getPrinterColumnValue,
+} from './printerColumnValue';
 
 describe('getPrinterColumnValue', () => {
   const dateCol = { name: 'Finished', type: 'date', jsonPath: '.status.completionTime' };
@@ -55,5 +59,15 @@ describe('getPrinterColumnTime', () => {
 
     expect(getPrinterColumnTime(item, dateCol)).toBe(Date.UTC(2026, 0, 2, 9));
     expect(getPrinterColumnTime({ jsonData: {} }, dateCol)).toBe(0);
+  });
+});
+
+describe('getPrinterColumnNumber', () => {
+  const numberCol = { jsonPath: '.spec.replicas' };
+
+  it('returns the numeric value, and 0 when the field is missing or not numeric', () => {
+    expect(getPrinterColumnNumber({ jsonData: { spec: { replicas: 7 } } }, numberCol)).toBe(7);
+    expect(getPrinterColumnNumber({ jsonData: {} }, numberCol)).toBe(0);
+    expect(getPrinterColumnNumber({ jsonData: { spec: { replicas: 'many' } } }, numberCol)).toBe(0);
   });
 });

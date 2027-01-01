@@ -100,6 +100,28 @@ describe('CustomResourceListTable additionalPrinterColumns priority', () => {
     expect(finished.sort(older, newer)).toBeLessThan(0);
     expect(finished.sort(newer, older)).toBeGreaterThan(0);
   });
+
+  it('sorts integer and number columns by value, not by their text', () => {
+    const columns = renderTable([
+      { name: 'Replicas', type: 'integer', jsonPath: '.spec.replicas' },
+      { name: 'Ratio', type: 'number', jsonPath: '.spec.ratio' },
+      { name: 'Phase', type: 'string', jsonPath: '.status.phase' },
+    ]);
+    const replicas = columns.find((col: any) => col.label === 'Replicas');
+    const ratio = columns.find((col: any) => col.label === 'Ratio');
+    const phase = columns.find((col: any) => col.label === 'Phase');
+    // As text, "10" sorts before "2".
+    const two = { jsonData: { spec: { replicas: 2 } } };
+    const ten = { jsonData: { spec: { replicas: 10 } } };
+
+    expect(typeof replicas.sort).toBe('function');
+    expect(replicas.sort(two, ten)).toBeLessThan(0);
+    expect(replicas.sort(ten, two)).toBeGreaterThan(0);
+    expect(
+      ratio.sort({ jsonData: { spec: { ratio: 0.5 } } }, { jsonData: { spec: { ratio: 1.25 } } })
+    ).toBeLessThan(0);
+    expect(phase.sort).toBeUndefined();
+  });
 });
 
 function response(

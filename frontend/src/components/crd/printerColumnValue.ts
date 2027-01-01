@@ -58,3 +58,15 @@ export function getPrinterColumnTime(
 ): number {
   return Date.parse(getValueWithJSONPath(item, colSpec.jsonPath)) || 0;
 }
+
+/**
+ * Returns the value of an integer or number additionalPrinterColumn, for sorting, or 0
+ * when the field is missing or not numeric. The displayed value is text, which doesn't
+ * sort by value.
+ */
+export function getPrinterColumnNumber(
+  item: { jsonData: object },
+  colSpec: { jsonPath: string }
+): number {
+  return Number(getValueWithJSONPath(item, colSpec.jsonPath)) || 0;
+}
