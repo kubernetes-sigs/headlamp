@@ -198,13 +198,15 @@ export default function CronJobDetails(props: {
   const [isPendingSuspend, setIsPendingSuspend] = useState(false);
   const isCronSuspended = cronJob?.spec?.suspend ?? false;
 
-  const ownedJobs = useMemo(
-    () =>
+  const cronJobUid = cronJob?.metadata.uid;
+  const ownedJobs = useMemo(() => {
+    if (!cronJobUid) return [];
+    return (
       jobs?.filter(job =>
-        job.metadata.ownerReferences?.find(ref => ref.kind === 'CronJob' && ref.name === name)
-      ) ?? [],
-    [jobs, name]
-  );
+        job.metadata.ownerReferences?.some(ref => ref.kind === 'CronJob' && ref.uid === cronJobUid)
+      ) ?? []
+    );
+  }, [jobs, cronJobUid]);
 
   function applySuspend(cronJob: CronJob, suspend: boolean) {
     setIsPendingSuspend(true);
