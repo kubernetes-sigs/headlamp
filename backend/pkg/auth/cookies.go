@@ -43,9 +43,10 @@ const (
 func GetCookiePath(baseURL, cluster string) string {
 	cluster = escapeCookiePathSegment(cluster)
 
-	if baseURL != "" {
-		baseURL = "/" + strings.Trim(baseURL, "/")
-		return baseURL + "/clusters/" + cluster
+	// A base URL of "/" (or only slashes) is the root, so it must not add a
+	// second slash: browsers never send a cookie with Path "//clusters/x".
+	if trimmed := strings.Trim(baseURL, "/"); trimmed != "" {
+		return "/" + trimmed + "/clusters/" + cluster
 	}
 
 	return "/clusters/" + cluster
