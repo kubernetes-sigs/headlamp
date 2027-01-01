@@ -16,6 +16,8 @@
 
 import { ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
+import GRPCRoute from '../../lib/k8s/grpcRoute';
+import HTTPRoute from '../../lib/k8s/httpRoute';
 import { createMuiTheme } from '../../lib/themes';
 import { TestContext } from '../../test';
 import GRPCRouteDetails from './GRPCRouteDetails';
@@ -34,14 +36,6 @@ vi.mock('../common/Resource', () => ({
   },
 }));
 
-vi.mock('../../lib/k8s/httpRoute', () => ({
-  default: { kind: 'HTTPRoute' },
-}));
-
-vi.mock('../../lib/k8s/grpcRoute', () => ({
-  default: { kind: 'GRPCRoute' },
-}));
-
 vi.mock('../common/Link', () => ({
   default: (props: any) => (
     <a
@@ -58,11 +52,11 @@ vi.mock('react-i18next', () => ({
 }));
 
 const routeDetails = [
-  ['HTTPRoute', HTTPRouteDetails],
-  ['GRPCRoute', GRPCRouteDetails],
+  ['HTTPRoute', HTTPRouteDetails, HTTPRoute],
+  ['GRPCRoute', GRPCRouteDetails, GRPCRoute],
 ] as const;
 
-describe.each(routeDetails)('%s details', (_, RouteDetails) => {
+describe.each(routeDetails)('%s details', (kind, RouteDetails, Route) => {
   beforeEach(() => {
     mockDetailsGrid.mockReset();
     render(
@@ -102,6 +96,57 @@ describe.each(routeDetails)('%s details', (_, RouteDetails) => {
     expect(screen.getByRole('link', { name: 'edge' })).toHaveAttribute(
       'data-active-cluster',
       'fetched-cluster'
+    );
+  });
+
+  it('shows the reporting controller and a failed reference condition for each parent', () => {
+    const route = new Route(
+      {
+        apiVersion: 'gateway.networking.k8s.io/v1',
+        kind,
+        metadata: { name: 'route-a', namespace: 'apps', uid: 'route-uid', creationTimestamp: '' },
+        spec: {},
+        status: {
+          parents: [
+            {
+              parentRef: { name: 'edge', namespace: 'infra', sectionName: 'public', port: 443 },
+              controllerName: 'example.com/gateway-controller',
+              conditions: [
+                {
+                  type: 'ResolvedRefs',
+                  status: 'False',
+                  reason: 'BackendNotFound',
+                  message: 'Backend Service is missing.',
+                  lastTransitionTime: '2026-12-01T00:00:00Z',
+                },
+              ],
+            },
+          ],
+        },
+      },
+      'fetched-cluster'
+    );
+    const sections = mockDetailsGrid.mock.calls[0][0].extraSections(route);
+
+    render(
+      <TestContext>
+        <ThemeProvider theme={theme}>
+          {sections.map((section: any) => (
+            <div key={section.id}>{section.section}</div>
+          ))}
+        </ThemeProvider>
+      </TestContext>
+    );
+
+    expect(screen.getByText('Parent Status')).toBeInTheDocument();
+    expect(screen.getByText('example.com/gateway-controller')).toBeInTheDocument();
+    expect(screen.getByText('ResolvedRefs')).toBeInTheDocument();
+    expect(screen.getByText('BackendNotFound')).toBeInTheDocument();
+    expect(screen.getByText('public')).toBeInTheDocument();
+    expect(screen.getByText('443')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'edge' })).toHaveAttribute(
+      'href',
+      '/gateways/infra/edge'
     );
   });
 

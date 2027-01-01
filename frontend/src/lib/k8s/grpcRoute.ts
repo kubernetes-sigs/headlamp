@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { GatewayParentReference } from './gateway';
+import type { GatewayParentReference, GatewayRouteParentStatus } from './gateway';
 import type { KubeObjectInterface } from './KubeObject';
 import { KubeObject } from './KubeObject';
 
@@ -73,6 +73,7 @@ export interface KubeGRPCRoute extends KubeObjectInterface {
     rules?: GRPCRouteRule[];
     [key: string]: any;
   };
+  status?: { parents?: GatewayRouteParentStatus[] };
 }
 
 class GRPCRoute extends KubeObject<KubeGRPCRoute> {
@@ -95,6 +96,10 @@ class GRPCRoute extends KubeObject<KubeGRPCRoute> {
 
   get parentRefs(): GatewayParentReference[] {
     return this.jsonData.spec.parentRefs || [];
+  }
+
+  get parents(): GatewayRouteParentStatus[] {
+    return this.jsonData.status?.parents ?? [];
   }
 
   static get pluralName() {
