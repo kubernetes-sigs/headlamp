@@ -32,7 +32,13 @@ export default function ShowHideLabel(props: ShowHideLabelProps) {
   const { show = false, labelId = '', maxChars = 256, children } = props;
   const { t } = useTranslation();
   const [expanded, setExpanded] = React.useState(show);
+  const [previousShow, setPreviousShow] = React.useState(show);
   const generatedId = useId('show-hide-label-');
+
+  if (show !== previousShow) {
+    setPreviousShow(show);
+    setExpanded(show);
+  }
 
   const labelIdOrRandom = labelId || generatedId;
 
