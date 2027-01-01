@@ -17,12 +17,14 @@ limitations under the License.
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -1013,15 +1015,6 @@ func TestClusterRequestHandlerErrorsAndHelmNilCache(t *testing.T) {
 	cfg := newCmdTestConfig(t)
 	h := clusterRequestHandler(cfg)
 
-	t.Run("missing context returns 404", func(t *testing.T) {
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/missing/api/v1/pods", nil)
-		req = mux.SetURLVars(req, map[string]string{"clusterName": "missing", "api": "api/v1/pods"})
-		rr := httptest.NewRecorder()
-
-		h.ServeHTTP(rr, req)
-		assert.Equal(t, http.StatusNotFound, rr.Code)
-	})
-
 	t.Run("context with error returns 400", func(t *testing.T) {
 		require.NoError(t, cfg.KubeConfigStore.AddContext(&kubeconfig.Context{
 			Name:  "err-ctx",
@@ -1731,4 +1724,283 @@ func TestClusterRequestHandlerMapsDynamicOwnerFailures(t *testing.T) {
 	unavailable.Close()
 
 	assert.Equal(t, http.StatusServiceUnavailable, serve(dynamicOwnerConfig(t, unavailableURL), "alice-token").Code)
+}
+
+type capturedCompletionLog struct {
+	level  uint
+	fields map[string]string
+	msg    string
+}
+
+func captureCompletionLogs(t *testing.T) func() capturedCompletionLog {
+	t.Helper()
+
+	ch := make(chan capturedCompletionLog, 8)
+	prevLogFunc := logger.SetLogFunc(func(level uint, str map[string]string, _ interface{}, msg string) {
+		if _, ok := str[logFieldDurationMs]; !ok {
+			return
+		}
+
+		fields := make(map[string]string, len(str))
+		for k, v := range str {
+			fields[k] = v
+		}
+
+		select {
+		case ch <- capturedCompletionLog{level: level, fields: fields, msg: msg}:
+		default:
+		}
+	})
+
+	t.Cleanup(func() {
+		logger.SetLogFunc(prevLogFunc)
+	})
+
+	return func() capturedCompletionLog {
+		t.Helper()
+
+		select {
+		case got := <-ch:
+			return got
+		default:
+			t.Fatal("expected completion log, got none")
+			return capturedCompletionLog{}
+		}
+	}
+}
+
+func TestClusterRequestHandlerMissingContextLogs404(t *testing.T) {
+	cfg := newCmdTestConfig(t)
+	h := clusterRequestHandler(cfg)
+	readLog := captureCompletionLogs(t)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/missing/api/v1/pods", nil)
+	req = mux.SetURLVars(req, map[string]string{"clusterName": "missing", "api": "api/v1/pods"})
+	rr := httptest.NewRecorder()
+
+	h.ServeHTTP(rr, req)
+	assert.Equal(t, http.StatusNotFound, rr.Code)
+
+	got := readLog()
+	assert.Equal(t, uint(logger.LevelWarn), got.level)
+	assert.Equal(t, "404", got.fields[logFieldStatus])
+	assert.Equal(t, "Request completed with client error", got.msg)
+}
+
+type completionLogCase struct {
+	name          string
+	status        int
+	writeHeader   bool
+	canceled      bool
+	proxyCanceled bool
+	recovered     any
+	wantLevel     uint
+	wantStatus    string
+	wantMsg       string
+}
+
+func TestRecordRequestCompletionLogsByStatus(t *testing.T) {
+	cfg := newCmdTestConfig(t)
+	cases := []completionLogCase{
+		{
+			name: "2xx logs info success", status: http.StatusOK, writeHeader: true,
+			wantLevel: uint(logger.LevelInfo), wantStatus: "200", wantMsg: "Request completed successfully",
+		},
+		{
+			name: "4xx logs warn client error", status: http.StatusNotFound, writeHeader: true,
+			wantLevel: uint(logger.LevelWarn), wantStatus: "404", wantMsg: "Request completed with client error",
+		},
+		{
+			name: "5xx logs error server error", status: http.StatusInternalServerError, writeHeader: true,
+			wantLevel: uint(logger.LevelError), wantStatus: "500", wantMsg: "Request completed with server error",
+		},
+		{
+			name: "proxy-canceled 502 logs info", status: http.StatusBadGateway, writeHeader: true,
+			proxyCanceled: true, wantLevel: uint(logger.LevelInfo), wantStatus: "502",
+			wantMsg: "Request canceled by client",
+		},
+		{
+			name: "upstream 502 with canceled ctx keeps error", status: http.StatusBadGateway, writeHeader: true,
+			canceled: true, wantLevel: uint(logger.LevelError), wantStatus: "502",
+			wantMsg: "Request completed with server error",
+		},
+		{
+			name: "abort with non-canceled ctx logs error", status: http.StatusOK, writeHeader: true,
+			recovered: http.ErrAbortHandler, wantLevel: uint(logger.LevelError), wantStatus: "200",
+			wantMsg: "Request aborted before completion",
+		},
+		{
+			name: "abort with canceled ctx logs info", status: http.StatusOK, writeHeader: true,
+			canceled: true, recovered: http.ErrAbortHandler, wantLevel: uint(logger.LevelInfo), wantStatus: "200",
+			wantMsg: "Request canceled by client",
+		},
+		{
+			name: "abort with canceled ctx after 5xx keeps error", status: http.StatusBadGateway, writeHeader: true,
+			canceled: true, recovered: http.ErrAbortHandler, wantLevel: uint(logger.LevelError), wantStatus: "502",
+			wantMsg: "Request aborted before completion",
+		},
+		{
+			name: "panic before header omits status", recovered: "boom",
+			wantLevel: uint(logger.LevelError), wantMsg: "Request aborted before completion",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runCompletionLogCase(t, cfg, tc)
+		})
+	}
+}
+
+func runCompletionLogCase(t *testing.T, cfg *HeadlampConfig, tc completionLogCase) {
+	t.Helper()
+
+	readLog := captureCompletionLogs(t)
+	reqCtx := context.Background()
+
+	if tc.canceled {
+		var cancel context.CancelFunc
+
+		reqCtx, cancel = context.WithCancel(reqCtx)
+		cancel()
+	}
+
+	req := httptest.NewRequestWithContext(reqCtx, http.MethodGet, "/clusters/test/api/v1/pods", nil)
+	req = mux.SetURLVars(req, map[string]string{"clusterName": "test"})
+
+	sw := newStatusResponseWriter(httptest.NewRecorder())
+	if tc.writeHeader {
+		sw.WriteHeader(tc.status)
+	}
+
+	if tc.proxyCanceled {
+		sw.RecordProxyCanceled()
+	}
+
+	recordRequestCompletion(cfg, reqCtx, time.Now(), req, sw, tc.recovered)
+
+	got := readLog()
+	assert.Equal(t, tc.wantLevel, got.level)
+	assert.NotEmpty(t, got.fields[logFieldDurationMs])
+	assert.Equal(t, tc.wantMsg, got.msg)
+
+	if tc.wantStatus == "" {
+		assert.NotContains(t, got.fields, logFieldStatus)
+		return
+	}
+
+	assert.Equal(t, tc.wantStatus, got.fields[logFieldStatus])
+}
+
+func TestRecordRequestCompletionHijackedOmitsStatus(t *testing.T) {
+	cfg := newCmdTestConfig(t)
+	readLog := captureCompletionLogs(t)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/test/api/v1/pods", nil)
+	req = mux.SetURLVars(req, map[string]string{"clusterName": "test"})
+
+	sw := newStatusResponseWriter(httptest.NewRecorder())
+	sw.hijacked = true
+	sw.WriteHeader(http.StatusBadGateway)
+	sw.RecordProxyCanceled()
+
+	recordRequestCompletion(cfg, req.Context(), time.Now(), req, sw, nil)
+
+	got := readLog()
+	assert.Equal(t, uint(logger.LevelInfo), got.level)
+	assert.Equal(t, "Request connection hijacked", got.msg)
+	assert.NotContains(t, got.fields, logFieldStatus)
+	assert.NotEmpty(t, got.fields[logFieldDurationMs])
+}
+
+func TestStatusResponseWriterIgnoresInformationalHeader(t *testing.T) {
+	rr := httptest.NewRecorder()
+	sw := newStatusResponseWriter(rr)
+
+	sw.WriteHeader(http.StatusContinue)
+	sw.WriteHeader(http.StatusBadGateway)
+	sw.WriteHeader(http.StatusOK)
+
+	assert.Equal(t, http.StatusBadGateway, sw.status)
+	assert.True(t, sw.wroteHeader)
+}
+
+type flushTrackingWriter struct {
+	*httptest.ResponseRecorder
+	flushed bool
+}
+
+func (f *flushTrackingWriter) Flush() {
+	f.flushed = true
+}
+
+func TestStatusResponseWriterFlushesThroughUnwrap(t *testing.T) {
+	metrics, err := telemetry.NewMetrics()
+	require.NoError(t, err)
+
+	base := &flushTrackingWriter{ResponseRecorder: httptest.NewRecorder()}
+
+	var gotStatus int
+
+	handler := metrics.RequestCounterMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		sw := newStatusResponseWriter(w)
+		require.NoError(t, http.NewResponseController(sw).Flush())
+		sw.WriteHeader(http.StatusBadGateway)
+		gotStatus = sw.status
+	}))
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/test/api/v1/pods", nil)
+	handler.ServeHTTP(base, req)
+
+	assert.True(t, base.flushed)
+	assert.Equal(t, http.StatusOK, gotStatus)
+}
+
+func TestHandleClusterAPICachedMissingContextLogs404(t *testing.T) {
+	cfg := newCmdTestConfig(t)
+	cfg.CacheEnabled = true
+
+	router := mux.NewRouter()
+	handleClusterAPI(cfg, router)
+
+	readLog := captureCompletionLogs(t)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/clusters/missing/api/v1/pods", nil)
+	rr := httptest.NewRecorder()
+
+	router.ServeHTTP(rr, req)
+	assert.Equal(t, http.StatusNotFound, rr.Code)
+
+	got := readLog()
+	assert.Equal(t, uint(logger.LevelWarn), got.level)
+	assert.Equal(t, "404", got.fields[logFieldStatus])
+	assert.Equal(t, "Request completed with client error", got.msg)
+}
+
+type hijackTrackingWriter struct {
+	*httptest.ResponseRecorder
+	hijacked bool
+}
+
+func (h *hijackTrackingWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h.hijacked = true
+	return nil, nil, nil
+}
+
+type unwrapOnlyHTTPWriter struct {
+	http.ResponseWriter
+}
+
+func (u *unwrapOnlyHTTPWriter) Unwrap() http.ResponseWriter {
+	return u.ResponseWriter
+}
+
+func TestStatusResponseWriterHijacksThroughUnwrap(t *testing.T) {
+	base := &hijackTrackingWriter{ResponseRecorder: httptest.NewRecorder()}
+	sw := newStatusResponseWriter(&unwrapOnlyHTTPWriter{ResponseWriter: base})
+
+	_, _, err := http.NewResponseController(sw).Hijack()
+	require.NoError(t, err)
+	assert.True(t, base.hijacked)
+	assert.True(t, sw.hijacked)
 }

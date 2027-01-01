@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -187,6 +188,7 @@ const (
 	logFieldCluster    = "cluster"
 	logFieldClusterID  = "clusterID"
 	logFieldDurationMs = "duration_ms"
+	logFieldStatus     = "status"
 )
 
 type clientConfig struct {
@@ -2806,6 +2808,29 @@ func writeDecodeError(w http.ResponseWriter, err error, badRequestMsg string) {
 	http.Error(w, msg, status)
 }
 
+type requestCompletionLoggedKey struct{}
+
+// wrapRequestCompletion records completion status and duration around next.
+// It marks the request context so nested clusterRequestHandler calls do not log twice.
+func wrapRequestCompletion(c *HeadlampConfig, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := newStatusResponseWriter(w)
+		r = r.WithContext(context.WithValue(r.Context(), requestCompletionLoggedKey{}, true))
+
+		defer func() {
+			rErr := recover()
+			recordRequestCompletion(c, r.Context(), start, r, sw, rErr)
+
+			if rErr != nil {
+				panic(rErr)
+			}
+		}()
+
+		next.ServeHTTP(sw, r)
+	})
+}
+
 // clusterRequestHandler proxies a request to the cluster named in the route.
 // Errors resolving the context map to 401 (with the owner session header when
 // a login is required), 429 for connection limits and 503 when logins cannot
@@ -2826,7 +2851,20 @@ func clusterRequestHandler(c *HeadlampConfig) http.Handler {
 		c.TelemetryHandler.RecordEvent(span, "Cluster API request started")
 
 		// A deferred function to record duration metrics & log the request completion
-		defer recordRequestCompletion(c, ctx, start, r)
+		// when not already wrapped by an outer middleware (e.g. cached cluster route).
+		if logged, _ := ctx.Value(requestCompletionLoggedKey{}).(bool); !logged {
+			sw := newStatusResponseWriter(w)
+			w = sw
+
+			defer func() {
+				rErr := recover()
+				recordRequestCompletion(c, ctx, start, r, sw, rErr)
+
+				if rErr != nil {
+					panic(rErr)
+				}
+			}()
+		}
 
 		contextKey, err := c.getContextKeyForRequest(r)
 		if err != nil {
@@ -2939,7 +2977,7 @@ func handleClusterAPI(c *HeadlampConfig, router *mux.Router) {
 
 	handler := clusterRequestHandler(c)
 	if c.CacheEnabled {
-		handler = CacheMiddleWare(c)(handler)
+		handler = wrapRequestCompletion(c, CacheMiddleWare(c)(handler))
 	}
 
 	router.PathPrefix("/clusters/{clusterName}/{api:.*}").Handler(c.authenticatedHandler(handler))
@@ -2967,17 +3005,141 @@ func (c *HeadlampConfig) handleClearToken(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusOK)
 }
 
+type statusResponseWriter struct {
+	http.ResponseWriter
+	status        int
+	wroteHeader   bool
+	hijacked      bool
+	proxyCanceled bool
+}
+
+func newStatusResponseWriter(w http.ResponseWriter) *statusResponseWriter {
+	return &statusResponseWriter{
+		ResponseWriter: w,
+		status:         http.StatusOK,
+	}
+}
+
+func (w *statusResponseWriter) RecordProxyCanceled() {
+	if !w.hijacked {
+		w.proxyCanceled = true
+	}
+}
+
+func (w *statusResponseWriter) WriteHeader(code int) {
+	if w.hijacked {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
+
+	if code >= http.StatusContinue && code < http.StatusOK {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
+
+	if !w.wroteHeader {
+		w.status = code
+		w.wroteHeader = true
+	}
+
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusResponseWriter) Write(b []byte) (int, error) {
+	if !w.hijacked && !w.wroteHeader {
+		w.status = http.StatusOK
+		w.wroteHeader = true
+	}
+
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *statusResponseWriter) Flush() {
+	_ = w.FlushError()
+}
+
+// FlushError delegates to the wrapped ResponseWriter via http.ResponseController
+// so intermediate wrappers implementing Unwrap (such as metrics) do not block flushes.
+func (w *statusResponseWriter) FlushError() error {
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	if err == nil && !w.hijacked && !w.wroteHeader {
+		w.status = http.StatusOK
+		w.wroteHeader = true
+	}
+
+	return err
+}
+
+func (w *statusResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	if err == nil {
+		w.hijacked = true
+	}
+
+	return conn, rw, err
+}
+
+func (w *statusResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 func recordRequestCompletion(c *HeadlampConfig, ctx context.Context,
-	start time.Time, r *http.Request,
+	start time.Time, r *http.Request, sw *statusResponseWriter, recovered any,
 ) {
 	duration := time.Since(start).Seconds() * 1000 // duration in ms
 	c.TelemetryHandler.RecordDuration(ctx, start,
 		attribute.String("http.method", r.Method),
 		attribute.String("http.path", r.URL.Path),
 		attribute.String("cluster", mux.Vars(r)["clusterName"]))
-	logger.Log(logger.LevelInfo,
-		map[string]string{logFieldDurationMs: fmt.Sprintf("%.2f", duration)},
-		nil, "Request completed successfully")
+
+	fields := map[string]string{
+		logFieldDurationMs: fmt.Sprintf("%.2f", duration),
+	}
+
+	if recovered != nil {
+		if sw.wroteHeader {
+			fields[logFieldStatus] = strconv.Itoa(sw.status)
+		}
+
+		// When a client cancels an active watch stream after headers were sent,
+		// ReverseProxy panics with http.ErrAbortHandler during the body copy.
+		// Keep upstream 5xx responses at error level since the disconnect did not cause them.
+		if errVal, ok := recovered.(error); ok && errors.Is(errVal, http.ErrAbortHandler) &&
+			errors.Is(ctx.Err(), context.Canceled) &&
+			!(sw.wroteHeader && sw.status >= http.StatusInternalServerError) {
+			logger.Log(logger.LevelInfo, fields, nil, "Request canceled by client")
+			return
+		}
+
+		logger.Log(logger.LevelError, fields, nil, "Request aborted before completion")
+
+		return
+	}
+
+	if sw.hijacked && !sw.wroteHeader {
+		logger.Log(logger.LevelInfo, fields, nil, "Request connection hijacked")
+		return
+	}
+
+	status := sw.status
+	fields[logFieldStatus] = strconv.Itoa(status)
+
+	// Only treat a 502 as an informational cancellation when proxyErrorHandler
+	// reported context.Canceled; upstream 502 responses keep error level even if
+	// the client disconnects before this deferred log runs.
+	if sw.proxyCanceled {
+		logger.Log(logger.LevelInfo, fields, nil, "Request canceled by client")
+		return
+	}
+
+	switch {
+	case status >= http.StatusInternalServerError:
+		logger.Log(logger.LevelError, fields, nil, "Request completed with server error")
+	case status >= http.StatusBadRequest:
+		logger.Log(logger.LevelWarn, fields, nil, "Request completed with client error")
+	default:
+		logger.Log(logger.LevelInfo, fields, nil, "Request completed successfully")
+	}
 }
 
 // Handle WebSocket connections that include token in Sec-WebSocket-Protocol
@@ -3283,7 +3445,17 @@ func (c *HeadlampConfig) addCluster(w http.ResponseWriter, r *http.Request) {
 	c.TelemetryHandler.RecordEvent(span, "Add cluster request started")
 	defer span.End()
 	// Defer recording the duration and logging when the request is complete.
-	defer recordRequestCompletion(c, ctx, start, r)
+	sw := newStatusResponseWriter(w)
+	w = sw
+
+	defer func() {
+		rErr := recover()
+		recordRequestCompletion(c, ctx, start, r, sw, rErr)
+
+		if rErr != nil {
+			panic(rErr)
+		}
+	}()
 
 	c.TelemetryHandler.RecordRequestCount(ctx, r)
 
@@ -3295,7 +3467,8 @@ func (c *HeadlampConfig) addCluster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	clusterReq, err := decodeClusterRequest(w, r)
+	// Pass the unwrapped writer so http.MaxBytesReader preserves the server's close-on-limit hook.
+	clusterReq, err := decodeClusterRequest(sw.ResponseWriter, r)
 	if err != nil {
 		c.TelemetryHandler.RecordError(span, err, "failed to decode cluster request")
 		c.TelemetryHandler.RecordErrorCount(ctx, attribute.String("error.type", "decode error"))
