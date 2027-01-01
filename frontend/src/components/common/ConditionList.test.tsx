@@ -244,37 +244,63 @@ describe('ConditionList', () => {
       });
     });
 
-    it('colors negative ReplicaFailure condition with status="True" as error and "False" as success', () => {
-      const conditions: KubeCondition[] = [
-        createMockCondition({
-          type: 'ReplicaFailure',
-          status: 'True',
-          reason: 'QuotaExceeded',
-        }),
-        createMockCondition({
-          type: 'replicafailure',
-          status: 'False',
-          reason: 'PodsCreated',
-        }),
-      ];
-
-      renderConditionList(conditions);
-
-      const replicaFailureLabels = screen.getAllByText(/ReplicaFailure/i);
-      expect(replicaFailureLabels).toHaveLength(2);
+    it.each([
+      'ReplicaFailure',
+      'MemoryPressure',
+      'DiskPressure',
+      'PIDPressure',
+      'NetworkUnavailable',
+    ])('colors negative %s conditions by status, regardless of type casing', conditionType => {
+      const lowercaseType = conditionType.toLowerCase();
+      const uppercaseType = conditionType.toUpperCase();
+      renderConditionList([
+        createMockCondition({ type: conditionType, status: 'True' }),
+        createMockCondition({ type: lowercaseType, status: 'False' }),
+        createMockCondition({ type: uppercaseType, status: 'Unknown' }),
+      ]);
 
       const errorBg = (theme.palette.error as any)[800] ?? theme.palette.error.main;
       const successBg = (theme.palette.success as any)[800] ?? theme.palette.success.main;
 
-      // ReplicaFailure=True is an error
-      expect(replicaFailureLabels[0]).toHaveStyle({
-        backgroundColor: errorBg,
+      expect(screen.getByText(conditionType)).toHaveStyle({ backgroundColor: errorBg });
+      expect(screen.getByText(lowercaseType)).toHaveStyle({ backgroundColor: successBg });
+      expect(screen.getByText(uppercaseType)).toHaveStyle({
+        backgroundColor: theme.palette.background.muted,
+        color: theme.palette.text.primary,
       });
+    });
 
-      // replicafailure=False (case-insensitive) is success
-      expect(replicaFailureLabels[1]).toHaveStyle({
-        backgroundColor: successBg,
-      });
+    it('renders healthy node conditions with Ready=True and negative conditions=False all as success', () => {
+      const conditions: KubeCondition[] = [
+        createMockCondition({ type: 'MemoryPressure', status: 'False' }),
+        createMockCondition({ type: 'DiskPressure', status: 'False' }),
+        createMockCondition({ type: 'PIDPressure', status: 'False' }),
+        createMockCondition({ type: 'NetworkUnavailable', status: 'False' }),
+        createMockCondition({ type: 'Ready', status: 'True' }),
+      ];
+
+      renderConditionList(conditions);
+
+      const successBg = (theme.palette.success as any)[800] ?? theme.palette.success.main;
+      for (const condition of conditions) {
+        expect(screen.getByText(condition.type)).toHaveStyle({
+          backgroundColor: successBg,
+        });
+      }
+    });
+
+    it('handles undefined condition type without throwing', () => {
+      const conditions: KubeCondition[] = [
+        createMockCondition({ type: undefined as unknown as string, status: 'True' }),
+        createMockCondition({ type: undefined as unknown as string, status: 'False' }),
+      ];
+
+      renderConditionList(conditions);
+
+      const rows = screen.getAllByRole('row');
+      expect(rows).toHaveLength(3);
+      expect(screen.getByText('True')).toBeInTheDocument();
+      expect(screen.getByText('False')).toBeInTheDocument();
     });
   });
 
