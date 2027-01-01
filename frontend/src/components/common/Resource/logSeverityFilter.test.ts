@@ -48,6 +48,56 @@ describe('logSeverityFilter', () => {
       expect(detectSeverity('ERR failed')).toBe('error');
     });
 
+    it('detects klog headers', () => {
+      expect(
+        detectSeverity('I1224 10:15:30.123456       1 controller.go:123] Starting workers')
+      ).toBe('info');
+      expect(
+        detectSeverity('W1224 10:15:30.123456       1 reflector.go:42] watch ended early')
+      ).toBe('warn');
+      expect(
+        detectSeverity('E1224 10:15:30.123456       1 leaderelection.go:330] lost the lease')
+      ).toBe('error');
+      expect(detectSeverity('F1224 10:15:30.123456       1 server.go:9] unable to start')).toBe(
+        'error'
+      );
+    });
+
+    it('prefers the klog header over keywords in the message', () => {
+      expect(
+        detectSeverity('I1224 10:15:30.123456       1 sync.go:77] retrying after error: EOF')
+      ).toBe('info');
+      expect(
+        detectSeverity('E1224 10:15:30.123456       1 sync.go:77] sync failed, level=info')
+      ).toBe('error');
+    });
+
+    it('detects klog headers after a timestamp prefix', () => {
+      expect(
+        detectSeverity(
+          '2026-12-24T10:15:30.123456789Z E1224 10:15:30.123456       1 main.go:5] boom'
+        )
+      ).toBe('error');
+    });
+
+    it('detects klog headers after the pod name prefix of the All Pods view', () => {
+      expect(
+        detectSeverity(
+          '[web-5d4f-abcde] I1224 10:15:30.123456       1 sync.go:77] retrying after error: EOF'
+        )
+      ).toBe('info');
+      expect(
+        detectSeverity(
+          '[web-5d4f-abcde] 2026-12-24T10:15:30.123456789Z I1224 10:15:30.123456       1 sync.go:77] retrying after error: EOF'
+        )
+      ).toBe('info');
+    });
+
+    it('does not treat ordinary lines starting with I, W, E or F as klog', () => {
+      expect(detectSeverity('E1224 is a part number')).toBeNull();
+      expect(detectSeverity('Fetched 3 items')).toBeNull();
+    });
+
     it('returns null for lines with no detectable severity', () => {
       expect(detectSeverity('Just a normal log line without any keywords')).toBeNull();
       expect(detectSeverity('{"message": "started server on port 8080"}')).toBeNull();
@@ -97,6 +147,26 @@ describe('logSeverityFilter', () => {
     it('returns only structureless logs if no severities are selected', () => {
       const result = filterLogsBySeverity(logs, []);
       expect(result).toEqual(['Plain text log without severity']);
+    });
+  });
+
+  describe('filterLogsBySeverity with klog lines', () => {
+    const klogLines = [
+      'I1224 10:15:30.123456       1 sync.go:77] retrying after error: EOF\n',
+      'E1224 10:15:31.000001       1 sync.go:80] sync failed\n',
+    ];
+
+    it('keeps only the klog error line', () => {
+      expect(filterLogsBySeverity(klogLines, ['error'])).toEqual([klogLines[1]]);
+    });
+
+    it('keeps only the klog info line', () => {
+      expect(filterLogsBySeverity(klogLines, ['info'])).toEqual([klogLines[0]]);
+    });
+
+    it('keeps only the klog error line when lines have a pod name prefix', () => {
+      const prefixedLines = klogLines.map(line => `[web-5d4f-abcde] ${line}`);
+      expect(filterLogsBySeverity(prefixedLines, ['error'])).toEqual([prefixedLines[1]]);
     });
   });
 
