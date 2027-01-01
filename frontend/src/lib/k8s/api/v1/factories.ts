@@ -14,9 +14,6 @@
  * limitations under the License.
  */
 
-// @todo: repeatStreamFunc could be improved for performance by remembering when a URL
-//       is 404 and not trying it again... and again.
-
 import type { OpPatch } from 'json-patch';
 import { isDebugVerbose } from '../../../../helpers/debugVerbose';
 import { getCluster } from '../../../cluster';
@@ -190,6 +187,41 @@ type FunctionKeys<T> = {
  *
  * @returns A function that cancels the streaming function call.
  */
+const notFoundStreamEndpoints = new WeakMap<
+  ApiClient<any> | ApiWithNamespaceClient<any>,
+  Set<string>
+>();
+
+function getClusterKey(
+  args: any[],
+  funcName: string,
+  isNamespaced?: boolean,
+  fallbackCluster = getCluster() || ''
+): string {
+  const clusterArgIndex = (funcName === 'get' ? 3 : 2) + (isNamespaced ? 1 : 0);
+  const cluster = args[clusterArgIndex];
+  return (typeof cluster === 'string' && cluster) || fallbackCluster;
+}
+
+function isEndpointNotFound(
+  endpoint: ApiClient<any> | ApiWithNamespaceClient<any>,
+  clusterKey: string
+): boolean {
+  return notFoundStreamEndpoints.get(endpoint)?.has(clusterKey) ?? false;
+}
+
+function markEndpointNotFound(
+  endpoint: ApiClient<any> | ApiWithNamespaceClient<any>,
+  clusterKey: string
+): void {
+  let clusters = notFoundStreamEndpoints.get(endpoint);
+  if (!clusters) {
+    clusters = new Set<string>();
+    notFoundStreamEndpoints.set(endpoint, clusters);
+  }
+  clusters.add(clusterKey);
+}
+
 async function repeatStreamFunc<
   ResourceType extends KubeObjectInterface,
   FuncName extends FunctionKeys<ApiClient<ResourceType>>
@@ -206,13 +238,29 @@ async function repeatStreamFunc<
     console.debug('k8s/apiProxy@repeatStreamFunc', { apiEndpoints, funcName, args });
   }
 
+  const initialCluster = getCluster() || '';
+
+  // Try endpoints that haven't returned 404 for this cluster first.
+  const orderedEndpoints = apiEndpoints.filter(
+    endpoint =>
+      !isEndpointNotFound(
+        endpoint,
+        getClusterKey(args, funcName, endpoint.isNamespaced, initialCluster)
+      )
+  );
+  // Retry cached endpoints only after all uncached endpoints return 404.
+  const endpointsToTry = [
+    ...orderedEndpoints,
+    ...apiEndpoints.filter(endpoint => !orderedEndpoints.includes(endpoint)),
+  ];
+
   function runStreamFunc(
     endpointIndex: number,
     funcName: FuncName,
     errCb: StreamErrCb,
     ...args: any[]
   ) {
-    const endpoint = apiEndpoints[endpointIndex];
+    const endpoint = endpointsToTry[endpointIndex];
     const fullArgs = [...args];
     let errCbIndex = funcName === 'get' ? 2 : 1;
     if (endpoint.isNamespaced) {
@@ -234,14 +282,23 @@ async function repeatStreamFunc<
     if (isCancelled) {
       return;
     }
-    if (err.status === 404 && endpointIndex < apiEndpoints.length) {
-      // Cancel current stream
-      if (cancelStream) {
-        cancelStream();
+    const lastEndpoint = endpointsToTry[endpointIndex - 1];
+    if (err.status === 404) {
+      if (lastEndpoint && funcName === 'list') {
+        markEndpointNotFound(
+          lastEndpoint,
+          getClusterKey(args, funcName, lastEndpoint.isNamespaced, initialCluster)
+        );
       }
-
-      streamCancel = await runStreamFunc(endpointIndex++, funcName, cancel, ...args);
-    } else if (!!errCb) {
+      if (endpointIndex < endpointsToTry.length) {
+        if (cancelStream) {
+          cancelStream();
+        }
+        streamCancel = await runStreamFunc(endpointIndex++, funcName, cancel, ...args);
+        return;
+      }
+    }
+    if (!!errCb) {
       errCb(err, streamCancel);
     }
   };
