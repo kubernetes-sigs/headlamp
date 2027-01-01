@@ -17,7 +17,11 @@
 import { execFileSync } from 'child_process';
 import path from 'path';
 
-type ExecuteListPlugins = (file: string, args: string[]) => Buffer;
+type ExecuteListPlugins = (
+  file: string,
+  args: string[],
+  options: { env: NodeJS.ProcessEnv }
+) => Buffer;
 type WriteOutput = (output: Buffer) => unknown;
 type ReportError = (error: unknown) => unknown;
 
@@ -38,7 +42,9 @@ export function runListPluginsCommand(
 ): number {
   try {
     const backendPath = path.join(resourcesPath, 'headlamp-server');
-    const stdout = execute(backendPath, ['list-plugins']);
+    const stdout = execute(backendPath, ['list-plugins'], {
+      env: { ...process.env, HEADLAMP_STATIC_PLUGINS_DIR: path.join(resourcesPath, '.plugins') },
+    });
     writeOutput(stdout);
     return 0;
   } catch (error) {
