@@ -1325,6 +1325,8 @@ describe('useKubeObject watch wiring', () => {
       await waitFor(() => expect(result.current.error).toBe(forbidden));
       expect(result.current.data).toBe(loaded);
       expect([...result.current]).toEqual([loaded, forbidden]);
+      expect(result.current[0]).toBe(loaded);
+      expect(result.current[1]).toBe(forbidden);
       expect(result.current.isError).toBe(true);
       expect(watch().enabled).toBe(false);
       // A late event from the expired watch must not overwrite the retained object.
