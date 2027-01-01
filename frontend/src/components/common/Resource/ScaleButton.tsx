@@ -47,12 +47,13 @@ interface ScaleButtonProps {
   item: (Deployment | StatefulSet | ReplicaSet) & { _class?: () => { isScalable?: boolean } };
   buttonStyle?: ButtonStyle;
   options?: CallbackActionOptions;
+  afterConfirm?: () => void;
 }
 
 export default function ScaleButton(props: ScaleButtonProps) {
   const dispatch: AppDispatch = useDispatch();
 
-  const { item, buttonStyle, options = {} } = props;
+  const { item, buttonStyle, options = {}, afterConfirm } = props;
   const [openDialog, setOpenDialog] = React.useState(false);
   const location = useLocation();
   const { t } = useTranslation();
@@ -77,6 +78,7 @@ export default function ScaleButton(props: ScaleButtonProps) {
         ...options,
       })
     );
+    afterConfirm?.();
   }
 
   function handleClose() {

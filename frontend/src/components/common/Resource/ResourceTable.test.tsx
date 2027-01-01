@@ -352,6 +352,18 @@ describe('ResourceTable Column Visibility', () => {
     expect(columns.find((column: any) => column.id === 'name').sortDescFirst).toBeUndefined();
   });
 
+  it('passes closeMenu to the Scale row action', () => {
+    renderTable({ columns: ['name'], data: mockData, enableRowActions: true });
+
+    const closeMenu = vi.fn();
+    const items = lastTablePropsHolder.current.renderRowActionMenuItems({
+      closeMenu,
+      row: { original: mockData[0] },
+    });
+
+    expect(items.find((el: any) => el?.key === 'scale').props.afterConfirm).toBe(closeMenu);
+  });
+
   it('uses searchFilter boolean result directly in kubeObjectSearch to bypass fuzzy matching', () => {
     const columns = [
       {

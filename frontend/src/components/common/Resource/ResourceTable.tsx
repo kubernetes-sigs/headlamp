@@ -673,7 +673,9 @@ function ResourceTableContent<RowItem extends KubeObject>(props: ResourceTablePr
       },
       {
         id: DefaultHeaderAction.SCALE,
-        action: ({ item }) => <ScaleButton item={item} buttonStyle="menu" key="scale" />,
+        action: ({ item, closeMenu }) => (
+          <ScaleButton item={item} buttonStyle="menu" afterConfirm={closeMenu} key="scale" />
+        ),
       },
       {
         id: DefaultHeaderAction.EDIT,
