@@ -164,8 +164,10 @@ func encodeResponse(rcw *ResponseCapture, generation uint64) (string, error) {
 	headers := rcw.Header()
 	// Kubernetes marks authenticated responses private; this cache reauthorizes every hit.
 	// An explicit no-store response is never retained.
-	if strings.Contains(strings.ToLower(headers.Get("Cache-Control")), "no-store") {
-		return "", nil
+	for _, cc := range headers.Values("Cache-Control") {
+		if strings.Contains(strings.ToLower(cc), "no-store") {
+			return "", nil
+		}
 	}
 
 	if headers.Get("Set-Cookie") != "" {

@@ -67,6 +67,74 @@ func TestK8CacheAuthAndCaptureEdgeCases(t *testing.T) {
 		assert.False(t, CacheableRequest(reqPost))
 	})
 
+	t.Run("CacheableRequest checks repeated query parameters and headers", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			target string
+			hdr    http.Header
+			want   bool
+		}{
+			{name: "repeated watch true", target: "/api/v1/pods?watch=false&watch=true", want: false},
+			{name: "repeated follow true", target: "/api/v1/pods?follow=false&follow=true", want: false},
+			{name: "repeated resourceVersion non-zero", target: "/api/v1/pods?resourceVersion=0&resourceVersion=123", want: false},
+			{name: "repeated resourceVersion zero", target: "/api/v1/pods?resourceVersion=&resourceVersion=0", want: true},
+			{name: "repeated limit", target: "/api/v1/pods?limit=&limit=10", want: false},
+			{name: "repeated continue", target: "/api/v1/pods?continue=&continue=tok", want: false},
+			{name: "repeated sendInitialEvents", target: "/api/v1/pods?sendInitialEvents=&sendInitialEvents=true", want: false},
+			{name: "repeated resourceVersionMatch", target: "/api/v1/pods?resourceVersionMatch=&resourceVersionMatch=Exact", want: false},
+			{
+				name:   "second Cache-Control no-store",
+				target: "/api/v1/pods",
+				hdr:    http.Header{"Cache-Control": {"max-age=60", "no-store"}},
+				want:   false,
+			},
+			{
+				name:   "second Cache-Control no-cache",
+				target: "/api/v1/pods",
+				hdr:    http.Header{"Cache-Control": {"private", "no-cache"}},
+				want:   false,
+			},
+			{
+				name:   "second Authorization non-bearer",
+				target: "/api/v1/pods",
+				hdr:    http.Header{"Authorization": {"Bearer ok", "Basic abc"}},
+				want:   false,
+			},
+			{
+				name:   "second conditional header",
+				target: "/api/v1/pods",
+				hdr:    http.Header{"If-None-Match": {"", `"etag"`}},
+				want:   false,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, tc.target, nil)
+				for k, values := range tc.hdr {
+					for _, v := range values {
+						req.Header.Add(k, v)
+					}
+				}
+
+				assert.Equal(t, tc.want, CacheableRequest(req))
+			})
+		}
+	})
+
+	t.Run("encodeResponse checks all Cache-Control header values", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		rc := NewResponseCapture(rec)
+		rc.Header().Add("Cache-Control", "private")
+		rc.Header().Add("Cache-Control", "no-store")
+		_, err := rc.Write([]byte(`{"kind":"PodList"}`))
+		require.NoError(t, err)
+
+		encoded, err := encodeResponse(rc, 1)
+		require.NoError(t, err)
+		assert.Empty(t, encoded)
+	})
+
 	t.Run("ResponseCapture Write captures status and body", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		rc := NewResponseCapture(rec)

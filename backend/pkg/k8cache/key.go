@@ -116,13 +116,17 @@ func CacheableRequest(r *http.Request) bool {
 	for _, header := range []string{
 		"Range", "If-Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since",
 	} {
-		if r.Header.Get(header) != "" {
-			return false
+		for _, value := range r.Header.Values(header) {
+			if value != "" {
+				return false
+			}
 		}
 	}
 
-	if auth := r.Header.Get("Authorization"); auth != "" && !strings.HasPrefix(auth, "Bearer ") {
-		return false
+	for _, auth := range r.Header.Values("Authorization") {
+		if auth != "" && !strings.HasPrefix(auth, "Bearer ") {
+			return false
+		}
 	}
 
 	query, err := url.ParseQuery(r.URL.RawQuery)
@@ -130,18 +134,23 @@ func CacheableRequest(r *http.Request) bool {
 		return false
 	}
 
-	watching, _ := strconv.ParseBool(query.Get("watch"))
-
-	following, _ := strconv.ParseBool(query.Get("follow"))
-	if watching || following || query.Get("sendInitialEvents") != "" || query.Get("continue") != "" ||
-		query.Get("limit") != "" || query.Get("resourceVersionMatch") != "" ||
-		(query.Get("resourceVersion") != "" && query.Get("resourceVersion") != "0") {
+	if queryHasTrueBool(query, "watch") || queryHasTrueBool(query, "follow") ||
+		queryHasNonEmpty(query, "sendInitialEvents") || queryHasNonEmpty(query, "continue") ||
+		queryHasNonEmpty(query, "limit") || queryHasNonEmpty(query, "resourceVersionMatch") {
 		return false
 	}
 
-	cacheControl := strings.ToLower(r.Header.Get("Cache-Control"))
-	if strings.Contains(cacheControl, "no-cache") || strings.Contains(cacheControl, "no-store") {
-		return false
+	for _, rv := range query["resourceVersion"] {
+		if rv != "" && rv != "0" {
+			return false
+		}
+	}
+
+	for _, cc := range r.Header.Values("Cache-Control") {
+		cacheControl := strings.ToLower(cc)
+		if strings.Contains(cacheControl, "no-cache") || strings.Contains(cacheControl, "no-store") {
+			return false
+		}
 	}
 
 	resource, ok := requestedResource(r.URL)
@@ -151,4 +160,24 @@ func CacheableRequest(r *http.Request) bool {
 
 	return (resource.group != "authorization.k8s.io" && resource.group != "authentication.k8s.io") ||
 		!strings.HasPrefix(resource.resource, "selfsubject")
+}
+
+func queryHasTrueBool(query url.Values, name string) bool {
+	for _, value := range query[name] {
+		if ok, _ := strconv.ParseBool(value); ok {
+			return true
+		}
+	}
+
+	return false
+}
+
+func queryHasNonEmpty(query url.Values, name string) bool {
+	for _, value := range query[name] {
+		if value != "" {
+			return true
+		}
+	}
+
+	return false
 }
