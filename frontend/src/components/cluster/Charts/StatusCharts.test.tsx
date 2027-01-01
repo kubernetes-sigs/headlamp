@@ -22,7 +22,8 @@ import { NodesStatusCircleChart, PodsStatusCircleChart } from './StatusCharts';
 
 // Mock createRouteURL so history.push gets a cluster-aware path
 vi.mock('../../../lib/router/createRouteURL', () => ({
-  createRouteURL: (routeName: string) => `/c/story-cluster/${routeName}`,
+  createRouteURL: (routeName: string, params?: { clusterPathParam?: string }) =>
+    `/c/${params?.clusterPathParam ?? 'story-cluster'}/${routeName}`,
 }));
 
 // Mock Link to avoid the deep import chain:
@@ -31,11 +32,14 @@ vi.mock('../../common/Link', () => ({
   default: ({
     children,
     routeName,
+    params,
   }: {
     children: React.ReactNode;
     routeName?: string;
     [key: string]: any;
-  }) => <a href={`/c/story-cluster/${routeName ?? ''}`}>{children}</a>,
+  }) => (
+    <a href={`/c/${params?.clusterPathParam ?? 'story-cluster'}/${routeName ?? ''}`}>{children}</a>
+  ),
 }));
 
 // Mock node upgrade detection (has its own async hooks)
@@ -148,5 +152,29 @@ describe('StatusCharts', () => {
     // Test keyboard Space key
     fireEvent.keyDown(notReadySlice, { key: ' ' });
     expect(currentUrl).toBe('/c/story-cluster/nodes?nodesfilter=NotReady');
+  });
+  it('uses the saved cluster for the chart titles and slices', () => {
+    const onUrlChange = vi.fn();
+    render(
+      <TestContext routerMap={{ cluster: 'story-cluster' }}>
+        <LocationChecker onUrlChange={onUrlChange} />
+        <PodsStatusCircleChart items={mockPods} cluster="saved+cluster" />
+        <NodesStatusCircleChart items={mockNodes} cluster="saved+cluster" />
+      </TestContext>
+    );
+
+    expect(screen.getByRole('link', { name: 'Pods' })).toHaveAttribute(
+      'href',
+      '/c/saved%2Bcluster/pods'
+    );
+    expect(screen.getByRole('link', { name: 'Nodes' })).toHaveAttribute(
+      'href',
+      '/c/saved%2Bcluster/nodes'
+    );
+    const [podsReady, nodesReady] = screen.getAllByRole('button', { name: /^Ready/i });
+    fireEvent.click(podsReady);
+    expect(onUrlChange).toHaveBeenLastCalledWith('/c/saved%2Bcluster/pods?filter=Ready');
+    fireEvent.click(nodesReady);
+    expect(onUrlChange).toHaveBeenLastCalledWith('/c/saved%2Bcluster/nodes?nodesfilter=Ready');
   });
 });

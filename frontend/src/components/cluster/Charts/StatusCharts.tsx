@@ -20,6 +20,7 @@ import Typography from '@mui/material/Typography';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useHistory } from 'react-router-dom';
+import { formatClusterPathParam } from '../../../lib/cluster';
 import Node from '../../../lib/k8s/node';
 import Pod from '../../../lib/k8s/pod';
 import { createRouteURL } from '../../../lib/router/createRouteURL';
@@ -28,10 +29,11 @@ import TileChart from '../../common/TileChart';
 import { hasAKSManagedNodes, useIsUpgradeDetected } from '../../node/upgradeDetection';
 import { isNodeCordoned, isNodeDrained } from '../../node/utils';
 
-export function PodsStatusCircleChart(props: { items: Pod[] | null }) {
+export function PodsStatusCircleChart(props: { items: Pod[] | null; cluster?: string }) {
   const theme = useTheme();
   const history = useHistory();
-  const { items } = props;
+  const { items, cluster } = props;
+  const routeParams = cluster ? { clusterPathParam: formatClusterPathParam([cluster]) } : undefined;
   const { t } = useTranslation(['translation', 'glossary']);
 
   const podsReady = (items || []).filter((pod: Pod) => {
@@ -74,14 +76,14 @@ export function PodsStatusCircleChart(props: { items: Pod[] | null }) {
         label: t('translation|Ready'),
         value: podsReady.length,
         fill: theme.palette.success.main,
-        onClick: () => history.push(createRouteURL('pods') + '?filter=Ready'),
+        onClick: () => history.push(createRouteURL('pods', routeParams) + '?filter=Ready'),
       },
       {
         name: 'notReady',
         label: t('translation|Not Ready'),
         value: items.length - podsReady.length,
         fill: theme.palette.error.main,
-        onClick: () => history.push(createRouteURL('pods') + '?filter=NotReady'),
+        onClick: () => history.push(createRouteURL('pods', routeParams) + '?filter=NotReady'),
       },
     ];
   }
@@ -91,7 +93,11 @@ export function PodsStatusCircleChart(props: { items: Pod[] | null }) {
       data={getData()}
       total={items !== null ? items.length : -1}
       label={getLabel()}
-      title={<Link routeName="pods">{t('glossary|Pods')}</Link>}
+      title={
+        <Link routeName="pods" params={routeParams}>
+          {t('glossary|Pods')}
+        </Link>
+      }
       loaderTitle={t('glossary|Pods')}
       legend={getLegend()}
     />
@@ -103,18 +109,19 @@ export function PodsStatusCircleChart(props: { items: Pod[] | null }) {
  * Only rendered when AKS nodes are detected, so non-AKS clusters
  * never pay the event-fetch cost.
  */
-function NodesUpgradeLink() {
+function NodesUpgradeLink({ cluster }: { cluster?: string }) {
+  const routeParams = cluster ? { clusterPathParam: formatClusterPathParam([cluster]) } : undefined;
   const theme = useTheme();
   const { t } = useTranslation(['translation']);
 
-  const upgradeDetected = useIsUpgradeDetected();
+  const upgradeDetected = useIsUpgradeDetected(cluster);
 
   if (!upgradeDetected) {
     return null;
   }
 
   return (
-    <Link routeName="nodes" style={{ textDecoration: 'none' }}>
+    <Link routeName="nodes" params={routeParams} style={{ textDecoration: 'none' }}>
       <Typography
         variant="body2"
         component="span"
@@ -135,10 +142,12 @@ export function NodesStatusCircleChart(props: {
   items: Node[] | null;
   pods?: Pod[] | null;
   podsLoaded?: boolean;
+  cluster?: string;
 }) {
   const theme = useTheme();
   const history = useHistory();
-  const { items, pods, podsLoaded } = props;
+  const { items, pods, podsLoaded, cluster } = props;
+  const routeParams = cluster ? { clusterPathParam: formatClusterPathParam([cluster]) } : undefined;
   const { t } = useTranslation(['translation', 'glossary']);
 
   const isAKSCluster = useMemo(() => {
@@ -233,14 +242,14 @@ export function NodesStatusCircleChart(props: {
         label: t('translation|Ready'),
         value: schedulable,
         fill: theme.palette.success.main,
-        onClick: () => history.push(createRouteURL('nodes') + '?nodesfilter=Ready'),
+        onClick: () => history.push(createRouteURL('nodes', routeParams) + '?nodesfilter=Ready'),
       },
       {
         name: 'cordoned',
         label: t('translation|Cordoned'),
         value: cordoned,
         fill: theme.palette.warning.main,
-        onClick: () => history.push(createRouteURL('nodes') + '?nodesfilter=Cordoned'),
+        onClick: () => history.push(createRouteURL('nodes', routeParams) + '?nodesfilter=Cordoned'),
       },
       {
         name: 'drained',
@@ -253,7 +262,7 @@ export function NodesStatusCircleChart(props: {
         label: t('translation|Not Ready'),
         value: notReady,
         fill: theme.palette.error.main,
-        onClick: () => history.push(createRouteURL('nodes') + '?nodesfilter=NotReady'),
+        onClick: () => history.push(createRouteURL('nodes', routeParams) + '?nodesfilter=NotReady'),
       },
     ];
   }
@@ -263,10 +272,14 @@ export function NodesStatusCircleChart(props: {
       data={getData()}
       total={items !== null ? items.length : -1}
       label={getLabel()}
-      title={<Link routeName="nodes">{t('glossary|Nodes')}</Link>}
+      title={
+        <Link routeName="nodes" params={routeParams}>
+          {t('glossary|Nodes')}
+        </Link>
+      }
       loaderTitle={t('glossary|Nodes')}
       legend={getLegend()}
-      extraContent={isAKSCluster ? <NodesUpgradeLink /> : null}
+      extraContent={isAKSCluster ? <NodesUpgradeLink cluster={cluster} /> : null}
     />
   );
 }
