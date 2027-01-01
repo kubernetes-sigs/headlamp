@@ -201,21 +201,24 @@ export default function NodeDetails(props: { name?: string; cluster?: string }) 
     const drainNodeName = nodeName;
     const reqId = `${drainCluster}:${drainNodeName}`;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    // Ignore pending status results after this effect has cleaned up.
+    let cancelled = false;
 
     function poll() {
       drainNodeStatus(drainCluster, drainNodeName)
         .then(data => {
-          if (!isMountedRef.current || currentNodeIdRef.current !== reqId) {
+          if (cancelled || !isMountedRef.current || currentNodeIdRef.current !== reqId) {
             return;
           }
 
-          if (data && data.id.startsWith('error')) {
+          if (data?.id?.startsWith('error')) {
             enqueueSnackbar(data.id, { variant: 'error' });
             setPollingDrainNodeName(null);
             return;
           }
 
-          if (data && data.id !== 'success') {
+          // A missing status means the drain is not confirmed yet, so keep polling.
+          if (data?.id !== 'success') {
             timer = setTimeout(poll, 1000);
             return;
           }
@@ -227,9 +230,12 @@ export default function NodeDetails(props: { name?: string; cluster?: string }) 
             return cloneNode;
           });
           setPollingDrainNodeName(null);
+          enqueueSnackbar(t('Drained node {{name}}.', { name: drainNodeName }), {
+            variant: 'success',
+          });
         })
         .catch(error => {
-          if (!isMountedRef.current || currentNodeIdRef.current !== reqId) return;
+          if (cancelled || !isMountedRef.current || currentNodeIdRef.current !== reqId) return;
 
           enqueueSnackbar(error.message, { variant: 'error' });
           setPollingDrainNodeName(null);
@@ -239,11 +245,12 @@ export default function NodeDetails(props: { name?: string; cluster?: string }) 
     poll();
 
     return () => {
+      cancelled = true;
       if (timer) {
         clearTimeout(timer);
       }
     };
-  }, [pollingDrainNodeName, cluster, enqueueSnackbar]);
+  }, [pollingDrainNodeName, cluster, enqueueSnackbar, t]);
 
   function toggleDrainDialogVisibility() {
     setDrainDialogOpen(drainDialogOpen => !drainDialogOpen);
@@ -263,17 +270,12 @@ export default function NodeDetails(props: { name?: string; cluster?: string }) 
               if (isMountedRef.current && currentNodeIdRef.current === reqId)
                 setPollingDrainNodeName(node.metadata.name);
             })
-            .catch(error => {
-              if (isMountedRef.current && currentNodeIdRef.current === reqId)
-                enqueueSnackbar(error.message, { variant: 'error' });
-            })
             .finally(() => {
               if (isMountedRef.current && currentNodeIdRef.current === reqId)
                 setisNodeDrainInProgress(false);
             }),
         {
           startMessage: t('Draining node {{name}}…', { name: node.metadata.name }),
-          successMessage: t('Drained node {{name}}.', { name: node.metadata.name }),
           errorMessage: t('Failed to drain node {{name}}.', { name: node.metadata.name }),
           cancelledMessage: t('Draining node {{name}} cancelled.', { name: node.metadata.name }),
           cancelCallback: () => {
