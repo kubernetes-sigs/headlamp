@@ -132,6 +132,7 @@ export interface KubePod extends KubeObjectInterface {
     ephemeralContainerStatuses?: KubeContainerStatus[];
     hostIP?: string;
     hostIPs?: { ip: string }[];
+    podIP?: string;
     podIPs?: { ip: string }[];
     message?: string;
     phase: string;

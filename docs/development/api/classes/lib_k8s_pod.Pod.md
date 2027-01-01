@@ -100,6 +100,7 @@ ___
 | `initContainerStatuses?` | [`KubeContainerStatus`](../interfaces/lib_k8s_cluster.KubeContainerStatus.md)[] |
 | `message?` | `string` |
 | `phase` | `string` |
+| `podIP?` | `string` |
 | `qosClass?` | `string` |
 | `reason?` | `string` |
 | `startTime` | [`Time`](../modules/lib_k8s_cluster.md#time) |

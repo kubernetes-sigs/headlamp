@@ -15,7 +15,7 @@
  */
 
 import { Base64 } from 'js-base64';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import App from '../../App';
 import { post } from './api/v1/clusterRequests';
 import { stream } from './api/v1/streamingApi';
@@ -80,6 +80,10 @@ describe('Pod class', () => {
       ],
     },
   };
+
+  it('exposes the primary pod IP as an optional string', () => {
+    expectTypeOf<Pod['status']['podIP']>().toEqualTypeOf<string | undefined>();
+  });
 
   it('correctly identifies a healthy pod with lowercase condition status in edge cases', () => {
     const data = JSON.parse(JSON.stringify(mockPodData));
