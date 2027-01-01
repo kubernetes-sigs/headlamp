@@ -630,6 +630,92 @@ describe('clusterActionSlice', () => {
       const state = clusterActionSliceReducer(undefined, action2);
       expect(state[actionKey]).toBeUndefined();
     });
+
+    it('removes Cancel and ignores late cancel dispatches once the callback is in flight', async () => {
+      let rejectCallback!: (err: Error) => void;
+      const callback = vi.fn(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectCallback = reject;
+          })
+      );
+      const cancelCallback = vi.fn();
+      const onCancelled = vi.fn();
+      const onError = vi.fn();
+
+      vi.useFakeTimers();
+      const dispatchedAction = store.dispatch(
+        executeClusterAction({
+          callback,
+          cancelCallback,
+          onCancelled,
+          onError,
+          startMessage: 'Approving…',
+          cancelledMessage: 'Cancelled',
+          errorMessage: 'Failed',
+        })
+      );
+
+      // Advance past the grace period so the callback begins executing.
+      await vi.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD);
+      expect(callback).toHaveBeenCalledTimes(1);
+
+      const actionKey = Object.keys(store.getState().clusterAction)[0];
+      expect(store.getState().clusterAction[actionKey].state).toBe('running');
+      expect(store.getState().clusterAction[actionKey].buttons).toBeUndefined();
+
+      // A late cancel dispatch while the request is in flight must be ignored.
+      store.dispatch(cancelClusterAction(actionKey));
+      expect(store.getState().clusterAction[actionKey].state).toBe('running');
+
+      // When the in-flight request fails, it must report an error, not cancelled.
+      rejectCallback(new Error('Forbidden'));
+      await dispatchedAction;
+
+      expect(cancelCallback).not.toHaveBeenCalled();
+      expect(onCancelled).not.toHaveBeenCalled();
+      expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'Forbidden' }));
+      expect(store.getActions()).toContainEqual(
+        expect.objectContaining({
+          type: updateClusterAction.type,
+          payload: expect.objectContaining({
+            state: 'error',
+            message: 'Failed. Forbidden',
+          }),
+        })
+      );
+    });
+
+    it('clears startUrl when transitioning to running so navigation during the grace period is not reverted', async () => {
+      let resolveCallback!: () => void;
+      const callback = vi.fn(
+        () =>
+          new Promise<void>(resolve => {
+            resolveCallback = resolve;
+          })
+      );
+
+      vi.useFakeTimers();
+      const dispatchedAction = store.dispatch(
+        executeClusterAction({
+          callback,
+          startUrl: '/pods',
+          startMessage: 'Deleting pod…',
+          successMessage: 'Deleted pod.',
+        })
+      );
+
+      const actionKey = Object.keys(store.getState().clusterAction)[0];
+      expect(store.getState().clusterAction[actionKey].state).toBe('start');
+      expect(store.getState().clusterAction[actionKey].url).toBe('/pods');
+
+      await vi.advanceTimersByTimeAsync(CLUSTER_ACTION_GRACE_PERIOD);
+      expect(store.getState().clusterAction[actionKey].state).toBe('running');
+      expect(store.getState().clusterAction[actionKey].url).toBeUndefined();
+
+      resolveCallback();
+      await dispatchedAction;
+    });
   });
 
   afterEach(() => {
