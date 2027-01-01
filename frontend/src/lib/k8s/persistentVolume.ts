@@ -88,10 +88,13 @@ class PersistentVolume extends KubeObject<KubePersistentVolume> {
       ...baseObject.metadata,
       namespace: '',
     };
+    // The API requires access modes and exactly one volume source.
     baseObject.spec = {
       capacity: {
         storage: '',
       },
+      accessModes: ['ReadWriteOnce'],
+      hostPath: { path: '' },
     };
     baseObject.status = {
       message: '',
