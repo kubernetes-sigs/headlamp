@@ -23,6 +23,7 @@ import {
   JOB_INDEXED_WITH_FAILED_INDEXES,
   JOB_RUNNING,
   JOB_SUSPENDED,
+  JOB_WORK_QUEUE,
 } from './storyHelper';
 
 const emptyList = (kind: string, apiVersion: string) => ({
@@ -124,6 +125,21 @@ IndexedWithFailedIndexes.parameters = {
       story: [
         http.get(`${API_BASE}/apis/batch/v1/namespaces/default/jobs/hello`, () =>
           HttpResponse.json(JOB_INDEXED_WITH_FAILED_INDEXES)
+        ),
+        ...commonHandlers,
+      ],
+    },
+  },
+};
+
+/** A Job with parallelism but no completions, as used with a work queue. */
+export const WorkQueue = Template.bind({});
+WorkQueue.parameters = {
+  msw: {
+    handlers: {
+      story: [
+        http.get(`${API_BASE}/apis/batch/v1/namespaces/default/jobs/hello`, () =>
+          HttpResponse.json(JOB_WORK_QUEUE)
         ),
         ...commonHandlers,
       ],

@@ -1358,6 +1358,7 @@
   "used": "használatban",
   "user-installed": "",
   "{{ available }} units": "{{ available }} egység",
+  "{{ completions }} of {{ parallelism }}": "",
   "{{ count }} file could not be loaded_one": "",
   "{{ count }} file could not be loaded_other": "",
   "{{ currentIndex }} of {{ totalResults }}": "{{ currentIndex }}/{{ totalResults }}",

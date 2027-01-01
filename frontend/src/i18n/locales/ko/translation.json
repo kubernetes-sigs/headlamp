@@ -1351,6 +1351,7 @@
   "used": "사용됨",
   "user-installed": "",
   "{{ available }} units": "{{ available }} 단위",
+  "{{ completions }} of {{ parallelism }}": "",
   "{{ count }} file could not be loaded_other": "",
   "{{ currentIndex }} of {{ totalResults }}": "{{ totalResults }} 중 {{ currentIndex }}",
   "{{ currentReplicas }} current / {{ desiredReplicas }} desired": "{{ currentReplicas }} 현재 / {{ desiredReplicas }} 원하는",
