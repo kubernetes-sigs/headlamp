@@ -17,12 +17,15 @@ limitations under the License.
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -209,18 +212,147 @@ func buildArguments(args []string, lookup func(string) (string, bool), goFlags s
 	return result, nil
 }
 
-func run() int {
-	query := exec.Command("go", "env", "-json=false", "GOFLAGS")
+func windowsVersion() (string, error) {
+	if version, ok := os.LookupEnv("APP_VERSION"); ok {
+		return version, nil
+	}
+	file, err := os.ReadFile(filepath.Join("..", "app", "package.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "unknown", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var app struct{ Version string }
+	if err := json.Unmarshal(file, &app); err != nil {
+		return "", err
+	}
+	return app.Version, nil
+}
+
+func numericVersionFlags(version string) []string {
+	parts := strings.Split(version, ".")
+	if len(parts) != 3 {
+		return nil // versioninfo.json provides the zero fallback for prereleases.
+	}
+	var flags []string
+	for i, name := range []string{"major", "minor", "patch"} {
+		value, err := strconv.ParseUint(parts[i], 10, 16)
+		if err != nil {
+			return nil
+		}
+		number := strconv.FormatUint(value, 10)
+		flags = append(flags, "-ver-"+name, number, "-product-ver-"+name, number)
+	}
+	return flags
+}
+
+// moduleDownloadEnv reads the effective Go module-download settings, including
+// any saved with go env -w, as KEY=VALUE assignments. They are meant to be
+// forwarded to a subprocess started with GOENV=off, which would otherwise read
+// none of them. Only nonempty values are returned; a failed query returns nil
+// and the subprocess falls back to Go's built-in defaults.
+func moduleDownloadEnv() []string {
+	names := []string{"GOPROXY", "GONOPROXY", "GOSUMDB", "GONOSUMDB",
+		"GOPRIVATE", "GOINSECURE", "GOMODCACHE", "GOCACHE"}
+	query := exec.Command("go", append([]string{"env", "-json"}, names...)...)
 	query.Stderr = os.Stderr
-	goFlags, err := query.Output()
+	output, err := query.Output()
+	if err != nil {
+		return nil
+	}
+	var values map[string]string
+	if err := json.Unmarshal(output, &values); err != nil {
+		return nil
+	}
+	var env []string
+	for _, name := range names {
+		if value := values[name]; value != "" {
+			env = append(env, name+"="+value)
+		}
+	}
+	return env
+}
+
+func generateWindowsVersionInfo(arch string) error {
+	version, err := windowsVersion()
+	if err != nil {
+		return err
+	}
+	numericVersion, numericOverride := os.LookupEnv("APP_VERSION_NUM")
+	if !numericOverride || numericVersion == "" {
+		numericVersion = version
+	}
+	// Generate beside the destination and publish only the completed resource.
+	// Each target architecture has its own file, including in parallel builds.
+	temp, err := os.MkdirTemp("cmd", ".versioninfo-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(temp)
+	resource := filepath.Join(temp, "resource.syso")
+	args := []string{"run", "github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.4.1",
+		"-o", resource, "-file-version", version, "-product-version", version}
+	switch arch {
+	case "amd64":
+		args = append(args, "-64")
+	case "arm64":
+		args = append(args, "-64", "-arm")
+	case "arm":
+		args = append(args, "-arm")
+	case "386":
+	default:
+		return fmt.Errorf("unsupported Windows resource architecture: %s", arch)
+	}
+	args = append(args, numericVersionFlags(numericVersion)...)
+	args = append(args, filepath.Join("cmd", "versioninfo.json"))
+	generator := exec.Command("go", args...)
+	// The generator runs on the host and must not inherit the backend's target
+	// build flags. A target GOAMD64, GOARM64 or GOEXPERIMENT would otherwise also
+	// apply to compiling goversioninfo itself and fail before the backend links
+	// (for example GOAMD64=v4 on a host without v4 support). Clear the per-CPU and
+	// experiment settings, including any saved with go env -w, the way the
+	// Makefile bootstrap does. A nonempty GOFLAGS also supersedes go env -w flags.
+	generator.Env = append(os.Environ(), "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH,
+		"GOENV=off", "GOTOOLCHAIN=local", "GOEXPERIMENT=", "GOFIPS140=off",
+		"GO386=", "GOAMD64=", "GOARM=", "GOARM64=", "GOMIPS=", "GOMIPS64=",
+		"GOPPC64=", "GORISCV64=", "GOWASM=",
+		"CGO_ENABLED=0", "GO111MODULE=on", "GOFLAGS=-mod=mod", "GOWORK=off")
+	// GOENV=off also hides the module-download settings saved with go env -w,
+	// such as a corporate GOPROXY or checksum configuration. Forward their
+	// effective values so goversioninfo is still fetched the way the backend
+	// itself would fetch it. These win over anything inherited above.
+	generator.Env = append(generator.Env, moduleDownloadEnv()...)
+	generator.Stdout, generator.Stderr = os.Stdout, os.Stderr
+	if err := generator.Run(); err != nil {
+		return err
+	}
+	return os.Rename(resource, filepath.Join("cmd", "resource_windows_"+arch+".syso"))
+}
+
+func run() int {
+	query := exec.Command("go", "env", "-json", "GOFLAGS", "GOOS", "GOARCH")
+	query.Stderr = os.Stderr
+	output, err := query.Output()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Failed to read Go build settings:", err)
 		return 1
 	}
-	args, err := buildArguments(os.Args[1:], os.LookupEnv, string(goFlags))
+	var settings struct{ GOFLAGS, GOOS, GOARCH string }
+	if err := json.Unmarshal(output, &settings); err != nil {
+		fmt.Fprintln(os.Stderr, "Failed to parse Go build settings:", err)
+		return 1
+	}
+	args, err := buildArguments(os.Args[1:], os.LookupEnv, settings.GOFLAGS)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Invalid backend build flags:", err)
 		return 1
+	}
+	if settings.GOOS == "windows" {
+		if err := generateWindowsVersionInfo(settings.GOARCH); err != nil {
+			fmt.Fprintln(os.Stderr, "Failed to generate Windows publisher metadata:", err)
+			return 1
+		}
 	}
 	child := exec.Command("go", args...)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
