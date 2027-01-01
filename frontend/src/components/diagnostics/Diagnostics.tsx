@@ -228,7 +228,8 @@ function isConditionFailing(condition: KubeCondition): boolean {
 /**
  * Returns conditions whose status represents a failure or warning state, excluding
  * ones whose reason only restates the pod/container failure. Conditions are skipped
- * entirely when the pod phase is 'Succeeded'.
+ * entirely when the pod phase is 'Succeeded'. Once a pod has failed, the kubelet
+ * removes its sandbox, so PodReadyToStartContainers=False is expected and skipped too.
  */
 function getFailedConditions(conditions: KubeCondition[] = [], phase?: string) {
   if (phase === 'Succeeded') {
@@ -237,7 +238,9 @@ function getFailedConditions(conditions: KubeCondition[] = [], phase?: string) {
 
   return conditions.filter(
     condition =>
-      isConditionFailing(condition) && !REDUNDANT_CONDITION_REASONS.includes(condition.reason || '')
+      isConditionFailing(condition) &&
+      !REDUNDANT_CONDITION_REASONS.includes(condition.reason || '') &&
+      !(phase === 'Failed' && condition.type === 'PodReadyToStartContainers')
   );
 }
 
