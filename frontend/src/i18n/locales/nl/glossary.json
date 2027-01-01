@@ -213,6 +213,7 @@
   "Persistent Volumes": "Permanente volumes",
   "Platform": "Platform",
   "Plural": "Meervoud",
+  "Pod": "",
   "Pod CIDR": "Pod-CIDR",
   "Pod Disruption Budget": "Podonderbrekingsbudget",
   "Pod Disruption Budgets": "Budgetten voor onderbreking van pods",

@@ -213,6 +213,7 @@
   "Persistent Volumes": "永続ボリューム",
   "Platform": "プラットフォーム",
   "Plural": "複数形",
+  "Pod": "",
   "Pod CIDR": "ポッド CIDR",
   "Pod Disruption Budget": "ポッド中断バジェット",
   "Pod Disruption Budgets": "ポッド中断バジェット",

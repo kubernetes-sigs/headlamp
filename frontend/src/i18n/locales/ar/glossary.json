@@ -213,6 +213,7 @@
   "Persistent Volumes": "أحجام التخزين الدائم",
   "Platform": "المنصة",
   "Plural": "جمع",
+  "Pod": "",
   "Pod CIDR": "نطاق Pod CIDR",
   "Pod Disruption Budget": "ميزانية تعطّل الـ Pod",
   "Pod Disruption Budgets": "ميزانيات تعطّل الـ Pods",

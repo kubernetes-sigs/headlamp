@@ -213,6 +213,7 @@
   "Persistent Volumes": "PersistentVolume",
   "Platform": "Платформа",
   "Plural": "Множественное число",
+  "Pod": "",
   "Pod CIDR": "Pod CIDR",
   "Pod Disruption Budget": "PodDisruptionBudget",
   "Pod Disruption Budgets": "PodDisruptionBudget",
