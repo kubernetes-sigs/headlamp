@@ -237,6 +237,47 @@ describe('ConditionsTable', () => {
     const cell = within(screen.getAllByRole('row')[1]).getAllByRole('cell')[3];
     expect(cell.querySelector('p')).toHaveAttribute('aria-label', '2026-01-02T00:00:00.000Z');
   });
+
+  it('colors standard negative conditions as success when False, error when True, and neutral when Unknown', () => {
+    const resource = {
+      kind: 'Node',
+      metadata,
+      status: {
+        conditions: [
+          { type: 'MemoryPressure', status: 'False' },
+          { type: 'DiskPressure', status: 'True' },
+          { type: 'PIDPressure', status: 'False' },
+          { type: 'NetworkUnavailable', status: 'True' },
+          { type: 'ReplicaFailure', status: 'Unknown' },
+          { type: 'Available', status: 'True' },
+        ],
+      },
+    };
+
+    render(
+      <TestContext>
+        <ThemedContext>
+          <ConditionsTable resource={resource} />
+        </ThemedContext>
+      </TestContext>
+    );
+
+    const rows = screen.getAllByRole('row');
+    const chipBg = (rowIndex: number) =>
+      window.getComputedStyle(
+        within(rows[rowIndex]).getByText(resource.status.conditions[rowIndex - 1].type)
+      ).backgroundColor;
+
+    // Available=True and False negative conditions share the success background
+    expect(chipBg(1)).toBe(chipBg(6));
+    expect(chipBg(3)).toBe(chipBg(6));
+    // True negative conditions share the error background (distinct from success and neutral)
+    expect(chipBg(2)).toBe(chipBg(4));
+    expect(chipBg(2)).not.toBe(chipBg(6));
+    // Unknown negative condition stays neutral (distinct from both success and error)
+    expect(chipBg(5)).not.toBe(chipBg(6));
+    expect(chipBg(5)).not.toBe(chipBg(2));
+  });
 });
 
 function resourceResponse<T extends KubeObject>(
