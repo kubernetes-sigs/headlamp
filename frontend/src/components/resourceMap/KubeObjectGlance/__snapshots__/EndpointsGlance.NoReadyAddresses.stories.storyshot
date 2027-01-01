@@ -1,0 +1,21 @@
+<body>
+  <div>
+    <div
+      class="MuiBox-root css-z3d2gu"
+    >
+      <span
+        class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+      >
+        Addresses
+        : 
+      </span>
+      <span
+        class="MuiTypography-root MuiTypography-body1 css-j24kpb-MuiTypography-root"
+      >
+        TCP
+        :
+        8080
+      </span>
+    </div>
+  </div>
+</body>
