@@ -22,6 +22,7 @@ import {
   getMaxContainerCpuLimitPercent,
   getMaxContainerMemoryLimitPercent,
   getPodStatusFilterValues,
+  getReadinessGatesStatus,
   makePodStatusLabel,
   PodListRenderer,
   resourceCellValue,
@@ -881,5 +882,78 @@ describe('makePodStatusLabel container indicators', () => {
     expect(
       renderIndicatorColor(podWithTerminatedContainer({ reason: 'Completed', exitCode: 0 }))
     ).toEqual(['green']);
+  });
+});
+
+describe('getReadinessGatesStatus', () => {
+  const makePod = (gates: string[], conditions: { type: string; status: string }[]) =>
+    ({
+      spec: { readinessGates: gates.map(conditionType => ({ conditionType })) },
+      status: { conditions },
+    } as unknown as Pod);
+
+  it('counts a gate that has no condition yet, like kubectl', () => {
+    const status = getReadinessGatesStatus(
+      makePod(
+        ['example.com/gate-a', 'example.com/gate-b'],
+        [{ type: 'example.com/gate-a', status: 'True' }]
+      )
+    );
+    expect(status).toEqual([
+      { conditionType: 'example.com/gate-a', status: 'True' },
+      { conditionType: 'example.com/gate-b', status: '<none>' },
+    ]);
+  });
+
+  it('lists every gate when no gate condition is set yet', () => {
+    const status = getReadinessGatesStatus(
+      makePod(['example.com/gate-a', 'example.com/gate-b'], [{ type: 'Ready', status: 'False' }])
+    );
+    expect(status.map(gate => gate.status)).toEqual(['<none>', '<none>']);
+  });
+
+  it('counts a repeated gate once per spec entry, like kubectl', () => {
+    const gates = ['example.com/gate-a', 'example.com/gate-a'];
+    expect(getReadinessGatesStatus(makePod(gates, [])).map(gate => gate.status)).toEqual([
+      '<none>',
+      '<none>',
+    ]);
+    expect(
+      getReadinessGatesStatus(makePod(gates, [{ type: 'example.com/gate-a', status: 'True' }])).map(
+        gate => gate.status
+      )
+    ).toEqual(['True', 'True']);
+  });
+
+  it('uses the first condition when a type is listed twice, like kubectl', () => {
+    const status = getReadinessGatesStatus(
+      makePod(
+        ['example.com/gate-a', 'example.com/gate-b'],
+        [
+          { type: 'example.com/gate-a', status: 'False' },
+          { type: 'example.com/gate-a', status: 'True' },
+        ]
+      )
+    );
+    expect(status.map(gate => gate.status)).toEqual(['False', '<none>']);
+  });
+
+  it('returns an empty list for a pod without readiness gates', () => {
+    expect(getReadinessGatesStatus(makePod([], [{ type: 'Ready', status: 'True' }]))).toEqual([]);
+  });
+
+  it.each([
+    ['1/2', 1, [{ type: 'example.com/gate-a', status: 'True' }]],
+    ['0/2', 0, []],
+  ])('shows %s in the Readiness Gates column', (text, value, conditions) => {
+    const pod = makePod(['example.com/gate-a', 'example.com/gate-b'], conditions);
+    render(<PodListRenderer pods={[pod]} metrics={null} />);
+    const column = listViewProps.current.columns.find(
+      (column: any) => column.id === 'readinessGates'
+    );
+
+    expect(column.getValue(pod)).toBe(value);
+    render(column.render(pod));
+    expect(screen.getByText(text)).toBeInTheDocument();
   });
 });
