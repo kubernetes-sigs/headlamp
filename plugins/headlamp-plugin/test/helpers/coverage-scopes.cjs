@@ -23,6 +23,7 @@ module.exports = {
     'config/.storybook/preview.tsx',
     'config/extraction-defaults.cjs',
     'config/i18next.config.cjs',
+    'config/storyshots/storyshots-test.mts',
     'config/vite-plugin-name-injection.mjs',
     'config/vite.config.mjs',
   ],

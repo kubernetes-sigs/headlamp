@@ -14,12 +14,25 @@
  * limitations under the License.
  */
 
-import { test } from 'vitest';
+import type { Meta, StoryFn } from '@storybook/react';
 
-export function initTests() {
-  console.warn(
-    'Storyshots are deprecated. See more at: https://storybook.js.org/docs/writing-tests/storyshots-migration-guide/'
-  );
-
-  test.skip('Storyshots are deprecated', () => {});
+export interface StoryshotsParameters {
+  disable?: boolean;
+  waitForDynamicImports?: boolean;
+  waitForState?: () => void | Promise<void>;
+  timeout?: number;
 }
+
+export type StoryFile = {
+  default: Meta;
+  [name: string]: StoryFn | Meta | unknown;
+};
+
+export interface InitTestsOptions {
+  storyFiles?: Record<string, StoryFile>;
+  storyKindRegex?: RegExp;
+  snapshotsDirName?: string;
+  snapshotExtension?: string;
+}
+
+export function initTests(initOptions?: InitTestsOptions): void;
