@@ -95,6 +95,7 @@
   "Are you sure you want to scale the following items?": "",
   "Are you sure?": "உறுதியாகவா?",
   "Attach: {{ itemName }}": "அட்டாச்: {{ itemName }}",
+  "Attached Routes": "",
   "Attaching to debug container...": "",
   "Attaching to existing debug container...": "",
   "Attributes": "",

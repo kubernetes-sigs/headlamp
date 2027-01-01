@@ -95,6 +95,7 @@
   "Are you sure you want to scale the following items?": "",
   "Are you sure?": "Jste si jistí?",
   "Attach: {{ itemName }}": "Připojit: {{ itemName }}",
+  "Attached Routes": "",
   "Attaching to debug container...": "Připojování ke kontejneru ladění...",
   "Attaching to existing debug container...": "Připojování k existujícímu kontejneru ladění...",
   "Attributes": "",

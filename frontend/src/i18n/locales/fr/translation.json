@@ -95,6 +95,7 @@
   "Are you sure you want to scale the following items?": "Êtes-vous sûr de vouloir mettre à l'échelle les éléments suivants ?",
   "Are you sure?": "Êtes-vous sûr ?",
   "Attach: {{ itemName }}": "Attacher : {{ itemName }}",
+  "Attached Routes": "",
   "Attaching to debug container...": "Connexion au conteneur de débogage...",
   "Attaching to existing debug container...": "Connexion au conteneur de débogage existant...",
   "Attributes": "",

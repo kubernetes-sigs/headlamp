@@ -95,6 +95,7 @@
   "Are you sure you want to scale the following items?": "",
   "Are you sure?": "Yakin?",
   "Attach: {{ itemName }}": "Pasang: {{ itemName }}",
+  "Attached Routes": "",
   "Attaching to debug container...": "Memasang ke kontainer debug...",
   "Attaching to existing debug container...": "Memasang ke kontainer debug yang ada...",
   "Attributes": "",

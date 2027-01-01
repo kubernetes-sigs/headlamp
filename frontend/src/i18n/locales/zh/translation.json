@@ -95,6 +95,7 @@
   "Are you sure you want to scale the following items?": "",
   "Are you sure?": "您确定吗？",
   "Attach: {{ itemName }}": "附加：{{ itemName }}",
+  "Attached Routes": "",
   "Attaching to debug container...": "",
   "Attaching to existing debug container...": "",
   "Attributes": "",

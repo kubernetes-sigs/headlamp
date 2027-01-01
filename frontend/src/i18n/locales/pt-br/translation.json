@@ -95,6 +95,7 @@
   "Are you sure you want to scale the following items?": "",
   "Are you sure?": "Tem a certeza?",
   "Attach: {{ itemName }}": "Anexar: {{ itemName }}",
+  "Attached Routes": "",
   "Attaching to debug container...": "Anexando ao contêiner de depuração...",
   "Attaching to existing debug container...": "Anexando ao contêiner de depuração existente...",
   "Attributes": "",

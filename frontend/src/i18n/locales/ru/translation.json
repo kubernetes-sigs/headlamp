@@ -95,6 +95,7 @@
   "Are you sure you want to scale the following items?": "Вы уверены, что хотите масштабировать следующие элементы?",
   "Are you sure?": "Вы уверены?",
   "Attach: {{ itemName }}": "Прикрепить: {{ itemName }}",
+  "Attached Routes": "",
   "Attaching to debug container...": "Присоединение к контейнеру отладки...",
   "Attaching to existing debug container...": "Присоединение к существующему контейнеру отладки...",
   "Attributes": "",

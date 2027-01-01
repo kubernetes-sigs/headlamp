@@ -95,6 +95,7 @@
   "Are you sure you want to scale the following items?": "کیا آپ واقعی درج ذیل آئٹمز اسکیل کرنا چاہتے ہیں؟",
   "Are you sure?": "کیا آپ کو یقین ہے؟",
   "Attach: {{ itemName }}": "منسلک کریں: {{ itemName }}",
+  "Attached Routes": "",
   "Attaching to debug container...": "ڈیبگ کنٹینر سے منسلک ہو رہا ہے...",
   "Attaching to existing debug container...": "موجودہ ڈیبگ کنٹینر سے منسلک ہو رہا ہے...",
   "Attributes": "",

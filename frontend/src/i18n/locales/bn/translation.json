@@ -95,6 +95,7 @@
   "Are you sure you want to scale the following items?": "আপনি কি নিশ্চিত যে আপনি নিম্নলিখিত item Scale করতে চান?",
   "Are you sure?": "তুমি কি নিশ্চিত?",
   "Attach: {{ itemName }}": "সংযুক্ত: {{ itemName }}",
+  "Attached Routes": "",
   "Attaching to debug container...": "ডিবাগ কনটেইনারে সংযুক্ত হচ্ছে...",
   "Attaching to existing debug container...": "বিদ্যমান ডিবাগ কনটেইনারে সংযুক্ত হচ্ছে...",
   "Attributes": "",

@@ -95,6 +95,7 @@
   "Are you sure you want to scale the following items?": "",
   "Are you sure?": "Weet je het zeker?",
   "Attach: {{ itemName }}": "Koppel: {{ itemName }}",
+  "Attached Routes": "",
   "Attaching to debug container...": "Koppelen aan debugcontainer...",
   "Attaching to existing debug container...": "Koppelen aan bestaande container voor foutopsporing...",
   "Attributes": "",
