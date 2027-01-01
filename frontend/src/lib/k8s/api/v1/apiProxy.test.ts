@@ -1068,6 +1068,86 @@ describe('apiProxy', () => {
       await expect(apiProxy.apply(mockConfigMap)).rejects.toThrow(errorResponse500.error);
     });
 
+    it('Rejects with the POST error on 409 without issuing PUT when createOnly is true', async () => {
+      const conflictResponse = {
+        kind: 'Status',
+        status: 'Failure',
+        message: `configmaps "${mockConfigMap.metadata.name}" already exists`,
+        reason: 'AlreadyExists',
+        code: 409,
+      };
+      nock(baseApiUrl)
+        .post(`/clusters/${clusterName}/api/v1/namespaces/${namespace}/configmaps`)
+        .reply(409, conflictResponse);
+
+      const putScope = nock(baseApiUrl)
+        .put(
+          `/clusters/${clusterName}/api/v1/namespaces/${namespace}/configmaps/${mockConfigMap.metadata.name}`
+        )
+        .reply(200, modifiedConfigMap);
+
+      const err = await apiProxy
+        .apply(mockConfigMap, undefined, { createOnly: true })
+        .catch(error => error);
+      expect(err.status).toBe(409);
+      expect(err.message).toContain(conflictResponse.message);
+      expect(putScope.isDone()).toBe(false);
+    });
+
+    it('Rejects with the POST error on 403 without issuing PUT when createOnly is true', async () => {
+      const forbiddenResponse = {
+        kind: 'Status',
+        status: 'Failure',
+        message: 'configmaps is forbidden: User cannot create resource "configmaps"',
+        reason: 'Forbidden',
+        code: 403,
+      };
+      nock(baseApiUrl)
+        .post(`/clusters/${clusterName}/api/v1/namespaces/${namespace}/configmaps`)
+        .reply(403, forbiddenResponse);
+
+      const putScope = nock(baseApiUrl)
+        .put(
+          `/clusters/${clusterName}/api/v1/namespaces/${namespace}/configmaps/${mockConfigMap.metadata.name}`
+        )
+        .reply(200, modifiedConfigMap);
+
+      const err = await apiProxy
+        .apply(mockConfigMap, undefined, { createOnly: true })
+        .catch(error => error);
+      expect(err.status).toBe(403);
+      expect(err.message).toContain(forbiddenResponse.message);
+      expect(putScope.isDone()).toBe(false);
+    });
+
+    it('Rejects with the POST error on 409 dry-run without issuing PUT when createOnly is true', async () => {
+      const conflictResponse = {
+        kind: 'Status',
+        status: 'Failure',
+        message: `configmaps "${mockConfigMap.metadata.name}" already exists`,
+        reason: 'AlreadyExists',
+        code: 409,
+      };
+      nock(baseApiUrl)
+        .post(`/clusters/${clusterName}/api/v1/namespaces/${namespace}/configmaps`)
+        .query({ dryRun: 'All' })
+        .reply(409, conflictResponse);
+
+      const putScope = nock(baseApiUrl)
+        .put(
+          `/clusters/${clusterName}/api/v1/namespaces/${namespace}/configmaps/${mockConfigMap.metadata.name}`
+        )
+        .query({ dryRun: 'All' })
+        .reply(200, modifiedConfigMap);
+
+      const err = await apiProxy
+        .apply(mockConfigMap, undefined, { dryRun: true, createOnly: true })
+        .catch(error => error);
+      expect(err.status).toBe(409);
+      expect(err.message).toContain(conflictResponse.message);
+      expect(putScope.isDone()).toBe(false);
+    });
+
     it('Successfully assigns default namespace if not given', async () => {
       const configMapWithoutNamespace = {
         ...mockConfigMap,
