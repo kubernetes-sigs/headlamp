@@ -49,13 +49,15 @@ function useAllNamespacesAuthorized(
   );
   const hasFailedChecks = authQueries.some(query => query.isError);
 
+  // React Query keeps the last result while it checks again.
+  const lastKnownAuthorized =
+    namespaces.length > 0 &&
+    !hasFailedChecks &&
+    authQueries.every(query => query.data?.status?.allowed === true);
+
   return {
-    allAuthorized:
-      enabled &&
-      namespaces.length > 0 &&
-      !hasPendingChecks &&
-      !hasFailedChecks &&
-      authQueries.every(query => query.data?.status?.allowed === true),
+    allAuthorized: enabled && !hasPendingChecks && lastKnownAuthorized,
+    lastKnownAuthorized,
     isLoading: enabled && hasPendingChecks,
   };
 }
@@ -94,15 +96,17 @@ export function ProjectDeleteButton({ project, buttonStyle }: ProjectDeleteButto
         projectNamespaces.some(namespace => namespace.metadata.name === expected)
       );
 
-  const hasCompleteNamespaceList =
-    project.namespaceDiscoveryComplete !== false &&
+  const hasLoadedNamespaceList =
     project.namespaces.length > 0 &&
     namespaceList.isSuccess &&
     !namespaceList.isLoading &&
-    !namespaceList.isFetching &&
     !namespaceList.isError &&
     !namespaceList.isPartial &&
     hasEveryExpectedNamespace;
+  const hasCompleteNamespaceList =
+    hasLoadedNamespaceList &&
+    project.namespaceDiscoveryComplete !== false &&
+    !namespaceList.isFetching;
 
   const updateAuthorization = useAllNamespacesAuthorized(
     projectNamespaces,
@@ -118,13 +122,15 @@ export function ProjectDeleteButton({ project, buttonStyle }: ProjectDeleteButto
       updateAuthorization.allAuthorized
   );
 
+  // Keep an open dialog, and its checkbox, while the list and authorization
+  // refresh. Deleting stays disabled until they are confirmed again.
+  const keepDialogOpen =
+    openDialog && hasLoadedNamespaceList && updateAuthorization.lastKnownAuthorized;
+  const canDeleteNamespaces = keepDialogOpen && deleteAuthorization.lastKnownAuthorized;
+
   // Project deletion affects every namespace, so only expose the action after
   // all target namespaces are loaded and update authorization is confirmed.
-  if (
-    !hasCompleteNamespaceList ||
-    updateAuthorization.isLoading ||
-    !updateAuthorization.allAuthorized
-  ) {
+  if (!updateAuthorization.allAuthorized && !keepDialogOpen) {
     return null;
   }
 
@@ -137,14 +143,16 @@ export function ProjectDeleteButton({ project, buttonStyle }: ProjectDeleteButto
         icon="mdi:delete"
       />
       <ProjectDeleteDialog
-        key={
-          deleteAuthorization.allAuthorized ? 'can-delete-namespaces' : 'cannot-delete-namespaces'
-        }
+        key={canDeleteNamespaces ? 'can-delete-namespaces' : 'cannot-delete-namespaces'}
         open={openDialog}
         project={project}
         onClose={() => setOpenDialog(false)}
         namespaces={projectNamespaces}
-        canDeleteNamespaces={deleteAuthorization.allAuthorized}
+        canDeleteNamespaces={canDeleteNamespaces}
+        isRefreshing={
+          !updateAuthorization.allAuthorized ||
+          (canDeleteNamespaces && !deleteAuthorization.allAuthorized)
+        }
       />
     </>
   );
