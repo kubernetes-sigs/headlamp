@@ -135,6 +135,8 @@ export interface ProductPluginRunCommands {
   clusterRegistrationProviders?: ProductClusterRegistrationProvider[];
   /** Grants these exact plugin identities the product's GitHub OAuth client. */
   githubOAuth?: boolean;
+  /** Named private main-process capabilities granted to these plugin identities. */
+  privateCapabilities?: string[];
 }
 
 /** Validated command policy for one plugin identity and inventory. */
@@ -164,6 +166,8 @@ export interface ProductPluginCommandPolicy {
   clusterRegistrationProviders: ProductClusterRegistrationProvider[];
   /** Present and true when this verified plugin identity may use GitHub OAuth. */
   githubOAuth?: boolean;
+  /** Named private main-process capabilities granted to this verified plugin identity. */
+  privateCapabilities?: string[];
 }
 
 const COMMAND_POLICY_DOCS_FILE = 'docs/development/plugins/command-capabilities.md';
@@ -599,6 +603,7 @@ export function productPluginCommandPolicies(
             'commandSets',
             'clusterRegistrationProviders',
             'githubOAuth',
+            'privateCapabilities',
           ].includes(key)
       )
     ) {
@@ -730,6 +735,27 @@ export function productPluginCommandPolicies(
         `Build manifest runCommands[${index}] cannot grant GitHub OAuth to user plugins`
       );
     }
+    if (
+      policy.privateCapabilities !== undefined &&
+      (!Array.isArray(policy.privateCapabilities) ||
+        policy.privateCapabilities.length > 16 ||
+        new Set(policy.privateCapabilities).size !== policy.privateCapabilities.length ||
+        policy.privateCapabilities.some(
+          name =>
+            typeof name !== 'string' ||
+            name.length === 0 ||
+            name.length > 64 ||
+            name === 'githubOAuth' ||
+            !/^[a-z][A-Za-z0-9._-]*$/.test(name)
+        ))
+    ) {
+      throw new Error(`Invalid build manifest runCommands[${index}].privateCapabilities`);
+    }
+    if (policy.pluginLocation === 'user' && (policy.privateCapabilities?.length ?? 0) > 0) {
+      throw new Error(
+        `Build manifest runCommands[${index}] cannot grant private capabilities to user plugins`
+      );
+    }
     for (const tool of pluginExecutables) {
       if (!parsedGrants.some(grant => grant.tool === tool)) {
         throw new Error(`Unused build manifest runCommands[${index}] plugin executable ${tool}`);
@@ -825,6 +851,9 @@ export function productPluginCommandPolicies(
           grants,
           clusterRegistrationProviders,
           ...(policy.githubOAuth === true && { githubOAuth: true }),
+          ...(policy.privateCapabilities !== undefined && {
+            privateCapabilities: [...policy.privateCapabilities],
+          }),
         });
       }
     }

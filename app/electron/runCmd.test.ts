@@ -3196,7 +3196,7 @@ describe('GitHub OAuth command-capability grant', () => {
       fs.writeFileSync(path.join(pluginRoot, bundleName, 'main.js'), source);
       return crypto.createHash('sha256').update(source).digest('hex');
     };
-    const registrations = ['oauth-plugin', 'other-plugin'].map(bundleName => ({
+    const registrations = ['oauth-plugin', 'other-plugin', 'named-only-plugin'].map(bundleName => ({
       bundleName,
       packageName: `@example/${bundleName}`,
       path: `static-plugins/${bundleName}`,
@@ -3205,6 +3205,7 @@ describe('GitHub OAuth command-capability grant', () => {
       sourceDigest: sourceDigest(bundleName),
     }));
     const invokeHandlers = new Map<string, (...args: any[]) => any>();
+    const eventHandlers = new Map<string, (...args: any[]) => any>();
     const webContentsHandlers = new Map<string, (...args: any[]) => void>();
     const webContents = {
       id: 7,
@@ -3217,7 +3218,9 @@ describe('GitHub OAuth command-capability grant', () => {
     let destroyed = false;
     const mainWindow = { webContents, on: vi.fn(), isDestroyed: () => destroyed } as any;
     const ipcMain = {
-      on: vi.fn(),
+      on: vi.fn((channel: string, handler: (...args: any[]) => any) => {
+        eventHandlers.set(channel, handler);
+      }),
       handle: vi.fn((channel: string, handler: (...args: any[]) => any) => {
         invokeHandlers.set(channel, handler);
       }),
@@ -3235,12 +3238,21 @@ describe('GitHub OAuth command-capability grant', () => {
           source: 'shipped',
           grants,
           githubOAuth: true,
+          privateCapabilities: ['exampleOAuth'],
         },
         {
           bundleName: 'other-plugin',
           packageName: '@example/other-plugin',
           source: 'shipped',
           grants,
+          privateCapabilities: ['githubOAuth'],
+        },
+        {
+          bundleName: 'named-only-plugin',
+          packageName: '@example/named-only-plugin',
+          source: 'shipped',
+          grants: [],
+          privateCapabilities: ['namedOnly'],
         },
       ],
       'https://headlamp.test/',
@@ -3257,6 +3269,7 @@ describe('GitHub OAuth command-capability grant', () => {
       capabilities,
       event,
       privateCapabilities,
+      eventHandlers,
       webContents,
       webContentsHandlers,
       destroy: () => (destroyed = true),
@@ -3266,20 +3279,45 @@ describe('GitHub OAuth command-capability grant', () => {
   it('publishes the optional grant only for the granted identity', async () => {
     const { capabilities } = await registerGrantedPlugins();
 
-    expect(capabilities).toHaveLength(2);
-    expect(capabilities[0]).toMatchObject({ bundleName: 'oauth-plugin', githubOAuth: true });
+    expect(capabilities).toHaveLength(3);
+    expect(capabilities[0]).toMatchObject({
+      bundleName: 'oauth-plugin',
+      githubOAuth: true,
+      privateCapabilities: ['exampleOAuth'],
+    });
     expect(capabilities[1]).not.toHaveProperty('githubOAuth');
+    expect(capabilities[1]).toMatchObject({ privateCapabilities: ['githubOAuth'] });
+    expect(capabilities[2]).toMatchObject({
+      bundleName: 'named-only-plugin',
+      privateCapabilities: ['namedOnly'],
+    });
+    expect(capabilities[2]).not.toHaveProperty('githubOAuth');
   });
 
   it('authorizes only the granted capability from the trusted main frame', async () => {
     const { capabilities, event, privateCapabilities, webContents } =
       await registerGrantedPlugins();
-    const [oauth, other] = capabilities.map((capability: any) => capability.capability);
+    const [oauth, other, namedOnly] = capabilities.map((capability: any) => capability.capability);
 
     expect(privateCapabilities.authorizeGitHubOAuth(event, oauth)).toBe(true);
     expect(privateCapabilities.isGitHubOAuthCapabilityLive(oauth)).toBe(true);
+    expect(privateCapabilities.authorizePrivateCapability(event, oauth, 'exampleOAuth')).toBe(true);
+    expect(privateCapabilities.isPrivateCapabilityLive(oauth, 'exampleOAuth')).toBe(true);
+    expect(privateCapabilities.authorizePrivateCapability(event, oauth, 'githubOAuth')).toBe(false);
+    expect(privateCapabilities.isPrivateCapabilityLive(oauth, 'githubOAuth')).toBe(false);
+    expect(privateCapabilities.authorizePrivateCapability(event, oauth, 'missing')).toBe(false);
     expect(privateCapabilities.authorizeGitHubOAuth(event, other)).toBe(false);
     expect(privateCapabilities.isGitHubOAuthCapabilityLive(other)).toBe(false);
+    expect(privateCapabilities.authorizePrivateCapability(event, other, 'githubOAuth')).toBe(true);
+    expect(privateCapabilities.isPrivateCapabilityLive(other, 'githubOAuth')).toBe(true);
+    expect(privateCapabilities.authorizePrivateCapability(event, namedOnly, 'namedOnly')).toBe(
+      true
+    );
+    expect(privateCapabilities.isPrivateCapabilityLive(namedOnly, 'namedOnly')).toBe(true);
+    expect(privateCapabilities.authorizeGitHubOAuth(event, namedOnly)).toBe(false);
+    expect(privateCapabilities.authorizePrivateCapability(event, other, 'exampleOAuth')).toBe(
+      false
+    );
     expect(privateCapabilities.authorizeGitHubOAuth(event, 'f'.repeat(64))).toBe(false);
     expect(privateCapabilities.authorizeGitHubOAuth(event, undefined as never)).toBe(false);
     expect(
@@ -3289,14 +3327,48 @@ describe('GitHub OAuth command-capability grant', () => {
       )
     ).toBe(false);
     expect(
+      privateCapabilities.authorizePrivateCapability(
+        { sender: webContents, senderFrame: { url: 'https://headlamp.test/' } } as any,
+        oauth,
+        'exampleOAuth'
+      )
+    ).toBe(false);
+    expect(
       privateCapabilities.authorizeGitHubOAuth(
         { sender: { id: 7 }, senderFrame: webContents.mainFrame } as any,
         oauth
       )
     ).toBe(false);
+    expect(
+      privateCapabilities.authorizePrivateCapability(
+        { sender: { id: 7 }, senderFrame: webContents.mainFrame } as any,
+        oauth,
+        'exampleOAuth'
+      )
+    ).toBe(false);
     webContents.mainFrame.url = 'https://attacker.example/';
     expect(privateCapabilities.authorizeGitHubOAuth(event, oauth)).toBe(false);
     expect(privateCapabilities.isGitHubOAuthCapabilityLive(oauth)).toBe(false);
+    expect(privateCapabilities.authorizePrivateCapability(event, oauth, 'exampleOAuth')).toBe(
+      false
+    );
+    expect(privateCapabilities.isPrivateCapabilityLive(oauth, 'exampleOAuth')).toBe(false);
+  });
+
+  it('does not turn a named-only grant into command execution permission', async () => {
+    const { capabilities, event, eventHandlers } = await registerGrantedPlugins();
+    const namedOnly = capabilities[2].capability;
+
+    await eventHandlers.get('run-command')!(event, {
+      id: 'named-only-denied',
+      command: 'examplectl',
+      args: ['list'],
+      options: {},
+      permissionSecrets: {},
+      capability: namedOnly,
+    });
+
+    expect(event.sender.send).toHaveBeenCalledWith('command-exit', 'named-only-denied', -2);
   });
 
   it.each(['main-frame navigation', 'window destruction'])(
@@ -3317,11 +3389,16 @@ describe('GitHub OAuth command-capability grant', () => {
         webContentsHandlers.get('did-start-navigation')!({}, 'https://headlamp.test/', false, true);
 
       expect(privateCapabilities.isGitHubOAuthCapabilityLive(oauth)).toBe(false);
+      expect(privateCapabilities.isPrivateCapabilityLive(oauth, 'exampleOAuth')).toBe(false);
       if (lifecycle !== 'window destruction') {
         webContents.mainFrame.url = 'https://attacker.example/';
         webContents.mainFrame.url = 'https://headlamp.test/';
         expect(privateCapabilities.authorizeGitHubOAuth(event, oauth)).toBe(false);
         expect(privateCapabilities.isGitHubOAuthCapabilityLive(oauth)).toBe(false);
+        expect(privateCapabilities.authorizePrivateCapability(event, oauth, 'exampleOAuth')).toBe(
+          false
+        );
+        expect(privateCapabilities.isPrivateCapabilityLive(oauth, 'exampleOAuth')).toBe(false);
       }
     }
   );
