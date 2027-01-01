@@ -23,6 +23,7 @@ import ConfigMap from '../../../../lib/k8s/configMap';
 import CRD from '../../../../lib/k8s/crd';
 import DeviceClass from '../../../../lib/k8s/deviceClass';
 import Gateway from '../../../../lib/k8s/gateway';
+import GatewayClass from '../../../../lib/k8s/gatewayClass';
 import HTTPRoute from '../../../../lib/k8s/httpRoute';
 import { KubeObject, KubeObjectClass } from '../../../../lib/k8s/KubeObject';
 import NetworkPolicy from '../../../../lib/k8s/networkpolicy';
@@ -42,6 +43,7 @@ import TCPRoute from '../../../../lib/k8s/tcpRoute';
 import UDPRoute from '../../../../lib/k8s/udpRoute';
 import { useNamespaces } from '../../../../redux/filterSlice';
 import { TestContext } from '../../../../test';
+import { groupGraph } from '../../graph/graphGrouping';
 import { GraphNode, Relation } from '../../graph/graphModel';
 import { makeKubeSourceId } from './graphDefinitionUtils';
 import {
@@ -566,6 +568,43 @@ describe('useGetAllRelations', () => {
       expect.arrayContaining(expectedIds)
     );
     expect(BUILT_IN_RELATION_IDS).toEqual(expect.arrayContaining(expectedIds));
+  });
+
+  it('keeps Gateways that share a GatewayClass in separate groups', () => {
+    vi.spyOn(CRD, 'useList').mockReturnValue({ items: null } as ReturnType<typeof CRD.useList>);
+    const { result } = renderUseGetAllRelations();
+    const relation = relationById(result.current, 'gateway-gatewayclass');
+    const gateways = [
+      gateway({ uid: 'gw-a', name: 'gw', namespace: 'team-a' }),
+      gateway({ uid: 'gw-b', name: 'gw', namespace: 'team-b' }),
+    ];
+    const gatewayClass = new GatewayClass(
+      {
+        metadata: { uid: 'gc', name: 'example' },
+        spec: { controllerName: 'example.io/gw' },
+      } as any,
+      'cluster-a'
+    );
+
+    const edges = gateways.map(gw => {
+      expect(relation.predicate(node(gw), node(gatewayClass))).toBe(true);
+      return {
+        ...relation.edgeAttributes?.(node(gw), node(gatewayClass)),
+        id: `${gw.metadata.uid}-gc`,
+        source: gw.metadata.uid,
+        target: gatewayClass.metadata.uid,
+      };
+    });
+    const grouped = groupGraph([...gateways, gatewayClass].map(node), edges, {
+      groupBy: 'namespace',
+      namespaces: [],
+      k8sNodes: [],
+    });
+
+    expect(grouped.nodes?.map(group => group.id)).toEqual(['Namespace-team-a', 'Namespace-team-b']);
+    expect(relation.edgeAttributes?.(node(gateways[0]), node(gatewayClass))).toEqual({
+      nonGroupingSide: 'target',
+    });
   });
 
   it('registers the scheduling relation IDs as built-in', () => {

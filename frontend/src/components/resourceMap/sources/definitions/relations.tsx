@@ -553,11 +553,14 @@ const statefulSetToLeaderWorkerSet = makeRelation(
     statefulSet.metadata.labels?.[LEADER_WORKER_SET_NAME_LABEL] === leaderWorkerSet.metadata.name
 );
 
+// Gateways of unrelated apps usually share one class, so splitting it out keeps them from
+// merging all of those apps into a single group.
 const gatewayToGatewayClass = makeRelation(
   'gateway-gatewayclass',
   Gateway,
   GatewayClass,
-  (gateway, gatewayClass) => gateway.spec?.gatewayClassName === gatewayClass.metadata.name
+  (gateway, gatewayClass) => gateway.spec?.gatewayClassName === gatewayClass.metadata.name,
+  () => ({ nonGroupingSide: 'target' })
 );
 
 // HTTPRoute, TCPRoute and UDPRoute share the same parentRefs and backendRefs
