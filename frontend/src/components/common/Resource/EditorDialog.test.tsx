@@ -29,6 +29,7 @@ const {
   mockGetCluster,
   mockLoadAll,
   mockSetModelMarkers,
+  mockValidateSchema,
   mockGetModel,
   mockTextarea,
   mockEditorInstance,
@@ -57,6 +58,7 @@ const {
     mockGetCluster: vi.fn(() => 'url-cluster'),
     mockLoadAll: vi.fn(),
     mockSetModelMarkers: vi.fn(),
+    mockValidateSchema: vi.fn(),
     mockGetModel: vi.fn(() => ({})),
     mockTextarea: textarea,
     mockEditorInstance: {
@@ -88,6 +90,10 @@ vi.mock('js-yaml', () => {
     loadAll: mockLoadAll,
   };
 });
+
+vi.mock('./crdSchemaValidation', () => ({
+  validateAgainstCRDSchema: mockValidateSchema,
+}));
 
 vi.mock('../../../lib/cluster', () => ({
   getCluster: mockGetCluster,
@@ -189,6 +195,7 @@ describe('EditorDialog', () => {
     localStorage.setItem('useSimpleEditor', 'true');
     capturedAction.current = undefined;
     mockApply.mockResolvedValue({});
+    mockValidateSchema.mockResolvedValue([]);
     mockLoadAll.mockImplementation((value: string) => {
       if (value.includes('invalid')) {
         throw new MockYAMLException('Invalid YAML', { line: 2, column: 5 });
@@ -561,6 +568,115 @@ describe('EditorDialog', () => {
       'headlamp-yaml-parse',
       []
     );
+  });
+
+  describe('CRD schema validation', () => {
+    const settle = async () => {
+      await act(async () => {
+        vi.advanceTimersByTime(500);
+      });
+    };
+
+    it('revalidates when the target cluster changes', async () => {
+      localStorage.setItem('useSimpleEditor', 'false');
+      const { rerender } = renderEditorDialog({ cluster: 'cluster-a' });
+      await settle();
+      expect(mockValidateSchema).toHaveBeenCalledWith(expect.any(String), 'cluster-a');
+      mockValidateSchema.mockClear();
+
+      rerender(
+        <TestContext>
+          <EditorDialog
+            open
+            keepMounted
+            noDialog
+            item={{ apiVersion: 'v1', kind: 'Node', metadata: { name: 'node-1' } }}
+            onClose={vi.fn()}
+            cluster="cluster-b"
+          />
+        </TestContext>
+      );
+      await settle();
+      expect(mockValidateSchema).toHaveBeenCalledWith(expect.any(String), 'cluster-b');
+      expect(mockValidateSchema).not.toHaveBeenCalledWith(expect.any(String), 'cluster-a');
+    });
+
+    it('drops results of a check started for the previous cluster', async () => {
+      localStorage.setItem('useSimpleEditor', 'false');
+      let resolveA: (value: any[]) => void = () => {};
+      mockValidateSchema.mockImplementationOnce(
+        () => new Promise<any[]>(resolve => (resolveA = resolve))
+      );
+      const { rerender } = renderEditorDialog({ cluster: 'cluster-a' });
+      await settle();
+      mockSetModelMarkers.mockClear();
+
+      rerender(
+        <TestContext>
+          <EditorDialog
+            open
+            keepMounted
+            noDialog
+            item={{ apiVersion: 'v1', kind: 'Node', metadata: { name: 'node-1' } }}
+            onClose={vi.fn()}
+            cluster="cluster-b"
+          />
+        </TestContext>
+      );
+      await act(async () => {
+        resolveA([
+          { message: 'old', startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 2 },
+        ]);
+      });
+      expect(mockSetModelMarkers).not.toHaveBeenCalledWith(
+        expect.anything(),
+        'headlamp-crd-schema',
+        expect.arrayContaining([expect.objectContaining({ message: 'old' })])
+      );
+    });
+
+    it('revalidates the restored text after Undo', async () => {
+      localStorage.setItem('useSimpleEditor', 'false');
+      renderEditorDialog();
+      await settle();
+
+      fireEvent.change(screen.getByRole('textbox', { name: /monaco-code/i }), {
+        target: { value: 'edited: true' },
+      });
+      await settle();
+      expect(mockValidateSchema).toHaveBeenCalledWith('edited: true', 'url-cluster');
+      mockValidateSchema.mockClear();
+
+      fireEvent.click(screen.getByRole('button', { name: /undo/i }));
+      await settle();
+      expect(mockValidateSchema).toHaveBeenCalledWith(
+        expect.stringContaining('node-1'),
+        'url-cluster'
+      );
+    });
+
+    it('revalidates when the item is replaced from outside', async () => {
+      localStorage.setItem('useSimpleEditor', 'false');
+      const { rerender } = renderEditorDialog();
+      await settle();
+
+      rerender(
+        <TestContext>
+          <EditorDialog
+            open
+            keepMounted
+            noDialog
+            item={{ apiVersion: 'v1', kind: 'Node', metadata: { name: 'node-2' } }}
+            onClose={vi.fn()}
+          />
+        </TestContext>
+      );
+      await settle();
+      expect(mockValidateSchema).toHaveBeenCalledWith(
+        expect.stringContaining('node-2'),
+        'url-cluster'
+      );
+    });
   });
 
   it('renders the editor textarea and action buttons with correct id and aria-controls attributes', () => {
