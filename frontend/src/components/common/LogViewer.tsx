@@ -28,6 +28,7 @@ import { useSnackbar } from 'notistack';
 import React, { ReactNode, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShortcut } from '../../lib/useShortcut';
+import { XTERM_BASE_OPTIONS } from '../../lib/xterm/options';
 import ActionButton from './ActionButton';
 import { Dialog, DialogProps } from './Dialog';
 import {
@@ -202,11 +203,10 @@ export function LogViewer(props: LogViewerProps) {
       searchAddonRef.current = new SearchAddon();
 
       const xterm = new XTerminal({
+        ...XTERM_BASE_OPTIONS,
         cursorStyle: 'bar',
-        scrollback: 10000,
         rows: 30, // initial rows before fit
         lineHeight: 1.21,
-        allowProposedApi: true,
         theme: xtermThemeRef.current,
       });
       // xterm's clear() keeps the cursor's line and any writes it has queued. Logs can end without
