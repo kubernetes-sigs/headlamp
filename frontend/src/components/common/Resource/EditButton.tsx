@@ -50,9 +50,16 @@ interface EditButtonProps {
   afterConfirm?: () => void;
 }
 
+// What the API server says when a JSON Patch can't be applied to the current object,
+// e.g. when one of our list `test` ops fails because the list changed meanwhile.
+const PATCH_NOT_APPLICABLE_MESSAGE =
+  'the server rejected our request due to an error in our request';
+
 function makeErrorMessage(err: any, t: TFunction) {
   const status = err?.status;
-  if (status === 409) {
+  const patchNotApplicable =
+    status === 422 && String(err?.message ?? '').includes(PATCH_NOT_APPLICABLE_MESSAGE);
+  if (status === 409 || patchNotApplicable) {
     return t(
       'translation|This resource was modified by another process. Close the editor, review the latest version, and reapply your changes.'
     );
@@ -156,17 +163,24 @@ function EditorActivityContent({
   // resourceVersion changes or when the watch first resolves (watchedItem null -> set,
   // even at the same version) — so the editor renders the live object and EditorDialog
   // re-evaluates its conflict check on real updates rather than on every watch tick.
-  const editorItem = React.useMemo(
-    () => watched.getEditableObject() as KubeObjectInterface,
+  // `editorSource` is the whole object behind `editorItem`, which leaves out the class's
+  // `readOnlyFields`.
+  const [editorItem, editorSource] = React.useMemo(
+    () => [
+      watched.getEditableObject() as KubeObjectInterface,
+      watched.jsonData as KubeObjectInterface,
+    ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [watchedVersion, Boolean(watchedItem)]
   );
 
-  // Keep the patch baseline tied to the fetched object the user started editing.
-  // Later watch updates must not rebase unsaved edits onto a different server version.
-  const originalItemRef = React.useRef<KubeObjectInterface>(
-    normalizeBaselineForPatch(item.getEditableObject() as KubeObjectInterface)
-  );
+  // Keep the patch baseline tied to the object the editor opens with, which can be a
+  // newer watched version than `item`. Later watch updates must not rebase unsaved
+  // edits onto a different server version.
+  const originalItemRef = React.useRef<KubeObjectInterface>(normalizeBaselineForPatch(editorItem));
+  // The whole server object the baseline was taken from. The patch checks lists against
+  // the server's object, so it needs any read-only fields the baseline leaves out.
+  const serverItemRef = React.useRef<KubeObjectInterface>(editorSource);
 
   async function updateFunc(newItem: KubeObjectInterface) {
     if (identityGeneration !== getClusterIdentityGeneration(item.cluster)) {
@@ -176,11 +190,12 @@ function EditorActivityContent({
 
     const original = originalItemRef.current;
     try {
-      await item.patchUpdate(original, newItem);
+      const updated = await item.patchUpdate(original, newItem, serverItemRef.current);
       // Use a normalized clone of the modified object (what the editor shows)
       // as the new baseline, not the server response which includes
       // server-managed fields the editor may not display.
       originalItemRef.current = normalizeBaselineForPatch(newItem);
+      serverItemRef.current = updated;
       Activity.close(activityId);
     } catch (err) {
       Activity.update(activityId, { minimized: false });
@@ -192,14 +207,25 @@ function EditorActivityContent({
   const applyFunc = React.useCallback(updateFunc, [item, activityId, identityGeneration, t]);
 
   // Called when the user discards their edits via "Undo Changes" while a conflict
-  // warning is showing — rebase the patch baseline to match, so a subsequent edit +
+  // warning is showing, or when the editor picks up a newer version before the user
+  // has typed anything. Rebase the patch baseline to match, so a subsequent edit +
   // save diffs against the version the editor now shows rather than the stale one.
   // Never called while the user's unsaved edits are being preserved (no Undo click),
   // so a plain "keep editing through the warning" save still diffs against the
   // version the user actually started from.
-  const handleBaselineAccepted = React.useCallback((rebasedItem: KubeObjectInterface) => {
-    originalItemRef.current = normalizeBaselineForPatch(rebasedItem);
-  }, []);
+  // The editor only rebases onto the version it shows, so `editorSource` is that version's
+  // whole object. If the versions don't match, fall back to the rebased object itself.
+  // A rebased object without a version (hidden by `readOnlyFields`) is the shown one.
+  const handleBaselineAccepted = React.useCallback(
+    (rebasedItem: KubeObjectInterface) => {
+      originalItemRef.current = normalizeBaselineForPatch(rebasedItem);
+      const rebasedVersion = rebasedItem.metadata?.resourceVersion;
+      const sameVersion =
+        !rebasedVersion || editorSource?.metadata?.resourceVersion === rebasedVersion;
+      serverItemRef.current = sameVersion ? editorSource : rebasedItem;
+    },
+    [editorSource]
+  );
 
   const handleSave = React.useCallback(
     (items: KubeObjectInterface[]) => {

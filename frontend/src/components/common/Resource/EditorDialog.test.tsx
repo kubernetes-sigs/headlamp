@@ -430,6 +430,93 @@ describe('EditorDialog', () => {
     expect(onBaselineAccepted).toHaveBeenCalledTimes(1);
   });
 
+  it('calls onBaselineAccepted when the editor picks up a newer version before any edits', () => {
+    const onBaselineAccepted = vi.fn();
+    const props = {
+      open: true,
+      keepMounted: true,
+      noDialog: true,
+      onClose: vi.fn(),
+      onSave: vi.fn<(...args: any[]) => void>(),
+      onBaselineAccepted,
+    };
+    const initialItem = {
+      apiVersion: 'v1',
+      kind: 'ConfigMap',
+      metadata: { name: 'my-config', resourceVersion: '1' },
+      data: { key1: 'value1' },
+    };
+
+    const { rerender } = render(
+      <TestContext>
+        <EditorDialog {...props} item={initialItem} />
+      </TestContext>
+    );
+    expect(onBaselineAccepted).not.toHaveBeenCalled();
+
+    const newerItem = {
+      ...initialItem,
+      metadata: { name: 'my-config', resourceVersion: '2' },
+      data: { key0: 'added', key1: 'value1' },
+    };
+    act(() => {
+      rerender(
+        <TestContext>
+          <EditorDialog {...props} item={newerItem} />
+        </TestContext>
+      );
+    });
+
+    // The editor silently shows the newer version, so a later save has to be
+    // diffed against it rather than the version the editor was opened with.
+    expect(onBaselineAccepted).toHaveBeenCalledTimes(1);
+    expect(onBaselineAccepted).toHaveBeenCalledWith(newerItem);
+  });
+
+  it('calls onBaselineAccepted for newer content when the item has no resourceVersion', () => {
+    const onBaselineAccepted = vi.fn();
+    const props = {
+      open: true,
+      keepMounted: true,
+      noDialog: true,
+      onClose: vi.fn(),
+      onSave: vi.fn<(...args: any[]) => void>(),
+      onBaselineAccepted,
+    };
+    // A class whose `readOnlyFields` hides `metadata.resourceVersion`.
+    const initialItem = {
+      apiVersion: 'v1',
+      kind: 'Pod',
+      metadata: { name: 'my-pod' },
+      spec: { containers: [{ name: 'app' }] },
+    };
+
+    const { rerender } = render(
+      <TestContext>
+        <EditorDialog {...props} item={initialItem} />
+      </TestContext>
+    );
+    expect(onBaselineAccepted).not.toHaveBeenCalled();
+
+    const newerItem = {
+      ...initialItem,
+      spec: { containers: [{ name: 'app' }, { name: 'sidecar' }] },
+    };
+    act(() => {
+      rerender(
+        <TestContext>
+          <EditorDialog {...props} item={newerItem} />
+        </TestContext>
+      );
+    });
+
+    expect(
+      (screen.getByRole('textbox', { name: /code$/i }) as HTMLTextAreaElement).value
+    ).toContain('sidecar');
+    expect(onBaselineAccepted).toHaveBeenCalledTimes(1);
+    expect(onBaselineAccepted).toHaveBeenCalledWith(newerItem);
+  });
+
   it('does not call onBaselineAccepted when Undo discards a plain edit with no external conflict', () => {
     const onBaselineAccepted = vi.fn();
     renderEditorDialog({ onSave: vi.fn<(...args: any[]) => void>(), onBaselineAccepted });
@@ -447,6 +534,7 @@ describe('EditorDialog', () => {
   });
 
   it('clears the warning when the server-side change matches what the user already typed', () => {
+    const onBaselineAccepted = vi.fn();
     const initialItem = {
       apiVersion: 'v1',
       kind: 'ConfigMap',
@@ -463,6 +551,7 @@ describe('EditorDialog', () => {
           item={initialItem}
           onClose={vi.fn()}
           onSave={vi.fn<(...args: any[]) => void>()}
+          onBaselineAccepted={onBaselineAccepted}
         />
       </TestContext>
     );
@@ -493,6 +582,7 @@ describe('EditorDialog', () => {
             item={newItem}
             onClose={vi.fn()}
             onSave={vi.fn<(...args: any[]) => void>()}
+            onBaselineAccepted={onBaselineAccepted}
           />
         </TestContext>
       );
@@ -501,6 +591,10 @@ describe('EditorDialog', () => {
     // No warning: once the baseline is rebased onto the latest version, the user's
     // content no longer differs from it, so there's nothing left to protect.
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    // The save baseline moves to the latest version too, so the next save isn't diffed
+    // against the old one.
+    expect(onBaselineAccepted).toHaveBeenCalledTimes(1);
+    expect(onBaselineAccepted).toHaveBeenCalledWith(newItem);
   });
 
   it('cancels pending validation when undo restores the original content', () => {
