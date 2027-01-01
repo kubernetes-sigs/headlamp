@@ -24,12 +24,34 @@ const ReleaseNotesModal = React.lazy(() => import('./ReleaseNotesModal'));
 /** Releases used when the desktop build does not name its own repository. */
 const defaultReleaseRepository = 'kinvolk/headlamp';
 
-function getAppVersion() {
-  return localStorage.getItem('app_version');
+function getAppVersion(): string | null {
+  try {
+    return localStorage.getItem('app_version');
+  } catch (error) {
+    console.warn('Failed to read app_version from localStorage:', error);
+    return null;
+  }
 }
 
-function setAppVersion(value: string) {
-  localStorage.setItem('app_version', value);
+function setAppVersion(value: string): void {
+  try {
+    localStorage.setItem('app_version', value);
+  } catch (error) {
+    console.warn('Failed to store app_version in localStorage:', error);
+  }
+}
+
+function getIsUpdateCheckingDisabled(): boolean {
+  try {
+    const rawValue = localStorage.getItem('disable_update_check');
+    if (!rawValue) {
+      return false;
+    }
+    return Boolean(JSON.parse(rawValue));
+  } catch (error) {
+    console.warn('Failed to read disable_update_check from localStorage:', error);
+    return false;
+  }
 }
 
 /**
@@ -39,6 +61,7 @@ function setAppVersion(value: string) {
 export default function ReleaseNotes() {
   const [releaseNotes, setReleaseNotes] = React.useState<string>('');
   const [releaseNotesRepository, setReleaseNotesRepository] = React.useState<string>();
+  const [releaseNotesAppVersion, setReleaseNotesAppVersion] = React.useState<string | null>(null);
   const [releaseDownloadURL, setReleaseDownloadURL] = React.useState<string | null>(null);
   const [updateVersions, setUpdateVersions] = React.useState<{ current: string; latest: string }>();
   const [fetchingRelease, setFetchingRelease] = React.useState<boolean>(false);
@@ -196,6 +219,7 @@ export default function ReleaseNotes() {
               // set when they show it.
               if (releaseNotes) {
                 setReleaseNotesRepository(config.releaseRepository);
+                setReleaseNotesAppVersion(currentBuildAppVersion);
                 setReleaseNotes(releaseNotes);
               }
             } catch (error) {
@@ -208,9 +232,7 @@ export default function ReleaseNotes() {
             }
           }
 
-          const isUpdateCheckingDisabled = JSON.parse(
-            localStorage.getItem('disable_update_check') || 'false'
-          );
+          const isUpdateCheckingDisabled = getIsUpdateCheckingDisabled();
           if (!isUpdateCheckingDisabled && !fetchingRelease && !skipFetch) {
             fetchRelease();
           }
@@ -250,7 +272,7 @@ export default function ReleaseNotes() {
           <ReleaseNotesModal
             releaseNotes={releaseNotes}
             releaseRepository={releaseNotesRepository}
-            appVersion={getAppVersion()}
+            appVersion={releaseNotesAppVersion ?? getAppVersion()}
             onClose={() => setReleaseNotes('')}
           />
         </React.Suspense>
