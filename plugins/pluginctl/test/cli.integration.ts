@@ -578,12 +578,11 @@ test('an empty successful bulk configuration exits zero', () => {
   run(['install', '--config', config, '--folderName', path.join(directory, 'installed')]);
 });
 
-test('watches config changes and shuts down on SIGINT', async () => {
-  const config = path.join(directory, 'plugins.json');
-  fs.writeFileSync(config, JSON.stringify({ plugins: [] }));
+function watchConfig(config: string, nodeArgs: string[] = []) {
   const child = spawn(
     process.execPath,
     [
+      ...nodeArgs,
       cli,
       'install',
       '--config',
@@ -619,14 +618,28 @@ test('watches config changes and shuts down on SIGINT', async () => {
     output += chunk;
   });
 
-  const waitFor = async (expected: string): Promise<void> => {
+  const waitFor = async (expected: string, count = 1): Promise<void> => {
     const deadline = Date.now() + 15000;
-    while (!output.includes(expected)) {
+    while (output.split(expected).length <= count) {
       if (child.exitCode !== null) throw new Error(output);
       if (Date.now() > deadline) throw new Error(`Timed out waiting for ${expected}\n${output}`);
       await new Promise(resolve => setTimeout(resolve, 25));
     }
   };
+
+  // The child runs inside the temp directory, so wait for it before cleanup.
+  const stop = async (): Promise<void> => {
+    const closed = new Promise(resolve => child.once('close', resolve));
+    if (child.kill('SIGINT')) await closed;
+  };
+
+  return { child, waitFor, stop, output: () => output };
+}
+
+test('watches config changes and shuts down on SIGINT', async () => {
+  const config = path.join(directory, 'plugins.json');
+  fs.writeFileSync(config, JSON.stringify({ plugins: [] }));
+  const { child, waitFor, output } = watchConfig(config);
 
   try {
     await waitFor(`Watching ${config}`);
@@ -648,12 +661,120 @@ test('watches config changes and shuts down on SIGINT', async () => {
   );
   if (process.platform === 'win32') {
     assert.equal(result.signal, 'SIGINT');
-    assert.equal(result.code, null, output);
+    assert.equal(result.code, null, output());
   } else {
     assert.equal(result.signal, null);
-    assert.equal(result.code, 0, output);
+    assert.equal(result.code, 0, output());
   }
   if (process.platform !== 'win32') {
-    assert.match(output, /Stopping config file watch/);
+    assert.match(output(), /Stopping config file watch/);
+  }
+});
+
+test('keeps reinstalling after the config file is replaced', async () => {
+  const config = path.join(directory, 'plugins.json');
+  fs.writeFileSync(config, JSON.stringify({ plugins: [] }));
+  const { waitFor, stop } = watchConfig(config);
+
+  try {
+    await waitFor(`Watching ${config}`);
+    for (const update of [1, 2]) {
+      const next = path.join(directory, 'plugins.json.next');
+      fs.writeFileSync(next, JSON.stringify({ plugins: [] }) + ' '.repeat(update));
+      fs.renameSync(next, config);
+      await waitFor('Plugins reinstalled successfully', update);
+    }
+  } finally {
+    await stop();
+  }
+});
+
+// Kubernetes mounts a ConfigMap as plugins.json -> ..data/plugins.json and
+// updates it by pointing the ..data symlink at a new directory.
+test(
+  'keeps reinstalling across Kubernetes ConfigMap updates',
+  { skip: process.platform === 'win32' && 'creating symlinks needs extra rights on Windows' },
+  async () => {
+    const mount = path.join(directory, 'config');
+    fs.mkdirSync(mount);
+    const publish = (version: number) => {
+      const data = path.join(mount, `..v${version}`);
+      fs.mkdirSync(data);
+      fs.writeFileSync(
+        path.join(data, 'plugins.json'),
+        JSON.stringify({ plugins: [] }) + ' '.repeat(version)
+      );
+      fs.symlinkSync(`..v${version}`, path.join(mount, '..data_tmp'));
+      fs.renameSync(path.join(mount, '..data_tmp'), path.join(mount, '..data'));
+      fs.rmSync(path.join(mount, `..v${version - 1}`), { recursive: true, force: true });
+    };
+    publish(0);
+    const config = path.join(mount, 'plugins.json');
+    fs.symlinkSync('..data/plugins.json', config);
+    const { waitFor, stop } = watchConfig(config);
+
+    try {
+      await waitFor(`Watching ${config}`);
+      for (const update of [1, 2, 3]) {
+        publish(update);
+        await waitFor('Plugins reinstalled successfully', update);
+      }
+    } finally {
+      await stop();
+    }
+  }
+);
+
+test('installs once a config file missing at startup appears', async () => {
+  const config = path.join(directory, 'plugins.json');
+  const { waitFor, stop, output } = watchConfig(config);
+
+  try {
+    await waitFor(`Watching ${config}`);
+    assert.match(output(), /Configuration file not found/);
+    fs.writeFileSync(config, JSON.stringify({ plugins: [] }));
+    await waitFor('Plugins reinstalled successfully');
+  } finally {
+    await stop();
+  }
+});
+
+test('reinstalls when the config changes during the first install', async () => {
+  const config = path.join(directory, 'plugins.json');
+  fs.writeFileSync(
+    config,
+    JSON.stringify({
+      plugins: [
+        { name: 'example', source: 'https://artifacthub.io/packages/headlamp/example/example' },
+      ],
+    })
+  );
+  // Hold the first install open until the change to the config is reported.
+  const release = path.join(directory, 'release');
+  const preload = path.join(directory, 'fetch-held.cjs');
+  fs.writeFileSync(
+    preload,
+    [
+      `const fs = require('node:fs');`,
+      `global.fetch = async () => {`,
+      `  console.log('Fixture fetch started');`,
+      `  while (!fs.existsSync(${JSON.stringify(release)})) {`,
+      `    await new Promise(resolve => setTimeout(resolve, 25));`,
+      `  }`,
+      `  throw new Error('Fixture metadata failure');`,
+      `};`,
+    ].join('\n')
+  );
+  const { waitFor, stop, output } = watchConfig(config, ['--require', preload]);
+
+  try {
+    await waitFor('Fixture fetch started');
+    fs.writeFileSync(config, JSON.stringify({ plugins: [] }));
+    await waitFor('Config file changed');
+    assert.ok(!output().includes(`Watching ${config}`), output());
+    fs.writeFileSync(release, '');
+    await waitFor('Plugins reinstalled successfully');
+  } finally {
+    await stop();
   }
 });
