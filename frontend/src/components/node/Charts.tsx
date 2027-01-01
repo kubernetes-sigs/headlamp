@@ -30,6 +30,10 @@ interface UsageBarChartProps {
   noMetrics?: boolean;
 }
 
+function formatResourceAmount(value: number, resourceType: keyof KubeMetrics['usage']) {
+  return Number.isFinite(value) && value >= 0 ? getResourceStr(value, resourceType) : '-';
+}
+
 export function UsageBarChart(props: UsageBarChartProps) {
   const { node, nodeMetrics, resourceType, noMetrics = false } = props;
   const { t } = useTranslation(['translation']);
@@ -47,17 +51,18 @@ export function UsageBarChart(props: UsageBarChartProps) {
   ];
 
   function tooltipFunc() {
+    const percentStr = getPercentStr(used, capacity);
     return (
       <Typography>
-        {getResourceStr(used, resourceType)} of {getResourceStr(capacity, resourceType)} (
-        {getPercentStr(used, capacity)})
+        {formatResourceAmount(used, resourceType)} of {formatResourceAmount(capacity, resourceType)}
+        {percentStr ? ` (${percentStr})` : ''}
       </Typography>
     );
   }
 
   return noMetrics ? (
     <>
-      <Typography display="inline">{getResourceStr(capacity, resourceType)}</Typography>
+      <Typography display="inline">{formatResourceAmount(capacity, resourceType)}</Typography>
       <TooltipIcon>{t('translation|Install the metrics-server to get usage data.')}</TooltipIcon>
     </>
   ) : (
