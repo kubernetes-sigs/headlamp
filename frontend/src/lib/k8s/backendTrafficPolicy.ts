@@ -120,6 +120,10 @@ class BackendTrafficPolicy extends KubeObject<KubeBackendTrafficPolicy> {
   static get pluralName() {
     return 'xbackendtrafficpolicies';
   }
+
+  static get listRoute() {
+    return 'backendtrafficpolicies';
+  }
 }
 
 export default BackendTrafficPolicy;
