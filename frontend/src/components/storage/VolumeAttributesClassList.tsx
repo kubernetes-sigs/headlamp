@@ -30,6 +30,7 @@ export default function VolumeAttributesClassList() {
       resourceClass={VolumeAttributesClass}
       columns={[
         'name',
+        'cluster',
         {
           id: 'driverName',
           label: t('Driver Name'),

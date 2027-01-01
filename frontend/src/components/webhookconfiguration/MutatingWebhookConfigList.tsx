@@ -27,6 +27,7 @@ export default function MutatingWebhookConfigurationList() {
       resourceClass={MutatingWebhookConfiguration}
       columns={[
         'name',
+        'cluster',
         {
           id: 'webhooks',
           label: t('Webhooks'),

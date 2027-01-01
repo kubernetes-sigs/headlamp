@@ -87,6 +87,7 @@ export default function ClassList() {
       resourceClass={StorageClass}
       columns={[
         'name',
+        'cluster',
         {
           id: 'provisioner',
           label: t('Provisioner'),
