@@ -36,8 +36,16 @@ export const POD_GROUP_DUMMY_DATA: KubePodGroup[] = [
       priority: 1000,
       preemptionPolicy: 'PreemptLowerPriority',
       schedulingConstraints: { topology: [{ key: 'kubernetes.io/hostname' }] },
+      resourceClaims: [
+        { name: 'shared-gpus', resourceClaimTemplateName: 'gang-gpus' },
+        { name: 'dataset-cache', resourceClaimName: 'training-dataset-cache' },
+        { name: 'scratch', resourceClaimTemplateName: 'scratch-nvme' },
+      ],
     },
     status: {
+      resourceClaimStatuses: [
+        { name: 'shared-gpus', resourceClaimName: 'training-job-workers-shared-gpus-x7k2p' },
+      ],
       conditions: [
         {
           type: 'PodGroupScheduled',

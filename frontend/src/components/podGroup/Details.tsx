@@ -19,6 +19,7 @@ import { useParams } from 'react-router-dom';
 import PodGroup from '../../lib/k8s/podGroup';
 import Link from '../common/Link';
 import { ConditionsSection, DetailsGrid } from '../common/Resource';
+import PodGroupResourceClaimsSection from './ResourceClaimsSection';
 
 export default function PodGroupDetails(props: {
   name?: string;
@@ -119,7 +120,15 @@ export default function PodGroupDetails(props: {
           },
         ]
       }
-      extraSections={item => item && [<ConditionsSection resource={item?.jsonData} />]}
+      extraSections={item =>
+        item && [
+          <ConditionsSection resource={item?.jsonData} />,
+          // Only groups with claims get the section, so other groups keep their layout.
+          ...(item.resourceClaims.length > 0
+            ? [<PodGroupResourceClaimsSection podGroup={item} />]
+            : []),
+        ]
+      }
     />
   );
 }
