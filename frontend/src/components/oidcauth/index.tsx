@@ -15,7 +15,7 @@
  */
 
 import Typography from '@mui/material/Typography';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { useHistory, useLocation } from 'react-router-dom';
@@ -24,6 +24,9 @@ import { createRouteURL } from '../../lib/router/createRouteURL';
 import { setConfig } from '../../redux/configSlice';
 import { useTypedSelector } from '../../redux/hooks';
 import { AUTH_STATUS_KEY } from './constants';
+
+const STORAGE_ERROR_MESSAGE =
+  'Unable to access browser storage to complete authentication. Please enable cookies and storage in your browser settings and try again.';
 
 const handledAuthUrls = new Set<string>();
 
@@ -40,34 +43,60 @@ function OIDCAuth() {
   const params = new URLSearchParams(search);
   const cluster = params.get('cluster');
   const { t } = useTranslation();
+  const [runtimeStorageError, setRuntimeStorageError] = useState<{
+    search: string;
+    message: string;
+  } | null>(null);
 
   // Set by the backend when the login was started from OauthPopup. Not derived from
   // window.opener, which an IdP's Cross-Origin-Opener-Policy can sever.
   const isPopup = params.get('popup') === 'true';
   const storageError = useMemo(() => {
-    if (!cluster || isPopup) {
+    if (!cluster) {
       return null;
     }
     try {
-      sessionStorage.setItem(`oidc-login-attempted.${cluster}`, 'true');
+      if (isPopup) {
+        const probeKey = `oidc-storage-check.${cluster}`;
+        localStorage.setItem(probeKey, 'true');
+        localStorage.removeItem(probeKey);
+      } else {
+        sessionStorage.setItem(`oidc-login-attempted.${cluster}`, 'true');
+      }
       return null;
     } catch {
-      return t(
-        'Unable to access browser storage to complete authentication. Please enable cookies and storage in your browser settings and try again.'
-      );
+      return t(STORAGE_ERROR_MESSAGE);
     }
   }, [cluster, isPopup, t]);
 
+  const effectiveStorageError =
+    storageError ?? (runtimeStorageError?.search === search ? runtimeStorageError.message : null);
+
   useEffect(() => {
-    if (storageError || !cluster || handledAuthUrls.has(search)) {
+    if (effectiveStorageError || !cluster || handledAuthUrls.has(search)) {
       return;
     }
 
-    handledAuthUrls.add(search);
+    let cancelled = false;
 
     if (isPopup) {
-      localStorage.setItem(AUTH_STATUS_KEY, 'success');
+      try {
+        localStorage.setItem(AUTH_STATUS_KEY, 'success');
+      } catch (e) {
+        console.error('Failed to persist auth status in localStorage', e);
+        const message = t(STORAGE_ERROR_MESSAGE);
+        queueMicrotask(() => {
+          if (!cancelled) {
+            setRuntimeStorageError(prev => (prev?.search === search ? prev : { search, message }));
+          }
+        });
+        return () => {
+          cancelled = true;
+        };
+      }
     }
+
+    handledAuthUrls.add(search);
 
     if (clusters?.[cluster] && clusters[cluster].useToken !== false) {
       const updatedClusters = {
@@ -103,12 +132,16 @@ function OIDCAuth() {
 
       history.replace(returnUrl);
     }
-  }, [cluster, clusters, dispatch, history, isPopup, search, storageError]);
 
-  if (storageError) {
+    return () => {
+      cancelled = true;
+    };
+  }, [cluster, clusters, dispatch, effectiveStorageError, history, isPopup, search, t]);
+
+  if (effectiveStorageError) {
     return (
       <Typography color="error" role="alert">
-        {storageError}
+        {effectiveStorageError}
       </Typography>
     );
   }
