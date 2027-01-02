@@ -287,6 +287,24 @@ describe('Pod class', () => {
       expect(pod.getHealth()).toBe('failed');
     });
 
+    it.each([
+      'ImageInspectError',
+      'RegistryUnavailable',
+      'SignatureValidationFailed',
+      'ErrSecurityProfilePull',
+      'SecurityProfilePullBackOff',
+      'SecurityProfileRejected',
+      'PreCreateHookError',
+      'PreStartHookError',
+      'PostStartHookError',
+    ])('classifies a Pending pod with a container waiting on %s as failed', reason => {
+      const pod = makePod({
+        phase: 'Pending',
+        containerStatuses: [{ name: 'c', state: { waiting: { reason } } }],
+      });
+      expect(pod.getHealth()).toBe('failed');
+    });
+
     it('classifies a terminated container with a non-zero exitCode and empty reason as failed', () => {
       const pod = makePod({
         phase: 'Pending',

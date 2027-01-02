@@ -55,6 +55,9 @@ function getPodStatus(pod: Pod) {
     } else {
       status = 'warning';
     }
+  } else if (phase === 'Pending' && pod.getHealth() === 'failed') {
+    // The pod cannot start, e.g. because of an ImagePullBackOff or a failing init container.
+    status = 'warning';
   }
 
   return status;
