@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-import type { BrowserWindow } from 'electron';
+import type { BrowserWindow, MenuItem, MenuItemConstructorOptions } from 'electron';
 import { describe, expect, it, vi } from 'vitest';
-import { AppMenu, menusToTemplate } from './menu';
+import { AppMenu, menusToTemplate, updateNavigationMenuItems } from './menu';
 
 /** The URL the app window is started with in these tests. */
 const START_URL = 'file:///opt/Headlamp/resources/frontend/index.html';
@@ -28,6 +28,9 @@ function setup(mainWindow: BrowserWindow | null = null) {
     openAboutDialog: vi.fn(),
     adjustZoom: vi.fn(),
     setZoom: vi.fn(),
+    goHome: vi.fn(),
+    goBack: vi.fn(),
+    goForward: vi.fn(),
   };
 
   return {
@@ -82,6 +85,30 @@ describe('menusToTemplate', () => {
     reset.click?.({} as never, {} as never, {} as never);
 
     expect(actions.setZoom).toHaveBeenCalledWith(1);
+  });
+
+  it.each([
+    ['original-home-screen', 'goHome'],
+    ['original-back', 'goBack'],
+    ['original-forward', 'goForward'],
+  ] as const)('restores the %s action', (id, action) => {
+    const { actions, convert } = setup();
+    const [navigate] = convert([{ id: 'original-navigate', submenu: [{ id }] }]);
+    const [item] = navigate.submenu as MenuItemConstructorOptions[];
+
+    item.click?.({} as never, {} as never, {} as never);
+
+    expect(actions[action]).toHaveBeenCalledOnce();
+  });
+
+  it('opens the URL a plugin sets on a navigation item', () => {
+    const { actions, convert } = setup();
+    const [home] = convert([{ id: 'original-home-screen', url: 'https://headlamp.dev' }]);
+
+    home.click?.({} as never, {} as never, {} as never);
+
+    expect(actions.openExternal).toHaveBeenCalledWith('https://headlamp.dev');
+    expect(actions.goHome).not.toHaveBeenCalled();
   });
 
   it('loads app URLs in the app window', async () => {
@@ -154,5 +181,43 @@ describe('menusToTemplate', () => {
       );
     });
     consoleError.mockRestore();
+  });
+});
+
+describe('updateNavigationMenuItems', () => {
+  function setupMenu(ids: string[]) {
+    const items = new Map(ids.map(id => [id, { id, enabled: false } as MenuItem]));
+    return { items, menu: { getMenuItemById: (id: string) => items.get(id) ?? null } };
+  }
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])('follows the history when back is %s and forward is %s', (canGoBack, canGoForward) => {
+    const { items, menu } = setupMenu(['original-back', 'original-forward']);
+
+    updateNavigationMenuItems(menu, {
+      canGoBack: () => canGoBack,
+      canGoForward: () => canGoForward,
+    });
+
+    expect(items.get('original-back')?.enabled).toBe(canGoBack);
+    expect(items.get('original-forward')?.enabled).toBe(canGoForward);
+  });
+
+  it('disables the items when there is no window', () => {
+    const { items, menu } = setupMenu(['original-back', 'original-forward']);
+    items.forEach(item => (item.enabled = true));
+
+    updateNavigationMenuItems(menu, undefined);
+
+    expect([...items.values()].map(item => item.enabled)).toEqual([false, false]);
+  });
+
+  it('ignores items that plugins removed and a missing menu', () => {
+    const history = { canGoBack: () => true, canGoForward: () => true };
+
+    expect(() => updateNavigationMenuItems(setupMenu([]).menu, history)).not.toThrow();
+    expect(() => updateNavigationMenuItems(null, history)).not.toThrow();
   });
 });

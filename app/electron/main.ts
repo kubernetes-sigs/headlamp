@@ -69,7 +69,7 @@ import {
   spawnBackendWithManagedPolicy,
 } from './managedPolicy';
 import MCPClient from './mcp/MCPClient';
-import { AppMenu, menusToTemplate } from './menu';
+import { AppMenu, menusToTemplate, updateNavigationMenuItems } from './menu';
 import { filterUserOwnedPids } from './ownedProcesses';
 import { PluginManagerEventListeners } from './pluginManagerIpc';
 import { readProtocolScheme } from './protocol';
@@ -735,9 +735,6 @@ function getDefaultAppMenu(): AppMenu[] {
           label: i18n.t('Go to Home'),
           role: 'homescreen',
           id: 'original-home-screen',
-          click: () => {
-            mainWindow?.loadURL(startUrl);
-          },
         },
         {
           label: i18n.t('Go Back'),
@@ -745,9 +742,6 @@ function getDefaultAppMenu(): AppMenu[] {
           id: 'original-back',
           accelerator: getAcceleratorForPlatform('left'),
           enabled: false,
-          click: () => {
-            mainWindow?.webContents.goBack();
-          },
         },
         {
           label: i18n.t('Go Forward'),
@@ -755,9 +749,6 @@ function getDefaultAppMenu(): AppMenu[] {
           id: 'original-forward',
           accelerator: getAcceleratorForPlatform('right'),
           enabled: false,
-          click: () => {
-            mainWindow?.webContents.goForward();
-          },
         },
       ],
     },
@@ -839,6 +830,11 @@ function setMenu(appWindow: BrowserWindow | null, newAppMenu: AppMenu[] = []) {
         openAboutDialog: () => appWindow?.webContents.send('open-about-dialog'),
         adjustZoom,
         setZoom,
+        goHome: () => {
+          mainWindow?.loadURL(startUrl);
+        },
+        goBack: () => mainWindow?.webContents.navigationHistory.goBack(),
+        goForward: () => mainWindow?.webContents.navigationHistory.goForward(),
       }) || [];
     menu = Menu.buildFromTemplate(menuTemplate);
   } catch (e) {
@@ -847,6 +843,8 @@ function setMenu(appWindow: BrowserWindow | null, newAppMenu: AppMenu[] = []) {
   }
 
   currentMenu = appMenu;
+  // The template doesn't know the navigation history, so set the state of its items here.
+  updateNavigationMenuItems(menu, appWindow?.webContents.navigationHistory);
   Menu.setApplicationMenu(menu);
 }
 
@@ -1310,18 +1308,14 @@ function startElectron() {
       return { action: 'deny' };
     });
 
-    mainWindow.webContents.on('did-start-navigation', () => {
-      const navigateMenu = Menu.getApplicationMenu()?.getMenuItemById('original-navigate')?.submenu;
-      const goBackMenu = navigateMenu?.getMenuItemById('original-back');
-      if (!!goBackMenu) {
-        goBackMenu.enabled = mainWindow?.webContents.canGoBack() || false;
-      }
-
-      const goForwardMenu = navigateMenu?.getMenuItemById('original-forward');
-      if (!!goForwardMenu) {
-        goForwardMenu.enabled = mainWindow?.webContents.canGoForward() || false;
-      }
-    });
+    // Update once the navigation is done, as the history doesn't include the new page before.
+    const updateNavigationMenu = () =>
+      updateNavigationMenuItems(
+        Menu.getApplicationMenu(),
+        mainWindow?.webContents.navigationHistory
+      );
+    mainWindow.webContents.on('did-navigate', updateNavigationMenu);
+    mainWindow.webContents.on('did-navigate-in-page', updateNavigationMenu);
 
     mainWindow.webContents.on('did-finish-load', () => {
       scheduleApplyZoom(true);
