@@ -26,6 +26,7 @@ import * as yaml from 'js-yaml';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelectedClusters } from '../../../lib/k8s';
+import ConfigMap from '../../../lib/k8s/configMap';
 import CronJob from '../../../lib/k8s/cronJob';
 import DaemonSet from '../../../lib/k8s/daemonSet';
 import Deployment from '../../../lib/k8s/deployment';
@@ -38,6 +39,7 @@ import ReplicaSet from '../../../lib/k8s/replicaSet';
 import Service from '../../../lib/k8s/service';
 import StatefulSet from '../../../lib/k8s/statefulSet';
 import { Activity } from '../../activity/Activity';
+import CreateConfigMapForm from '../../configmap/CreateConfigMapForm';
 import CreateCronJobForm from '../../cronjob/CreateCronJobForm';
 import CreateDaemonSetForm from '../../daemonset/CreateDaemonSetForm';
 import CreateDeploymentForm from '../../deployments/CreateDeploymentForm';
@@ -64,6 +66,7 @@ export const RESOURCE_DEFINITIONS = {
   Service: { class: Service, form: CreateServiceForm },
   Endpoints: { class: Endpoints, form: CreateEndpointsForm },
   EndpointSlice: { class: EndpointSlice, form: CreateEndpointSliceForm },
+  ConfigMap: { class: ConfigMap, form: CreateConfigMapForm },
 };
 
 export type ResourceType = keyof typeof RESOURCE_DEFINITIONS;
