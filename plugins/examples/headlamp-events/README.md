@@ -6,7 +6,7 @@ For example, when a user applies the changes they are editing for a resource, or
 To run the plugin:
 
 ```bash
-cd plugins/examples/change-logo
+cd plugins/examples/headlamp-events
 npm install
 npm start
 # Go to a list or details view to see one example of a Headlamp event.
