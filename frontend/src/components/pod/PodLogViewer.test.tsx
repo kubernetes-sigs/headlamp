@@ -168,6 +168,37 @@ describe('PodLogViewer', () => {
       return write.mock.calls.flat().join('').split('\x1bc').pop();
     }
 
+    it('appends each completed line while following without replaying earlier lines', () => {
+      render(viewer());
+      const onLogs = getLogs.mock.lastCall![1];
+      const logs = ['first\n'];
+      act(() => onLogs({ logs, hasJsonLogs: false }));
+      expect(shown()).toBe('first\r\n');
+
+      const { write } = vi.mocked(Terminal).mock.results[0].value;
+      write.mockClear();
+      // A chunk without a newline leaves the array of completed lines unchanged.
+      act(() => onLogs({ logs, hasJsonLogs: false }));
+      expect(write).not.toHaveBeenCalled();
+
+      logs.push('second\n');
+      act(() => onLogs({ logs, hasJsonLogs: false }));
+      expect(write.mock.calls).toEqual([['second\r\n']]);
+    });
+
+    it('shows the JSON controls when a later line in the same stream contains JSON', () => {
+      render(viewer());
+      const onLogs = getLogs.mock.lastCall![1];
+      const logs = ['starting\n'];
+      act(() => onLogs({ logs, hasJsonLogs: false }));
+      expect(screen.queryByText('Prettify')).not.toBeInTheDocument();
+
+      logs.push('{"message":"ready"}\n');
+      act(() => onLogs({ logs, hasJsonLogs: true }));
+      expect(screen.getByText('Prettify')).toBeInTheDocument();
+      expect(shown()).toBe('starting\r\n{"message":"ready"}\r\n');
+    });
+
     it('replaces the old lines once Reconnect brings new ones', () => {
       render(viewer());
       const oldLogs = ['old 1\n'];
@@ -403,6 +434,7 @@ describe('PodLogViewer', () => {
 
     it('does not restore logs queued for a previous window after switching Since', () => {
       vi.useFakeTimers();
+      logPreferences.set('headlamp.logs.follow', false);
       try {
         const emitters: Array<(batch: { logs: string[]; hasJsonLogs: boolean }) => void> = [];
         const getLogs = vi.fn((_container: string, onLogs: any) => {
@@ -431,6 +463,7 @@ describe('PodLogViewer', () => {
 
         terminals.forEach(terminal => expect(terminal.write).not.toHaveBeenCalled());
       } finally {
+        logPreferences.clear();
         vi.useRealTimers();
       }
     });
