@@ -20,8 +20,8 @@ import { localeDate } from '../../lib/util';
 function getValueWithJSONPath(item: { jsonData: object }, jsonPath: string): string {
   let value: string | undefined;
   try {
-    // Extract the value from the json item
-    value = JSONPath({ path: '$' + jsonPath, json: item.jsonData });
+    // JSONPath returns every match, but like kubectl we only show the first one.
+    value = JSONPath({ path: '$' + jsonPath, json: item.jsonData })?.[0];
   } catch (err) {
     console.error(`Failed to get value from JSONPath ${jsonPath} on CR item ${item}`);
   }

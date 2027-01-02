@@ -45,6 +45,38 @@ describe('getPrinterColumnValue', () => {
     );
     expect(getPrinterColumnValue(item, { type: 'integer', jsonPath: '.status.missing' })).toBe('');
   });
+
+  it('shows only the first match when the JSONPath has several, like kubectl', () => {
+    const first = '2026-01-02T09:00:00Z';
+    const item = {
+      jsonData: {
+        status: {
+          conditions: [
+            { type: 'Ready', lastTransitionTime: first },
+            { type: 'Synced', lastTransitionTime: '2026-03-04T10:00:00Z' },
+          ],
+        },
+      },
+    };
+
+    expect(
+      getPrinterColumnValue(item, { type: 'string', jsonPath: '.status.conditions[*].type' })
+    ).toBe('Ready');
+    expect(
+      getPrinterColumnValue(item, {
+        type: 'date',
+        jsonPath: '.status.conditions[*].lastTransitionTime',
+      })
+    ).toBe(localeDate(new Date(first)));
+  });
+
+  it('keeps every item when the single match is a list', () => {
+    const item = { jsonData: { spec: { hosts: ['a.example.com', 'b.example.com'] } } };
+
+    expect(getPrinterColumnValue(item, { type: 'string', jsonPath: '.spec.hosts' })).toBe(
+      'a.example.com,b.example.com'
+    );
+  });
 });
 
 describe('getPrinterColumnTime', () => {
@@ -55,5 +87,22 @@ describe('getPrinterColumnTime', () => {
 
     expect(getPrinterColumnTime(item, dateCol)).toBe(Date.UTC(2026, 0, 2, 9));
     expect(getPrinterColumnTime({ jsonData: {} }, dateCol)).toBe(0);
+  });
+
+  it('uses the first match when the JSONPath has several', () => {
+    const item = {
+      jsonData: {
+        status: {
+          conditions: [
+            { lastTransitionTime: '2026-01-02T09:00:00Z' },
+            { lastTransitionTime: '2026-03-04T10:00:00Z' },
+          ],
+        },
+      },
+    };
+
+    expect(
+      getPrinterColumnTime(item, { jsonPath: '.status.conditions[*].lastTransitionTime' })
+    ).toBe(Date.UTC(2026, 0, 2, 9));
   });
 });
