@@ -220,6 +220,64 @@ describe('v1 api factories', () => {
     expect(multipleApiFactory(['', 'v1', 'pods']).apiInfo).toHaveLength(1);
   });
 
+  it('multiple namespaced client exposes scale only when a version includes it', () => {
+    const withoutScale = apiFactoryWithNamespace(
+      ['networking.k8s.io', 'v1', 'ingresses'],
+      ['extensions', 'v1beta1', 'ingresses']
+    );
+    expect(withoutScale.scale).toBeUndefined();
+
+    const withScale = apiFactoryWithNamespace(
+      ['example.com', 'v1', 'widgets', true],
+      ['example.com', 'v1beta1', 'widgets', true]
+    );
+    expect(withScale.scale).toBeDefined();
+    expect(withScale.scale!.get).toBeTypeOf('function');
+    expect(withScale.scale!.put).toBeTypeOf('function');
+    expect(withScale.scale!.patch).toBeTypeOf('function');
+  });
+
+  it('combined scale falls back to the next version on 404 and rethrows other errors', async () => {
+    const notFound = Object.assign(new Error('not found'), { status: 404 });
+    const ok = { spec: { replicas: 3 } };
+    const getV1 = vi.fn().mockRejectedValue(notFound);
+    const getV1Beta1 = vi.fn().mockResolvedValue(ok);
+    const putV1 = vi.fn().mockRejectedValue(Object.assign(new Error('boom'), { status: 500 }));
+    const putV1Beta1 = vi.fn().mockResolvedValue(ok);
+    const patchV1 = vi.fn().mockRejectedValue(notFound);
+    const patchV1Beta1 = vi.fn().mockResolvedValue(ok);
+    const byRoot: Record<string, unknown> = {
+      '/apis/example.com/v1': { get: getV1, put: putV1, patch: patchV1 },
+      '/apis/example.com/v1beta1': { get: getV1Beta1, put: putV1Beta1, patch: patchV1Beta1 },
+    };
+    vi.mocked(apiScaleFactory).mockImplementation(
+      ((apiRoot: string) => byRoot[apiRoot]) as typeof apiScaleFactory
+    );
+
+    const client = apiFactoryWithNamespace(
+      ['example.com', 'v1', 'widgets', true],
+      ['example.com', 'v1beta1', 'widgets', true]
+    );
+
+    await expect(client.scale!.get('ns1', 'w1')).resolves.toEqual(ok);
+    expect(getV1).toHaveBeenCalledWith('ns1', 'w1');
+    expect(getV1Beta1).toHaveBeenCalledWith('ns1', 'w1');
+
+    await expect(
+      client.scale!.put({ metadata: { name: 'w1' } as any, spec: { replicas: 3 } })
+    ).rejects.toThrow('boom');
+    expect(putV1Beta1).not.toHaveBeenCalled();
+
+    // KubeObject.scale() drives patch(); make sure the body, metadata and
+    // cluster reach the winning version untouched.
+    const metadata = { name: 'w1', namespace: 'ns1' } as any;
+    await expect(
+      client.scale!.patch({ spec: { replicas: 5 } }, metadata, 'other-cluster')
+    ).resolves.toEqual(ok);
+    expect(patchV1).toHaveBeenCalledWith({ spec: { replicas: 5 } }, metadata, 'other-cluster');
+    expect(patchV1Beta1).toHaveBeenCalledWith({ spec: { replicas: 5 } }, metadata, 'other-cluster');
+  });
+
   it('resourceDefToApiFactory validates inputs and resolves namespaced vs cluster resources', async () => {
     await expect(resourceDefToApiFactory({} as any)).rejects.toThrow(
       'Cannot handle unknown resource kind'
