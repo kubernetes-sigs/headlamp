@@ -1228,6 +1228,7 @@
   "This custom name is already in use, please choose a different name.": "Это пользовательское имя уже используется. Выберите другое имя.",
   "This driver has no pools.": "",
   "This is a system namespace. Deleting it may break your cluster.": "",
+  "This key is used by another row; only the first value is kept.": "",
   "This plugin is not compatible with this version of Headlamp": "Этот плагин несовместим с этой версией Headlamp.",
   "This plugin is not currently loaded because a \"{{type}}\" version is being used instead.": "Этот плагин в настоящее время не загружен, поскольку вместо него используется версия «{{type}}».",
   "This resource was modified by another process. Close the editor, review the latest version, and reapply your changes.": "",

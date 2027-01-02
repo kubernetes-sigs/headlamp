@@ -1228,6 +1228,7 @@
   "This custom name is already in use, please choose a different name.": "Tento vlastní název se už používá. Zvolte prosím jiný název.",
   "This driver has no pools.": "",
   "This is a system namespace. Deleting it may break your cluster.": "",
+  "This key is used by another row; only the first value is kept.": "",
   "This plugin is not compatible with this version of Headlamp": "Tento modul plug-in není kompatibilní s touto verzí aplikace Headlamp.",
   "This plugin is not currently loaded because a \"{{type}}\" version is being used instead.": "Tento modul plug-in není aktuálně načten, protože se místo toho používá verze {{type}}.",
   "This resource was modified by another process. Close the editor, review the latest version, and reapply your changes.": "",
