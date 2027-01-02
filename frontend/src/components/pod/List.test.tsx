@@ -275,6 +275,69 @@ describe('makePodStatusLabel', () => {
     expect(screen.getByText('Running')).toBeInTheDocument();
     expect(screen.getByText('OOMKilled')).toBeInTheDocument();
   });
+
+  describe('for a Pending pod', () => {
+    async function renderPendingPod(status: object, metadata: object = {}) {
+      const { default: RealPod } = await vi.importActual<typeof import('../../lib/k8s/pod')>(
+        '../../lib/k8s/pod'
+      );
+      const pod = new RealPod({
+        metadata: { name: 'my-pod', namespace: 'default', ...metadata },
+        spec: { initContainers: [{ name: 'init' }], containers: [{ name: 'app' }] },
+        status: { phase: 'Pending', ...status },
+      } as any);
+      return render(makePodStatusLabel(pod, false, mockTranslation as any)).container;
+    }
+
+    it.each(['ImagePullBackOff', 'CreateContainerConfigError'])(
+      'shows a warning when a container is waiting with %s',
+      async reason => {
+        const container = await renderPendingPod({
+          containerStatuses: [{ name: 'app', restartCount: 0, state: { waiting: { reason } } }],
+        });
+        expect(screen.getByText(reason)).toBeInTheDocument();
+        expect(container.querySelector('[data-icon="mdi:alert-outline"]')).toBeInTheDocument();
+      }
+    );
+
+    it('shows a warning when an init container keeps crashing', async () => {
+      const container = await renderPendingPod({
+        initContainerStatuses: [
+          { name: 'init', restartCount: 3, state: { waiting: { reason: 'CrashLoopBackOff' } } },
+        ],
+      });
+      expect(screen.getByText('Init:CrashLoopBackOff')).toBeInTheDocument();
+      expect(container.querySelector('[data-icon="mdi:alert-outline"]')).toBeInTheDocument();
+    });
+
+    it.each([
+      ['it is not scheduled yet', {}, {}, 'Pending'],
+      [
+        'its containers are being created',
+        {
+          containerStatuses: [
+            { name: 'app', restartCount: 0, state: { waiting: { reason: 'ContainerCreating' } } },
+          ],
+        },
+        {},
+        'ContainerCreating',
+      ],
+      [
+        'it is being deleted',
+        {
+          containerStatuses: [
+            { name: 'app', restartCount: 0, state: { waiting: { reason: 'ImagePullBackOff' } } },
+          ],
+        },
+        { deletionTimestamp: '2024-01-01T00:00:00Z' },
+        'Terminating',
+      ],
+    ])('shows no warning when %s', async (_, status, metadata, label) => {
+      const container = await renderPendingPod(status, metadata);
+      expect(screen.getByText(label)).toBeInTheDocument();
+      expect(container.querySelector('[data-icon]')).not.toBeInTheDocument();
+    });
+  });
 });
 
 describe('getMaxContainerCpuLimitPercent', () => {
