@@ -147,12 +147,7 @@ export default function NodeList() {
             id: 'roles',
             label: t('Roles'),
             gridTemplate: 'minmax(150px, .5fr)',
-            getValue: node => {
-              return Object.keys(node.metadata.labels ?? {})
-                .filter((t: String) => t.startsWith('node-role.kubernetes.io/'))
-                .map(t => t.replace('node-role.kubernetes.io/', ''))
-                .join(', ');
-            },
+            getValue: node => node.getRoles().join(', '),
           },
           ...(hasNodePools
             ? [
