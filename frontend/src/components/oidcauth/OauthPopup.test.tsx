@@ -298,4 +298,46 @@ describe('OauthPopup', () => {
     expect(vi.getTimerCount()).toBe(0);
     expect(errorSpy).toHaveBeenCalled();
   });
+
+  it('cleans up and still invokes onCode when removing AUTH_STATUS_KEY throws', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const popupWindow = {
+      closed: false,
+      close: vi.fn(),
+    } as unknown as Window;
+
+    vi.spyOn(window, 'open').mockReturnValue(popupWindow);
+    const removeEventListenerSpy = vi.spyOn(window, 'removeEventListener');
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const onCode = vi.fn();
+
+    render(
+      <OauthPopup button={Button} url="https://example.com/auth" title="Auth Popup" onCode={onCode}>
+        Open Auth Popup
+      </OauthPopup>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Auth Popup' }));
+
+    localStorage.setItem(AUTH_STATUS_KEY, 'success');
+    const storageSpy = vi.spyOn(window, 'localStorage', 'get').mockReturnValue({
+      length: 1,
+      clear: vi.fn(),
+      getItem: vi.fn(() => 'success'),
+      key: vi.fn(),
+      removeItem: vi.fn(() => {
+        throw new Error('removeItem failure');
+      }),
+      setItem: vi.fn(),
+    });
+
+    window.dispatchEvent(new StorageEvent('storage'));
+
+    expect(onCode).toHaveBeenCalledWith('success');
+    expect(removeEventListenerSpy).toHaveBeenCalledWith('storage', expect.any(Function));
+    expect(popupWindow.close).toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(errorSpy).toHaveBeenCalled();
+    storageSpy.mockRestore();
+  });
 });

@@ -103,6 +103,8 @@ const OauthPopup: React.FC<OauthPopupProps> = props => {
         if (authStatus) {
           try {
             localStorage.removeItem(AUTH_STATUS_KEY);
+          } catch (e) {
+            console.error('Failed to clear auth status from localStorage', e);
           } finally {
             cleanupPopup(true);
           }
