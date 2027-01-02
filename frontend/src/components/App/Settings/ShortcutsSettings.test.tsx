@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { resetAllShortcuts, setShortcutsDialogOpen } from '../../../redux/shortcutsSlice';
 import defaultStore from '../../../redux/stores/store';
@@ -37,7 +37,16 @@ vi.mock('react-i18next', async () => {
       }, []);
 
       return {
-        t: (key: string) => (mockLang === 'en' ? key : `[${mockLang}] ${key}`),
+        t: (key: string, options?: Record<string, string>) => {
+          const translated = mockLang === 'en' ? key : `[${mockLang}] ${key}`;
+          if (!options) {
+            return translated;
+          }
+          return Object.entries(options).reduce(
+            (str, [name, value]) => str.replace(`{{${name}}}`, value),
+            translated
+          );
+        },
         i18n: {
           changeLanguage: (lang: string) => {
             if (changeLanguageMock) {
@@ -212,5 +221,143 @@ describe('ShortcutsSettings Editing and Controls', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByPlaceholderText('Press keys...')).not.toBeInTheDocument();
+  });
+
+  it('does not create a duplicate key when resetting a shortcut to default', async () => {
+    render(
+      <TestContext store={defaultStore}>
+        <ShortcutsSettings />
+      </TestContext>
+    );
+
+    const getRow = (label: string) => {
+      const row = screen.getByText(label).parentElement?.parentElement;
+      expect(row).not.toBeNull();
+      return row!;
+    };
+
+    // Rebind CLUSTER_CHOOSER (default ctrl+shift+l) to ctrl+shift+k
+    fireEvent.click(within(getRow('Cluster Chooser')).getByRole('button'));
+    fireEvent.keyDown(screen.getByPlaceholderText('Press keys...'), {
+      key: 'k',
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(defaultStore.getState().shortcuts.shortcuts.CLUSTER_CHOOSER.key).toBe('ctrl+shift+k');
+
+    // Rebind GLOBAL_SEARCH (default /) to ctrl+shift+l
+    fireEvent.click(within(getRow('Global Search')).getByRole('button'));
+    fireEvent.keyDown(screen.getByPlaceholderText('Press keys...'), {
+      key: 'l',
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(defaultStore.getState().shortcuts.shortcuts.GLOBAL_SEARCH.key).toBe('ctrl+shift+l');
+
+    // Reset CLUSTER_CHOOSER back to its default (ctrl+shift+l)
+    fireEvent.click(
+      within(getRow('Cluster Chooser')).getByRole('button', { name: 'Reset to default' })
+    );
+
+    const shortcuts = defaultStore.getState().shortcuts.shortcuts;
+    expect(shortcuts.CLUSTER_CHOOSER.key).toBe('ctrl+shift+k');
+    expect(shortcuts.GLOBAL_SEARCH.key).toBe('ctrl+shift+l');
+    expect(shortcuts.CLUSTER_CHOOSER.key).not.toBe(shortcuts.GLOBAL_SEARCH.key);
+    expect(within(getRow('Cluster Chooser')).getByRole('alert')).toHaveTextContent(
+      'Conflicts with: Global Search'
+    );
+
+    // Clears after Reset All to Defaults
+    fireEvent.click(screen.getByRole('button', { name: 'Reset All to Defaults' }));
+    expect(screen.queryByText(/Conflicts with:/)).not.toBeInTheDocument();
+
+    // Trigger conflict again, then verify it clears after closing and reopening the dialog
+    fireEvent.click(within(getRow('Cluster Chooser')).getByRole('button'));
+    fireEvent.keyDown(screen.getByPlaceholderText('Press keys...'), {
+      key: 'k',
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    fireEvent.click(within(getRow('Global Search')).getByRole('button'));
+    fireEvent.keyDown(screen.getByPlaceholderText('Press keys...'), {
+      key: 'l',
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    fireEvent.click(
+      within(getRow('Cluster Chooser')).getByRole('button', { name: 'Reset to default' })
+    );
+    expect(within(getRow('Cluster Chooser')).getByRole('alert')).toHaveTextContent(
+      'Conflicts with: Global Search'
+    );
+
+    fireEvent.click(screen.getByText('Close'));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    act(() => {
+      defaultStore.dispatch(setShortcutsDialogOpen(true));
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Conflicts with:/)).not.toBeInTheDocument();
+  });
+
+  it('resets a shortcut to default when there is no conflict', () => {
+    render(
+      <TestContext store={defaultStore}>
+        <ShortcutsSettings />
+      </TestContext>
+    );
+
+    const getRow = (label: string) => {
+      const row = screen.getByText(label).parentElement?.parentElement;
+      expect(row).not.toBeNull();
+      return row!;
+    };
+
+    // Rebind CLUSTER_CHOOSER (default ctrl+shift+l) to ctrl+shift+k
+    fireEvent.click(within(getRow('Cluster Chooser')).getByRole('button'));
+    fireEvent.keyDown(screen.getByPlaceholderText('Press keys...'), {
+      key: 'k',
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    // Rebind GLOBAL_SEARCH (default /) to ctrl+shift+l to trigger a reset conflict first
+    fireEvent.click(within(getRow('Global Search')).getByRole('button'));
+    fireEvent.keyDown(screen.getByPlaceholderText('Press keys...'), {
+      key: 'l',
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    fireEvent.click(
+      within(getRow('Cluster Chooser')).getByRole('button', { name: 'Reset to default' })
+    );
+    expect(
+      within(getRow('Cluster Chooser')).getByText('Conflicts with: Global Search')
+    ).toBeInTheDocument();
+
+    // Resetting GLOBAL_SEARCH (whose default '/' is free) succeeds and clears the conflict message
+    fireEvent.click(
+      within(getRow('Global Search')).getByRole('button', { name: 'Reset to default' })
+    );
+    expect(defaultStore.getState().shortcuts.shortcuts.GLOBAL_SEARCH.key).toBe('/');
+    expect(screen.queryByText(/Conflicts with:/)).not.toBeInTheDocument();
+
+    // Resetting CLUSTER_CHOOSER now succeeds as well
+    fireEvent.click(
+      within(getRow('Cluster Chooser')).getByRole('button', { name: 'Reset to default' })
+    );
+    expect(defaultStore.getState().shortcuts.shortcuts.CLUSTER_CHOOSER.key).toBe('ctrl+shift+l');
+    expect(screen.queryByText(/Conflicts with:/)).not.toBeInTheDocument();
   });
 });
