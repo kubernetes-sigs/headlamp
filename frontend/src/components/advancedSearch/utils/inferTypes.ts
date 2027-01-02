@@ -23,6 +23,8 @@ interface TypeInfoNode {
   stringLiterals: Set<string>;
   /** Flag to indicate if generic 'string' type was seen (used if literals exceed threshold) */
   hasStringType: boolean;
+  /** Flag to indicate a string value was too long to store as a literal */
+  hasLongStringValue: boolean;
   isArray: boolean;
   /** Type information about items, if this is an array type */
   arrayElementInfo: TypeInfoNode | null;
@@ -39,7 +41,8 @@ function createTypeInfoNode(): TypeInfoNode {
   return {
     primitiveTypes: new Set(),
     stringLiterals: new Set(), // Initialize the new set
-    hasStringType: false, // Initialize flag
+    hasStringType: false,
+    hasLongStringValue: false,
     isArray: false,
     arrayElementInfo: null,
     isObject: false,
@@ -63,11 +66,15 @@ function aggregateTypeInfo(value: any, node: TypeInfoNode, parentObjectCount: nu
     node.primitiveTypes.add('null');
   } else if (type === 'string') {
     node.hasStringType = true;
+      if (value.length >= MAX_STRING_LITERAL_LENGTH) {
+        node.hasLongStringValue = true;
+      }
     // Add to primitive types initially (might be replaced by literals later)
     node.primitiveTypes.add('string');
     // Add the literal value if within reasonable limits for tracking
     // Avoid storing excessive amounts of unique strings if the threshold is eventually exceeded
-    if (node.stringLiterals.size < MAX_STRING_LITERALS) {
+    if (node.stringLiterals.size < MAX_STRING_LITERALS
+    ) {
       if (value.length < MAX_STRING_LITERAL_LENGTH) {
         node.stringLiterals.add(value);
       }
@@ -134,7 +141,11 @@ function generateTypeString(
 
   if (node.hasStringType) {
     // Check if we should use literals (size > 0 and within limit)
-    if (node.stringLiterals.size > 0 && node.stringLiterals.size < MAX_STRING_LITERALS) {
+    if (
+      !node.hasLongStringValue &&
+      node.stringLiterals.size > 0 &&
+      node.stringLiterals.size < MAX_STRING_LITERALS
+    ) {
       node.stringLiterals.forEach(literal => types.push(JSON.stringify(literal)));
     } else {
       // Fallback to generic 'string' if too many literals or none were stored
