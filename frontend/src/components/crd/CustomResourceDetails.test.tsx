@@ -204,6 +204,27 @@ describe('CustomResourceDetails', () => {
     expect(screen.queryByText('Invalid Date')).not.toBeInTheDocument();
   });
 
+  it('shows only the first match of a printer column whose JSONPath has several', async () => {
+    const mockCrd = setupMocks('v1');
+    mockCrd.jsonData.spec.versions[0].additionalPrinterColumns.push({
+      name: 'Condition',
+      jsonPath: '.status.conditions[*].type',
+      type: 'string',
+    });
+    const [resource] = mockCrd.makeCRClassOrNull().useGet() as any;
+    resource.jsonData.status.conditions = [{ type: 'Ready' }, { type: 'Synced' }];
+    mockCrd.makeCRClassOrNull = () => ({ useGet: vi.fn(() => [resource, null]) });
+
+    render(
+      <TestContext routerMap={{ crd: 'my-crd', namespace: 'default', crName: 'my-resource' }}>
+        <CustomResourceDetails crd="my-crd" crName="my-resource" namespace="default" />
+      </TestContext>
+    );
+
+    const row = await screen.findByTestId('extra-info-Condition');
+    expect(row.querySelector('.info-value')?.textContent).toBe('Ready');
+  });
+
   it('renders an empty state when makeCRClassOrNull() returns null (incomplete CRD spec, #4824)', async () => {
     const mockCrd = {
       metadata: { name: 'my-crd' },

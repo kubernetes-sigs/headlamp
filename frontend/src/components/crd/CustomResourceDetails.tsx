@@ -101,16 +101,15 @@ function getExtraInfo(extraInfoSpec: AdditionalPrinterColumns, item: KubeCRD) {
 
     let value: string | undefined;
     try {
-      // Extract the value from the json item
-      value = JSONPath({ path: '$' + spec.jsonPath, json: item });
+      // JSONPath returns every match, but like kubectl we only show the first one.
+      value = JSONPath({ path: '$' + spec.jsonPath, json: item })?.[0];
     } catch (err) {
       console.error(`Failed to get value from JSONPath ${spec.jsonPath} on CR item ${item}`);
       return;
     }
 
     // Make sure the value will be represented in string form (to account for
-    // e.g. cases where we may get an array). JSONPath returns an empty array
-    // for a missing field, which becomes '' here.
+    // e.g. cases where we may get an array). It is undefined for a missing field.
     value = value?.toString();
 
     if (spec.type === 'date' && !!value) {
