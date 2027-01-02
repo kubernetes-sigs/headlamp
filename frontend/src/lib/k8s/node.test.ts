@@ -20,6 +20,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
 import { clusterRequest } from './api/v1/clusterRequests';
+import { ApiError } from './api/v2/ApiError';
 import { clusterFetch } from './api/v2/fetch';
 import Node from './node';
 import { NODE_POOL_LABEL_KEYS } from './nodeConstants';
@@ -214,6 +215,87 @@ describe('Node stats hooks', () => {
       'cluster-a',
       'cluster-b',
     ]);
+  });
+
+  describe('useMetrics with several clusters selected', () => {
+    const path = '/c/cluster-a+cluster-b/nodes';
+    const selectedClusters = ({ children }: { children: ReactNode }) =>
+      React.createElement(MemoryRouter, { initialEntries: [path] }, children);
+
+    // getCluster() reads the browser location, not the router.
+    beforeEach(() => window.history.pushState({}, '', path));
+    afterEach(() => window.history.pushState({}, '', '/'));
+
+    it('returns the metrics of every selected cluster', async () => {
+      vi.mocked(clusterRequest).mockImplementation(async (_url, params) => ({
+        items: [{ metadata: { name: `node-of-${params?.cluster}` } }],
+      }));
+
+      const { result } = renderHook(() => Node.useMetrics(), { wrapper: selectedClusters });
+
+      await waitFor(() =>
+        expect(result.current).toEqual([
+          [
+            { metadata: { name: 'node-of-cluster-a' }, cluster: 'cluster-a' },
+            { metadata: { name: 'node-of-cluster-b' }, cluster: 'cluster-b' },
+          ],
+          null,
+        ])
+      );
+    });
+
+    it('keeps the metrics of the other clusters when one of them fails', async () => {
+      vi.mocked(clusterRequest).mockImplementation(async (_url, params) => {
+        if (params?.cluster === 'cluster-a') {
+          throw new ApiError('Not found', { status: 404 });
+        }
+        return { items: [{ metadata: { name: 'node-1' } }] };
+      });
+
+      const { result } = renderHook(() => Node.useMetrics(), { wrapper: selectedClusters });
+
+      await waitFor(() =>
+        expect(result.current).toEqual([
+          [{ metadata: { name: 'node-1' }, cluster: 'cluster-b' }],
+          null,
+        ])
+      );
+    });
+
+    it('returns an error only once every cluster has failed', async () => {
+      let failClusterB!: (error: ApiError) => void;
+      const error = new ApiError('Not found', { status: 404 });
+      vi.mocked(clusterRequest).mockImplementation((_url, params) =>
+        params?.cluster === 'cluster-a'
+          ? Promise.reject(error)
+          : new Promise((_resolve, reject) => {
+              failClusterB = reject;
+            })
+      );
+
+      const { result } = renderHook(() => Node.useMetrics(), { wrapper: selectedClusters });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current).toEqual([null, null]);
+
+      await act(async () => failClusterB(new ApiError('Not found', { status: 404 })));
+      expect(result.current).toEqual([null, error]);
+    });
+
+    it('stops polling every cluster on unmount', async () => {
+      vi.mocked(clusterRequest).mockResolvedValue({ items: [] });
+      const { result, unmount } = renderHook(() => Node.useMetrics(), {
+        wrapper: selectedClusters,
+      });
+      await waitFor(() => expect(result.current[0]).toEqual([]));
+      expect(clusterRequest).toHaveBeenCalledTimes(2);
+
+      unmount();
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(clusterRequest).toHaveBeenCalledTimes(2);
+    });
   });
 });
 

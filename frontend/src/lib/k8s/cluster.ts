@@ -622,6 +622,8 @@ export interface LabelSelector {
 
 export interface KubeMetrics {
   metadata: KubeMetadata;
+  /** Cluster the metrics come from. Set when they were fetched from several clusters. */
+  cluster?: string;
   usage: {
     cpu: string;
     memory: string;

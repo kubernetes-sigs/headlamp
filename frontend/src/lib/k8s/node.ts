@@ -15,7 +15,7 @@
  */
 
 import React from 'react';
-import { type CancellablePromise, useConnectApi } from './api/v1/hooks';
+import { type CancellablePromise, useConnectApi, useSelectedClusters } from './api/v1/hooks';
 import { metrics } from './api/v1/metricsApi';
 import type { ApiError } from './api/v2/ApiError';
 import { KubeNodeSummaryStats, nodeSummaryStats } from './api/v2/nodeSummaryApi';
@@ -63,6 +63,8 @@ export interface KubeNode extends KubeObjectInterface {
   };
 }
 
+const NODE_METRICS_URL = '/apis/metrics.k8s.io/v1beta1/nodes';
+
 /**
  * Runs a polling API call and returns its latest data and error.
  *
@@ -107,6 +109,49 @@ function usePolling<T>(
   return result?.key === key ? [result.data, result.error] : [null, null];
 }
 
+/**
+ * Polls the node metrics of several clusters and reports them as a single list.
+ *
+ * A cluster without metrics doesn't hide the metrics of the others: an error is only
+ * reported once every cluster has failed.
+ */
+async function pollNodeMetrics(
+  clusters: string[],
+  onMetrics: (metrics: KubeMetrics[]) => void,
+  onError: (err: ApiError) => void
+): CancellablePromise {
+  const latest = new Map<string, KubeMetrics[] | ApiError>();
+
+  function update(cluster: string, result: KubeMetrics[] | ApiError) {
+    latest.set(cluster, result);
+
+    const results = clusters.map(name => latest.get(name));
+    const loaded = results.filter((it): it is KubeMetrics[] => Array.isArray(it));
+    if (loaded.length > 0) {
+      onMetrics(loaded.flat());
+    } else if (results.every(result => result !== undefined)) {
+      onError(results[0] as ApiError);
+    }
+  }
+
+  const cancels = await Promise.all(
+    clusters.map(cluster =>
+      metrics(
+        NODE_METRICS_URL,
+        items =>
+          update(
+            cluster,
+            items.map(item => ({ ...item, cluster }))
+          ),
+        err => update(cluster, err),
+        cluster
+      )
+    )
+  );
+
+  return () => cancels.forEach(cancel => cancel());
+}
+
 class Node extends KubeObject<KubeNode> {
   static kind = 'Node';
   static apiName = 'nodes';
@@ -121,10 +166,21 @@ class Node extends KubeObject<KubeNode> {
     return this.jsonData.spec;
   }
 
+  /**
+   * Gets the metrics of the nodes, updated periodically.
+   *
+   * @param cluster - The cluster to get the metrics from. By default uses all selected clusters.
+   */
   static useMetrics(cluster?: string): [KubeMetrics[] | null, ApiError | null] {
     // eslint-disable-next-line react-hooks/rules-of-hooks
-    return usePolling(cluster ?? '', (onMetrics, onError) =>
-      metrics('/apis/metrics.k8s.io/v1beta1/nodes', onMetrics, onError, cluster)
+    const selectedClusters = useSelectedClusters();
+    const clusters = cluster ? [cluster] : selectedClusters;
+
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    return usePolling(JSON.stringify(clusters), (onMetrics, onError) =>
+      clusters.length > 1
+        ? pollNodeMetrics(clusters, onMetrics, onError)
+        : metrics(NODE_METRICS_URL, onMetrics, onError, clusters[0])
     );
   }
 
