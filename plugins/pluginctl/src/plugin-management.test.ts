@@ -174,6 +174,20 @@ describe('validateArchiveURL', () => {
     ).toBe(true);
   });
 
+  test('valid GitLab archive URL with a subgroup', () => {
+    expect(
+      validateArchiveURL(
+        'https://gitlab.com/group/subgroup/project/-/archive/v1.0.0/project-v1.0.0.tar.gz'
+      )
+    ).toBe(true);
+  });
+
+  test('valid GitLab archive URL with nested subgroups', () => {
+    expect(
+      validateArchiveURL('https://gitlab.com/group/sub/sub2/project/-/archive/v1.0.0/project.tar.gz')
+    ).toBe(true);
+  });
+
   test('invalid URL', () => {
     expect(validateArchiveURL('https://example.com/some/invalid/url')).toBe(false);
   });
@@ -188,6 +202,12 @@ describe('validateArchiveURL', () => {
 
   test('invalid GitLab URL', () => {
     expect(validateArchiveURL('https://gitlab.com/owner/repo/invalid/path')).toBe(false);
+  });
+
+  test('invalid nested GitLab URL', () => {
+    expect(validateArchiveURL('https://gitlab.com/group/subgroup/project/invalid/path')).toBe(
+      false
+    );
   });
 
   test('rejects the former test plugin repository URL', () => {

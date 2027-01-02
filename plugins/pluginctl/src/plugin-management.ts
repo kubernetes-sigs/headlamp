@@ -2321,7 +2321,9 @@ export function normalizeChecksum(checksum: string): string {
 export function validateArchiveURL(archiveURL: string): boolean {
   const githubRegex = /^https:\/\/github\.com\/[^/]+\/[^/]+\/(releases|archive)\/.*$/;
   const bitbucketRegex = /^https:\/\/bitbucket\.org\/[^/]+\/[^/]+\/(downloads|get)\/.*$/;
-  const gitlabRegex = /^https:\/\/gitlab\.com\/[^/]+\/[^/]+\/(-\/archive|releases)\/.*$/;
+  // GitLab projects can sit under one or more subgroups, so the path before
+  // /-/archive or /releases is group[/subgroup...]/project, not only owner/repo.
+  const gitlabRegex = /^https:\/\/gitlab\.com\/[^/]+(?:\/[^/]+)+\/(-\/archive|releases)\/.*$/;
   // For testing purposes, we allow localhost URLs.
   const localRegex = /^https?:\/\/localhost(:\d+)?\/.*$/;
 
