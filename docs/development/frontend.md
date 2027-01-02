@@ -135,22 +135,6 @@ current or future stories:
 
 ## Accessibility (a11y)
 
-### Developer console warnings and errors
-
-axe-core is used to detect some a11y issues at runtime when running
-Headlamp in developer mode. This detects more issues than testing
-components via eslint or via unit tests.
-
-Any issues found are reported in the developer console.
-
-To enable the alert message during development, use the following:
-
-```bash
-REACT_APP_SKIP_A11Y=false npm run frontend:start
-```
-
-This shows an alert when an a11y issue is detected.
-
 ### Storybook accessibility testing
 
 Accessibility testing can be performed on all Storybook stories using axe-storybook-testing.
