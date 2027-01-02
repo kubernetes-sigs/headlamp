@@ -425,8 +425,11 @@ func (c *Config) validateServiceAccountTokenFlags() error {
 		return errors.New("--enable-namespace-discovery is only meant to be used with --in-cluster")
 	}
 
-	if c.EnableNamespaceDiscovery && (c.NamespaceDiscoveryQPS <= 0 || c.NamespaceDiscoveryTimeout <= 0) {
-		return errors.New("--namespace-discovery-qps and --namespace-discovery-timeout must be greater than zero")
+	qps := c.NamespaceDiscoveryQPS
+	if c.EnableNamespaceDiscovery && (qps <= 0 || math.IsNaN(qps) || math.IsInf(qps, 0) ||
+		math.IsInf(float64(float32(qps)), 0) || float32(qps) == 0 || c.NamespaceDiscoveryTimeout <= 0) {
+		return errors.New("--namespace-discovery-qps must be a finite number greater than zero " +
+			"and --namespace-discovery-timeout must be greater than zero")
 	}
 
 	if c.ServiceAccountTokenPath != "" && !c.UnsafeUseServiceAccountToken {
