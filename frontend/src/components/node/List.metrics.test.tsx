@@ -36,12 +36,12 @@ vi.mock('../common/Chart', async importOriginal => ({
 
 vi.mock('./UpgradeVisualizationPanel', () => ({ default: () => null }));
 
-function makeNode(name: string) {
+function makeNode(name: string, cluster = 'cluster-a') {
   return new Node(
     {
       kind: 'Node',
       apiVersion: 'v1',
-      metadata: { name, uid: name, creationTimestamp: '2025-01-01T00:00:00Z' },
+      metadata: { name, uid: `${cluster}-${name}`, creationTimestamp: '2025-01-01T00:00:00Z' },
       spec: {},
       status: {
         capacity: { cpu: '4', memory: '8Gi' },
@@ -50,7 +50,7 @@ function makeNode(name: string) {
         nodeInfo: {},
       },
     } as any,
-    'cluster-a'
+    cluster
   );
 }
 
@@ -141,5 +141,30 @@ describe('NodeList usage bars', () => {
       expect(bars[0].textContent).toBe('3000000000/4000000000');
       expect(bars[1].textContent).toBe('2147483648/8589934592');
     });
+  });
+
+  it('does not mix up nodes with the same name in different clusters', async () => {
+    const items = [makeNode('node-1', 'cluster-a'), makeNode('node-1', 'cluster-b')];
+    vi.spyOn(Node, 'useList').mockReturnValue({ items } as unknown as ReturnType<
+      typeof Node.useList
+    >);
+    vi.spyOn(Node, 'useMetrics').mockReturnValue([
+      [
+        { ...makeMetrics('node-1', '1', '1Gi'), cluster: 'cluster-a' },
+        { ...makeMetrics('node-1', '3', '2Gi'), cluster: 'cluster-b' },
+      ],
+      null,
+    ]);
+
+    render(view());
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId('usage').map(bar => bar.textContent)).toEqual([
+        '1000000000/4000000000',
+        '1073741824/8589934592',
+        '3000000000/4000000000',
+        '2147483648/8589934592',
+      ])
+    );
   });
 });
