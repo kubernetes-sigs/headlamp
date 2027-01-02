@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { BrowserWindow, MenuItemConstructorOptions } from 'electron';
+import type { BrowserWindow, Menu, MenuItemConstructorOptions, NavigationHistory } from 'electron';
 import { isAppUrl, isSafeExternalUrl } from './urlSafety';
 
 export interface AppMenu extends Omit<Partial<MenuItemConstructorOptions>, 'click'> {
@@ -37,6 +37,9 @@ interface MenuActions {
   openAboutDialog(): void;
   adjustZoom(delta: number): void;
   setZoom(factor: number): void;
+  goHome(): void;
+  goBack(): void;
+  goForward(): void;
 }
 
 export function menusToTemplate(
@@ -80,6 +83,12 @@ export function menusToTemplate(
         }
         void openUrl.catch(error => console.error(`Failed to open menu URL ${url}:`, error));
       };
+    } else if (appMenu.id === 'original-home-screen') {
+      menu.click = () => actions.goHome();
+    } else if (appMenu.id === 'original-back') {
+      menu.click = () => actions.goBack();
+    } else if (appMenu.id === 'original-forward') {
+      menu.click = () => actions.goForward();
     }
 
     if (Array.isArray(otherProps.submenu)) {
@@ -90,4 +99,25 @@ export function menusToTemplate(
   });
 
   return menusToDisplay;
+}
+
+/**
+ * Enables the Go Back and Go Forward menu items when there is a page to go to.
+ *
+ * @param menu - The application menu, which plugins may have removed the items from.
+ * @param history - The navigation history of the app window.
+ */
+export function updateNavigationMenuItems(
+  menu: Pick<Menu, 'getMenuItemById'> | null,
+  history: Pick<NavigationHistory, 'canGoBack' | 'canGoForward'> | undefined
+) {
+  const goBackMenu = menu?.getMenuItemById('original-back');
+  if (goBackMenu) {
+    goBackMenu.enabled = history?.canGoBack() ?? false;
+  }
+
+  const goForwardMenu = menu?.getMenuItemById('original-forward');
+  if (goForwardMenu) {
+    goForwardMenu.enabled = history?.canGoForward() ?? false;
+  }
 }

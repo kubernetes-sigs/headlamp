@@ -26,6 +26,7 @@ import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
   testDir: './tests',
   testMatch: [
+    'appMenuNavigation.spec.ts',
     'appMenuZoom.spec.ts',
     'backendToken.spec.ts',
     'buildManifest.spec.ts',
