@@ -2159,10 +2159,13 @@ func TestParseNamespaceDiscoveryLimits(t *testing.T) {
 	assert.InDelta(t, 500, conf.NamespaceDiscoveryQPS, 0)
 	assert.Equal(t, 2*time.Minute, conf.NamespaceDiscoveryTimeout)
 
-	_, err = config.Parse([]string{
-		"go run ./cmd", "--in-cluster", "--enable-namespace-discovery", "--namespace-discovery-qps=0",
-	})
-	require.ErrorContains(t, err, "must be greater than zero")
+for _, qps := range []string{"0", "NaN", "+Inf", "-Inf", "1e39", "1e-50"} {
+		_, err = config.Parse([]string{
+			"go run ./cmd", "--in-cluster", "--enable-namespace-discovery",
+			"--namespace-discovery-qps=" + qps,
+		})
+		require.ErrorContains(t, err, "must be a finite number greater than zero", qps)
+	}
 }
 
 func TestParseHelmRepositoryFailureLimits(t *testing.T) {
