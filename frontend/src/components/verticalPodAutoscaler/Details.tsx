@@ -67,8 +67,19 @@ export default function VpaDetails(props: { name?: string; namespace?: string; c
             value: (
               <>
                 {t('glossary|Update Mode')}:{item?.spec?.updatePolicy?.updateMode}
+                {item?.spec?.updatePolicy?.minReplicas !== undefined && (
+                  <div>
+                    {t('translation|Min Replicas')}: {item.spec.updatePolicy.minReplicas}
+                  </div>
+                )}
               </>
             ),
+          },
+          {
+            name: t('translation|Recommenders'),
+            // An empty name is accepted by the API but matches no recommender, so make it visible.
+            value: item.spec?.recommenders?.map(({ name }) => name || '""').join(', '),
+            hide: !item.spec?.recommenders?.length,
           },
         ]
       }
