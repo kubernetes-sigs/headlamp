@@ -32,6 +32,10 @@ import SimpleTable from '../common/SimpleTable';
  * Note: the returned ratio can be > 1 when used exceeds hard, and is 0 when hard is 0.
  */
 export function getUsageRatio(name: string, used: string, hard: string): number {
+  return getQuotaUsage(name, used, hard).ratio;
+}
+
+function getQuotaUsage(name: string, used: string, hard: string) {
   const resourceType = name.includes('.') ? name.split('.').pop()! : name;
 
   let usedNum: number;
@@ -60,8 +64,10 @@ export function getUsageRatio(name: string, used: string, hard: string): number 
       break;
   }
 
-  if (hardNum === 0) return 0;
-  return usedNum / hardNum;
+  return {
+    ratio: hardNum === 0 ? 0 : usedNum / hardNum,
+    exceedsZeroLimit: hardNum === 0 && usedNum > 0,
+  };
 }
 
 function getProgressColor(ratio: number): 'success' | 'warning' | 'error' {
@@ -72,7 +78,16 @@ function getProgressColor(ratio: number): 'success' | 'warning' | 'error' {
 
 export function QuotaUsageBar({ name, used, hard }: { name: string; used: string; hard: string }) {
   const { t } = useTranslation();
-  const ratio = getUsageRatio(name, used, hard);
+  const { ratio, exceedsZeroLimit } = getQuotaUsage(name, used, hard);
+  // Lowering a quota does not evict existing workloads. No percentage describes this case.
+  if (exceedsZeroLimit) {
+    return (
+      <Typography variant="body2" color="error">
+        {used} / {hard}
+      </Typography>
+    );
+  }
+
   const percentage = Math.floor(ratio * 100);
   const barValue = Math.min(percentage, 100);
 

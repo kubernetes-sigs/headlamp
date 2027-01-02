@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
+import { render, screen } from '@testing-library/react';
 import App from '../../App';
-import { formatScopeSelector, getUsageRatio } from './Details';
+import { formatScopeSelector, getUsageRatio, QuotaUsageBar } from './Details';
 // circular dependency fix
 // eslint-disable-next-line no-unused-vars
 const _dont_delete_me = App;
@@ -109,5 +110,26 @@ describe('formatScopeSelector', () => {
 
   it('returns nothing when there is no selector', () => {
     expect(formatScopeSelector(undefined)).toEqual([]);
+  });
+});
+
+describe('QuotaUsageBar', () => {
+  it.each([
+    ['pods', '5', '0'],
+    ['requests.cpu', '250m', '0m'],
+    ['limits.memory', '1Gi', '0Mi'],
+  ])('shows the actual quantities when %s exceeds a zero limit', (name, used, hard) => {
+    render(<QuotaUsageBar name={name} used={used} hard={hard} />);
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.getByText(`${used} / ${hard}`)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['0', '0', '0%'],
+    ['5', '10', '50%'],
+    ['15', '10', '150%'],
+  ])('keeps the usage bar for %s of %s pods', (used, hard, percentage) => {
+    render(<QuotaUsageBar name="pods" used={used} hard={hard} />);
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuetext', percentage);
   });
 });
