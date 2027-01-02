@@ -168,14 +168,12 @@ export function PodLogViewer(props: PodLogViewerProps) {
   const [logBatch, setLogBatch] = React.useState<{
     logs: string[];
     hasJsonLogs: boolean;
-    lineCount: number;
   }>({
     logs: [],
     hasJsonLogs: false,
-    lineCount: 0,
   });
   const { logs, hasJsonLogs } = logBatch;
-  const latestLogBatch = React.useRef(logBatch);
+  const latestLogBatch = React.useRef({ ...logBatch, lineCount: 0 });
   const [showReconnectButton, setShowReconnectButton] = React.useState(false);
   // Cleanup of the active log stream (cancels the stream and its pending debounced update),
   // shared by the log effect and Reconnect.
@@ -197,8 +195,13 @@ export function PodLogViewer(props: PodLogViewerProps) {
   }, [selectedSeverities]);
 
   function updateLogBatch(batch: typeof logBatch) {
-    latestLogBatch.current = batch;
-    setLogBatch(batch);
+    const previous = latestLogBatch.current;
+    latestLogBatch.current = { ...batch, lineCount: batch.logs.length };
+    // getLogs appends to the same array. Only a new stream or a change to the
+    // JSON controls needs a React render; xterm receives new lines directly.
+    if (batch.logs !== previous.logs || batch.hasJsonLogs !== previous.hasJsonLogs) {
+      setLogBatch(batch);
+    }
   }
 
   function writeDisplayLogs(entries: string[], hasJson: boolean) {
@@ -223,16 +226,11 @@ export function PodLogViewer(props: PodLogViewerProps) {
 
   const options = { leading: true, trailing: true, maxWait: 1000 };
 
-  function setLogsDebounced({
-    logs: logLines,
-    hasJsonLogs,
-  }: {
-    logs: string[];
-    hasJsonLogs: boolean;
-  }) {
+  function handleLogs(batch: typeof logBatch) {
+    const { logs: logLines, hasJsonLogs } = batch;
     const previous = latestLogBatch.current;
-    const lineCount = logLines.length;
-    updateLogBatch({ logs: logLines, hasJsonLogs, lineCount });
+    if (logLines === previous.logs && logLines.length === previous.lineCount) return;
+    updateLogBatch(batch);
 
     // If we stopped following the logs and we have logs already,
     // then we don't need to fetch them again.
@@ -242,7 +240,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
     if (isPaused || logLines !== previous.logs) {
       repaintLogs();
     } else {
-      writeDisplayLogs(logLines.slice(previous.lineCount, lineCount), hasJsonLogs);
+      writeDisplayLogs(logLines.slice(previous.lineCount), hasJsonLogs);
     }
 
     if (isPaused) {
@@ -255,11 +253,10 @@ export function PodLogViewer(props: PodLogViewerProps) {
     }
   }
 
-  // Starts a log stream and returns a cleanup that cancels the stream together with
-  // its debounced callback, so a queued batch cannot be applied after the stream is gone.
   function startLogsStream() {
-    const debounced = _.debounce(setLogsDebounced, 500, options);
-    const cancelStream = item.getLogs(container, debounced, {
+    // Only paused output needs batching, since it repaints the entire log and pause notice.
+    const debounced = follow ? undefined : _.debounce(handleLogs, 500, options);
+    const cancelStream = item.getLogs(container, debounced ?? handleLogs, {
       tailLines: lines,
       sinceSeconds: sinceSeconds || undefined,
       showPrevious,
@@ -277,7 +274,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
     });
     return () => {
       cancelStream?.();
-      debounced.cancel();
+      debounced?.cancel();
     };
   }
 
@@ -293,7 +290,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
     () => {
       if (props.open) {
         xtermRef.current?.clear();
-        updateLogBatch({ logs: [], hasJsonLogs: false, lineCount: 0 });
+        updateLogBatch({ logs: [], hasJsonLogs: false });
 
         cancelLogsStreamRef.current = startLogsStream();
       }
