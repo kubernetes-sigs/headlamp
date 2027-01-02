@@ -679,7 +679,7 @@
   "Max": "Máx.",
   "Max Allowed": "Máx. Permitido",
   "Max Limit/Request Ratio": "",
-  "Max Unavailable": "Máx. Disponible",
+  "Max Unavailable": "Máx. Indisponible",
   "Max items per Resource": "",
   "MaxReplicas": "MaxReplicas",
   "Maximum number of pods that can be unavailable during the update.": "",
