@@ -42,6 +42,7 @@ import UDPRouteDetails from '../../gateway/UDPRouteDetails';
 import HpaDetails from '../../horizontalPodAutoscaler/Details';
 import IngressClassDetails from '../../ingress/ClassDetails';
 import IngressDetails from '../../ingress/Details';
+import IPAddressDetails from '../../ipaddress/Details';
 import JobDetails from '../../job/Details';
 import { LeaseDetails } from '../../lease/Details';
 import { LimitRangeDetails } from '../../limitRange/Details';
@@ -62,6 +63,7 @@ import SchedulingWorkloadDetails from '../../schedulingWorkload/Details';
 import SecretDetails from '../../secret/Details';
 import ServiceDetails from '../../service/Details';
 import ServiceAccountDetails from '../../serviceaccount/Details';
+import ServiceCIDRDetails from '../../servicecidr/Details';
 import StatefulSetDetails from '../../statefulset/Details';
 import VolumeClaimDetails from '../../storage/ClaimDetails';
 import StorageClassDetails from '../../storage/ClassDetails';
@@ -133,6 +135,7 @@ const kindComponentMap: Record<
   EndpointSlice: EndpointSliceDetails,
   HorizontalPodAutoscaler: HpaDetails,
   Ingress: IngressDetails,
+  IPAddress: IPAddressDetails,
   Lease: LeaseDetails,
   LimitRange: LimitRangeDetails,
   Namespace: NamespaceDetails,
@@ -153,6 +156,7 @@ const kindComponentMap: Record<
   RuntimeClass: RuntimeClassDetails,
   Secret: SecretDetails,
   ServiceAccount: ServiceAccountDetails,
+  ServiceCIDR: ServiceCIDRDetails,
   StatefulSet: StatefulSetDetails,
   PersistentVolumeClaim: VolumeClaimDetails,
   StorageClass: StorageClassDetails,
